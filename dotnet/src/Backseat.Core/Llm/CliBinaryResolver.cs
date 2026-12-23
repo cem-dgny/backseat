@@ -198,6 +198,7 @@ public static partial class CliBinaryResolver
                 AddCandidate(candidates, userProfile, ".bun", "bin", "omp.exe");
                 break;
             case "codex":
+                AddCandidate(candidates, localAppData, "game-copilot", "runtimes", "codex", "codex.exe");
                 AddCandidate(candidates, userProfile, ".local", "bin", "codex.exe");
                 AddCandidate(candidates, appData, "npm", "codex.cmd");
                 AddCandidate(candidates, localAppData, "Programs", "codex", "codex.exe");

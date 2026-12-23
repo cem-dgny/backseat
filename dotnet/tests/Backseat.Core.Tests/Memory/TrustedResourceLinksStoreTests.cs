@@ -60,7 +60,12 @@ public sealed class TrustedResourceLinksStoreTests
     {
         string poe2 = TrustedResourceLinksStore.GetDefaultTemplate("poe2", "Path of Exile 2");
         Assert.StartsWith("# Trusted Resource Links (Path of Exile 2)\n", poe2, StringComparison.Ordinal);
-        Assert.Contains("https://www.poe2wiki.net/", poe2, StringComparison.Ordinal);
+        Assert.Contains("https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki", poe2, StringComparison.Ordinal);
+        Assert.Contains("https://poe.ninja/poe2", poe2, StringComparison.Ordinal);
+        Assert.Contains(
+            "https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency",
+            poe2,
+            StringComparison.Ordinal);
         Assert.Contains("https://mobalytics.gg/poe-2", poe2, StringComparison.Ordinal);
         Assert.Contains("https://maxroll.gg/poe2", poe2, StringComparison.Ordinal);
         Assert.Contains("https://poe2db.tw/", poe2, StringComparison.Ordinal);
@@ -68,7 +73,7 @@ public sealed class TrustedResourceLinksStoreTests
         Assert.DoesNotContain('\u2014', poe2);
         Assert.True(TrustedResourceLinksStore.HasShippedDefaultLinks("poe2"));
         Assert.True(TrustedResourceLinksStore.HasShippedDefaultLinks("PoE2"));
-        Assert.Equal(4, TrustedResourceLinksStore.ExtractActiveLines(poe2).Count);
+        Assert.Equal(6, TrustedResourceLinksStore.ExtractActiveLines(poe2).Count);
 
         string souls = TrustedResourceLinksStore.GetDefaultTemplate("souls");
         Assert.Contains("https://fextralife.com/", souls, StringComparison.Ordinal);
@@ -77,6 +82,7 @@ public sealed class TrustedResourceLinksStoreTests
 
         string crpg = TrustedResourceLinksStore.GetDefaultTemplate("crpg");
         Assert.Contains("https://bg3.wiki/", crpg, StringComparison.Ordinal);
+        Assert.Contains("Baldur's Gate 3", crpg, StringComparison.Ordinal);
         Assert.True(TrustedResourceLinksStore.HasShippedDefaultLinks("crpg"));
         Assert.Single(TrustedResourceLinksStore.ExtractActiveLines(crpg));
 
@@ -96,6 +102,27 @@ public sealed class TrustedResourceLinksStoreTests
         Assert.False(TrustedResourceLinksStore.HasShippedDefaultLinks("hades-2"));
         Assert.DoesNotContain('\u2014', custom);
         Assert.DoesNotContain('\r', custom);
+    }
+
+    [Fact]
+    public void Shipped_and_starter_templates_stay_well_under_byte_cap_with_no_em_dashes()
+    {
+        string[] keys = ["poe2", "PoE2", "souls", "crpg", "coop", "general", "hades-2"];
+        int byteBudget = TrustedResourceLinksStore.MaxBytes / 8;
+        foreach (string key in keys)
+        {
+            string template = TrustedResourceLinksStore.GetDefaultTemplate(key);
+            int byteCount = Encoding.UTF8.GetByteCount(template);
+            Assert.DoesNotContain('\u2014', template);
+            Assert.DoesNotContain('\r', template);
+            Assert.True(
+                byteCount < byteBudget,
+                $"Default template for '{key}' is {byteCount} bytes, expected under {byteBudget} bytes.");
+            if (!ProfilePolicies.IsStateless(key))
+            {
+                Assert.NotEmpty(template);
+            }
+        }
     }
 
     [Fact]
@@ -269,6 +296,12 @@ public sealed class TrustedResourceLinksStoreTests
         Assert.True(reset.HasShippedDefaults);
         Assert.Equal(TrustedResourceLinksStore.GetDefaultTemplate("poe2"), reset.Content);
         Assert.Equal(TrustedResourceLinksStore.GetDefaultTemplate("poe2"), File.ReadAllText(reset.Path));
+        Assert.Contains("https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki", reset.Content, StringComparison.Ordinal);
+        Assert.Contains("https://poe.ninja/poe2", reset.Content, StringComparison.Ordinal);
+        Assert.Contains(
+            "https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency",
+            reset.Content,
+            StringComparison.Ordinal);
         TrustedResourceLinksDocument single = Assert.Single(events);
         Assert.True(single.IsDefault);
     }
@@ -426,7 +459,8 @@ public sealed class TrustedResourceLinksStoreTests
         string agyPoe2Links = Assert.Single(
             agyPoe2Parts,
             part => part.StartsWith("[TRUSTED RESOURCE LINKS", StringComparison.Ordinal));
-        Assert.Contains("https://www.poe2wiki.net/", agyPoe2Links, StringComparison.Ordinal);
+        Assert.Contains("https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki", agyPoe2Links, StringComparison.Ordinal);
+        Assert.Contains("https://poe.ninja/poe2", agyPoe2Links, StringComparison.Ordinal);
         Assert.Contains("https://poe2db.tw/", agyPoe2Links, StringComparison.Ordinal);
         Assert.Contains("search_web", agyPoe2Links, StringComparison.Ordinal);
         Assert.StartsWith("[BACKSEAT MEMORY]", agyPoe2Parts[^1], StringComparison.Ordinal);

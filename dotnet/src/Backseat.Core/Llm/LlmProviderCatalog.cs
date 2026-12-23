@@ -1,11 +1,20 @@
 namespace Backseat.Core.Llm;
 
+public enum LlmProviderKind
+{
+    Cli,
+    HttpApi,
+}
+
 public enum LlmProviderId
 {
     Agy,
     Claude,
     Codex,
     Omp,
+    Gemini,
+    OpenAi,
+    OpenRouter,
 }
 
 public sealed record LlmModelOption(string Value, string Label)
@@ -19,7 +28,10 @@ public sealed record LlmProviderProfile(
     string DisplayName,
     string BinaryName,
     string DefaultModel,
-    IReadOnlyList<LlmModelOption> Models);
+    IReadOnlyList<LlmModelOption> Models,
+    LlmProviderKind Kind = LlmProviderKind.Cli,
+    bool RequiresApiKey = false,
+    string BaseEndpoint = "");
 
 public static class LlmProviderCatalog
 {
@@ -28,10 +40,21 @@ public static class LlmProviderCatalog
     public const string Claude = "claude";
     public const string Codex = "codex";
     public const string Omp = "omp";
+    public const string Gemini = "gemini";
+    public const string OpenAi = "openai";
+    public const string OpenRouter = "openrouter";
     public const string AgyDefaultModel = "gemini-4-neon-low";
     public const string ClaudeDefaultModel = "sonnet";
     public const string CodexDefaultModel = "gpt-5.4";
     public const string OmpDefaultModel = "opencode-go/deepseek-v4.1-flash";
+    public const string GeminiDefaultModel = "gemini-2.5-flash";
+    public const string OpenAiDefaultModel = "gpt-5.4-mini";
+    public const string OpenRouterDefaultModel = "google/gemini-2.5-flash";
+    public const string GeminiBaseEndpoint = "https://generativelanguage.googleapis.com/v1beta";
+    public const string OpenAiBaseEndpoint = "https://api.openai.com/v1";
+    public const string OpenRouterBaseEndpoint = "https://openrouter.ai/api/v1";
+    public const string OpenRouterReferer = "https://github.com/cem-dgny/backseat";
+    public const string OpenRouterTitle = "Backseat";
     public const string EffortChoices = "none, low, medium, high, xhigh, max";
 
     public static IReadOnlyList<LlmProviderProfile> Providers { get; } =
@@ -104,20 +127,82 @@ public static class LlmProviderCatalog
                 new LlmModelOption("opencode-go/claude-haiku-5-5", "Claude Haiku 5.5"),
                 new LlmModelOption("opencode-go/gpt-6-luna", "GPT-6 Luna"),
             ]),
+        new LlmProviderProfile(
+            LlmProviderId.Gemini,
+            Gemini,
+            "Google Gemini (API Key)",
+            "",
+            GeminiDefaultModel,
+            [
+                new LlmModelOption("gemini-2.5-flash", "Gemini 2.5 Flash"),
+                new LlmModelOption("gemini-2.5-pro", "Gemini 2.5 Pro"),
+                new LlmModelOption("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
+            ],
+            LlmProviderKind.HttpApi,
+            RequiresApiKey: true,
+            BaseEndpoint: GeminiBaseEndpoint),
+        new LlmProviderProfile(
+            LlmProviderId.OpenAi,
+            OpenAi,
+            "OpenAI (API Key)",
+            "",
+            OpenAiDefaultModel,
+            [
+                new LlmModelOption("gpt-5.4-mini", "GPT-5.4 Mini"),
+                new LlmModelOption("gpt-5.4", "GPT-5.4"),
+                new LlmModelOption("gpt-4o-mini", "GPT-4o Mini"),
+                new LlmModelOption("gpt-4o", "GPT-4o"),
+            ],
+            LlmProviderKind.HttpApi,
+            RequiresApiKey: true,
+            BaseEndpoint: OpenAiBaseEndpoint),
+        new LlmProviderProfile(
+            LlmProviderId.OpenRouter,
+            OpenRouter,
+            "OpenRouter (API Key)",
+            "",
+            OpenRouterDefaultModel,
+            [
+                new LlmModelOption("google/gemini-2.5-flash", "Gemini 2.5 Flash (OpenRouter)"),
+                new LlmModelOption("openai/gpt-5.4-mini", "GPT-5.4 Mini (OpenRouter)"),
+                new LlmModelOption("anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5 (OpenRouter)"),
+            ],
+            LlmProviderKind.HttpApi,
+            RequiresApiKey: true,
+            BaseEndpoint: OpenRouterBaseEndpoint),
     ];
+
+    public static IReadOnlyList<LlmProviderProfile> CliProviders { get; } =
+        [.. Providers.Where(static profile => profile.Kind == LlmProviderKind.Cli)];
+
+    public static IReadOnlyList<LlmProviderProfile> HttpApiProviders { get; } =
+        [.. Providers.Where(static profile => profile.Kind == LlmProviderKind.HttpApi)];
 
     public static bool IsKnown(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return false;
-        }
+        return TryGetProfile(raw, out _);
+    }
 
-        string key = raw.Trim();
-        return string.Equals(key, Agy, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(key, Claude, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(key, Codex, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(key, Omp, StringComparison.OrdinalIgnoreCase);
+    public static bool IsHttpApiProvider(string? raw)
+    {
+        return TryGetProfile(raw, out LlmProviderProfile? profile)
+            && profile.Kind == LlmProviderKind.HttpApi;
+    }
+
+    public static bool IsCliProvider(string? raw)
+    {
+        return TryGetProfile(raw, out LlmProviderProfile? profile)
+            && profile.Kind == LlmProviderKind.Cli;
+    }
+
+    public static LlmProviderKind GetProviderKind(string? raw)
+    {
+        return ProfileFor(raw).Kind;
+    }
+
+    public static bool RequiresApiKeyFor(string? raw)
+    {
+        return TryGetProfile(raw, out LlmProviderProfile? profile) && profile.RequiresApiKey;
     }
 
     public static string NormalizeKey(string? raw)
@@ -151,6 +236,9 @@ public static class LlmProviderCatalog
 
     public static string DefaultModelFor(string? providerKey)
         => ProfileFor(providerKey).DefaultModel;
+
+    public static string BaseEndpointFor(string? providerKey)
+        => ProfileFor(providerKey).BaseEndpoint;
 
     public static string LabelForProvider(string? providerKey)
         => ProfileFor(providerKey).DisplayName;
@@ -243,6 +331,28 @@ public static class LlmProviderCatalog
             }
         }
 
+        return false;
+    }
+
+    private static bool TryGetProfile(string? raw, out LlmProviderProfile profile)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            profile = null!;
+            return false;
+        }
+
+        string key = raw.Trim();
+        foreach (LlmProviderProfile candidate in Providers)
+        {
+            if (string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase))
+            {
+                profile = candidate;
+                return true;
+            }
+        }
+
+        profile = null!;
         return false;
     }
 

@@ -29,6 +29,12 @@ public static class AppPaths
 
     public static string RuntimeDirectory => Path.Combine(AppDataRoot, "runtime");
 
+    public static string RuntimesDirectory => Path.Combine(AppDataRoot, "runtimes");
+
+    public static string CodexRuntimeDirectory => Path.Combine(RuntimesDirectory, "codex");
+
+    public static string CodexExecutablePath => Path.Combine(CodexRuntimeDirectory, "codex.exe");
+
     public static string ResolveAppDataRoot(string? localAppData = null, string? userProfile = null)
     {
         string? local = localAppData ?? Environment.GetEnvironmentVariable("LOCALAPPDATA");

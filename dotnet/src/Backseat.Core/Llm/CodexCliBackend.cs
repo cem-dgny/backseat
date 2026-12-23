@@ -23,6 +23,7 @@ public sealed class CodexCliBackend : ILlmBackend
     private readonly IAgySessionSetup? _sessionSetup;
     private readonly IClock _clock;
     private readonly string? _binaryPath;
+    private readonly Func<string?>? _resolveBinary;
     private readonly SemaphoreSlim _turnLock = new(1, 1);
     private readonly object _stateLock = new();
     private readonly object _stderrLock = new();
@@ -47,7 +48,8 @@ public sealed class CodexCliBackend : ILlmBackend
         string? workdir = null,
         IAgySessionSetup? sessionSetup = null,
         IClock? clock = null,
-        string? binaryPath = null)
+        string? binaryPath = null,
+        Func<string?>? resolveBinary = null)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         _cfg = cfg;
@@ -56,6 +58,7 @@ public sealed class CodexCliBackend : ILlmBackend
         _sessionSetup = sessionSetup;
         _clock = clock ?? new SystemClock();
         _binaryPath = binaryPath;
+        _resolveBinary = resolveBinary;
         Directory.CreateDirectory(_workdir);
     }
 
@@ -349,9 +352,16 @@ public sealed class CodexCliBackend : ILlmBackend
 
     private string ResolveBinary()
     {
-        string resolved = string.IsNullOrWhiteSpace(_binaryPath)
-            ? CliBinaryResolver.Resolve("codex")
-            : _binaryPath!.Trim();
+        string resolved = _resolveBinary is null
+            ? string.Empty
+            : (_resolveBinary() ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(resolved))
+        {
+            resolved = string.IsNullOrWhiteSpace(_binaryPath)
+                ? CliBinaryResolver.Resolve("codex")
+                : _binaryPath!.Trim();
+        }
+
         if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved))
         {
             throw new InvalidOperationException(

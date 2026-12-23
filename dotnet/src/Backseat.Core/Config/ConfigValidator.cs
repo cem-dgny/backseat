@@ -242,10 +242,13 @@ public static class ConfigValidator
         }
         else if (!LlmProviderCatalog.IsKnown(provider))
         {
-            throw Error($"llm.provider must be one of agy, claude, codex, omp, got '{rawProvider.Trim()}'");
+            throw Error(
+                $"llm.provider must be one of agy, claude, codex, omp, gemini, openai, openrouter, got '{rawProvider.Trim()}'");
         }
 
         llm.Provider = provider;
+
+        llm.ApiBaseUrl = ValidateApiBaseUrlValue(llm.ApiBaseUrl);
 
         string rawEffort = llm.Effort ?? string.Empty;
         string effort = rawEffort.Trim().ToLowerInvariant();
@@ -263,6 +266,43 @@ public static class ConfigValidator
         }
 
         llm.Effort = effort;
+    }
+
+    /// <summary>
+    /// Validates the optional OpenAI-compatible gateway override. Empty is
+    /// allowed; otherwise only https URLs or loopback http URLs are accepted.
+    /// </summary>
+    public static string ValidateApiBaseUrlValue(string? raw)
+    {
+        string original = (raw ?? string.Empty).Trim();
+        if (original.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        string trimmed = original.TrimEnd('/');
+        if (trimmed.Length == 0
+            || !Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || uri.Host.Length == 0)
+        {
+            throw Error(
+                $"llm.api_base_url must be empty, an https:// URL, or a loopback http:// URL (127.0.0.1 or localhost), got '{original}'");
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            return trimmed;
+        }
+
+        throw Error(
+            $"llm.api_base_url must be empty, an https:// URL, or a loopback http:// URL (127.0.0.1 or localhost), got '{original}'");
     }
 
     public static void ValidateHotkeysConfig(HotkeysConfig hotkeys)

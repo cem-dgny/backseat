@@ -48,8 +48,8 @@ public sealed class LlmProviderConfigTests
     }
 
     [Theory]
-    [InlineData("gemini", "gemini")]
-    [InlineData("  Gemini  ", "Gemini")]
+    [InlineData("bogus", "bogus")]
+    [InlineData("  Bogus  ", "Bogus")]
     public void Load_rejects_unknown_provider_with_exact_message(string raw, string trimmed)
     {
         using var temp = new TempDirectory();
@@ -59,7 +59,7 @@ public sealed class LlmProviderConfigTests
             () => new ConfigLoader().Load(path));
 
         Assert.Equal(
-            $"llm.provider must be one of agy, claude, codex, omp, got '{trimmed}'",
+            $"llm.provider must be one of agy, claude, codex, omp, gemini, openai, openrouter, got '{trimmed}'",
             ex.Message);
     }
 
@@ -93,13 +93,13 @@ public sealed class LlmProviderConfigTests
     [Fact]
     public void ValidateLlmConfig_rejects_unknown_provider_with_exact_message()
     {
-        var llm = new LlmConfig { Provider = "  Gemini  " };
+        var llm = new LlmConfig { Provider = "  Bogus  " };
 
         ConfigValidationException ex = Assert.Throws<ConfigValidationException>(
             () => ConfigValidator.ValidateLlmConfig(llm));
 
         Assert.Equal(
-            "llm.provider must be one of agy, claude, codex, omp, got 'Gemini'",
+            "llm.provider must be one of agy, claude, codex, omp, gemini, openai, openrouter, got 'Bogus'",
             ex.Message);
     }
 
@@ -249,12 +249,12 @@ public sealed class LlmProviderConfigTests
         ConfigValidationException ex = await Assert.ThrowsAsync<ConfigValidationException>(
             () => service.PatchAsync(new ConfigPatch
             {
-                Llm = new LlmConfigPatch { Provider = "gemini", Model = "sonnet", Effort = "high" },
+                Llm = new LlmConfigPatch { Provider = "bogus", Model = "sonnet", Effort = "high" },
                 Tts = new TtsConfigPatch { Speed = 1.3 },
             }));
 
         Assert.Equal(
-            "llm.provider must be one of agy, claude, codex, omp, got 'gemini'",
+            "llm.provider must be one of agy, claude, codex, omp, gemini, openai, openrouter, got 'bogus'",
             ex.Message);
         Assert.Equal("agy", cfg.Llm.Provider);
         Assert.Equal("gemini-4-neon-low", cfg.Llm.Model);
@@ -329,29 +329,77 @@ public sealed class LlmProviderConfigTests
     public void Catalog_profiles_have_exact_order_labels_binaries_and_defaults()
     {
         Assert.Equal(
-            new[] { "agy", "claude", "codex", "omp" },
+            new[] { "agy", "claude", "codex", "omp", "gemini", "openai", "openrouter" },
             LlmProviderCatalog.Providers.Select(static p => p.Key));
         Assert.Equal(
-            new[] { "Antigravity (agy)", "Claude Code (claude)", "Codex CLI (codex)", "Oh My Pi (omp)" },
+            new[]
+            {
+                "Antigravity (agy)",
+                "Claude Code (claude)",
+                "Codex CLI (codex)",
+                "Oh My Pi (omp)",
+                "Google Gemini (API Key)",
+                "OpenAI (API Key)",
+                "OpenRouter (API Key)",
+            },
             LlmProviderCatalog.Providers.Select(static p => p.DisplayName));
         Assert.Equal(
-            new[] { "agy", "claude", "codex", "omp" },
+            new[] { "agy", "claude", "codex", "omp", "", "", "" },
             LlmProviderCatalog.Providers.Select(static p => p.BinaryName));
         Assert.Equal(
-            new[] { "gemini-4-neon-low", "sonnet", "gpt-5.4", "opencode-go/deepseek-v4.1-flash" },
+            new[]
+            {
+                "gemini-4-neon-low",
+                "sonnet",
+                "gpt-5.4",
+                "opencode-go/deepseek-v4.1-flash",
+                "gemini-2.5-flash",
+                "gpt-5.4-mini",
+                "google/gemini-2.5-flash",
+            },
             LlmProviderCatalog.Providers.Select(static p => p.DefaultModel));
         Assert.Equal(
-            new[] { LlmProviderId.Agy, LlmProviderId.Claude, LlmProviderId.Codex, LlmProviderId.Omp },
+            new[]
+            {
+                LlmProviderId.Agy,
+                LlmProviderId.Claude,
+                LlmProviderId.Codex,
+                LlmProviderId.Omp,
+                LlmProviderId.Gemini,
+                LlmProviderId.OpenAi,
+                LlmProviderId.OpenRouter,
+            },
             LlmProviderCatalog.Providers.Select(static p => p.Id));
+        Assert.Equal(
+            new[]
+            {
+                LlmProviderKind.Cli,
+                LlmProviderKind.Cli,
+                LlmProviderKind.Cli,
+                LlmProviderKind.Cli,
+                LlmProviderKind.HttpApi,
+                LlmProviderKind.HttpApi,
+                LlmProviderKind.HttpApi,
+            },
+            LlmProviderCatalog.Providers.Select(static p => p.Kind));
+        Assert.Equal(
+            new[] { false, false, false, false, true, true, true },
+            LlmProviderCatalog.Providers.Select(static p => p.RequiresApiKey));
         Assert.Equal("agy", LlmProviderCatalog.DefaultProviderKey);
         Assert.Equal("agy", LlmProviderCatalog.Agy);
         Assert.Equal("claude", LlmProviderCatalog.Claude);
         Assert.Equal("codex", LlmProviderCatalog.Codex);
         Assert.Equal("omp", LlmProviderCatalog.Omp);
+        Assert.Equal("gemini", LlmProviderCatalog.Gemini);
+        Assert.Equal("openai", LlmProviderCatalog.OpenAi);
+        Assert.Equal("openrouter", LlmProviderCatalog.OpenRouter);
         Assert.Equal("gemini-4-neon-low", LlmProviderCatalog.AgyDefaultModel);
         Assert.Equal("sonnet", LlmProviderCatalog.ClaudeDefaultModel);
         Assert.Equal("gpt-5.4", LlmProviderCatalog.CodexDefaultModel);
         Assert.Equal("opencode-go/deepseek-v4.1-flash", LlmProviderCatalog.OmpDefaultModel);
+        Assert.Equal("gemini-2.5-flash", LlmProviderCatalog.GeminiDefaultModel);
+        Assert.Equal("gpt-5.4-mini", LlmProviderCatalog.OpenAiDefaultModel);
+        Assert.Equal("google/gemini-2.5-flash", LlmProviderCatalog.OpenRouterDefaultModel);
         Assert.Equal("none, low, medium, high, xhigh, max", LlmProviderCatalog.EffortChoices);
     }
 
@@ -414,6 +462,31 @@ public sealed class LlmProviderConfigTests
                 "opencode-go/gpt-6-luna=GPT-6 Luna",
             },
             ModelSummary("omp"));
+        Assert.Equal(
+            new[]
+            {
+                "gemini-2.5-flash=Gemini 2.5 Flash",
+                "gemini-2.5-pro=Gemini 2.5 Pro",
+                "gemini-2.5-flash-lite=Gemini 2.5 Flash-Lite",
+            },
+            ModelSummary("gemini"));
+        Assert.Equal(
+            new[]
+            {
+                "gpt-5.4-mini=GPT-5.4 Mini",
+                "gpt-5.4=GPT-5.4",
+                "gpt-4o-mini=GPT-4o Mini",
+                "gpt-4o=GPT-4o",
+            },
+            ModelSummary("openai"));
+        Assert.Equal(
+            new[]
+            {
+                "google/gemini-2.5-flash=Gemini 2.5 Flash (OpenRouter)",
+                "openai/gpt-5.4-mini=GPT-5.4 Mini (OpenRouter)",
+                "anthropic/claude-sonnet-4.5=Claude Sonnet 4.5 (OpenRouter)",
+            },
+            ModelSummary("openrouter"));
         Assert.Equal("Sonnet (latest)", new LlmModelOption("sonnet", "Sonnet (latest)").ToString());
     }
 
@@ -424,9 +497,34 @@ public sealed class LlmProviderConfigTests
         Assert.True(LlmProviderCatalog.IsKnown("  CLAUDE  "));
         Assert.True(LlmProviderCatalog.IsKnown("Codex"));
         Assert.True(LlmProviderCatalog.IsKnown("omp"));
+        Assert.True(LlmProviderCatalog.IsKnown("gemini"));
+        Assert.True(LlmProviderCatalog.IsKnown("  OPENAI  "));
+        Assert.True(LlmProviderCatalog.IsKnown("OpenRouter"));
         Assert.False(LlmProviderCatalog.IsKnown(null));
         Assert.False(LlmProviderCatalog.IsKnown(""));
-        Assert.False(LlmProviderCatalog.IsKnown("gemini"));
+        Assert.False(LlmProviderCatalog.IsKnown("bogus"));
+
+        Assert.True(LlmProviderCatalog.IsHttpApiProvider("gemini"));
+        Assert.True(LlmProviderCatalog.IsHttpApiProvider("openai"));
+        Assert.True(LlmProviderCatalog.IsHttpApiProvider("openrouter"));
+        Assert.False(LlmProviderCatalog.IsHttpApiProvider("agy"));
+        Assert.False(LlmProviderCatalog.IsHttpApiProvider("bogus"));
+        Assert.False(LlmProviderCatalog.IsHttpApiProvider(null));
+        Assert.True(LlmProviderCatalog.IsCliProvider("agy"));
+        Assert.True(LlmProviderCatalog.IsCliProvider("claude"));
+        Assert.True(LlmProviderCatalog.IsCliProvider("codex"));
+        Assert.True(LlmProviderCatalog.IsCliProvider("omp"));
+        Assert.False(LlmProviderCatalog.IsCliProvider("gemini"));
+        Assert.False(LlmProviderCatalog.IsCliProvider("bogus"));
+        Assert.Equal(LlmProviderKind.HttpApi, LlmProviderCatalog.GetProviderKind("gemini"));
+        Assert.Equal(LlmProviderKind.Cli, LlmProviderCatalog.GetProviderKind("agy"));
+        Assert.True(LlmProviderCatalog.RequiresApiKeyFor("openrouter"));
+        Assert.False(LlmProviderCatalog.RequiresApiKeyFor("omp"));
+        Assert.Equal(
+            "https://generativelanguage.googleapis.com/v1beta",
+            LlmProviderCatalog.BaseEndpointFor("gemini"));
+        Assert.Equal("https://api.openai.com/v1", LlmProviderCatalog.BaseEndpointFor("openai"));
+        Assert.Equal("https://openrouter.ai/api/v1", LlmProviderCatalog.BaseEndpointFor("openrouter"));
 
         Assert.Equal("agy", LlmProviderCatalog.NormalizeKey(null));
         Assert.Equal("agy", LlmProviderCatalog.NormalizeKey(""));
@@ -439,9 +537,15 @@ public sealed class LlmProviderConfigTests
         Assert.Equal(LlmProviderId.Claude, LlmProviderCatalog.ParseId("claude"));
         Assert.Equal(LlmProviderId.Codex, LlmProviderCatalog.ParseId("codex"));
         Assert.Equal(LlmProviderId.Omp, LlmProviderCatalog.ParseId("omp"));
+        Assert.Equal(LlmProviderId.Gemini, LlmProviderCatalog.ParseId("gemini"));
+        Assert.Equal(LlmProviderId.OpenAi, LlmProviderCatalog.ParseId("openai"));
+        Assert.Equal(LlmProviderId.OpenRouter, LlmProviderCatalog.ParseId("openrouter"));
 
         Assert.Equal("Antigravity (agy)", LlmProviderCatalog.LabelForProvider("agy"));
         Assert.Equal("Claude Code (claude)", LlmProviderCatalog.LabelForProvider("  claude  "));
+        Assert.Equal("Google Gemini (API Key)", LlmProviderCatalog.LabelForProvider("gemini"));
+        Assert.Equal("OpenAI (API Key)", LlmProviderCatalog.LabelForProvider("openai"));
+        Assert.Equal("OpenRouter (API Key)", LlmProviderCatalog.LabelForProvider("openrouter"));
         Assert.Equal("Gemini Neon (Low)", LlmProviderCatalog.LabelForModel("agy", "gemini-4-neon-low"));
         Assert.Equal("Sonnet (latest)", LlmProviderCatalog.LabelForModel("claude", "sonnet"));
         Assert.Equal("custom-model", LlmProviderCatalog.LabelForModel("omp", "  custom-model  "));
@@ -451,6 +555,9 @@ public sealed class LlmProviderConfigTests
         Assert.False(LlmProviderCatalog.IsCuratedModel("agy", "sonnet"));
         Assert.False(LlmProviderCatalog.IsCuratedModel("claude", "gemini-4-neon-low"));
         Assert.True(LlmProviderCatalog.IsCuratedModel("omp", "opencode-go/glm-5.4"));
+        Assert.True(LlmProviderCatalog.IsCuratedModel("gemini", "gemini-2.5-flash"));
+        Assert.True(LlmProviderCatalog.IsCuratedModel("openai", "gpt-5.4-mini"));
+        Assert.True(LlmProviderCatalog.IsCuratedModel("openrouter", "google/gemini-2.5-flash"));
         Assert.False(LlmProviderCatalog.IsCuratedModel("omp", ""));
         Assert.False(LlmProviderCatalog.IsCuratedModel("omp", null));
     }
@@ -459,9 +566,9 @@ public sealed class LlmProviderConfigTests
     public void Catalog_unknown_profile_throws_with_provider_key()
     {
         ArgumentOutOfRangeException ex = Assert.Throws<ArgumentOutOfRangeException>(
-            () => LlmProviderCatalog.ProfileFor("  Gemini  "));
+            () => LlmProviderCatalog.ProfileFor("  Bogus  "));
 
-        Assert.Contains("gemini", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("bogus", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

@@ -68,8 +68,8 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.False(vm.IsDirty);
         Assert.True(vm.IsDefault);
         Assert.True(vm.HasShippedDefaults);
-        Assert.Equal(4, vm.ActiveLinkCount);
-        Assert.Equal("4 links", vm.SummaryText);
+        Assert.Equal(6, vm.ActiveLinkCount);
+        Assert.Equal("6 links", vm.SummaryText);
         Assert.False(vm.CanSave);
         Assert.False(vm.CanResetToDefault);
         Assert.False(vm.CanDiscard);
@@ -94,7 +94,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.False(vm.IsDirty);
         Assert.False(vm.CanSave);
         Assert.False(vm.CanDiscard);
-        Assert.Equal("4 links", vm.SummaryText);
+        Assert.Equal("6 links", vm.SummaryText);
 
         // Edit and save persists to disk and invokes onSaved.
         string customContent = "# Trusted Resource Links\n- https://my-poe2-notes.example/ - Personal guide\n";
@@ -119,8 +119,8 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.False(vm.IsDirty);
         Assert.True(vm.IsDefault);
         Assert.Equal("Restored default links", vm.StatusText);
-        Assert.Equal(4, vm.ActiveLinkCount);
-        Assert.Equal("4 links", vm.SummaryText);
+        Assert.Equal(6, vm.ActiveLinkCount);
+        Assert.Equal("6 links", vm.SummaryText);
         Assert.False(vm.CanResetToDefault);
         Assert.Contains("poe2wiki.net", vm.Content, StringComparison.Ordinal);
         Assert.Equal(2, savedCalls.Count);
@@ -239,7 +239,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
 
             companion.ApplySnapshot(LiveTestData.Ready());
 
-            Assert.Equal("4 links", companion.TrustedLinksRowValueText);
+            Assert.Equal("6 links", companion.TrustedLinksRowValueText);
             Assert.True(companion.IsOverview);
             Assert.False(companion.IsTrustedLinksSubView);
 
@@ -252,7 +252,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
                 .Single(candidate => string.Equals(candidate.Title, "Trusted links", StringComparison.Ordinal));
             Assert.Equal(Visibility.Visible, row.Visibility);
             Assert.Equal("Trusted links", row.Title);
-            Assert.Equal("4 links", row.ValueText);
+            Assert.Equal("6 links", row.ValueText);
 
             // Navigate via the row's command + parameter.
             row.Command!.Execute(row.CommandParameter);

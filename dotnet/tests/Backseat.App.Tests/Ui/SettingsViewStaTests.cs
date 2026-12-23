@@ -1020,9 +1020,9 @@ public sealed class SettingsViewStaTests
                     .Single(combo => AutomationProperties.GetName(combo) == "Provider");
                 Assert.Equal("Value", providerCombo.SelectedValuePath);
                 Assert.Equal("Label", providerCombo.DisplayMemberPath);
-                Assert.Equal(4, providerCombo.Items.Count);
+                Assert.Equal(7, providerCombo.Items.Count);
                 Assert.Equal("agy", providerCombo.SelectedValue);
-                Assert.Equal("Choose the subscription CLI backend", providerCombo.ToolTip);
+                Assert.Equal("Choose your AI provider", providerCombo.ToolTip);
 
                 TextBlock installedBadge = FindVisualChildren<TextBlock>(view)
                     .Single(block => block.Text == "Installed" && block.Visibility == Visibility.Visible);

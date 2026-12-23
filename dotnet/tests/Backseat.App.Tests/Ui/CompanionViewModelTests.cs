@@ -844,7 +844,7 @@ public sealed class CompanionViewModelTests
             LlmModelCatalog.ProviderOptions.Select(option => option.Value),
             vm.ProviderOptions.Select(option => option.Value));
         Assert.Equal(
-            ["agy", "claude", "codex", "omp"],
+            ["agy", "claude", "codex", "omp", "gemini", "openai", "openrouter"],
             vm.ProviderOptions.Select(option => option.Value));
         Assert.Equal("agy", vm.ActiveProvider);
         Assert.Equal("agy", vm.SelectedProvider);

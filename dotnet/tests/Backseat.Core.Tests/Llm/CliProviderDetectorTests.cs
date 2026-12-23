@@ -66,14 +66,25 @@ public sealed class CliProviderDetectorTests
         IReadOnlyList<ProviderAvailability> all = detector.DetectAll();
 
         Assert.Equal(
-            new[] { "agy", "claude", "codex", "omp" },
+            new[] { "agy", "claude", "codex", "omp", "gemini", "openai", "openrouter" },
             all.Select(static a => a.Provider));
         Assert.Equal(
-            new[] { "Antigravity (agy)", "Claude Code (claude)", "Codex CLI (codex)", "Oh My Pi (omp)" },
+            new[]
+            {
+                "Antigravity (agy)",
+                "Claude Code (claude)",
+                "Codex CLI (codex)",
+                "Oh My Pi (omp)",
+                "Google Gemini (API Key)",
+                "OpenAI (API Key)",
+                "OpenRouter (API Key)",
+            },
             all.Select(static a => a.Label));
-        Assert.Equal(new[] { false, false, false, true }, all.Select(static a => a.Installed));
-        Assert.Equal(new[] { "", "", "", ompExe }, all.Select(static a => a.ResolvedPath));
-        Assert.Equal(new[] { "agy", "claude", "codex", "omp" }, calls);
+        Assert.Equal(
+            new[] { false, false, false, true, false, false, false },
+            all.Select(static a => a.Installed));
+        Assert.Equal(new[] { "", "", "", ompExe, "", "", "" }, all.Select(static a => a.ResolvedPath));
+        Assert.Equal(new[] { "agy", "claude", "codex", "omp", "", "", "" }, calls);
     }
 
     [Fact]
@@ -109,8 +120,8 @@ public sealed class CliProviderDetectorTests
         var detector = new CliProviderDetector(resolveBinary: _ => null);
 
         ArgumentOutOfRangeException ex = Assert.Throws<ArgumentOutOfRangeException>(
-            () => detector.Detect("gemini"));
+            () => detector.Detect("bogus"));
 
-        Assert.Contains("gemini", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("bogus", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 }

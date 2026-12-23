@@ -35,6 +35,7 @@ public sealed class StartupCoordinator
     private readonly Func<CancellationToken, IProgress<double>?, Task>? _prepareCudaWithProgress;
     private readonly IVoiceActivityDetector? _vad;
     private readonly Action? _onTtsWarmedUp;
+    private readonly ISecretStore? _secretStore;
     private readonly TimeSpan _vadWarmupTimeout;
 
     public StartupCoordinator(
@@ -51,7 +52,8 @@ public sealed class StartupCoordinator
         Func<CancellationToken, Task>? prepareCuda = null,
         Func<CancellationToken, IProgress<double>?, Task>? prepareCudaWithProgress = null,
         IVoiceActivityDetector? vad = null,
-        Action? onTtsWarmedUp = null)
+        Action? onTtsWarmedUp = null,
+        ISecretStore? secretStore = null)
         : this(
             config,
             bus,
@@ -67,7 +69,8 @@ public sealed class StartupCoordinator
             prepareCudaWithProgress,
             vad,
             DefaultVadWarmupTimeout,
-            onTtsWarmedUp)
+            onTtsWarmedUp,
+            secretStore)
     {
     }
 
@@ -86,7 +89,8 @@ public sealed class StartupCoordinator
         Func<CancellationToken, IProgress<double>?, Task>? prepareCudaWithProgress,
         IVoiceActivityDetector? vad,
         TimeSpan vadWarmupTimeout,
-        Action? onTtsWarmedUp = null)
+        Action? onTtsWarmedUp = null,
+        ISecretStore? secretStore = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(bus);
@@ -118,6 +122,7 @@ public sealed class StartupCoordinator
         _prepareCudaWithProgress = prepareCudaWithProgress;
         _vad = vad;
         _onTtsWarmedUp = onTtsWarmedUp;
+        _secretStore = secretStore;
         _vadWarmupTimeout = vadWarmupTimeout;
     }
 
@@ -362,31 +367,76 @@ public sealed class StartupCoordinator
                 detail: provider == LlmProviderCatalog.Agy
                     ? "Warming agy session"
                     : $"Warming {provider} session");
+            bool httpApiProvider = LlmProviderCatalog.IsHttpApiProvider(provider);
             string model = string.IsNullOrWhiteSpace(_config.Llm.Model)
-                ? "agy default"
+                ? (provider == LlmProviderCatalog.Agy
+                    ? "agy default"
+                    : LlmProviderCatalog.IsKnown(provider)
+                        ? LlmProviderCatalog.DefaultModelFor(provider)
+                        : "agy default")
                 : _config.Llm.Model.Trim();
             string effort = (_config.Llm.Effort ?? string.Empty).Trim().ToLowerInvariant();
             string agyDetail = effort.Length > 0 ? $"{model} \u00b7 effort {effort}" : model;
             warmup.SetRunning(WarmupStepIds.Agy, agyDetail);
             bool llmReady = false;
+            bool httpApiKeyMissing = false;
+            ISecretStore? secretStore = _secretStore;
+            if (httpApiProvider && secretStore is not null)
+            {
+                string? storedKey;
+                try
+                {
+                    storedKey = secretStore.GetSecret(SecretKeys.ForLlmProvider(provider));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _logger.LogWarning(ex, "Could not read the stored {Provider} API key at startup.", provider);
+                    storedKey = string.Empty;
+                }
+
+                httpApiKeyMissing = string.IsNullOrWhiteSpace(storedKey);
+            }
+
             try
             {
                 await _llmBackend.StartAsync(_config.ActiveProfile(), ct).ConfigureAwait(false);
-                llmReady = true;
-                engine = engine with
+                if (httpApiKeyMissing)
                 {
-                    LlmReady = true,
-                    LlmModel = string.IsNullOrWhiteSpace(_config.Llm.Model)
-                        ? engine.LlmModel
-                        : _config.Llm.Model,
-                };
-                _bus.EmitEngine(engine);
-                _logger.LogInformation(
-                    "LLM backend ready (provider={Provider}, model={Model}, profile={Profile})",
-                    provider,
-                    _config.Llm.Model,
-                    _config.ActiveProfileKey);
-                warmup.SetDone(WarmupStepIds.Agy, agyDetail);
+                    string displayName = LlmProviderCatalog.LabelForProvider(provider);
+                    const string title = "API key needed";
+                    string message = $"No API key is saved for {displayName}.";
+                    string hint = $"Open Settings -> AI & Model or run the setup wizard to add a {displayName} API key, then retry.";
+                    _logger.LogWarning(
+                        "LLM backend waiting for {Provider} API key; continuing with hotkeys only",
+                        provider);
+                    _bus.EmitError(new UiErrorInfo
+                    {
+                        Code = "llm_startup_failed",
+                        Title = title,
+                        Message = message,
+                        Hint = hint,
+                        Recoverable = true,
+                    });
+                    warmup.SetFailed(WarmupStepIds.Agy, message);
+                }
+                else
+                {
+                    llmReady = true;
+                    engine = engine with
+                    {
+                        LlmReady = true,
+                        LlmModel = string.IsNullOrWhiteSpace(_config.Llm.Model)
+                            ? engine.LlmModel
+                            : _config.Llm.Model,
+                    };
+                    _bus.EmitEngine(engine);
+                    _logger.LogInformation(
+                        "LLM backend ready (provider={Provider}, model={Model}, profile={Profile})",
+                        provider,
+                        _config.Llm.Model,
+                        _config.ActiveProfileKey);
+                    warmup.SetDone(WarmupStepIds.Agy, agyDetail);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -400,9 +450,11 @@ public sealed class StartupCoordinator
                     Code = "llm_startup_failed",
                     Title = "LLM backend failed to start",
                     Message = ErrorMessage(ex),
-                    Hint = provider == LlmProviderCatalog.Agy
-                        ? "Check agy installation and login, then retry."
-                        : $"Check {provider} installation and login, then retry.",
+                    Hint = httpApiProvider
+                        ? $"Open Settings -> AI & Model or run the setup wizard to check the {provider} API key, then retry."
+                        : provider == LlmProviderCatalog.Agy
+                            ? "Check agy installation and login, then retry."
+                            : $"Check {provider} installation and login, then retry.",
                     Recoverable = true,
                 });
                 warmup.SetFailed(WarmupStepIds.Agy, ErrorMessage(ex));

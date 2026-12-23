@@ -31,7 +31,9 @@ public sealed class TrustedResourceLinksStore
         """
         # Trusted Resource Links (Path of Exile 2)
         # One link per line. Backseat prefers these sources when checking mechanics, builds, or items online.
-        - https://www.poe2wiki.net/ - Path of Exile 2 Wiki (mechanics, skills, quests, bosses)
+        - https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki - Path of Exile 2 Community Wiki (mechanics, uniques, gems, passive tree)
+        - https://poe.ninja/poe2 - poe.ninja PoE2 (meta builds, economy overview, item prices)
+        - https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency - poe.ninja PoE2 Economy (current league currency exchange and prices)
         - https://mobalytics.gg/poe-2 - Mobalytics PoE2 (build guides, leveling, tier lists)
         - https://maxroll.gg/poe2 - Maxroll PoE2 (builds, crafting, endgame guides)
         - https://poe2db.tw/ - PoE2DB (item bases, affixes, uniques, gems)
@@ -50,7 +52,7 @@ public sealed class TrustedResourceLinksStore
         """
         # Trusted Resource Links (CRPG / Strategy)
         # One link per line. Backseat prefers these sources when checking quests, companions, or builds online.
-        - https://bg3.wiki/ - Community CRPG wiki example (replace or add your current game's wiki)
+        - https://bg3.wiki/ - Baldur's Gate 3 Community Wiki (quests, companions, builds, mechanics)
         """
         + "\n";
 

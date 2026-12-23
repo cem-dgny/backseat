@@ -174,6 +174,10 @@ public sealed record LlmConfigView
     public int CompactBargeWaitMs { get; set; } = 2500;
 
     public bool CompactPrewarm { get; set; } = true;
+
+    public bool GeminiSearchGrounding { get; set; }
+
+    public string ApiBaseUrl { get; set; } = "";
 }
 
 public sealed record MemoryConfigView
@@ -357,6 +361,10 @@ public sealed record LlmConfigPatch
     public int? CompactBargeWaitMs { get; init; }
 
     public bool? CompactPrewarm { get; init; }
+
+    public bool? GeminiSearchGrounding { get; init; }
+
+    public string? ApiBaseUrl { get; init; }
 }
 
 public sealed record MemoryConfigPatch

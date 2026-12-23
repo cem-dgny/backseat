@@ -13,6 +13,7 @@ using Backseat.Core.Contracts;
 using Backseat.Core.Hotkeys;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
+using Backseat.Core.Security;
 using Backseat.Windows.Audio;
 using Backseat.Windows.Input;
 
@@ -230,10 +231,30 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly ICliProviderDetector? _providerDetector;
     private readonly ILlmModelDiscoveryService? _modelDiscovery;
     private readonly IControllerHotkeyService? _controllerHotkeys;
+    private readonly ICodexRuntimeManager? _codexRuntime;
+    private readonly ISecretStore? _secretStore;
+    private readonly Func<string, string, CancellationToken, Task<HttpConnectionTestResult>>? _testHttpApiConnectionAsync;
+    private readonly Action? _openOnboardingWizard;
     private readonly Action _restartAction;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private IReadOnlyList<VoiceOption>? _voiceCatalogCache;
     private Dictionary<string, ProviderAvailability>? _availabilityByProvider;
+    private readonly Dictionary<string, LlmModelDiscoverySnapshot> _httpDiscoveredSnapshots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _verifiedApiKeyProviders = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool _codexIsInstalled;
+    private bool _codexIsSignedIn;
+    private bool _codexIsBusy;
+    private string _codexStatusText = string.Empty;
+    private string _codexAuthSummaryText = string.Empty;
+    private bool _codexUpdateAvailable;
+    private string _codexUpdateBadgeText = string.Empty;
+    private string _codexErrorText = string.Empty;
+
+    private bool _isTestingApiKey;
+    private string _apiKeyStatusText = "Not saved";
+    private bool _apiKeyStatusIsError;
+    private bool _apiKeyStatusIsVerified;
 
     private static readonly IReadOnlyList<VoiceOption> PocketVoiceOptionList =
         Array.AsReadOnly(
@@ -349,6 +370,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _serverModelError;
     private string? _serverEffortError;
     private string? _serverScreenMaxWidthError;
+    private string? _serverApiBaseUrlError;
+    private string? _apiBaseUrlParseError;
 
     private string? _maxTurnsError;
     private string? _idleResetError;
@@ -374,6 +397,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _modelError;
     private string? _effortError;
     private string? _screenMaxWidthError;
+    private string? _apiBaseUrlError;
 
     private bool _isMicTesting;
     private int _micTestSession;
@@ -440,6 +464,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private ICommand? _compactNowCommand;
     private ICommand? _clearChatCommand;
     private bool _isConfirmingClearChat;
+    private AsyncRelayCommand? _codexSignInOrOutCommand;
+    private AsyncRelayCommand? _checkCodexUpdateCommand;
+    private RelayCommand? _clearApiKeyCommand;
+    private AsyncRelayCommand? _testApiKeyCommand;
+    private RelayCommand? _openApiKeyUrlCommand;
+    private RelayCommand? _openOnboardingWizardCommand;
 
     private ClientLogState? _clientLog;
     private EngineStatus? _engine;
@@ -464,7 +494,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         IPocketTtsModelManager? pocketTtsModelManager = null,
         TrustedResourceLinksStore? resourceLinksStore = null,
         IControllerHotkeyService? controllerHotkeys = null,
-        ISupertonicModelManager? supertonicModelManager = null)
+        ISupertonicModelManager? supertonicModelManager = null,
+        ICodexRuntimeManager? codexRuntime = null,
+        ISecretStore? secretStore = null,
+        Func<string, string, CancellationToken, Task<HttpConnectionTestResult>>? testHttpApiConnectionAsync = null,
+        Action? openOnboardingWizard = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -485,6 +519,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _providerDetector = providerDetector;
         _modelDiscovery = modelDiscovery;
         _controllerHotkeys = controllerHotkeys;
+        _codexRuntime = codexRuntime;
+        _secretStore = secretStore;
+        _testHttpApiConnectionAsync = testHttpApiConnectionAsync;
+        _openOnboardingWizard = openOnboardingWizard;
         _restartAction = restartAction ?? AppRestartHelper.Restart;
         if (autoSaveDebounceDelay is TimeSpan debounce && debounce >= TimeSpan.Zero)
         {
@@ -662,7 +700,25 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnCommandError);
         RefreshModelsCommand = new AsyncRelayCommand(
             () => RefreshModelsAsync(forceRefresh: true),
-            () => _modelDiscovery is not null);
+            () => _modelDiscovery is not null && IsCliProvider);
+        _codexSignInOrOutCommand = new AsyncRelayCommand(
+            () => CodexSignInOrOutAsync(),
+            () => _codexRuntime is not null && !_codexIsBusy);
+        _checkCodexUpdateCommand = new AsyncRelayCommand(
+            () => CheckCodexUpdateAsync(),
+            () => _codexRuntime is not null && !_codexIsBusy);
+        _clearApiKeyCommand = new RelayCommand(
+            ClearApiKey,
+            () => IsHttpApiProvider && _secretStore is not null && HasSavedApiKey);
+        _testApiKeyCommand = new AsyncRelayCommand(
+            () => TestApiKeyConnectionAsync(rawApiKey: null),
+            () => CanTestApiKey);
+        _openApiKeyUrlCommand = new RelayCommand(
+            OpenSelectedApiKeyUrl,
+            () => IsHttpApiProvider && !string.IsNullOrWhiteSpace(ApiKeyGetKeyUrl));
+        _openOnboardingWizardCommand = new RelayCommand(
+            () => _openOnboardingWizard?.Invoke(),
+            () => _openOnboardingWizard is not null);
         if (_modelDiscovery is not null)
         {
             _modelDiscovery.ModelsChanged += OnModelsChanged;
@@ -1254,6 +1310,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 Draft.Llm.Effort);
             _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(next);
             SyncModelPresetOptions();
+            RefreshApiKeyStatusForCurrentProvider();
 
             OnPropertyChanged();
             OnPropertyChanged(nameof(ModelPresetOptions));
@@ -1272,11 +1329,772 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ModelDiscoveryStatusText));
             OnPropertyChanged(nameof(AiModelSummaryText));
             OnPropertyChanged(nameof(EngineLlmProviderLabel));
+            NotifyAiProviderModeChanged();
             _serverModelError = null;
             _serverEffortError = null;
+            _serverApiBaseUrlError = null;
+            _apiBaseUrlParseError = null;
+            ClearApiKeyInputRequested?.Invoke(this, EventArgs.Empty);
             RefreshErrors();
             RequestAutoSave(immediate: true);
-            StartModelDiscoveryRefresh(forceRefresh: false);
+            if (IsCliProvider)
+            {
+                StartModelDiscoveryRefresh(forceRefresh: false);
+            }
+
+            if (IsCodexProvider && _codexRuntime is not null && !_codexIsBusy)
+            {
+                _ = RefreshCodexStatusAsync();
+            }
+        }
+    }
+
+    public event EventHandler? ClearApiKeyInputRequested;
+
+    public bool IsHttpApiProvider => LlmProviderCatalog.IsHttpApiProvider(Provider);
+
+    public bool IsCliProvider => !IsHttpApiProvider;
+
+    public bool IsCodexProvider =>
+        string.Equals(NormalizedProvider(), LlmProviderCatalog.Codex, StringComparison.Ordinal);
+
+    public bool IsGeminiProvider =>
+        string.Equals(NormalizedProvider(), LlmProviderCatalog.Gemini, StringComparison.Ordinal);
+
+    public bool IsOpenAiCompatibleProvider =>
+        NormalizedProvider() is LlmProviderCatalog.OpenAi or LlmProviderCatalog.OpenRouter;
+
+    public bool ShowCodexSection => IsCodexProvider;
+
+    public bool HasCodexRuntime => _codexRuntime is not null;
+
+    public bool ShowHttpApiKeySection => IsHttpApiProvider;
+
+    public bool ShowGeminiSearchGrounding => IsGeminiProvider;
+
+    public bool ShowApiBaseUrl => IsOpenAiCompatibleProvider;
+
+    public bool HasRunOnboardingWizard => _openOnboardingWizard is not null;
+
+    public string ProviderRowDescription => IsHttpApiProvider
+        ? "Direct API connection using your own key. Keys stay in Windows Credential Manager."
+        : "Subscription CLI backend. No API key needed. Switches live without restart.";
+
+    public string ModelRowDescription => IsHttpApiProvider
+        ? "Uses your API key directly. Click Test connection to load live models."
+        : "Runs through your subscription CLI. No API key needed.";
+
+    public string EffortRowDescription => IsHttpApiProvider
+        ? "Optional reasoning effort override for models that support it."
+        : "Optional reasoning effort override passed to the selected provider CLI. Leave on Model default when the model ID already includes an effort suffix.";
+
+    // ----- Codex runtime status & sign-in -----
+
+    public bool CodexIsInstalled
+    {
+        get => _codexIsInstalled;
+        private set
+        {
+            if (SetProperty(ref _codexIsInstalled, value))
+            {
+                OnPropertyChanged(nameof(CodexPrimaryButtonText));
+            }
+        }
+    }
+
+    public bool CodexIsSignedIn
+    {
+        get => _codexIsSignedIn;
+        private set
+        {
+            if (SetProperty(ref _codexIsSignedIn, value))
+            {
+                OnPropertyChanged(nameof(CodexPrimaryButtonText));
+            }
+        }
+    }
+
+    public bool CodexIsBusy
+    {
+        get => _codexIsBusy;
+        private set
+        {
+            if (SetProperty(ref _codexIsBusy, value))
+            {
+                OnPropertyChanged(nameof(CodexPrimaryButtonText));
+                _codexSignInOrOutCommand?.NotifyCanExecuteChanged();
+                _checkCodexUpdateCommand?.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public string CodexStatusText
+    {
+        get => _codexStatusText;
+        private set => SetProperty(ref _codexStatusText, value);
+    }
+
+    public string CodexAuthSummaryText
+    {
+        get => _codexAuthSummaryText;
+        private set => SetProperty(ref _codexAuthSummaryText, value);
+    }
+
+    public bool CodexUpdateAvailable
+    {
+        get => _codexUpdateAvailable;
+        private set => SetProperty(ref _codexUpdateAvailable, value);
+    }
+
+    public string CodexUpdateBadgeText
+    {
+        get => _codexUpdateBadgeText;
+        private set => SetProperty(ref _codexUpdateBadgeText, value);
+    }
+
+    public string CodexErrorText
+    {
+        get => _codexErrorText;
+        private set
+        {
+            if (SetProperty(ref _codexErrorText, value))
+            {
+                OnPropertyChanged(nameof(HasCodexError));
+            }
+        }
+    }
+
+    public bool HasCodexError => !string.IsNullOrWhiteSpace(CodexErrorText);
+
+    public string CodexPrimaryButtonText
+    {
+        get
+        {
+            if (CodexIsBusy)
+            {
+                return "Working...";
+            }
+
+            if (CodexIsSignedIn)
+            {
+                return "Sign out";
+            }
+
+            return CodexIsInstalled ? "Sign in with ChatGPT" : "Install & Sign in";
+        }
+    }
+
+    public ICommand CodexSignInOrOutCommand => _codexSignInOrOutCommand!;
+
+    public ICommand CheckCodexUpdateCommand => _checkCodexUpdateCommand!;
+
+    public async Task RefreshCodexStatusAsync(CancellationToken ct = default)
+    {
+        if (_codexRuntime is null || _disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            CodexRuntimeStatus status = await _codexRuntime.GetStatusAsync(ct).ConfigureAwait(false);
+            if (_disposed)
+            {
+                return;
+            }
+
+            DispatchToUi(() => ApplyCodexRuntimeStatus(status));
+
+            if (status.IsInstalled && !_disposed)
+            {
+                CodexUpdateCheckResult update = await _codexRuntime.CheckForUpdateAsync(ct).ConfigureAwait(false);
+                if (_disposed)
+                {
+                    return;
+                }
+
+                DispatchToUi(() => ApplyCodexUpdateResult(update));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Failed to refresh Codex status: {SecretRedactor.Shared.Redact(ex.Message)}");
+        }
+    }
+
+    public async Task CodexSignInOrOutAsync(CancellationToken ct = default)
+    {
+        if (_codexRuntime is null || _disposed || _codexIsBusy)
+        {
+            return;
+        }
+
+        CodexIsBusy = true;
+        CodexErrorText = string.Empty;
+        try
+        {
+            if (CodexIsSignedIn)
+            {
+                CodexLoginResult logout = await _codexRuntime.LogoutAsync(ct).ConfigureAwait(false);
+                DispatchToUi(() =>
+                {
+                    CodexIsSignedIn = logout.AuthState == CodexAuthState.SignedIn;
+                    CodexAuthSummaryText = logout.Success
+                        ? "Signed out"
+                        : SecretRedactor.Shared.Redact(logout.Summary);
+                    if (!logout.Success)
+                    {
+                        CodexErrorText = SecretRedactor.Shared.Redact(logout.FriendlyHint ?? logout.Summary);
+                    }
+                });
+                return;
+            }
+
+            if (!CodexIsInstalled)
+            {
+                CodexRuntimeStatus installed = await _codexRuntime.InstallOrUpdateAsync(progress: null, ct).ConfigureAwait(false);
+                DispatchToUi(() => ApplyCodexRuntimeStatus(installed));
+                if (!installed.IsInstalled)
+                {
+                    DispatchToUi(() =>
+                    {
+                        CodexErrorText = SecretRedactor.Shared.Redact(
+                            installed.FriendlyHint ?? "Could not install the ChatGPT helper.");
+                    });
+                    return;
+                }
+            }
+
+            CodexLoginResult login = await _codexRuntime.StartBrowserLoginAsync(ct).ConfigureAwait(false);
+            DispatchToUi(() =>
+            {
+                CodexIsSignedIn = login.AuthState == CodexAuthState.SignedIn;
+                CodexAuthSummaryText = SecretRedactor.Shared.Redact(login.Summary);
+                if (!login.Success && !login.Cancelled)
+                {
+                    CodexErrorText = SecretRedactor.Shared.Redact(login.FriendlyHint ?? login.Summary);
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            DispatchToUi(() => CodexAuthSummaryText = "Cancelled");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            string scrubbed = SecretRedactor.Shared.Redact(ex.Message);
+            DispatchToUi(() => CodexErrorText = scrubbed);
+        }
+        finally
+        {
+            DispatchToUi(() => CodexIsBusy = false);
+        }
+    }
+
+    public async Task CheckCodexUpdateAsync(CancellationToken ct = default)
+    {
+        if (_codexRuntime is null || _disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            CodexUpdateCheckResult result = await _codexRuntime.CheckForUpdateAsync(ct).ConfigureAwait(false);
+            DispatchToUi(() => ApplyCodexUpdateResult(result));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Codex update check failed: {SecretRedactor.Shared.Redact(ex.Message)}");
+        }
+    }
+
+    private void ApplyCodexRuntimeStatus(CodexRuntimeStatus status)
+    {
+        CodexIsInstalled = status.IsInstalled;
+        CodexIsSignedIn = status.AuthState == CodexAuthState.SignedIn;
+        if (!status.IsInstalled)
+        {
+            CodexStatusText = "Not installed";
+        }
+        else if (status.IsManaged)
+        {
+            string? version = CodexReleaseVersion.Normalize(status.InstalledTag);
+            CodexStatusText = string.IsNullOrWhiteSpace(version)
+                ? "Backseat managed"
+                : $"Backseat managed v{version}";
+        }
+        else
+        {
+            CodexStatusText = "System install";
+        }
+
+        CodexAuthSummaryText = status.AuthSummary ?? string.Empty;
+        if (status.UpdateAvailable)
+        {
+            string? latest = CodexReleaseVersion.Normalize(status.LatestTag) ?? status.LatestTag;
+            CodexUpdateAvailable = true;
+            CodexUpdateBadgeText = string.IsNullOrWhiteSpace(latest)
+                ? "Update available"
+                : $"Update available (v{latest})";
+        }
+        else
+        {
+            CodexUpdateAvailable = false;
+            CodexUpdateBadgeText = string.Empty;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status.FriendlyHint) && status.InstallState == CodexRuntimeInstallState.Failed)
+        {
+            CodexErrorText = SecretRedactor.Shared.Redact(status.FriendlyHint);
+        }
+    }
+
+    private void ApplyCodexUpdateResult(CodexUpdateCheckResult result)
+    {
+        if (result.UpdateAvailable)
+        {
+            string? latest = result.LatestVersion ?? result.LatestTag;
+            CodexUpdateAvailable = true;
+            CodexUpdateBadgeText = string.IsNullOrWhiteSpace(latest)
+                ? "Update available"
+                : $"Update available (v{latest})";
+        }
+        else
+        {
+            CodexUpdateAvailable = false;
+            CodexUpdateBadgeText = string.Empty;
+        }
+    }
+
+    // ----- HTTP API key management (Gemini / OpenAI / OpenRouter) -----
+
+    public bool HasSecretStore => _secretStore is not null;
+
+    public bool HasSavedApiKey
+    {
+        get
+        {
+            if (!IsHttpApiProvider || _secretStore is null)
+            {
+                return false;
+            }
+
+            try
+            {
+                return _secretStore.HasSecret(SecretKeys.ForLlmProvider(NormalizedProvider()));
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return false;
+            }
+        }
+    }
+
+    public bool IsTestingApiKey
+    {
+        get => _isTestingApiKey;
+        private set
+        {
+            if (SetProperty(ref _isTestingApiKey, value))
+            {
+                OnPropertyChanged(nameof(CanTestApiKey));
+                OnPropertyChanged(nameof(ApiKeyTestButtonText));
+                _testApiKeyCommand?.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool CanTestApiKey => IsHttpApiProvider && !_isTestingApiKey && _testHttpApiConnectionAsync is not null;
+
+    public string ApiKeyTestButtonText => IsTestingApiKey ? "Testing..." : "Test connection";
+
+    public string ApiKeyStatusText
+    {
+        get => _apiKeyStatusText;
+        private set => SetProperty(ref _apiKeyStatusText, value);
+    }
+
+    public bool ApiKeyStatusIsError
+    {
+        get => _apiKeyStatusIsError;
+        private set => SetProperty(ref _apiKeyStatusIsError, value);
+    }
+
+    public bool ApiKeyStatusIsVerified
+    {
+        get => _apiKeyStatusIsVerified;
+        private set => SetProperty(ref _apiKeyStatusIsVerified, value);
+    }
+
+    public string ApiKeyGetKeyUrl => NormalizedProvider() switch
+    {
+        LlmProviderCatalog.Gemini => OnboardingViewModel.GeminiKeyUrl,
+        LlmProviderCatalog.OpenAi => OnboardingViewModel.OpenAiKeyUrl,
+        LlmProviderCatalog.OpenRouter => OnboardingViewModel.OpenRouterKeyUrl,
+        _ => string.Empty,
+    };
+
+    public string ApiKeyGetKeyLabel => "Get a key";
+
+    public string ApiKeyPrivacyNote => IsGeminiProvider
+        ? "Free tier has daily limits and Google may review prompts. Stored in Windows Credential Manager."
+        : string.Empty;
+
+    public bool HasApiKeyPrivacyNote => !string.IsNullOrWhiteSpace(ApiKeyPrivacyNote);
+
+    public ICommand ClearApiKeyCommand => _clearApiKeyCommand!;
+
+    public ICommand TestApiKeyCommand => _testApiKeyCommand!;
+
+    public ICommand OpenApiKeyUrlCommand => _openApiKeyUrlCommand!;
+
+    public ICommand OpenOnboardingWizardCommand => _openOnboardingWizardCommand!;
+
+    public bool SaveApiKey(string? rawApiKey)
+    {
+        if (!IsHttpApiProvider)
+        {
+            return false;
+        }
+
+        string provider = NormalizedProvider();
+        string trimmed = (rawApiKey ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            SetApiKeyStatus("Paste an API key first.", isError: true, isVerified: false);
+            return false;
+        }
+
+        if (_secretStore is null)
+        {
+            SetApiKeyStatus("Secure key storage is not available.", isError: true, isVerified: false);
+            return false;
+        }
+
+        try
+        {
+            SecretRedactor.Shared.RegisterSecret(trimmed);
+            _secretStore.SetSecret(SecretKeys.ForLlmProvider(provider), trimmed);
+            _verifiedApiKeyProviders.Remove(provider);
+            string storeDesc = string.IsNullOrWhiteSpace(_secretStore.StoreDescription)
+                ? "Windows Credential Manager"
+                : _secretStore.StoreDescription;
+            SetApiKeyStatus($"Saved in {storeDesc}", isError: false, isVerified: false);
+            OnPropertyChanged(nameof(HasSavedApiKey));
+            _clearApiKeyCommand?.NotifyCanExecuteChanged();
+            ClearApiKeyInputRequested?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            SetApiKeyStatus(SecretRedactor.Shared.Redact(ex.Message), isError: true, isVerified: false);
+            return false;
+        }
+    }
+
+    public void ClearApiKey()
+    {
+        if (!IsHttpApiProvider || _secretStore is null)
+        {
+            return;
+        }
+
+        string provider = NormalizedProvider();
+        try
+        {
+            _secretStore.DeleteSecret(SecretKeys.ForLlmProvider(provider));
+            _verifiedApiKeyProviders.Remove(provider);
+            SetApiKeyStatus("Not saved", isError: false, isVerified: false);
+            OnPropertyChanged(nameof(HasSavedApiKey));
+            _clearApiKeyCommand?.NotifyCanExecuteChanged();
+            ClearApiKeyInputRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            SetApiKeyStatus(SecretRedactor.Shared.Redact(ex.Message), isError: true, isVerified: false);
+        }
+    }
+
+    public async Task<HttpConnectionTestResult?> TestApiKeyConnectionAsync(
+        string? rawApiKey = null,
+        CancellationToken ct = default)
+    {
+        if (!IsHttpApiProvider || _disposed)
+        {
+            return null;
+        }
+
+        if (_testHttpApiConnectionAsync is null)
+        {
+            SetApiKeyStatus("Connection testing is not configured.", isError: true, isVerified: false);
+            return null;
+        }
+
+        string provider = NormalizedProvider();
+        string key = (rawApiKey ?? string.Empty).Trim();
+        if (key.Length == 0 && _secretStore is not null)
+        {
+            key = (_secretStore.GetSecret(SecretKeys.ForLlmProvider(provider)) ?? string.Empty).Trim();
+        }
+
+        if (key.Length == 0)
+        {
+            SetApiKeyStatus("Paste an API key or save one first.", isError: true, isVerified: false);
+            return new HttpConnectionTestResult(
+                Ok: false,
+                Summary: "No API key provided.",
+                Models: [],
+                ErrorCode: HttpLlmErrorCodes.MissingKey);
+        }
+
+        SecretRedactor.Shared.RegisterSecret(key);
+        IsTestingApiKey = true;
+        SetApiKeyStatus("Testing connection...", isError: false, isVerified: false);
+
+        try
+        {
+            HttpConnectionTestResult result = await _testHttpApiConnectionAsync(provider, key, ct).ConfigureAwait(false);
+            if (_disposed)
+            {
+                return result;
+            }
+
+            DispatchToUi(() =>
+            {
+                if (!ProviderMatches(provider))
+                {
+                    return;
+                }
+
+                if (result.Ok)
+                {
+                    _verifiedApiKeyProviders.Add(provider);
+                    if (result.Models.Count > 0)
+                    {
+                        var snapshot = new LlmModelDiscoverySnapshot(
+                            provider,
+                            result.Models,
+                            DateTimeOffset.UtcNow,
+                            FromCache: false,
+                            Stale: false,
+                            Error: null);
+                        _httpDiscoveredSnapshots[provider] = snapshot;
+                        _modelDiscoverySnapshot = snapshot;
+                        _modelRefreshError = null;
+                        ApplyModelCatalogUpdate();
+                        SetApiKeyStatus($"Verified ({result.Models.Count} models loaded)", isError: false, isVerified: true);
+                    }
+                    else
+                    {
+                        SetApiKeyStatus("Verified", isError: false, isVerified: true);
+                    }
+                }
+                else
+                {
+                    _verifiedApiKeyProviders.Remove(provider);
+                    string scrubbed = SecretRedactor.Shared.Redact(
+                        string.IsNullOrWhiteSpace(result.Summary) ? "Connection test failed." : result.Summary);
+                    SetApiKeyStatus(scrubbed, isError: true, isVerified: false);
+                }
+            });
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            DispatchToUi(() =>
+            {
+                if (ProviderMatches(provider))
+                {
+                    SetApiKeyStatus("Test cancelled", isError: false, isVerified: false);
+                }
+            });
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            string scrubbed = SecretRedactor.Shared.Redact(ex.Message);
+            DispatchToUi(() =>
+            {
+                if (ProviderMatches(provider))
+                {
+                    _verifiedApiKeyProviders.Remove(provider);
+                    SetApiKeyStatus(scrubbed, isError: true, isVerified: false);
+                }
+            });
+            return new HttpConnectionTestResult(
+                Ok: false,
+                Summary: scrubbed,
+                Models: [],
+                ErrorCode: HttpLlmErrorCodes.Network);
+        }
+        finally
+        {
+            DispatchToUi(() => IsTestingApiKey = false);
+        }
+    }
+
+    public bool GeminiSearchGrounding
+    {
+        get => Draft?.Llm.GeminiSearchGrounding ?? false;
+        set
+        {
+            if (Draft is null || Draft.Llm.GeminiSearchGrounding == value)
+            {
+                return;
+            }
+
+            Draft.Llm.GeminiSearchGrounding = value;
+            OnPropertyChanged();
+            RequestAutoSave(immediate: true);
+            UpdateComputedState();
+        }
+    }
+
+    public string ApiBaseUrl
+    {
+        get => Draft?.Llm.ApiBaseUrl ?? string.Empty;
+        set
+        {
+            if (Draft is null)
+            {
+                return;
+            }
+
+            string next = value ?? string.Empty;
+            if (string.Equals(Draft.Llm.ApiBaseUrl, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Draft.Llm.ApiBaseUrl = next;
+            _serverApiBaseUrlError = null;
+            ValidateApiBaseUrl(next);
+            OnPropertyChanged();
+            RefreshErrors();
+            RequestAutoSave(immediate: false);
+        }
+    }
+
+    public string? ApiBaseUrlError
+    {
+        get => _apiBaseUrlError;
+        private set => SetProperty(ref _apiBaseUrlError, value);
+    }
+
+    private void ValidateApiBaseUrl(string? raw)
+    {
+        try
+        {
+            _ = ConfigValidator.ValidateApiBaseUrlValue(raw);
+            _apiBaseUrlParseError = null;
+        }
+        catch (ConfigValidationException ex)
+        {
+            _apiBaseUrlParseError = ex.Message;
+        }
+    }
+
+    private void RefreshApiKeyStatusForCurrentProvider()
+    {
+        if (!IsHttpApiProvider)
+        {
+            SetApiKeyStatus(string.Empty, isError: false, isVerified: false);
+            return;
+        }
+
+        string provider = NormalizedProvider();
+        bool hasKey = HasSavedApiKey;
+        if (_verifiedApiKeyProviders.Contains(provider))
+        {
+            SetApiKeyStatus("Verified", isError: false, isVerified: true);
+        }
+        else if (hasKey)
+        {
+            string storeDesc = string.IsNullOrWhiteSpace(_secretStore?.StoreDescription)
+                ? "Windows Credential Manager"
+                : _secretStore.StoreDescription;
+            SetApiKeyStatus($"Saved in {storeDesc}", isError: false, isVerified: false);
+        }
+        else
+        {
+            SetApiKeyStatus("Not saved", isError: false, isVerified: false);
+        }
+    }
+
+    private void SetApiKeyStatus(string text, bool isError, bool isVerified)
+    {
+        ApiKeyStatusText = text;
+        ApiKeyStatusIsError = isError;
+        ApiKeyStatusIsVerified = isVerified;
+    }
+
+    private void OpenSelectedApiKeyUrl()
+    {
+        string url = ApiKeyGetKeyUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Could not open API key URL: {ex.Message}");
+        }
+    }
+
+    private void NotifyAiProviderModeChanged()
+    {
+        OnPropertyChanged(nameof(IsHttpApiProvider));
+        OnPropertyChanged(nameof(IsCliProvider));
+        OnPropertyChanged(nameof(IsCodexProvider));
+        OnPropertyChanged(nameof(IsGeminiProvider));
+        OnPropertyChanged(nameof(IsOpenAiCompatibleProvider));
+        OnPropertyChanged(nameof(ShowCodexSection));
+        OnPropertyChanged(nameof(ShowHttpApiKeySection));
+        OnPropertyChanged(nameof(ShowGeminiSearchGrounding));
+        OnPropertyChanged(nameof(ShowApiBaseUrl));
+        OnPropertyChanged(nameof(ProviderRowDescription));
+        OnPropertyChanged(nameof(ModelRowDescription));
+        OnPropertyChanged(nameof(EffortRowDescription));
+        OnPropertyChanged(nameof(HasSavedApiKey));
+        OnPropertyChanged(nameof(CanTestApiKey));
+        OnPropertyChanged(nameof(ApiKeyGetKeyUrl));
+        OnPropertyChanged(nameof(ApiKeyGetKeyLabel));
+        OnPropertyChanged(nameof(ApiKeyPrivacyNote));
+        OnPropertyChanged(nameof(HasApiKeyPrivacyNote));
+        OnPropertyChanged(nameof(GeminiSearchGrounding));
+        OnPropertyChanged(nameof(ApiBaseUrl));
+        RefreshModelsCommand?.NotifyCanExecuteChanged();
+        _clearApiKeyCommand?.NotifyCanExecuteChanged();
+        _testApiKeyCommand?.NotifyCanExecuteChanged();
+        _openApiKeyUrlCommand?.NotifyCanExecuteChanged();
+    }
+
+    private void DispatchToUi(Action action)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(action);
         }
     }
 
@@ -1478,12 +2296,18 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private LlmModelDiscoverySnapshot? ResolveModelDiscoverySnapshot(string? provider)
     {
+        string key = LlmProviderCatalog.NormalizeKey(provider);
+        if (_httpDiscoveredSnapshots.TryGetValue(key, out LlmModelDiscoverySnapshot? httpSnapshot)
+            && httpSnapshot.Models.Count > 0)
+        {
+            return httpSnapshot;
+        }
+
         if (_modelDiscovery is null)
         {
             return null;
         }
 
-        string key = LlmProviderCatalog.NormalizeKey(provider);
         if (_modelDiscoverySnapshot is { } current
             && string.Equals(LlmProviderCatalog.NormalizeKey(current.Provider), key, StringComparison.Ordinal)
             && current.Models.Count > 0)
@@ -1538,12 +2362,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public string DefaultModelPlaceholder => LlmModelCatalog.DefaultModelFor(Provider);
 
     public string SelectedProviderStatusText =>
-        TryDetectProvider(Provider) is { } availability ? availability.StatusText : string.Empty;
+        IsHttpApiProvider
+            ? string.Empty
+            : TryDetectProvider(Provider) is { } availability ? availability.StatusText : string.Empty;
 
     public bool SelectedProviderInstalled =>
-        TryDetectProvider(Provider) is not { } availability || availability.Installed;
+        IsHttpApiProvider
+        || TryDetectProvider(Provider) is not { } availability
+        || availability.Installed;
 
-    public bool HasSelectedProviderStatus => SelectedProviderStatusText.Length > 0;
+    public bool HasSelectedProviderStatus => IsCliProvider && SelectedProviderStatusText.Length > 0;
 
     public IReadOnlyList<SettingOption> EffortOptions => LlmModelCatalog.EffortOptions;
 
@@ -4254,6 +5082,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _serverModelError = null;
         _serverEffortError = null;
         _serverScreenMaxWidthError = null;
+        _serverApiBaseUrlError = null;
+        _apiBaseUrlParseError = null;
 
         _maxTurnsText = view.Llm.MaxTurns.ToString(CultureInfo.InvariantCulture);
         _idleResetSecondsText = view.Llm.IdleResetSeconds.ToString(CultureInfo.InvariantCulture);
@@ -4270,6 +5100,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             MidpointRounding.AwayFromZero);
         _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(Provider);
         _modelRefreshError = _modelDiscoverySnapshot?.Error;
+        RefreshApiKeyStatusForCurrentProvider();
+        NotifyAiProviderModeChanged();
+        if (IsCodexProvider && _codexRuntime is not null && !_codexIsBusy)
+        {
+            _ = RefreshCodexStatusAsync();
+        }
 
         RebuildDeviceOptions();
         SyncSupertonicStepOptions();
@@ -5120,6 +5956,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSelectedProviderStatus));
         OnPropertyChanged(nameof(AiModelSummaryText));
         OnPropertyChanged(nameof(EngineLlmProviderLabel));
+        RefreshApiKeyStatusForCurrentProvider();
+        NotifyAiProviderModeChanged();
         RefreshErrors();
     }
 
@@ -6450,6 +7288,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             : null;
         EffortError = NormalizeError(effortConflict) ?? NormalizeError(_serverEffortError);
         ScreenMaxWidthError = NormalizeError(_serverScreenMaxWidthError);
+        ApiBaseUrlError = NormalizeError(_apiBaseUrlParseError) ?? NormalizeError(_serverApiBaseUrlError);
 
         UpdateComputedState();
     }
@@ -6517,7 +7356,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             || !string.IsNullOrEmpty(_silenceThresholdParseError)
             || !string.IsNullOrEmpty(_minSpeechParseError)
             || !string.IsNullOrEmpty(_noSpeechTimeoutParseError)
-            || !string.IsNullOrEmpty(_vadThresholdParseError))
+            || !string.IsNullOrEmpty(_vadThresholdParseError)
+            || !string.IsNullOrEmpty(_apiBaseUrlParseError))
         {
             return true;
         }
@@ -6891,6 +7731,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         int? compactAtTurns = draft.CompactAtTurns != baseline.CompactAtTurns ? draft.CompactAtTurns : null;
         int? compactIdle = draft.CompactIdleSeconds != baseline.CompactIdleSeconds ? draft.CompactIdleSeconds : null;
         bool? compactPrewarm = draft.CompactPrewarm != baseline.CompactPrewarm ? draft.CompactPrewarm : null;
+        bool? geminiSearchGrounding = draft.GeminiSearchGrounding != baseline.GeminiSearchGrounding
+            ? draft.GeminiSearchGrounding
+            : null;
+        string? apiBaseUrl = DiffString(draft.ApiBaseUrl, baseline.ApiBaseUrl);
 
         if (provider is null
             && model is null
@@ -6900,7 +7744,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             && autoCompact is null
             && compactAtTurns is null
             && compactIdle is null
-            && compactPrewarm is null)
+            && compactPrewarm is null
+            && geminiSearchGrounding is null
+            && apiBaseUrl is null)
         {
             return null;
         }
@@ -6916,6 +7762,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             CompactAtTurns = compactAtTurns,
             CompactIdleSeconds = compactIdle,
             CompactPrewarm = compactPrewarm,
+            GeminiSearchGrounding = geminiSearchGrounding,
+            ApiBaseUrl = apiBaseUrl,
         };
     }
 
@@ -7743,6 +8591,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSelectedProviderStatus));
         OnPropertyChanged(nameof(AiModelSummaryText));
         OnPropertyChanged(nameof(EngineLlmProviderLabel));
+        RefreshApiKeyStatusForCurrentProvider();
+        NotifyAiProviderModeChanged();
         RefreshErrors();
     }
 
@@ -7780,6 +8630,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _serverModelError = null;
         _serverEffortError = null;
         _serverScreenMaxWidthError = null;
+        _serverApiBaseUrlError = null;
         foreach (KeybindFieldViewModel row in HotkeyRows)
         {
             row.SetError(null);
@@ -7877,6 +8728,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             case "screen.max_width":
                 _serverScreenMaxWidthError = message;
                 break;
+            case "llm.api_base_url":
+                _serverApiBaseUrlError = message;
+                break;
             default:
                 if (string.Equals(section, "hotkeys", StringComparison.Ordinal))
                 {
@@ -7938,6 +8792,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             LlmProviderCatalog.Claude => "Claude Code",
             LlmProviderCatalog.Codex => "Codex",
             LlmProviderCatalog.Omp => "Oh My Pi",
+            LlmProviderCatalog.Gemini => "Google Gemini",
+            LlmProviderCatalog.OpenAi => "OpenAI",
+            LlmProviderCatalog.OpenRouter => "OpenRouter",
             string other => other,
         };
 
@@ -8108,6 +8965,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 CompactTimeoutSeconds = source.Llm.CompactTimeoutSeconds,
                 CompactBargeWaitMs = source.Llm.CompactBargeWaitMs,
                 CompactPrewarm = source.Llm.CompactPrewarm,
+                GeminiSearchGrounding = source.Llm.GeminiSearchGrounding,
+                ApiBaseUrl = source.Llm.ApiBaseUrl,
             },
             Memory = new MemoryConfigView
             {

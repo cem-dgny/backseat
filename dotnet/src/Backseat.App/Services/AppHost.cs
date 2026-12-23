@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Threading;
@@ -15,6 +16,7 @@ using Backseat.Core.Orchestration;
 using Backseat.Core.Poe2;
 using Backseat.Core.Profiles;
 using Backseat.Core.Rpc;
+using Backseat.Core.Security;
 using Backseat.Core.Sessions;
 using Backseat.Core.State;
 using Backseat.Core.Storage;
@@ -28,6 +30,7 @@ using Backseat.Windows.Audio;
 using Backseat.Windows.Capture;
 using Backseat.Windows.Imaging;
 using Backseat.Windows.Input;
+using Backseat.Windows.Security;
 using Microsoft.Extensions.Logging;
 using SoulStoreImpl = Backseat.Core.Memory.SoulStore;
 
@@ -127,6 +130,14 @@ public sealed class AppHostDependencies
     public IChatSessionStore? ChatSessionStore { get; init; }
 
     public ILlmModelDiscoveryService? LlmModelDiscoveryService { get; init; }
+
+    public ICodexRuntimeManager? CodexRuntimeManager { get; init; }
+
+    public ISecretStore? SecretStore { get; init; }
+
+    public HttpMessageHandler? HttpMessageHandler { get; init; }
+
+    public ICliProviderDetector? CliProviderDetector { get; init; }
 }
 
 /// <summary>
@@ -140,6 +151,13 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     // Batch K Wave 1A: Path of Building 2 integration is parked by default.
     // The parser and service stay compiled and testable behind the dependency seam.
     private static readonly bool EnablePob2Integration = false;
+
+    private static readonly string[] ApiKeySecretKeys =
+    [
+        SecretKeys.GeminiApiKey,
+        SecretKeys.OpenAiApiKey,
+        SecretKeys.OpenRouterApiKey,
+    ];
 
     public static readonly TimeSpan StartupCancelShutdownTimeout = TimeSpan.FromMilliseconds(1500);
     public static readonly TimeSpan HotkeyJoinShutdownTimeout = TimeSpan.FromSeconds(1);
@@ -178,6 +196,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private readonly object _dismissStateGate = new();
     private readonly Func<CancellationToken, Task>? _prepareCuda;
     private readonly Func<CancellationToken, IProgress<double>?, Task>? _prepareCudaWithProgress;
+    private readonly HttpMessageHandler? _httpMessageHandler;
+    private readonly ISecretStore _secretStoreForUi;
     private readonly Channel<HotkeyDispatch> _hotkeyChannel = Channel.CreateUnbounded<HotkeyDispatch>(
         new UnboundedChannelOptions
         {
@@ -216,6 +236,13 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         Logger = deps.Logger ?? new RotatingFileLogger(options.LogDirectory ?? AppPaths.LogsDirectory);
         _ownsLogger = deps.Logger is null;
         LoggerDirectory = Logger.LogDirectory;
+        _httpMessageHandler = deps.HttpMessageHandler;
+        SecretStore = deps.SecretStore ?? new WindowsCredentialSecretStore();
+        _secretStoreForUi = new SecretRegisteringStore(SecretStore, this);
+        CodexRuntime = deps.CodexRuntimeManager ?? new CodexRuntimeManager(
+            runtimeDirectory: AppPaths.CodexRuntimeDirectory,
+            logger: Logger);
+        RegisterStoredSecrets();
 
         RepoRootResult repo = ResolveRepository(options.RepositoryRoot, configOverride);
         RepositoryRoot = repo.RepositoryRoot;
@@ -548,12 +575,16 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                     Config.Llm,
                     logger: Logger,
                     workdir: providerWorkdir,
-                    sessionSetup: setup),
+                    sessionSetup: setup,
+                    resolveBinary: () => CodexRuntime.ResolveExecutablePath()),
                 LlmProviderCatalog.Omp => new OmpCliBackend(
                     Config.Llm,
                     logger: Logger,
                     workdir: providerWorkdir,
                     sessionSetup: setup),
+                LlmProviderCatalog.Gemini
+                    or LlmProviderCatalog.OpenAi
+                    or LlmProviderCatalog.OpenRouter => CreateHttpApiBackend(key),
                 _ => new AgyBackend(
                     Config.Llm,
                     logger: Logger,
@@ -756,7 +787,23 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         HotkeyDiagnostics = deps.HotkeyDiagnostics ?? new HotkeyDiagnosticsLauncher(Logger);
         LlmModelDiscovery = deps.LlmModelDiscoveryService
             ?? new LlmModelDiscoveryService(Config.Llm, Logger);
-        var providerDetector = new CliProviderDetector();
+        ICliProviderDetector providerDetector = deps.CliProviderDetector
+            ?? new CliProviderDetector(resolveBinary: ResolveCliBinary);
+        ProviderDetector = providerDetector;
+        ShellViewModel? shellRef = null;
+        var onboardingVm = new OnboardingViewModel(
+            codexRuntime: CodexRuntime,
+            secretStore: _secretStoreForUi,
+            testApiKeyAsync: TestOnboardingApiKeyAsync,
+            detectClisAsync: DetectOnboardingClisAsync,
+            isReentry: false);
+
+        void OpenOnboardingWizard()
+        {
+            onboardingVm.IsReentry = true;
+            onboardingVm.ReturnToChoice();
+            shellRef?.ShowOnboarding(onboardingVm);
+        }
 
         if (clientLogTracker is not null)
         {
@@ -768,7 +815,6 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 logger: Logger);
         }
 
-        ShellViewModel? shellRef = null;
         var liveVm = new LiveViewModel(
             Dispatcher,
             _toasts,
@@ -831,7 +877,15 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             pocketTtsModelManager: PocketTtsModelManager,
             supertonicModelManager: SupertonicModelManager,
             resourceLinksStore: ResourceLinksStore,
-            controllerHotkeys: ControllerHotkeys);
+            controllerHotkeys: ControllerHotkeys,
+            codexRuntime: CodexRuntime,
+            secretStore: _secretStoreForUi,
+            testHttpApiConnectionAsync: (providerKey, apiKey, ct) =>
+                TestHttpApiConnectionAsync(
+                    providerKey,
+                    string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
+                    ct),
+            openOnboardingWizard: OpenOnboardingWizard);
         settingsVmRef = settingsVm;
         shellRef = new ShellViewModel(
             Dispatcher,
@@ -849,8 +903,15 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             settingsVm,
             events: Bus,
             onDismissPlayerProfilePrompt: DismissPlayerProfilePrompt,
-            createQuickGame: QuickAddGameAsync);
+            createQuickGame: QuickAddGameAsync,
+            onboarding: onboardingVm);
         Shell = shellRef;
+        WireOnboarding(onboardingVm);
+        if (ShouldShowOnboarding())
+        {
+            Shell.ShowOnboarding(onboardingVm);
+        }
+
         settingsVm.ClearChatCommand = liveVm.ResetSessionCommand;
         settingsVm.CompactNowCommand = liveVm.CompactCommand;
         _character = characterVm;
@@ -874,6 +935,12 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     public IChatSessionStore SessionStore { get; }
 
+    public ICodexRuntimeManager CodexRuntime { get; }
+
+    public ISecretStore SecretStore { get; }
+
+    public ICliProviderDetector ProviderDetector { get; }
+
     public UiWindowStateStore WindowStateStore { get; }
 
     public string LoggerDirectory { get; }
@@ -887,6 +954,383 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     public UiEventBus Bus { get; }
 
     public ShellViewModel Shell { get; }
+
+    private void RegisterSecretValue(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            return;
+        }
+
+        string trimmed = secret.Trim();
+        Logger.RegisterSecret(trimmed);
+        SecretRedactor.Shared.RegisterSecret(trimmed);
+    }
+
+    private void RegisterStoredSecrets()
+    {
+        foreach (string key in ApiKeySecretKeys)
+        {
+            try
+            {
+                RegisterSecretValue(SecretStore.GetSecret(key));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn(
+                    "security",
+                    $"Could not read stored API key '{key}': {SecretRedactor.Shared.Redact(ex.Message)}");
+            }
+        }
+    }
+
+    private string? ReadStoredApiKey(string providerKey)
+    {
+        if (!LlmProviderCatalog.IsHttpApiProvider(providerKey))
+        {
+            return null;
+        }
+
+        try
+        {
+            return SecretStore.GetSecret(SecretKeys.ForLlmProvider(providerKey));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn(
+                "security",
+                $"Could not read stored API key for '{providerKey}': {SecretRedactor.Shared.Redact(ex.Message)}");
+            return null;
+        }
+    }
+
+    private IHttpLlmBackend CreateHttpApiBackend(string providerKey)
+    {
+        string key = LlmProviderCatalog.NormalizeKey(providerKey);
+        if (string.Equals(key, LlmProviderCatalog.OpenAi, StringComparison.Ordinal)
+            || string.Equals(key, LlmProviderCatalog.OpenRouter, StringComparison.Ordinal))
+        {
+            return new OpenAiCompatibleBackend(
+                Config.Llm,
+                SecretStore,
+                key,
+                _httpMessageHandler,
+                Logger,
+                Memory,
+                Config.Memory,
+                SoulStore,
+                ResourceLinksStore);
+        }
+
+        return new GeminiApiBackend(
+            Config.Llm,
+            SecretStore,
+            _httpMessageHandler,
+            Logger,
+            Memory,
+            Config.Memory,
+            SoulStore,
+            ResourceLinksStore);
+    }
+
+    private async Task<HttpConnectionTestResult> TestHttpApiConnectionAsync(
+        string providerKey,
+        string? overrideApiKey,
+        CancellationToken ct)
+    {
+        string key = LlmProviderCatalog.NormalizeKey(providerKey);
+        if (!LlmProviderCatalog.IsHttpApiProvider(key))
+        {
+            return new HttpConnectionTestResult(
+                false,
+                "That provider does not use an API key.",
+                [],
+                "unsupported_provider",
+                "Choose Google Gemini, OpenAI, or OpenRouter.");
+        }
+
+        string? keyToRegister = string.IsNullOrWhiteSpace(overrideApiKey)
+            ? ReadStoredApiKey(key)
+            : overrideApiKey;
+        RegisterSecretValue(keyToRegister);
+
+        IHttpLlmBackend backend = CreateHttpApiBackend(key);
+        try
+        {
+            return await backend.TestConnectionAsync(overrideApiKey, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            await backend.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<OnboardingApiKeyTestResult> TestOnboardingApiKeyAsync(
+        string providerKey,
+        string apiKey,
+        CancellationToken ct)
+    {
+        HttpConnectionTestResult result = await TestHttpApiConnectionAsync(providerKey, apiKey, ct)
+            .ConfigureAwait(false);
+        List<string> models = result.Models
+            .Select(static model => model.Id)
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .ToList();
+        return new OnboardingApiKeyTestResult(
+            result.Ok,
+            result.Summary,
+            models,
+            result.FriendlyHint);
+    }
+
+    private string? ResolveCliBinary(string binaryName)
+    {
+        if (string.Equals(binaryName, LlmProviderCatalog.Codex, StringComparison.OrdinalIgnoreCase))
+        {
+            string? codex = TryResolveCodexRuntimePath();
+            if (!string.IsNullOrWhiteSpace(codex))
+            {
+                return codex;
+            }
+        }
+
+        return CliBinaryResolver.Resolve(binaryName);
+    }
+
+    private string? TryResolveCodexRuntimePath()
+    {
+        try
+        {
+            string? path = CodexRuntime.ResolveExecutablePath();
+            return string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("llm", "Codex executable lookup failed while detecting installed assistants", ex);
+            return null;
+        }
+    }
+
+    private Task<IReadOnlyList<DetectedCliProvider>> DetectOnboardingClisAsync(CancellationToken ct)
+    {
+        return Task.Run<IReadOnlyList<DetectedCliProvider>>(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            string? managedCodexPath = TryResolveCodexRuntimePath();
+            var results = new List<DetectedCliProvider>();
+            bool sawCodex = false;
+            foreach (ProviderAvailability availability in ProviderDetector.DetectAll())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!availability.Installed
+                    || !LlmProviderCatalog.IsCliProvider(availability.Provider))
+                {
+                    continue;
+                }
+
+                if (string.Equals(
+                        availability.Provider,
+                        LlmProviderCatalog.Codex,
+                        StringComparison.Ordinal))
+                {
+                    sawCodex = true;
+                }
+
+                string sourceLabel = "Installed";
+                if (string.Equals(
+                        availability.Provider,
+                        LlmProviderCatalog.Codex,
+                        StringComparison.Ordinal)
+                    && !string.IsNullOrWhiteSpace(managedCodexPath)
+                    && PathsEqual(availability.ResolvedPath, managedCodexPath))
+                {
+                    sourceLabel = "Installed (Backseat managed)";
+                }
+
+                results.Add(new DetectedCliProvider(
+                    availability.Provider,
+                    availability.Label,
+                    availability.ResolvedPath,
+                    LlmProviderCatalog.DefaultModelFor(availability.Provider),
+                    sourceLabel));
+            }
+
+            if (!sawCodex
+                && !string.IsNullOrWhiteSpace(managedCodexPath)
+                && File.Exists(managedCodexPath))
+            {
+                LlmProviderProfile codexProfile = LlmProviderCatalog.ProfileFor(LlmProviderCatalog.Codex);
+                string sourceLabel = PathsEqual(managedCodexPath, AppPaths.CodexExecutablePath)
+                    ? "Installed (Backseat managed)"
+                    : "Installed";
+                results.Add(new DetectedCliProvider(
+                    codexProfile.Key,
+                    codexProfile.DisplayName,
+                    managedCodexPath,
+                    codexProfile.DefaultModel,
+                    sourceLabel));
+            }
+
+            return results;
+        }, ct);
+    }
+
+    private static bool PathsEqual(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+        {
+            return false;
+        }
+
+        try
+        {
+            StringComparison comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            return string.Equals(
+                Path.GetFullPath(left.Trim()),
+                Path.GetFullPath(right.Trim()),
+                comparison);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private bool HasDetectedCliProvider()
+    {
+        foreach (ProviderAvailability availability in ProviderDetector.DetectAll())
+        {
+            if (availability.Installed && LlmProviderCatalog.IsCliProvider(availability.Provider))
+            {
+                return true;
+            }
+        }
+
+        string? codexPath = TryResolveCodexRuntimePath();
+        return !string.IsNullOrWhiteSpace(codexPath) && File.Exists(codexPath);
+    }
+
+    private bool HasSavedApiKey()
+    {
+        foreach (string key in ApiKeySecretKeys)
+        {
+            try
+            {
+                if (SecretStore.HasSecret(key))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn(
+                    "security",
+                    $"Could not check stored API key '{key}': {SecretRedactor.Shared.Redact(ex.Message)}");
+            }
+        }
+
+        return false;
+    }
+
+    private bool ShouldShowOnboarding()
+    {
+        UiWindowState state = WindowStateStore.Load().State;
+        if (state.OnboardingCompleted || state.OnboardingDismissed)
+        {
+            return false;
+        }
+
+        if (HasDetectedCliProvider())
+        {
+            return false;
+        }
+
+        return !HasSavedApiKey();
+    }
+
+    private void WireOnboarding(OnboardingViewModel onboarding)
+    {
+        onboarding.ProviderSelected += (providerKey, preferredModel) =>
+            ApplyOnboardingProviderSelection(providerKey, preferredModel);
+        onboarding.OnboardingFinished += (_, _) =>
+        {
+            PersistOnboardingState(static state => state with { OnboardingCompleted = true });
+            Shell.HideOnboarding();
+        };
+        onboarding.OnboardingSkipped += (_, _) =>
+        {
+            PersistOnboardingState(static state => state with { OnboardingDismissed = true });
+            Shell.HideOnboarding();
+        };
+    }
+
+    private void ApplyOnboardingProviderSelection(string providerKey, string? preferredModel)
+    {
+        string normalized = LlmProviderCatalog.NormalizeKey(providerKey);
+        if (!LlmProviderCatalog.IsKnown(normalized))
+        {
+            Logger.Warn("onboarding", $"Ignoring unknown onboarding provider '{providerKey}'");
+            return;
+        }
+
+        string model = string.IsNullOrWhiteSpace(preferredModel)
+            ? LlmProviderCatalog.DefaultModelFor(normalized)
+            : preferredModel.Trim();
+        PersistOnboardingState(state => state with
+        {
+            OnboardingCompleted = true,
+            LastSelectedOnboardingPath = normalized,
+        });
+
+        if (LlmProviderCatalog.IsHttpApiProvider(normalized))
+        {
+            RegisterSecretValue(ReadStoredApiKey(normalized));
+        }
+
+        try
+        {
+            Task.Run(() => Settings.PatchAsync(new ConfigPatch
+            {
+                Llm = new LlmConfigPatch
+                {
+                    Provider = normalized,
+                    Model = model,
+                },
+            })).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            string safeMessage = SecretRedactor.Shared.Redact(ex.Message);
+            Logger.Warn(
+                "onboarding",
+                $"Failed to apply onboarding provider '{normalized}': {safeMessage}");
+            Bus.EmitError(new UiErrorInfo
+            {
+                Code = "llm_reload_failed",
+                Title = "Could not switch AI provider",
+                Message = string.IsNullOrWhiteSpace(safeMessage) ? ex.GetType().Name : safeMessage,
+                Hint = LlmProviderCatalog.IsHttpApiProvider(normalized)
+                    ? $"Open Settings -> AI & Model to check your {normalized} API key, then test the connection."
+                    : "Check the selected provider installation and login, then retry from Settings.",
+                Recoverable = true,
+            });
+        }
+    }
+
+    private void PersistOnboardingState(Func<UiWindowState, UiWindowState> update)
+    {
+        lock (_dismissStateGate)
+        {
+            UiWindowState state = WindowStateStore.Load().State;
+            UiWindowState updated = update(state);
+            if (!WindowStateStore.Save(updated))
+            {
+                Logger.Warn("ui", "Could not persist onboarding state");
+            }
+        }
+    }
 
     private async Task<ProfileRecord> QuickAddGameAsync(string gameName, CancellationToken ct)
     {
@@ -1077,7 +1521,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             prepareCuda: _prepareCuda,
             prepareCudaWithProgress: _prepareCudaWithProgress,
             vad: VoiceActivityDetector,
-            onTtsWarmedUp: () => Shell.Settings.RefreshTtsModelStatuses());
+            onTtsWarmedUp: () => Shell.Settings.RefreshTtsModelStatuses(),
+            secretStore: SecretStore);
         await coordinator.RunAsync(ct).ConfigureAwait(false);
 
         // ControllerHotkeyService.Start is a no-op (zero threads, zero XInput
@@ -1553,7 +1998,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         }, CancellationToken.None);
     }
 
-    private void BeginModelDiscovery(CliProviderDetector providerDetector)
+    private void BeginModelDiscovery(ICliProviderDetector providerDetector)
     {
         _ = Task.Run(async () =>
         {
@@ -1975,6 +2420,37 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         public string? ActiveTurnId() => _activeTurnId();
 
         public void EmitToolStep(string turnId, string label, bool done) => _emitToolStep(turnId, label, done);
+    }
+
+    private sealed class SecretRegisteringStore : ISecretStore
+    {
+        private readonly ISecretStore _inner;
+        private readonly AppHost _owner;
+
+        public SecretRegisteringStore(ISecretStore inner, AppHost owner)
+        {
+            _inner = inner;
+            _owner = owner;
+        }
+
+        public bool IsPersistent => _inner.IsPersistent;
+
+        public string StoreDescription => _inner.StoreDescription;
+
+        public bool HasSecret(string key) => _inner.HasSecret(key);
+
+        public string? GetSecret(string key) => _inner.GetSecret(key);
+
+        public void SetSecret(string key, string value)
+        {
+            _owner.RegisterSecretValue(value);
+            _inner.SetSecret(key, value);
+        }
+
+        public bool DeleteSecret(string key) => _inner.DeleteSecret(key);
+
+        public IReadOnlyList<string> ListKnownPresentKeys(IEnumerable<string> candidateKeys) =>
+            _inner.ListKnownPresentKeys(candidateKeys);
     }
 
     internal sealed class LazySpeechToText : ISpeechToText, IDisposable

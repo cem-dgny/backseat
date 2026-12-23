@@ -141,16 +141,59 @@ public partial class SettingsView : UserControl
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.ClearApiKeyInputRequested -= OnClearApiKeyInputRequested;
         }
 
         _viewModel = viewModel;
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            _viewModel.ClearApiKeyInputRequested += OnClearApiKeyInputRequested;
             if (_rowsStacked is bool stacked)
             {
                 _viewModel.IsCompactVoiceEngineTable = stacked;
             }
+        }
+    }
+
+    private void OnClearApiKeyInputRequested(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(ApiKeyPasswordBox.Clear);
+            return;
+        }
+
+        ApiKeyPasswordBox.Clear();
+    }
+
+    private void OnSaveApiKeyClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.SaveApiKey(ApiKeyPasswordBox.Password);
+    }
+
+    private async void OnTestApiKeyClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        string password = ApiKeyPasswordBox.Password;
+        await _viewModel.TestApiKeyConnectionAsync(password).ConfigureAwait(true);
+    }
+
+    private void OnApiKeyPasswordBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _viewModel is not null)
+        {
+            e.Handled = true;
+            _viewModel.SaveApiKey(ApiKeyPasswordBox.Password);
         }
     }
 
@@ -210,6 +253,9 @@ public partial class SettingsView : UserControl
             : new Thickness(24, 20, 24, 24);
 
         ProviderRow.IsCompactStacked = stacked;
+        CodexAccountRow.IsCompactStacked = stacked;
+        GeminiSearchGroundingRow.IsCompactStacked = stacked;
+        ApiBaseUrlRow.IsCompactStacked = stacked;
         EffortRow.IsCompactStacked = stacked;
         MaxTurnsRow.IsCompactStacked = stacked;
         IdleResetRow.IsCompactStacked = stacked;

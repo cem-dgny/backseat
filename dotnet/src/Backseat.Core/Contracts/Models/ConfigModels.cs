@@ -174,6 +174,10 @@ public sealed class LlmConfig
     public int CompactBargeWaitMs { get; set; } = 2500;
 
     public bool CompactPrewarm { get; set; } = true;
+
+    public bool GeminiSearchGrounding { get; set; }
+
+    public string ApiBaseUrl { get; set; } = "";
 }
 
 public sealed class MemoryConfig

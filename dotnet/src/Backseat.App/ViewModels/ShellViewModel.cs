@@ -55,6 +55,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     private readonly SettingsViewModel _settings;
     private readonly IUiEventSource? _events;
     private IDisposable? _subscription;
+    private OnboardingViewModel? _onboarding;
+    private bool _isOnboardingOpen;
 
     private UiSnapshot _snapshot = new();
     private AppView _activeView = AppView.Live;
@@ -123,7 +125,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         IUiEventSource? events,
         Action<string>? onDismissPlayerProfilePrompt = null,
         IProfileManager? profileManager = null,
-        Func<string, CancellationToken, Task<ProfileRecord>>? createQuickGame = null)
+        Func<string, CancellationToken, Task<ProfileRecord>>? createQuickGame = null,
+        OnboardingViewModel? onboarding = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -200,6 +203,11 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         {
             _subscription = events.Subscribe(OnUiEvent);
         }
+
+        if (onboarding is not null)
+        {
+            AttachOnboarding(onboarding);
+        }
     }
 
     public LiveViewModel Live => _live;
@@ -209,6 +217,14 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     public GuidesViewModel Guides => _guides;
 
     public SettingsViewModel Settings => _settings;
+
+    public OnboardingViewModel? Onboarding => _onboarding;
+
+    public bool IsOnboardingOpen
+    {
+        get => _isOnboardingOpen;
+        private set => SetProperty(ref _isOnboardingOpen, value);
+    }
 
     public QuickAddGameViewModel QuickAddGame { get; }
 
@@ -586,13 +602,71 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TrayToolTip));
     }
 
+    public void ShowOnboarding(OnboardingViewModel? vm = null)
+    {
+        if (vm is not null && !ReferenceEquals(_onboarding, vm))
+        {
+            AttachOnboarding(vm);
+        }
+
+        if (_onboarding is null)
+        {
+            return;
+        }
+
+        IsProfileMenuOpen = false;
+        IsOnboardingOpen = true;
+    }
+
+    public void HideOnboarding()
+    {
+        IsOnboardingOpen = false;
+    }
+
+    private void AttachOnboarding(OnboardingViewModel onboarding)
+    {
+        DetachOnboarding();
+        _onboarding = onboarding;
+        _onboarding.OnboardingFinished += OnOnboardingClosed;
+        _onboarding.OnboardingSkipped += OnOnboardingClosed;
+        OnPropertyChanged(nameof(Onboarding));
+    }
+
+    private void DetachOnboarding()
+    {
+        if (_onboarding is null)
+        {
+            return;
+        }
+
+        _onboarding.OnboardingFinished -= OnOnboardingClosed;
+        _onboarding.OnboardingSkipped -= OnOnboardingClosed;
+    }
+
+    private void OnOnboardingClosed(object? sender, EventArgs e)
+    {
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => OnOnboardingClosed(sender, e));
+            return;
+        }
+
+        IsOnboardingOpen = false;
+    }
+
     /// <summary>
-    /// Escape priority chain: settings keybind capture/sub-page, character history
+    /// Escape priority chain: onboarding overlay, settings keybind capture/sub-page, character history
     /// drawer, live companion/overlay/gear diff, profile menu, then guide
     /// import/confirm panel. Returns true when the key was consumed.
     /// </summary>
     public bool HandleEscape()
     {
+        if (IsOnboardingOpen && _onboarding is not null)
+        {
+            _onboarding.HandleEscape();
+            return true;
+        }
+
         if (_activeView == AppView.Settings && _settings.HandleEscape())
         {
             return true;
@@ -639,6 +713,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        DetachOnboarding();
         _settings.Dispose();
         _live.Dispose();
         _subscription?.Dispose();

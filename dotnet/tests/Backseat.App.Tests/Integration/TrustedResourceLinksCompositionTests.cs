@@ -66,7 +66,12 @@ memory_schema = "generic"
             Assert.True(File.Exists(store.GetPath("poe2")));
 
             string seeded = File.ReadAllText(store.GetPath("poe2"));
-            Assert.Contains("poe2wiki.net", seeded, StringComparison.Ordinal);
+            Assert.Contains("https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki", seeded, StringComparison.Ordinal);
+            Assert.Contains("https://poe.ninja/poe2", seeded, StringComparison.Ordinal);
+            Assert.Contains(
+                "https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency",
+                seeded,
+                StringComparison.Ordinal);
             Assert.Contains("mobalytics.gg/poe-2", seeded, StringComparison.Ordinal);
             Assert.Contains("maxroll.gg/poe2", seeded, StringComparison.Ordinal);
             Assert.Contains("poe2db.tw", seeded, StringComparison.Ordinal);
@@ -85,9 +90,10 @@ memory_schema = "generic"
 
             CompanionViewModel companion = host.Shell.Live.Companion;
             Assert.True(companion.TrustedLinks.IsAvailable);
-            Assert.Equal("4 links", companion.TrustedLinks.SummaryText);
-            Assert.Equal("4 links", companion.TrustedLinksRowValueText);
+            Assert.Equal("6 links", companion.TrustedLinks.SummaryText);
+            Assert.Equal("6 links", companion.TrustedLinksRowValueText);
             Assert.Contains("poe2wiki.net", companion.TrustedLinks.Content, StringComparison.Ordinal);
+            Assert.Contains("poe.ninja/poe2", companion.TrustedLinks.Content, StringComparison.Ordinal);
             Assert.Contains("mobalytics.gg/poe-2", companion.TrustedLinks.Content, StringComparison.Ordinal);
 
             // AppHost passes its shared store through SettingsViewModel into
@@ -187,7 +193,12 @@ memory_schema = "generic"
             Assert.Equal("Restored default links", links.StatusText);
             Assert.Equal(defaultContent, File.ReadAllText(host.ResourceLinksStore.GetPath("poe2")));
             Assert.Equal(defaultContent, host.ResourceLinksStore.Read("poe2").Content);
-            Assert.Contains("poe2wiki.net", links.Content, StringComparison.Ordinal);
+            Assert.Contains("https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki", links.Content, StringComparison.Ordinal);
+            Assert.Contains("https://poe.ninja/poe2", links.Content, StringComparison.Ordinal);
+            Assert.Contains(
+                "https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency",
+                links.Content,
+                StringComparison.Ordinal);
             Assert.Contains("mobalytics.gg/poe-2", links.Content, StringComparison.Ordinal);
             Assert.Contains(
                 orchestrator.PendingContextUpdates,

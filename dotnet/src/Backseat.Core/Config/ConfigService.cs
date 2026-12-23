@@ -53,6 +53,8 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         "llm.compact_timeout_seconds",
         "llm.compact_barge_wait_ms",
         "llm.compact_prewarm",
+        "llm.gemini_search_grounding",
+        "llm.api_base_url",
         "memory.enabled",
         "memory.auto_capture",
         "memory.confirm_mass_changes",
@@ -236,6 +238,8 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 CompactTimeoutSeconds = cfg.Llm.CompactTimeoutSeconds,
                 CompactBargeWaitMs = cfg.Llm.CompactBargeWaitMs,
                 CompactPrewarm = cfg.Llm.CompactPrewarm,
+                GeminiSearchGrounding = cfg.Llm.GeminiSearchGrounding,
+                ApiBaseUrl = cfg.Llm.ApiBaseUrl,
             },
             Memory = new MemoryConfigView
             {
@@ -828,6 +832,9 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 return number;
             });
             AddIfNotNull(section, "compact_prewarm", p.CompactPrewarm, static (key, value) => ConfigValidator.RequirePatchBool("llm", key, value));
+            AddIfNotNull(section, "gemini_search_grounding", p.GeminiSearchGrounding, static (key, value) => ConfigValidator.RequirePatchBool("llm", key, value));
+            AddIfNotNull(section, "api_base_url", p.ApiBaseUrl, static (key, value) =>
+                ConfigValidator.ValidateApiBaseUrlValue(ConfigValidator.RequirePatchString("llm", key, value)));
             AddSectionIfNotEmpty(sections, section);
         }
 
@@ -1025,7 +1032,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         if (!LlmProviderCatalog.IsKnown(normalized))
         {
             throw new ConfigValidationException(
-                $"llm.provider must be one of agy, claude, codex, omp, got '{raw}'");
+                $"llm.provider must be one of agy, claude, codex, omp, gemini, openai, openrouter, got '{raw}'");
         }
 
         return normalized;
@@ -1154,6 +1161,8 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             CompactTimeoutSeconds = llm.CompactTimeoutSeconds,
             CompactBargeWaitMs = llm.CompactBargeWaitMs,
             CompactPrewarm = llm.CompactPrewarm,
+            GeminiSearchGrounding = llm.GeminiSearchGrounding,
+            ApiBaseUrl = llm.ApiBaseUrl,
         };
     }
 
@@ -1313,6 +1322,12 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 break;
             case "compact_prewarm":
                 llm.CompactPrewarm = (bool)value!;
+                break;
+            case "gemini_search_grounding":
+                llm.GeminiSearchGrounding = (bool)value!;
+                break;
+            case "api_base_url":
+                llm.ApiBaseUrl = (string)value!;
                 break;
             default:
                 throw new ConfigValidationException($"Unsupported config key: llm.{key}");

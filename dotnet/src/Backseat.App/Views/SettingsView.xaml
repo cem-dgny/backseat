@@ -122,6 +122,67 @@
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
+        <Style x:Key="DarkPasswordBoxStyle" TargetType="{x:Type PasswordBox}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsBase}" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Background" Value="{StaticResource BgInsetBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CaretBrush" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="SelectionBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Padding" Value="{StaticResource PadControl}" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type PasswordBox}">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{StaticResource RSm}"
+                                SnapsToDevicePixels="True">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Hidden"
+                                          Focusable="False" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BgActiveBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingsLinkButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource QuietButtonStyle}">
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="FontSize" Value="{StaticResource FsSm}" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
+
+        <Style x:Key="UpdateAvailableBadgeStyle" TargetType="{x:Type Border}">
+            <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RXl}" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
         <Style x:Key="DarkExpanderToggleStyle" TargetType="{x:Type ToggleButton}">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Cursor" Value="Hand" />
@@ -649,12 +710,12 @@
                         <StackPanel x:Name="AiModelSubPage"
                                     Visibility="{Binding IsAiAndModelSection, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel Margin="0,0,0,16">
-                                <TextBlock Text="Subscription CLI" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                                <TextBlock x:Name="AiProviderGroupHeader" Text="AI provider" Style="{StaticResource SettingsGroupHeaderStyle}" />
                                 <Border Style="{StaticResource GroupedCardBorderStyle}">
                                     <StackPanel>
                                         <settings:SettingRowControl x:Name="ProviderRow"
                                                                     Title="Provider"
-                                                                    Description="Subscription CLI backend. No API key needed. Switches live without restart.">
+                                                                    Description="{Binding ProviderRowDescription}">
                                             <StackPanel Width="200">
                                                 <ComboBox Style="{StaticResource DarkComboBoxStyle}"
                                                           Width="200"
@@ -663,7 +724,7 @@
                                                           DisplayMemberPath="Label"
                                                           SelectedValue="{Binding Provider, Mode=TwoWay}"
                                                           AutomationProperties.Name="Provider"
-                                                          ToolTip="Choose the subscription CLI backend" />
+                                                          ToolTip="Choose your AI provider" />
                                                 <TextBlock Text="{Binding SelectedProviderStatusText}"
                                                            Margin="0,4,0,0"
                                                            FontFamily="{StaticResource FontUi}"
@@ -687,6 +748,175 @@
                                             </StackPanel>
                                         </settings:SettingRowControl>
 
+                                        <!-- Codex / ChatGPT managed runtime row -->
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding ShowCodexSection, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <StackPanel x:Name="CodexAccountSection"
+                                                    Visibility="{Binding ShowCodexSection, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <settings:SettingRowControl x:Name="CodexAccountRow"
+                                                                        Title="ChatGPT sign-in"
+                                                                        Description="{Binding CodexStatusText}"
+                                                                        IsCompactStacked="{Binding IsCompactStacked, ElementName=ProviderRow}">
+                                                <StackPanel HorizontalAlignment="Right">
+                                                    <WrapPanel Orientation="Horizontal"
+                                                               HorizontalAlignment="Right"
+                                                               VerticalAlignment="Center">
+                                                        <Border Style="{StaticResource UpdateAvailableBadgeStyle}"
+                                                                Margin="0,0,8,0"
+                                                                Visibility="{Binding CodexUpdateAvailable, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                AutomationProperties.AutomationId="SettingsCodexUpdateBadge">
+                                                            <TextBlock Text="{Binding CodexUpdateBadgeText}"
+                                                                       FontFamily="{StaticResource FontUi}"
+                                                                       FontSize="{StaticResource FsXs}"
+                                                                       FontWeight="Medium"
+                                                                       Foreground="{StaticResource AccentBrush}"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </Border>
+                                                        <Button Style="{StaticResource PillButtonStyle}"
+                                                                Content="{Binding CodexPrimaryButtonText}"
+                                                                Command="{Binding CodexSignInOrOutCommand}"
+                                                                AutomationProperties.AutomationId="SettingsCodexSignInButton"
+                                                                AutomationProperties.Name="{Binding CodexPrimaryButtonText}" />
+                                                    </WrapPanel>
+                                                    <TextBlock Text="{Binding CodexAuthSummaryText}"
+                                                               Margin="0,4,0,0"
+                                                               FontFamily="{StaticResource FontUi}"
+                                                               FontSize="{StaticResource FsXs}"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               HorizontalAlignment="Right"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding CodexAuthSummaryText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                                </StackPanel>
+                                            </settings:SettingRowControl>
+                                            <TextBlock Text="{Binding CodexErrorText}"
+                                                       Style="{StaticResource SettingsRowErrorStyle}"
+                                                       Margin="0,0,0,10"
+                                                       Visibility="{Binding HasCodexError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        </StackPanel>
+
+                                        <!-- HTTP API key row (Gemini / OpenAI / OpenRouter) -->
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding ShowHttpApiKeySection, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <StackPanel x:Name="ApiKeyRow"
+                                                    Margin="0,12,0,12"
+                                                    Visibility="{Binding ShowHttpApiKeySection, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="API key"
+                                                           Style="{StaticResource SettingsRowTitleStyle}"
+                                                           VerticalAlignment="Center" />
+                                                <Button x:Name="GetApiKeyLinkButton"
+                                                        Grid.Column="1"
+                                                        Style="{StaticResource SettingsLinkButtonStyle}"
+                                                        Content="{Binding ApiKeyGetKeyLabel}"
+                                                        Command="{Binding OpenApiKeyUrlCommand}"
+                                                        AutomationProperties.AutomationId="SettingsGetApiKeyLink"
+                                                        AutomationProperties.Name="Get an API key"
+                                                        ToolTip="{Binding ApiKeyGetKeyUrl}" />
+                                            </Grid>
+
+                                            <TextBlock Text="{Binding ApiKeyPrivacyNote}"
+                                                       Style="{StaticResource SettingsRowDescriptionStyle}"
+                                                       Margin="0,0,0,8"
+                                                       Visibility="{Binding HasApiKeyPrivacyNote, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                            <PasswordBox x:Name="ApiKeyPasswordBox"
+                                                         Style="{StaticResource DarkPasswordBoxStyle}"
+                                                         KeyDown="OnApiKeyPasswordBoxKeyDown"
+                                                         Margin="0,0,0,8"
+                                                         AutomationProperties.AutomationId="SettingsApiKeyPasswordBox"
+                                                         AutomationProperties.Name="API key" />
+
+                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button x:Name="SaveApiKeyButton"
+                                                        Style="{StaticResource PrimaryButtonStyle}"
+                                                        Content="Save"
+                                                        MinHeight="32"
+                                                        Padding="{StaticResource PadButtonSm}"
+                                                        Margin="0,0,8,6"
+                                                        Click="OnSaveApiKeyClick"
+                                                        AutomationProperties.AutomationId="SettingsSaveApiKeyButton"
+                                                        AutomationProperties.Name="Save API key" />
+                                                <Button x:Name="TestApiKeyButton"
+                                                        Style="{StaticResource PillButtonStyle}"
+                                                        Content="{Binding ApiKeyTestButtonText}"
+                                                        MinHeight="32"
+                                                        Padding="{StaticResource PadButtonSm}"
+                                                        Margin="0,0,8,6"
+                                                        IsEnabled="{Binding CanTestApiKey}"
+                                                        Click="OnTestApiKeyClick"
+                                                        AutomationProperties.AutomationId="SettingsTestApiKeyButton"
+                                                        AutomationProperties.Name="Test connection" />
+                                                <Button x:Name="ClearApiKeyButton"
+                                                        Style="{StaticResource QuietButtonStyle}"
+                                                        Content="Clear"
+                                                        MinHeight="32"
+                                                        Padding="{StaticResource PadButtonSm}"
+                                                        Margin="0,0,0,6"
+                                                        Command="{Binding ClearApiKeyCommand}"
+                                                        AutomationProperties.AutomationId="SettingsClearApiKeyButton"
+                                                        AutomationProperties.Name="Clear API key" />
+                                            </WrapPanel>
+
+                                            <TextBlock x:Name="ApiKeyStatusCaption"
+                                                       Text="{Binding ApiKeyStatusText}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0"
+                                                       AutomationProperties.AutomationId="SettingsApiKeyStatus"
+                                                       AutomationProperties.LiveSetting="Polite">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="{x:Type TextBlock}">
+                                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ApiKeyStatusIsVerified}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource StateReadyBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ApiKeyStatusIsError}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource StateErrorBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+
+                                        <!-- Gemini-only Google Search grounding toggle -->
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding ShowGeminiSearchGrounding, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <settings:SettingRowControl x:Name="GeminiSearchGroundingRow"
+                                                                    Title="Google Search grounding"
+                                                                    Description="Requires a billed Google AI Studio project."
+                                                                    Visibility="{Binding ShowGeminiSearchGrounding, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    IsCompactStacked="{Binding IsCompactStacked, ElementName=ProviderRow}">
+                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                      IsChecked="{Binding GeminiSearchGrounding, Mode=TwoWay}"
+                                                      AutomationProperties.AutomationId="SettingsGeminiSearchGroundingToggle"
+                                                      AutomationProperties.Name="Google Search grounding" />
+                                        </settings:SettingRowControl>
+
+                                        <!-- Optional OpenAI/OpenRouter custom endpoint override -->
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding ShowApiBaseUrl, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <settings:SettingRowControl x:Name="ApiBaseUrlRow"
+                                                                    Title="API base URL"
+                                                                    Description="Optional custom endpoint override (https:// or localhost)."
+                                                                    Error="{Binding ApiBaseUrlError}"
+                                                                    Visibility="{Binding ShowApiBaseUrl, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    IsCompactStacked="{Binding IsCompactStacked, ElementName=ProviderRow}">
+                                            <TextBox Style="{StaticResource DarkTextBoxStyle}"
+                                                     Width="220"
+                                                     Text="{Binding ApiBaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     AutomationProperties.AutomationId="SettingsApiBaseUrlTextBox"
+                                                     AutomationProperties.Name="API base URL"
+                                                     ToolTip="Leave blank to use the default provider endpoint" />
+                                        </settings:SettingRowControl>
+
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />
 
                                         <Grid x:Name="ModelRow">
@@ -700,7 +930,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel x:Name="ModelHeader" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
                                                 <TextBlock Text="Model" Style="{StaticResource SettingsRowTitleStyle}" />
-                                                <TextBlock Text="Runs through your subscription CLI. No API key needed." Style="{StaticResource SettingsRowDescriptionStyle}" />
+                                                <TextBlock Text="{Binding ModelRowDescription}" Style="{StaticResource SettingsRowDescriptionStyle}" />
                                                 <TextBlock Text="{Binding ModelError}"
                                                            Style="{StaticResource SettingsRowErrorStyle}"
                                                            Visibility="{Binding ModelError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
@@ -758,7 +988,7 @@
 
                                         <settings:SettingRowControl x:Name="EffortRow"
                                                                     Title="Reasoning effort"
-                                                                    Description="Optional reasoning effort override passed to the selected provider CLI. Leave on Model default when the model ID already includes an effort suffix."
+                                                                    Description="{Binding EffortRowDescription}"
                                                                     Error="{Binding EffortError}">
                                             <StackPanel Width="200">
                                                 <ComboBox Style="{StaticResource DarkComboBoxStyle}"
@@ -942,6 +1172,26 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
+
+                            <Grid Margin="4,16,4,0"
+                                  Visibility="{Binding HasRunOnboardingWizard, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Reopen the guided setup to connect ChatGPT, an API key, or a local assistant."
+                                           Style="{StaticResource SettingsResetCaptionStyle}"
+                                           Margin="0,0,12,0" />
+                                <Button x:Name="RunSetupWizardButton"
+                                        Grid.Column="1"
+                                        Content="Run setup wizard"
+                                        Style="{StaticResource QuietButtonStyle}"
+                                        Command="{Binding OpenOnboardingWizardCommand}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="SettingsRunSetupWizardButton"
+                                        AutomationProperties.Name="Run setup wizard" />
+                            </Grid>
 
                             <Grid Margin="4,16,4,0">
                                 <Grid.ColumnDefinitions>

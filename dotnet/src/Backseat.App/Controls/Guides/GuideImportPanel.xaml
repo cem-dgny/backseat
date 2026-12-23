@@ -150,6 +150,138 @@
                            FontSize="{StaticResource FsXs}"
                            Foreground="{StaticResource TextMutedBrush}"
                            Visibility="{Binding HasNoGuideFiles, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <Button x:Name="BuildMdHintToggleButton"
+                        Command="{Binding ToggleBuildGuideHintCommand}"
+                        Style="{StaticResource QuietButtonStyle}"
+                        FontSize="{StaticResource FsXs}"
+                        HorizontalAlignment="Left"
+                        HorizontalContentAlignment="Left"
+                        Padding="6,4"
+                        MinHeight="28"
+                        Margin="-6,8,0,0"
+                        AutomationProperties.Name="How do I get a build.md?"
+                        AutomationProperties.HelpText="Show quick steps for creating or converting a build.md file">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Size="14"
+                                         Foreground="{StaticResource TextMutedBrush}"
+                                         VerticalAlignment="Center"
+                                         Margin="0,0,6,0">
+                            <common:IconView.Style>
+                                <Style TargetType="{x:Type common:IconView}">
+                                    <Setter Property="Icon" Value="IconChevronRight" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsBuildGuideHintExpanded}" Value="True">
+                                            <Setter Property="Icon" Value="IconChevronDown" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </common:IconView.Style>
+                        </common:IconView>
+                        <TextBlock Text="How do I get a build.md?"
+                                   VerticalAlignment="Center"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </Button>
+
+                <Border x:Name="BuildMdHintCard"
+                        Background="{StaticResource BgInsetBrush}"
+                        BorderBrush="{StaticResource DividerBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RMd}"
+                        Padding="{StaticResource PadInset}"
+                        Margin="0,6,0,0"
+                        Visibility="{Binding IsBuildGuideHintExpanded, Converter={StaticResource BoolToVisibilityConverter}}"
+                        SnapsToDevicePixels="True">
+                    <StackPanel>
+                        <TextBlock Text="A build.md is just a plain text note with # headings."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+
+                        <TextBlock TextWrapping="Wrap"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   LineHeight="18"
+                                   LineStackingStrategy="BlockLineHeight"
+                                   Margin="0,0,0,6">
+                            <Run Text="1. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
+                            <Run Text="Copy a guide from Mobalytics, Maxroll, or poe.ninja (main skill, links, gear, notes). Click Copy prompt and paste both into ChatGPT, Claude, Gemini, or Backseat." />
+                        </TextBlock>
+
+                        <TextBlock TextWrapping="Wrap"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   LineHeight="18"
+                                   LineStackingStrategy="BlockLineHeight"
+                                   Margin="0,0,0,6">
+                            <Run Text="2. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
+                            <Run Text="Save the reply as build.md (or rename a .txt file to .md) and upload it above, or paste it straight into the box below." />
+                        </TextBlock>
+
+                        <TextBlock TextWrapping="Wrap"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   LineHeight="18"
+                                   LineStackingStrategy="BlockLineHeight"
+                                   Margin="0,0,0,10">
+                            <Run Text="3. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
+                            <Run Text="Want an example? Open profiles/poe2.md in any text editor and swap in your own class, skills, and gear priorities." />
+                        </TextBlock>
+
+                        <Border Background="{StaticResource BgCardBrush}"
+                                CornerRadius="{StaticResource RSm}"
+                                Padding="10,8"
+                                Margin="0,0,0,8">
+                            <TextBlock Text="{Binding BuildGuidePromptPreview}"
+                                       FontFamily="{StaticResource FontMono}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       LineHeight="17"
+                                       LineStackingStrategy="BlockLineHeight" />
+                        </Border>
+
+                        <WrapPanel>
+                            <Button x:Name="CopyBuildGuidePromptButton"
+                                    Command="{Binding CopyBuildGuidePromptCommand}"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Background="{StaticResource BgCardBrush}"
+                                    FontSize="{StaticResource FsXs}"
+                                    Padding="{StaticResource PadControlSm}"
+                                    MinHeight="28"
+                                    AutomationProperties.Name="Copy prompt"
+                                    ToolTip="Copy a 3-line prompt to convert any guide into build.md">
+                                <StackPanel Orientation="Horizontal">
+                                    <common:IconView Size="14"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,6,0">
+                                        <common:IconView.Style>
+                                            <Style TargetType="{x:Type common:IconView}">
+                                                <Setter Property="Icon" Value="IconCopy" />
+                                                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding BuildGuidePromptCopied}" Value="True">
+                                                        <Setter Property="Icon" Value="IconCheck" />
+                                                        <Setter Property="Foreground" Value="{StaticResource StateReadyBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </common:IconView.Style>
+                                    </common:IconView>
+                                    <TextBlock Text="{Binding CopyBuildGuidePromptLabel}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
             </StackPanel>
 
             <StackPanel Margin="0,0,0,16">

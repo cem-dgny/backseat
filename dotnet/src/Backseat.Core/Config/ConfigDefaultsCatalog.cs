@@ -38,6 +38,8 @@ public static class ConfigDefaultsCatalog
                 CompactTimeoutSeconds = defaults.Llm.CompactTimeoutSeconds,
                 CompactBargeWaitMs = defaults.Llm.CompactBargeWaitMs,
                 CompactPrewarm = defaults.Llm.CompactPrewarm,
+                GeminiSearchGrounding = defaults.Llm.GeminiSearchGrounding,
+                ApiBaseUrl = defaults.Llm.ApiBaseUrl,
             },
             Memory = new MemoryConfigPatch
             {
@@ -69,6 +71,8 @@ public static class ConfigDefaultsCatalog
             && view.Llm.CompactTimeoutSeconds == defaults.Llm.CompactTimeoutSeconds
             && view.Llm.CompactBargeWaitMs == defaults.Llm.CompactBargeWaitMs
             && view.Llm.CompactPrewarm == defaults.Llm.CompactPrewarm
+            && view.Llm.GeminiSearchGrounding == defaults.Llm.GeminiSearchGrounding
+            && SameText(view.Llm.ApiBaseUrl, defaults.Llm.ApiBaseUrl)
             && view.Memory.Enabled == defaults.Memory.Enabled
             && view.Memory.AutoCapture == defaults.Memory.AutoCapture
             && view.Memory.ConfirmMassChanges == defaults.Memory.ConfirmMassChanges

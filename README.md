@@ -6,6 +6,7 @@ Lightweight, headless Windows push-to-talk voice-and-vision gaming copilot. No o
 - **Local streaming TTS**: `Kokoro-82M` (`KokoroSharp` on CUDA 13 or CPU) with optional CPU-only **Kyutai Pocket TTS** and **Supertonic 3** (ONNX, 44.1 kHz, 31 languages, native speed control), streaming PCM chunks with sentence chunking and instant barge-in
 - **Warm subscription CLI backend**: a persistent `agy` (`stream-json`) chat session, recycled automatically after `max_turns` turns or `idle_reset_seconds` of silence
 - **Multi-provider subscription CLIs**: set `[llm] provider` to `agy` (default), `claude`, `codex`, or `omp`; each drives its signed-in subscription CLI with no API keys, per-provider session workdirs, and live switching from **Settings -> AI & Model** or **Live Companion -> Session & Model**
+- **Friendly First-Run Setup Wizard & optional API keys**: brand-new players get a calm three-path setup screen (1-click **Sign in with ChatGPT** for Plus, Pro, Team, or Enterprise plans, an optional free Gemini / OpenAI / OpenRouter API key stored only in Windows Credential Manager, or auto-detect of an existing `agy`, `claude`, `codex`, or `omp` install). Existing users with any installed CLI or saved API key skip it automatically, and it can be reopened anytime from **Settings -> AI & Model -> Run setup wizard**
 - **Per-game profiles & one-step Quick Add Game**: editable Markdown prompts in `profiles/*.md`, switchable in game. **General Gaming** (`general`) runs as a stateless drop-in mode with no saved memory; type any game name (for example `Elden Ring` or `Factorio`) in the General Gaming welcome card, the sidebar Profile Switcher, or the stateless Companion Memory panel to create and switch to a named game profile with per-game Memory and tailored coaching in one step, or use **Settings -> Games & Profiles** to create from templates, duplicate, edit, and safely delete profiles
 - **Stage-aware Build Guide**: **Live Companion -> Build Guide** maps the live `Client.txt` zone and area level to the active profile's stage headings and shows a `Current · Act 2` pill, stage highlights, and `Up next: ...`, keeping the existing highlights as fallback
 - **Staged gear diff card**: stage an equippable PoE2 item with `Ctrl+F10` to compare it against your equipped slot with `Compare`, stat deltas, added/removed mods, `Save to Gear`, and `Dismiss`
@@ -57,6 +58,18 @@ Backseat.App.exe --help                   # print usage and exit
 
 When launched from a terminal, `--help`, `--version`, `--list-devices`, and invalid-argument errors print plain text to that console. From Explorer (no attached console), they fall back to message dialogs. In a Debug build the executable is at `dotnet/src/Backseat.App/bin/Debug/net10.0-windows/Backseat.App.exe`.
 
+### First-Run Setup Wizard & AI Providers
+
+On a fresh PC with no installed coding assistant and no saved API key, Backseat opens a calm **First-Run Setup Wizard** over the main window while voice models prepare in the background. Existing users who already have `agy`, `claude`, `codex`, `omp`, or a saved API key never see the wizard and boot straight into Live. The wizard can be reopened at any time from **Settings -> AI & Model -> Run setup wizard**.
+
+Pick whichever option fits you (and change it later in **Settings -> AI & Model**):
+
+1. **Sign in with ChatGPT (Plus, Pro, Team, or Enterprise):** Backseat downloads OpenAI's official standalone Codex helper (`codex.exe`, about 133 MB) into `%LOCALAPPDATA%\game-copilot\runtimes\codex\`, verifies its exact byte length and SHA-256 checksum before running it, and opens your browser to sign in with ChatGPT. Backseat never sees, reads, or stores your password or OpenAI auth tokens, makes no global `PATH` edits, and never needs admin rights. Free ChatGPT accounts are not supported by OpenAI's Codex backend, and Team or Enterprise workspaces need admin permission for Codex; when that happens the wizard explains it in plain English and points you to the free Gemini API key option. If a VPN or firewall blocks the browser redirect, use the one-time code sign-in instead.
+2. **Use an optional API key (free Gemini tier or paid OpenAI / OpenRouter):** Paste a key into the single box and click **Test & Connect**. Keys are stored exclusively in **Windows Credential Manager**, never in `config.toml`, `.backseat-ui-state.json`, `MEMORY.md`, `SOUL.md`, chat logs, or diagnostics, and logs automatically redact any accidental key text. A free Google AI Studio Gemini key has daily and per-minute limits that vary by model and reset at midnight Pacific Time, and Google's unpaid tier may review inputs to improve its models; the wizard shows this note beside the direct link to get a key. **Google Search grounding** is off by default because it needs a billed Google AI Studio project on newer Gemini keys; enable it under **Settings -> AI & Model** only if you have billing attached. OpenAI and OpenRouter keys work the same way, with an optional custom API base URL for compatible gateways.
+3. **Already have a coding assistant installed?** One click auto-detects existing Antigravity (`agy`), Claude Code (`claude`), Codex (`codex`, including the app-managed one), or Oh My Pi (`omp`) installs and connects the one you choose.
+
+Every path supports **Skip for now**, and any connected provider can be switched live from **Settings -> AI & Model** or the Companion **Provider** selector without restarting Backseat. If a selected API provider has no saved key at startup, Backseat still opens to Live with a recoverable hint pointing to **Settings -> AI & Model** or the setup wizard.
+
 ### Portable Windows Release
 
 Build a portable Windows x64 release (staged folder plus zip) with `scripts/publish-dotnet.ps1`:
@@ -68,11 +81,15 @@ powershell -ExecutionPolicy Bypass -File scripts/publish-dotnet.ps1 -SkipVerify 
 
 The script runs `scripts/verify-dotnet.ps1` unless you pass `-SkipVerify`, publishes `Backseat.App` and `backseat-mem` into `dist/Backseat-win-x64/`, bundles `config.example.toml`, `README.md`, `USER_MANUAL.md`, `profiles/poe2.md`, `profiles/general.md`, and `Assets/Backseat.ico`, and writes `dist/Backseat-<version>-win-x64.zip`. It prints the staged folder, archive path, file count, staged and zip sizes, SHA256 checksum, and build mode; verify the checksum with `Get-FileHash dist/Backseat-<version>-win-x64.zip -Algorithm SHA256`. The default self-contained build needs no .NET runtime on the target PC; `-SelfContained:$false` produces a smaller framework-dependent zip that requires the .NET 10 Desktop Runtime. The zip never contains your `config.toml` or user profile data (`profiles/*_gear.md`, character files, handoffs, or history).
 
-First run from the extracted zip: `config.example.toml` is copied to `config.toml` when `config.toml` is missing, CUDA 13 DLLs are resolved from the app folder, `CUDA_PATH`, or `PATH`, and a missing cuDNN 9.29.0.40 is downloaded into `%LOCALAPPDATA%\game-copilot\runtime\cudnn9-cuda13`. When STT and TTS are both set to `cpu`, startup skips CUDA discovery and cuDNN setup entirely, and when `tts.device = "cpu"` or a CPU-only TTS engine (`pocket_tts` or `supertonic`) is selected the app skips cuDNN 9 installation and registration. Whisper, Kokoro, Pocket TTS, and Supertonic 3 caches live under `%LOCALAPPDATA%\game-copilot\models\whisper`, `%LOCALAPPDATA%\game-copilot\models\kokoro`, `%LOCALAPPDATA%\game-copilot\models\pocket-tts\english_2026-04`, and `%LOCALAPPDATA%\game-copilot\models\supertonic-3`. The default `agy` provider must be on `PATH` and signed in to your subscription; for another provider, install and sign in to `claude`, `codex`, or `omp` instead. The publish script warns when `agy` is missing.
+First run from the extracted zip: `config.example.toml` is copied to `config.toml` when `config.toml` is missing, CUDA 13 DLLs are resolved from the app folder, `CUDA_PATH`, or `PATH`, and a missing cuDNN 9.29.0.40 is downloaded into `%LOCALAPPDATA%\game-copilot\runtime\cudnn9-cuda13`. When STT and TTS are both set to `cpu`, startup skips CUDA discovery and cuDNN setup entirely, and when `tts.device = "cpu"` or a CPU-only TTS engine (`pocket_tts` or `supertonic`) is selected the app skips cuDNN 9 installation and registration. Whisper, Kokoro, Pocket TTS, and Supertonic 3 caches live under `%LOCALAPPDATA%\game-copilot\models\whisper`, `%LOCALAPPDATA%\game-copilot\models\kokoro`, `%LOCALAPPDATA%\game-copilot\models\pocket-tts\english_2026-04`, and `%LOCALAPPDATA%\game-copilot\models\supertonic-3`. The default `agy` provider must be on `PATH` and signed in to your subscription; for another subscription provider, install and sign in to `claude`, `codex`, or `omp` instead, or use the First-Run Setup Wizard to install the managed Codex helper or save an optional Gemini, OpenAI, or OpenRouter API key. The publish script warns when `agy` is missing.
 
-### Multi-provider subscription CLIs
+### Multi-provider subscription CLIs, optional API keys, and live switching
 
-Set `[llm] provider` to `agy` (default), `claude`, `codex`, or `omp` in `config.toml`, or pick a provider from the Settings **Provider** dropdown. No API keys or provider-specific binary path keys are required, and Backseat never edits global tool configs: install and sign in to the subscription CLI you want (`agy`, `claude`, `codex`, or `omp`), and Backseat resolves it from `PATH` and common install folders. `agy` keeps its existing shared session workdir; `claude`, `codex`, and `omp` use isolated session workdirs under the app session folder with the same local memory tools and workspace confinement. Write guards use each provider's verified CLI flags: `agy` `permissions.deny` via `--settings`, `claude` `--tools Read,Bash,WebSearch --disallowedTools Write,Edit,NotebookEdit`, `omp` `--no-tools --tools read,bash,grep,glob,web_search`, and `codex` `--sandbox read-only --ignore-user-config`. Settings shows an availability badge (`Installed` or `Not found on PATH`) for the selected provider, and the Companion Panel includes a compact **Provider** quick switcher. Switching mid-session starts the new provider backend before closing the old one; if the CLI is missing or fails to start, provider, model, and effort roll back to the previous values and the old provider keeps working. Provider, model, and effort changes apply live with no Restart Required banner.
+Set `[llm] provider` to `agy` (default), `claude`, `codex`, or `omp` in `config.toml`, or pick a provider from the Settings **Provider** dropdown. No API keys or provider-specific binary path keys are required for subscription CLIs, and Backseat never edits global tool configs: install and sign in to the subscription CLI you want (`agy`, `claude`, `codex`, or `omp`), and Backseat resolves it from `PATH` and common install folders. `agy` keeps its existing shared session workdir; `claude`, `codex`, and `omp` use isolated session workdirs under the app session folder with the same local memory tools and workspace confinement. Write guards use each provider's verified CLI flags: `agy` `permissions.deny` via `--settings`, `claude` `--tools Read,Bash,WebSearch --disallowedTools Write,Edit,NotebookEdit`, `omp` `--no-tools --tools read,bash,grep,glob,web_search`, and `codex` `--sandbox read-only --ignore-user-config`. For `codex`, Backseat resolves the app-managed `%LOCALAPPDATA%\game-copilot\runtimes\codex\codex.exe` first (so installing Codex during setup works immediately without restarting or editing `PATH`), then falls back to a system install.
+
+You can also choose `gemini`, `openai`, or `openrouter` in the same **Provider** dropdown (or `[llm] provider`). These optional HTTP API providers talk directly to the provider's REST API with no extra packages or local shell tools: Google Gemini uses `x-goog-api-key`, OpenAI and OpenRouter use `Authorization: Bearer`, and OpenRouter adds the `https://github.com/cem-dgny/backseat` attribution header. Keys live only in Windows Credential Manager and are managed under **Settings -> AI & Model** (**Save**, **Clear**, **Test connection**). Google Search grounding (`[llm] gemini_search_grounding`, off by default) is available for billed Google AI Studio projects; on unpaid Gemini keys grounding returns a quota error, so it stays off unless you enable it. An optional `[llm] api_base_url` override supports `https://` or loopback `http://` OpenAI-compatible gateways. HTTP API providers read `SOUL.md`, `MEMORY.md`, `RESOURCES.md`, and your profile prompt on every start or compaction, emit the same `<backseat-mem>` automatic memory capture side-channel, and support compaction with zero local shell tools. Switching between CLI and HTTP API providers, toggling Gemini Search grounding, and changing `api_base_url` all apply live with zero restart and no Restart Required banner; if a provider switch fails, provider, model, effort, and API base URL roll back to the previous values and the old backend keeps working.
+
+Settings shows an availability badge (`Installed` or `Not found on PATH`) for the selected subscription CLI, and the Companion Panel includes a compact **Provider** quick switcher. Switching mid-session starts the new provider backend before closing the old one; if the CLI is missing or fails to start, provider, model, and effort roll back to the previous values and the old provider keeps working.
 
 ### Live model and reasoning effort switching
 
@@ -189,6 +206,40 @@ The UI label and status always read the configured `hotkeys.conversation` bindin
 ### Comparing several screenshots or items
 
 Stage up to four screenshots with `Ctrl+F9` (or four clipboard items with `Ctrl+F10`), then ask with `F8` (Talk) or hold `F9` (Talk + Screenshot), for example "which of these is better?". Both keys attach staged clipboard items automatically; `F9` also captures a live screenshot. Items go to the model oldest first, followed by the live capture taken when you release the key. If that capture matches the last staged one (the same scene on screen, or the same clipboard text), it is sent only once. Staged items expire after 90 seconds. The limits are `max_staged_images`, `max_staged_clips`, `staging_ttl_seconds` and `dedupe_live_capture` in `[screen]`.
+
+## How to get a `build.md` file
+
+A `build.md` file is just a plain text note with simple `#` headings (you can even write it in Notepad and save it as `build.md`, or rename a `.txt` file to `.md`). Backseat reads it under **Character -> Build Guide** to give advice tailored to your actual build.
+
+There are three easy ways to make one:
+
+1. **Copy-paste a build guide and ask an AI (or Backseat) to format it:** Open your favorite guide on Mobalytics, Maxroll, or `poe.ninja`, copy the key sections (main skill, links/supports, passive tree priorities, gear stats, and leveling notes), and paste them below this 3-line prompt into ChatGPT, Claude, Gemini, or Backseat:
+
+```text
+Turn the build guide below into a clean build.md for my gaming copilot using # and ## headings.
+Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and Leveling Notes (use ## Act 1, ## Act 2, ## Endgame headings if it has stages).
+Keep exact skill names, important stats, and short bullet points with no fluff.
+```
+
+   Save the reply as `build.md` and upload it in **Character -> Build Guide** (or paste the text straight into the notes box). You can also click **How do I get a build.md?** inside the Build Guide import panel to copy this prompt in one click.
+
+2. **Start from Backseat's built-in template (and PoB2 note):** Open `profiles/poe2.md` in any text editor to see a complete, working build guide you can swap your own skills and gear into. For Path of Exile 2 players, **Path of Building 2 (PoB2)** XML/share-code import is built in behind the **Character** tab (currently parked and hidden by default while `build.md` and `.build` guides remain the active way to share your build plan).
+
+3. **Quick starter template:** Copy this tiny example into `build.md` and fill in your own details:
+
+```markdown
+# My Build Name
+## Ascendancy
+Witch -> Lich (chaos damage over time)
+## Main Skill
+Essence Drain + Contagion (Chain, Swift Affliction)
+## Key Defenses
+High Energy Shield, cap Fire/Cold/Lightning resistances
+## Gear Priorities
+Wand with +Spell/Chaos Skill levels, Cast Speed, boots with Movement Speed
+## Notes
+Upgrade weapon first; ask before changing supports
+```
 
 ## Game Profiles
 
@@ -308,3 +359,7 @@ uv run pytest -v
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/verify-dotnet.ps1
 ```
+
+## License
+
+Backseat is licensed under **PolyForm Noncommercial 1.0.0** (source-available and free for personal, non-commercial use; see `LICENSE` and `THIRD_PARTY_NOTICES.md`).

@@ -710,6 +710,12 @@ public sealed class ConfigLoader : IConfigLoader
                 case "compact_prewarm":
                     cfg.CompactPrewarm = ConfigValidator.CoerceBool("llm", key, value);
                     break;
+                case "gemini_search_grounding":
+                    cfg.GeminiSearchGrounding = ConfigValidator.CoerceBool("llm", key, value);
+                    break;
+                case "api_base_url":
+                    cfg.ApiBaseUrl = ConfigValidator.CoerceString("llm", key, value);
+                    break;
                 default:
                     LogUnknownKey("llm", key);
                     break;

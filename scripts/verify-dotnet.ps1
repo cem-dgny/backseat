@@ -100,6 +100,7 @@ function Get-EmDashScanFiles {
         "docs\specs\batch-l-tool-calling-memory.md",
         "docs\specs\batch-o-supertonic-tts.md",
         "docs\specs\batch-p-chatterbox-turbo-tts.md",
+        "docs\specs\batch-q-gamer-onboarding.md",
         "README.md",
         "USER_MANUAL.md",
         "docs\BOT_PLAYBOOK.md"

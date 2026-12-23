@@ -1,6 +1,8 @@
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
+using Backseat.Core.Llm;
 using Backseat.Core.Poe2;
+using Backseat.Core.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -72,6 +74,8 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         string previousProvider = before.Llm.Provider;
         string previousModel = before.Llm.Model;
         string previousEffort = before.Llm.Effort;
+        bool previousGeminiSearchGrounding = before.Llm.GeminiSearchGrounding;
+        string previousApiBaseUrl = before.Llm.ApiBaseUrl ?? string.Empty;
         int previousAutoAtTurns = before.Llm.CompactAtTurns;
         string previousTtsVoice = before.Tts.Voice;
         string previousTtsEngine = TtsEngineCatalog.NormalizeKey(before.Tts.Engine);
@@ -93,6 +97,15 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         result = MergeComputeDeviceRestartKeys(patch, result);
         result = StripControllerHotkeyRestartKeys(result);
         AppConfig config = _inner.Config;
+        bool geminiSearchGroundingChanged = config.Llm.GeminiSearchGrounding != previousGeminiSearchGrounding;
+        bool apiBaseUrlChanged = !string.Equals(
+            config.Llm.ApiBaseUrl ?? string.Empty,
+            previousApiBaseUrl,
+            StringComparison.Ordinal);
+        bool? rollbackGeminiSearchGrounding = geminiSearchGroundingChanged
+            ? previousGeminiSearchGrounding
+            : null;
+        string? rollbackApiBaseUrl = apiBaseUrlChanged ? previousApiBaseUrl : null;
 
         if (hotkeysPatched && _hotkeys is not null)
         {
@@ -256,19 +269,35 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    await RollbackLlmAsync(previousProvider, previousModel, previousEffort).ConfigureAwait(false);
+                    await RollbackLlmAsync(
+                        previousProvider,
+                        previousModel,
+                        previousEffort,
+                        rollbackGeminiSearchGrounding,
+                        rollbackApiBaseUrl).ConfigureAwait(false);
                     throw;
                 }
                 catch (Exception ex)
                 {
-                    await RollbackLlmAsync(previousProvider, previousModel, previousEffort).ConfigureAwait(false);
+                    await RollbackLlmAsync(
+                        previousProvider,
+                        previousModel,
+                        previousEffort,
+                        rollbackGeminiSearchGrounding,
+                        rollbackApiBaseUrl).ConfigureAwait(false);
                     _logger.LogError(ex, "Failed to reload LLM configuration after config patch");
+                    string failedProvider = LlmProviderCatalog.NormalizeKey(config.Llm.Provider);
+                    string safeMessage = SecretRedactor.Shared.Redact(ex.Message);
                     _bus?.EmitError(new UiErrorInfo
                     {
                         Code = "llm_reload_failed",
                         Title = "Could not switch Copilot model",
-                        Message = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message,
-                        Hint = "Check the selected provider CLI (agy, claude, codex, or omp) and its login, then retry or reset the session.",
+                        Message = string.IsNullOrWhiteSpace(safeMessage)
+                            ? ex.GetType().Name
+                            : safeMessage,
+                        Hint = LlmProviderCatalog.IsHttpApiProvider(failedProvider)
+                            ? $"Check the {failedProvider} API key in Settings -> AI & Model, test the connection, then retry."
+                            : "Check the selected provider CLI (agy, claude, codex, or omp) and its login, then retry or reset the session.",
                         Recoverable = true,
                     });
                     throw;
@@ -522,13 +551,25 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         }
     }
 
-    private async Task RollbackLlmAsync(string provider, string model, string effort)
+    private async Task RollbackLlmAsync(
+        string provider,
+        string model,
+        string effort,
+        bool? geminiSearchGrounding = null,
+        string? apiBaseUrl = null)
     {
         try
         {
             await _inner.PatchAsync(new ConfigPatch
             {
-                Llm = new LlmConfigPatch { Provider = provider, Model = model, Effort = effort },
+                Llm = new LlmConfigPatch
+                {
+                    Provider = provider,
+                    Model = model,
+                    Effort = effort,
+                    GeminiSearchGrounding = geminiSearchGrounding,
+                    ApiBaseUrl = apiBaseUrl,
+                },
             }).ConfigureAwait(false);
         }
         catch (Exception ex)

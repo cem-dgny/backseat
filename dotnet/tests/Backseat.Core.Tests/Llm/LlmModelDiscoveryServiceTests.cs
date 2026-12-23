@@ -267,12 +267,12 @@ public sealed class LlmModelDiscoveryServiceTests
         var probe = new Probe();
         using LlmModelDiscoveryService service = CreateService(probe, clock);
 
-        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("gemini");
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("bogus");
 
         Assert.Contains("Unknown LLM provider", snapshot.Error, StringComparison.Ordinal);
         Assert.Empty(snapshot.Models);
         Assert.Empty(probe.Commands);
-        Assert.Null(service.GetCached("gemini"));
+        Assert.Null(service.GetCached("bogus"));
     }
 
     [Fact]

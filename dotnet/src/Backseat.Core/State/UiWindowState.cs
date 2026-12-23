@@ -41,6 +41,15 @@ public sealed record UiWindowState
     [JsonPropertyName("dismissed_player_profile_prompts")]
     public IReadOnlyList<string>? DismissedPlayerProfilePrompts { get; init; }
 
+    [JsonPropertyName("onboarding_completed")]
+    public bool OnboardingCompleted { get; init; }
+
+    [JsonPropertyName("onboarding_dismissed")]
+    public bool OnboardingDismissed { get; init; }
+
+    [JsonPropertyName("last_selected_onboarding_path")]
+    public string? LastSelectedOnboardingPath { get; init; }
+
     public static int ClampCompanionWidth(int width) =>
         Math.Clamp(width, CompanionWidthMin, CompanionWidthMax);
 }

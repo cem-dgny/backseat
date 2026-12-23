@@ -115,6 +115,8 @@ internal sealed class FakeConfigService : IConfigService
             if (llm.CompactAtTurns is int atTurns) view.Llm.CompactAtTurns = atTurns;
             if (llm.CompactIdleSeconds is int compactIdle) view.Llm.CompactIdleSeconds = compactIdle;
             if (llm.CompactPrewarm is bool prewarm) view.Llm.CompactPrewarm = prewarm;
+            if (llm.GeminiSearchGrounding is bool grounding) view.Llm.GeminiSearchGrounding = grounding;
+            if (llm.ApiBaseUrl is not null) view.Llm.ApiBaseUrl = llm.ApiBaseUrl;
         }
 
         if (patch.Memory is not null)
@@ -2766,10 +2768,18 @@ public sealed class SettingsViewModelTests
             new ConfigValidationException("blocked"));
 
         Assert.Equal(
-            ["agy", "claude", "codex", "omp"],
+            ["agy", "claude", "codex", "omp", "gemini", "openai", "openrouter"],
             vm.ProviderOptions.Select(option => option.Value));
         Assert.Equal(
-            ["Antigravity (agy)", "Claude Code (claude)", "Codex CLI (codex)", "Oh My Pi (omp)"],
+            [
+                "Antigravity (agy)",
+                "Claude Code (claude)",
+                "Codex CLI (codex)",
+                "Oh My Pi (omp)",
+                "Google Gemini (API Key)",
+                "OpenAI (API Key)",
+                "OpenRouter (API Key)",
+            ],
             vm.ProviderOptions.Select(option => option.Label));
         Assert.Equal("agy", vm.Provider);
         Assert.Equal(LlmModelCatalog.ModelIds, vm.ModelPresets);

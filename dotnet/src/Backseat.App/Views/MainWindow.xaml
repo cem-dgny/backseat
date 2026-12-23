@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:common="clr-namespace:Backseat.App.Controls.Common"
         xmlns:live="clr-namespace:Backseat.App.Controls.Live"
+        xmlns:views="clr-namespace:Backseat.App.Views"
         Title="Backseat"
         Icon="pack://application:,,,/Backseat.App;component/Assets/Backseat.ico"
         Width="1280"
@@ -421,6 +422,16 @@
                                     AutomationProperties.AutomationId="StatusDockBottom"
                                     AutomationProperties.Name="Status" />
         </Border>
+
+        <Grid x:Name="OnboardingOverlayHost"
+              Grid.RowSpan="2"
+              Panel.ZIndex="8"
+              Visibility="{Binding IsOnboardingOpen, Converter={StaticResource BoolToVisibilityConverter}}">
+            <views:OnboardingView x:Name="OnboardingOverlay"
+                                  DataContext="{Binding Onboarding}"
+                                  AutomationProperties.AutomationId="OnboardingOverlay"
+                                  AutomationProperties.Name="First-run setup" />
+        </Grid>
 
         <common:ToastHost x:Name="ToastOverlay"
                           Grid.RowSpan="2"

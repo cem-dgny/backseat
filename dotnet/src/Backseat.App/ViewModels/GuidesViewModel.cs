@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
 using Backseat.Core.Guides;
@@ -155,6 +157,11 @@ public enum GuidesViewMode
 
 public sealed class GuidesViewModel : ObservableObject
 {
+    public const string BuildGuidePromptText =
+        "Turn the build guide below into a clean build.md for my gaming copilot using # and ## headings.\n"
+        + "Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and Leveling Notes (use ## Act 1, ## Act 2, ## Endgame headings if it has stages).\n"
+        + "Keep exact skill names, important stats, and short bullet points with no fluff.";
+
     private const string FilePickerFilter =
         "MD/TXT/Build/JSON (*.md;*.txt;*.build;*.json)|*.md;*.txt;*.build;*.json|All files (*.*)|*.*";
 
@@ -163,6 +170,7 @@ public sealed class GuidesViewModel : ObservableObject
     private readonly IProfileDocumentService _profiles;
     private readonly IGuideService _guides;
     private readonly Func<IReadOnlyList<GuideFileAttachment>> _filePicker;
+    private readonly Action<string> _copyText;
 
     private string _activeProfileKey = "";
     private string _profileDisplayName = "";
@@ -190,6 +198,8 @@ public sealed class GuidesViewModel : ObservableObject
     private string _guidePanelName = "";
     private string _guidePanelNotes = "";
     private string _guidePanelError = "";
+    private bool _isBuildGuideHintExpanded;
+    private bool _buildGuidePromptCopied;
     private bool _removeConfirming;
 
     private BuildStage? _selectedStage;
@@ -199,7 +209,8 @@ public sealed class GuidesViewModel : ObservableObject
         ToastService toasts,
         IProfileDocumentService profiles,
         IGuideService guides,
-        Func<IReadOnlyList<GuideFileAttachment>>? filePicker = null)
+        Func<IReadOnlyList<GuideFileAttachment>>? filePicker = null,
+        Action<string>? copyText = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -211,6 +222,7 @@ public sealed class GuidesViewModel : ObservableObject
         _profiles = profiles;
         _guides = guides;
         _filePicker = filePicker ?? PickFilesWithOpenFileDialog;
+        _copyText = copyText ?? CopyTextToClipboard;
 
         Guides = [];
         GuideFiles = [];
@@ -226,6 +238,8 @@ public sealed class GuidesViewModel : ObservableObject
         PickGuideFilesCommand = new AsyncRelayCommand(PickGuideFilesAsync, () => CanPickGuideFiles);
         SubmitGuideCommand = new AsyncRelayCommand(SubmitGuideAsync, () => CanSubmitGuide);
         CancelGuidePanelCommand = new RelayCommand(CancelGuidePanel, () => CanCancelGuidePanel);
+        ToggleBuildGuideHintCommand = new RelayCommand(ToggleBuildGuideHint);
+        CopyBuildGuidePromptCommand = new RelayCommand(CopyBuildGuidePrompt);
         ToggleModeCommand = new RelayCommand(ToggleMode, () => CanToggleMode);
         RevertCommand = new RelayCommand(RevertDraft, () => CanRevert);
         SaveCommand = new AsyncRelayCommand(SaveAsync, () => CanSave);
@@ -394,6 +408,34 @@ public sealed class GuidesViewModel : ObservableObject
 
     public bool HasGuidePanelError => !string.IsNullOrEmpty(_guidePanelError);
 
+    public bool IsBuildGuideHintExpanded
+    {
+        get => _isBuildGuideHintExpanded;
+        set
+        {
+            if (SetProperty(ref _isBuildGuideHintExpanded, value) && !value)
+            {
+                BuildGuidePromptCopied = false;
+            }
+        }
+    }
+
+    public bool BuildGuidePromptCopied
+    {
+        get => _buildGuidePromptCopied;
+        private set
+        {
+            if (SetProperty(ref _buildGuidePromptCopied, value))
+            {
+                OnPropertyChanged(nameof(CopyBuildGuidePromptLabel));
+            }
+        }
+    }
+
+    public string CopyBuildGuidePromptLabel => _buildGuidePromptCopied ? "Copied" : "Copy prompt";
+
+    public string BuildGuidePromptPreview => BuildGuidePromptText;
+
     public bool IsRemoveConfirming => _removeConfirming;
 
     public bool ShowAddGuideHeader => IsLoaded && IsPreviewMode && !IsGuidePanelOpen && _guidesSupported;
@@ -502,6 +544,10 @@ public sealed class GuidesViewModel : ObservableObject
 
     public RelayCommand CancelGuidePanelCommand { get; }
 
+    public RelayCommand ToggleBuildGuideHintCommand { get; }
+
+    public RelayCommand CopyBuildGuidePromptCommand { get; }
+
     public RelayCommand ToggleModeCommand { get; }
 
     public RelayCommand RevertCommand { get; }
@@ -538,6 +584,41 @@ public sealed class GuidesViewModel : ObservableObject
         }
 
         return results;
+    }
+
+    public static void CopyTextToClipboard(string text)
+    {
+        try
+        {
+            Clipboard.SetText(text);
+        }
+        catch (Exception ex) when (ex is ExternalException or InvalidOperationException or ThreadStateException)
+        {
+            throw new InvalidOperationException($"Could not copy to clipboard: {ex.Message}", ex);
+        }
+    }
+
+    public void ToggleBuildGuideHint()
+    {
+        IsBuildGuideHintExpanded = !IsBuildGuideHintExpanded;
+    }
+
+    public void CopyBuildGuidePrompt()
+    {
+        try
+        {
+            _copyText(BuildGuidePromptText);
+            BuildGuidePromptCopied = true;
+            _toasts.ShowSuccess("Prompt copied. Paste it with a build guide into any AI or Backseat.");
+        }
+        catch (Exception ex)
+        {
+            string message = RelativeTimeFormatter.ErrorText(ex);
+            _toasts.ShowError(
+                message.StartsWith("Could not copy", StringComparison.Ordinal)
+                    ? message
+                    : $"Could not copy prompt: {message}");
+        }
     }
 
     public void SetActiveProfile(string profileKey, string? displayName = null)
@@ -615,6 +696,8 @@ public sealed class GuidesViewModel : ObservableObject
         _guidePanelError = "";
         _guidePanelName = "";
         _guidePanelNotes = "";
+        _isBuildGuideHintExpanded = false;
+        _buildGuidePromptCopied = false;
         GuideFiles.Clear();
         _removeConfirming = false;
         _editorError = "";
@@ -634,6 +717,8 @@ public sealed class GuidesViewModel : ObservableObject
         _guidePanelError = "";
         _guidePanelName = ActiveGuide?.Name ?? "";
         _guidePanelNotes = "";
+        _isBuildGuideHintExpanded = false;
+        _buildGuidePromptCopied = false;
         GuideFiles.Clear();
         _removeConfirming = false;
         _editorError = "";
@@ -1256,6 +1341,8 @@ public sealed class GuidesViewModel : ObservableObject
         _guidePanelName = "";
         _guidePanelNotes = "";
         _guidePanelError = "";
+        _isBuildGuideHintExpanded = false;
+        _buildGuidePromptCopied = false;
         GuideFiles.Clear();
         _removeConfirming = false;
         ClearStages();
@@ -1269,6 +1356,8 @@ public sealed class GuidesViewModel : ObservableObject
         _guidePanelName = "";
         _guidePanelNotes = "";
         _guidePanelError = "";
+        _isBuildGuideHintExpanded = false;
+        _buildGuidePromptCopied = false;
         GuideFiles.Clear();
     }
 
@@ -1520,6 +1609,9 @@ public sealed class GuidesViewModel : ObservableObject
         nameof(HasNoGuideFiles),
         nameof(GuidePanelError),
         nameof(HasGuidePanelError),
+        nameof(IsBuildGuideHintExpanded),
+        nameof(BuildGuidePromptCopied),
+        nameof(CopyBuildGuidePromptLabel),
         nameof(IsRemoveConfirming),
         nameof(ShowAddGuideHeader),
         nameof(AddGuideIsPrimary),
