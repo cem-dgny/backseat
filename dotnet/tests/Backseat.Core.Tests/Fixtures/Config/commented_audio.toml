@@ -1,0 +1,7 @@
+# top comment
+[audio]
+min_hold_ms = 250   # keep spacing
+
+# between sections
+[poe2]
+enabled = true

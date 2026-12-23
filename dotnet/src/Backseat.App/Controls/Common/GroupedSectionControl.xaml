@@ -1,0 +1,54 @@
+<UserControl x:Class="Backseat.App.Controls.Common.GroupedSectionControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             Focusable="False"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <StackPanel>
+        <Grid x:Name="HeaderRow"
+              Margin="4,0,0,8"
+              Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock x:Name="TitleText"
+                       Grid.Column="0"
+                       Text="{Binding Title, ElementName=Root}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       FontWeight="Medium"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center"
+                       Visibility="{Binding Title, ElementName=Root, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+
+            <ContentPresenter x:Name="ActionHost"
+                              Grid.Column="1"
+                              Content="{Binding ActionContent, ElementName=Root}"
+                              Margin="12,0,0,0"
+                              VerticalAlignment="Center"
+                              HorizontalAlignment="Right"
+                              Visibility="Collapsed" />
+        </Grid>
+
+        <Border x:Name="CardBorder"
+                Background="{StaticResource BgCardBrush}"
+                CornerRadius="{StaticResource RLg}"
+                Padding="0"
+                BorderThickness="0"
+                AutomationProperties.Name="{Binding Title, ElementName=Root}"
+                SnapsToDevicePixels="True"
+                UseLayoutRounding="True">
+            <Border x:Name="CardClipHost"
+                    Background="Transparent"
+                    CornerRadius="{StaticResource RLg}"
+                    ClipToBounds="True"
+                    SizeChanged="OnCardClipHostSizeChanged">
+                <ContentPresenter Content="{Binding BodyContent, ElementName=Root}" />
+            </Border>
+        </Border>
+    </StackPanel>
+</UserControl>

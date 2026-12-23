@@ -1,0 +1,6 @@
+[CHARACTER MEMORY UPDATED rev 3]
+Character: Level 30 stealth archer
+Goals: Find the hidden shrine
+Notes: Avoid open water
+Loadout: Bow: Daedric Bow; Armour: Nightweave Cuirass
+[/CHARACTER MEMORY]

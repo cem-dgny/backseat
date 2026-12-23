@@ -1,0 +1,2379 @@
+using System.IO;
+using System.Threading.Channels;
+using System.Windows;
+using System.Windows.Threading;
+using Backseat.App.Infrastructure;
+using Backseat.App.ViewModels;
+using Backseat.Core.Audio;
+using Backseat.Core.Config;
+using Backseat.Core.Contracts;
+using Backseat.Core.Events;
+using Backseat.Core.Guides;
+using Backseat.Core.Llm;
+using Backseat.Core.Memory;
+using Backseat.Core.Orchestration;
+using Backseat.Core.Poe2;
+using Backseat.Core.Profiles;
+using Backseat.Core.Rpc;
+using Backseat.Core.Sessions;
+using Backseat.Core.State;
+using Backseat.Core.Storage;
+using Backseat.Speech;
+using Backseat.Speech.Kokoro;
+using Backseat.Speech.PocketTts;
+using Backseat.Speech.Supertonic;
+using Backseat.Speech.Vad;
+using Backseat.Speech.Whisper;
+using Backseat.Windows.Audio;
+using Backseat.Windows.Capture;
+using Backseat.Windows.Imaging;
+using Backseat.Windows.Input;
+using Microsoft.Extensions.Logging;
+using SoulStoreImpl = Backseat.Core.Memory.SoulStore;
+
+namespace Backseat.App.Services;
+
+public sealed class StartupOptions
+{
+    public IReadOnlyList<string> Args { get; init; } = [];
+
+    public string? ConfigPath { get; init; }
+
+    public string? Profile { get; init; }
+
+    public bool TestHotkeys { get; init; }
+
+    public double TestHotkeysSeconds { get; init; } = AppCliArgs.DefaultTestHotkeysSeconds;
+
+    public bool ListDevices { get; init; }
+
+    public string? RepositoryRoot { get; init; }
+
+    public string? LogDirectory { get; init; }
+
+    public string? SessionWorkdir { get; init; }
+}
+
+/// <summary>
+/// Optional seams for tests and alternate hosts. Null members use the real
+/// Core / Windows / Speech implementations.
+/// </summary>
+public sealed class AppHostDependencies
+{
+    public RotatingFileLogger? Logger { get; init; }
+
+    public IUiDispatcher? Dispatcher { get; init; }
+
+    public IMemoryService? MemoryService { get; init; }
+
+    public ISpeechToText? SpeechToText { get; init; }
+
+    public ITextToSpeech? TextToSpeech { get; init; }
+
+    public IPocketTtsModelManager? PocketTtsModelManager { get; init; }
+
+    public ISupertonicModelManager? SupertonicModelManager { get; init; }
+
+    public ILlmBackend? LlmBackend { get; init; }
+
+    public IAudioRecorder? Recorder { get; init; }
+
+    public IAudioPlayer? Player { get; init; }
+
+    public IScreenCapture? ScreenCapture { get; init; }
+
+    public IClipboard? Clipboard { get; init; }
+
+    public IClipboardWatcher? ClipboardWatcher { get; init; }
+
+    public IPob2BuildService? Pob2BuildService { get; init; }
+
+    public SoulStoreImpl? SoulStore { get; init; }
+
+    public TrustedResourceLinksStore? ResourceLinksStore { get; init; }
+
+    public IHotkeyService? Hotkeys { get; init; }
+
+    public IControllerHotkeyService? ControllerHotkeys { get; init; }
+
+    public ChimePlayer? Chimes { get; init; }
+
+    public bool DisableChimes { get; init; }
+
+    public ClientLogTracker? ClientLogTracker { get; init; }
+
+    public bool DisableClientLog { get; init; }
+
+    public IAudioDeviceService? AudioDeviceService { get; init; }
+
+    public IOrchestrator? Orchestrator { get; init; }
+
+    public string? MemCliPath { get; init; }
+
+    public Func<CancellationToken, Task>? PrepareCuda { get; init; }
+
+    public bool AutoInstallCudnn { get; init; } = true;
+
+    public IAudioTestService? AudioTestService { get; init; }
+
+    public IVoicePreviewService? VoicePreviewService { get; init; }
+
+    public IVoiceCatalog? VoiceCatalog { get; init; }
+
+    public IHotkeyDiagnosticsLauncher? HotkeyDiagnostics { get; init; }
+
+    public IVoiceActivityDetector? VoiceActivityDetector { get; init; }
+
+    public IChatSessionStore? ChatSessionStore { get; init; }
+
+    public ILlmModelDiscoveryService? LlmModelDiscoveryService { get; init; }
+}
+
+/// <summary>
+/// Owns the full application composition: config, logging, memory, speech,
+/// loopback RPC, hotkeys, orchestrator, child ViewModels, shell, and shutdown.
+/// Construction is light so the WPF window can show immediately; model loading
+/// and warmup run on a background thread via <see cref="StartAsync"/>.
+/// </summary>
+public sealed class AppHost : IAsyncDisposable, IDisposable
+{
+    // Batch K Wave 1A: Path of Building 2 integration is parked by default.
+    // The parser and service stay compiled and testable behind the dependency seam.
+    private static readonly bool EnablePob2Integration = false;
+
+    public static readonly TimeSpan StartupCancelShutdownTimeout = TimeSpan.FromMilliseconds(1500);
+    public static readonly TimeSpan HotkeyJoinShutdownTimeout = TimeSpan.FromSeconds(1);
+    public static readonly TimeSpan HotkeyDrainShutdownTimeout = TimeSpan.FromMilliseconds(250);
+    public static readonly TimeSpan PollerStopShutdownTimeout = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan OrchestratorCloseShutdownTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan LlmFallbackCloseShutdownTimeout = TimeSpan.FromSeconds(1);
+    public static readonly TimeSpan RpcStopShutdownTimeout = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan UiDisposalShutdownTimeout = TimeSpan.FromMilliseconds(500);
+    public static readonly TimeSpan TotalShutdownBudget =
+        StartupCancelShutdownTimeout
+        + HotkeyJoinShutdownTimeout
+        + HotkeyDrainShutdownTimeout
+        + PollerStopShutdownTimeout
+        + OrchestratorCloseShutdownTimeout
+        + LlmFallbackCloseShutdownTimeout
+        + RpcStopShutdownTimeout
+        + UiDisposalShutdownTimeout
+        + UiDisposalShutdownTimeout
+        + UiDisposalShutdownTimeout
+        + UiDisposalShutdownTimeout
+        + SettingsServiceAdapter.WarmupShutdownTimeout;
+
+    private readonly CharacterViewModel _character;
+    private readonly ToastService _toasts;
+    private readonly IClipboardWatcher _clipboardWatcher;
+    private readonly ClipboardAutoStageController _clipboardAutoStage;
+    private readonly IPob2BuildService _pob2BuildService;
+    private readonly IDisposable? _profileSubscription;
+    private readonly bool _ownsLogger;
+    private readonly bool _ownsRpcServer;
+    private readonly Exception? _initError;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly object _startGate = new();
+    private readonly object _shutdownGate = new();
+    private readonly object _dismissStateGate = new();
+    private readonly Func<CancellationToken, Task>? _prepareCuda;
+    private readonly Func<CancellationToken, IProgress<double>?, Task>? _prepareCudaWithProgress;
+    private readonly Channel<HotkeyDispatch> _hotkeyChannel = Channel.CreateUnbounded<HotkeyDispatch>(
+        new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false,
+        });
+    private Task _hotkeyConsumerTask = Task.CompletedTask;
+    private int _hotkeyChannelCompleted;
+    private Task? _startTask;
+    private Task? _shutdownTask;
+    private bool _disposed;
+
+    public AppHost(StartupOptions options, AppHostDependencies? dependencies = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        AppHostDependencies deps = dependencies ?? new AppHostDependencies();
+        Options = options;
+
+        AppCliArgs cli = options.Args.Count > 0
+            ? AppCliArgs.Parse(options.Args)
+            : new AppCliArgs
+            {
+                ConfigPath = options.ConfigPath,
+                Profile = options.Profile,
+                TestHotkeys = options.TestHotkeys,
+                TestHotkeysSeconds = options.TestHotkeysSeconds,
+                ListDevices = options.ListDevices,
+            };
+        string? configOverride = !string.IsNullOrWhiteSpace(options.ConfigPath)
+            ? options.ConfigPath
+            : cli.ConfigPath;
+        string? profileOverride = !string.IsNullOrWhiteSpace(options.Profile)
+            ? options.Profile
+            : cli.Profile;
+
+        Logger = deps.Logger ?? new RotatingFileLogger(options.LogDirectory ?? AppPaths.LogsDirectory);
+        _ownsLogger = deps.Logger is null;
+        LoggerDirectory = Logger.LogDirectory;
+
+        RepoRootResult repo = ResolveRepository(options.RepositoryRoot, configOverride);
+        RepositoryRoot = repo.RepositoryRoot;
+        ConfigPath = repo.ConfigPath;
+        ConfigDirectory = Path.GetDirectoryName(ConfigPath) ?? RepositoryRoot;
+        WindowStateStore = new UiWindowStateStore(ConfigDirectory, new AtomicFileStore(), Logger);
+
+        bool createdFromExample = !File.Exists(ConfigPath)
+            && File.Exists(Path.Combine(RepositoryRoot, "config.example.toml"));
+        try
+        {
+            Config = new ConfigLoader(Logger).Load(ConfigPath, createIfMissing: true);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("config", $"Config load failed for {ConfigPath}: {ex.Message}", ex);
+            throw;
+        }
+
+        Logger.Info("config", $"Config loaded and validated: path={ConfigPath}");
+        ProfilesDirectory = ResolveProfilesDirectory(Config, ConfigDirectory);
+        SoulStore = deps.SoulStore ?? new SoulStoreImpl(
+            Path.Combine(ConfigDirectory, SoulStoreImpl.FileName),
+            new AtomicFileStore(),
+            Logger);
+        try
+        {
+            if (SoulStore.EnsureSeeded())
+            {
+                Logger.Info("memory", $"Seeded {SoulStoreImpl.FileName} from default template at {SoulStore.SoulPath}");
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn(
+                "memory",
+                $"Could not seed {SoulStoreImpl.FileName}; continuing with the in-memory default template",
+                ex);
+        }
+
+        ResourceLinksStore = deps.ResourceLinksStore ?? new TrustedResourceLinksStore(
+            Path.Combine(ProfilesDirectory, "memory"),
+            logger: Logger);
+        foreach (GameProfile profile in Config.Profiles.Values)
+        {
+            if (!profile.SupportsMemory)
+            {
+                continue;
+            }
+
+            try
+            {
+                if (ResourceLinksStore.EnsureSeeded(profile.Key, profile.DisplayName))
+                {
+                    Logger.Info(
+                        "memory",
+                        $"Seeded {TrustedResourceLinksStore.FileName} for profile '{profile.Key}'");
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn(
+                    "memory",
+                    $"Could not seed {TrustedResourceLinksStore.FileName} for profile '{profile.Key}'",
+                    ex);
+            }
+        }
+
+        SessionStore = deps.ChatSessionStore ?? new FileChatSessionStore(
+            Path.Combine(ProfilesDirectory, ChatSessionPath.SessionsDirectoryName),
+            new SystemClock(),
+            new AtomicFileStore(),
+            Logger);
+        UiWindowStateLoadResult storedWindowState = WindowStateStore.Load();
+        if (!string.IsNullOrWhiteSpace(profileOverride))
+        {
+            if (!Config.Profiles.ContainsKey(profileOverride))
+            {
+                string available = string.Join(", ", Config.Profiles.Keys);
+                string message = $"Unknown profile '{profileOverride}'. Available profiles: {available}";
+                Logger.Error("config", message);
+                throw new ArgumentException(message);
+            }
+
+            Config.ActiveProfileKey = profileOverride;
+        }
+        else if (!string.IsNullOrWhiteSpace(storedWindowState.State.ActiveProfile))
+        {
+            string persistedProfile = storedWindowState.State.ActiveProfile!;
+            if (Config.Profiles.ContainsKey(persistedProfile))
+            {
+                Config.ActiveProfileKey = persistedProfile;
+            }
+            else
+            {
+                Logger.Debug(
+                    "config",
+                    $"Persisted active profile '{persistedProfile}' is not configured; using '{Config.ActiveProfileKey}'");
+            }
+        }
+
+        Logger.Info(
+            "startup",
+            string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"Resolved config={ConfigPath} repository={RepositoryRoot} created_from_example={(createdFromExample ? "true" : "false")} active_profile={Config.ActiveProfileKey} log_dir={Logger.LogDirectory}"));
+
+        SessionWorkdir = string.IsNullOrWhiteSpace(options.SessionWorkdir)
+            ? AppPaths.SessionWorkdir
+            : Path.GetFullPath(options.SessionWorkdir);
+        Dispatcher = deps.Dispatcher ?? ResolveDispatcher();
+        _toasts = new ToastService(Dispatcher);
+
+        if (Config.Memory.Enabled)
+        {
+            if (deps.MemoryService is not null)
+            {
+                Memory = deps.MemoryService;
+            }
+            else
+            {
+                try
+                {
+                    Memory = new MemoryService(
+                        Config,
+                        acquireLock: true,
+                        strictLock: false,
+                        logger: Logger,
+                        workspaceRoot: RepositoryRoot);
+                }
+                catch (Exception ex)
+                {
+                    _initError = ex;
+                    Memory = null;
+                    Logger.Error("memory", "Failed to initialize memory service", ex);
+                }
+            }
+        }
+
+        EngineStatus engine = SnapshotBuilder.DefaultEngine(Config);
+        MemoryView? initialMemory = null;
+        HandoffInfo? initialHandoff = null;
+        if (Memory is not null)
+        {
+            try
+            {
+                GameProfile active = Config.ActiveProfile();
+                initialMemory = Memory.View(active.Key);
+                initialHandoff = Memory.GetHandoff(active.Key);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("memory", "Could not load initial memory snapshot", ex);
+            }
+        }
+
+        Bus = new UiEventBus(
+            SnapshotBuilder.CreateInitial(Config, engine, initialMemory, initialHandoff),
+            logger: Logger);
+
+        _pob2BuildService = deps.Pob2BuildService
+            ?? new Backseat.Core.Poe2.Pob2BuildService(
+                ProfilesDirectory,
+                new AtomicFileStore(),
+                Logger);
+        if (EnablePob2Integration)
+        {
+            PublishInitialPob2Build();
+            ApplyPob2Watch(Config.ActiveProfileKey);
+        }
+
+        if (Memory is not null)
+        {
+            MemoryToken = GenerateMemoryToken();
+            Logger.RegisterSecret(MemoryToken);
+        }
+
+        IOrchestrator? orchestratorRef = null;
+        var rpcEventBus = new OrchestratorRpcEventBus(
+            () => orchestratorRef is CopilotOrchestrator copilot ? copilot.ActiveTurnId : null,
+            (turnId, label, done) =>
+            {
+                if (!string.IsNullOrWhiteSpace(turnId))
+                {
+                    Bus.EmitToolStep(turnId, label, done);
+                }
+            });
+
+        if (Memory is not null && !string.IsNullOrEmpty(MemoryToken))
+        {
+            string token = MemoryToken!;
+            var rpcApp = new MemoryRpcApp(
+                Memory,
+                Config,
+                token,
+                onCompact: async when =>
+                {
+                    IOrchestrator? orchestrator = orchestratorRef;
+                    if (orchestrator is null)
+                    {
+                        return "skipped";
+                    }
+
+                    CompactionReason reason = string.Equals(when, "now", StringComparison.Ordinal)
+                        ? CompactionReason.Manual
+                        : CompactionReason.Voice;
+                    return await orchestrator.RequestCompactionAsync(reason, when).ConfigureAwait(false);
+                },
+                bus: rpcEventBus,
+                logger: Logger);
+            RpcServer = rpcApp.CreateServer(Logger);
+            _ownsRpcServer = true;
+        }
+
+        ClientLogTracker? clientLogTracker = null;
+        if (!deps.DisableClientLog && Config.Poe2.Enabled)
+        {
+            if (deps.ClientLogTracker is not null)
+            {
+                clientLogTracker = deps.ClientLogTracker;
+            }
+            else
+            {
+                try
+                {
+                    clientLogTracker = new ClientLogTracker(Config.Poe2.ClientLogPath, logger: Logger);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn("poe2", "PoE2 Client.txt tracking unavailable; continuing without it", ex);
+                }
+            }
+        }
+
+        ClientLog = clientLogTracker;
+
+        string? locatedMemCli = null;
+        if (!string.IsNullOrWhiteSpace(deps.MemCliPath))
+        {
+            string explicitPath = Path.GetFullPath(deps.MemCliPath);
+            if (File.Exists(explicitPath))
+            {
+                locatedMemCli = explicitPath;
+            }
+        }
+
+        locatedMemCli ??= MemCliLocator.Locate(RepositoryRoot, baseDirectory: AppContext.BaseDirectory);
+        MemCliPath = locatedMemCli;
+        if (locatedMemCli is null)
+        {
+            Logger.Warn(
+                "memory",
+                "backseat-mem.exe was not found; memory tool setup will fail for agy sessions until it is built.");
+        }
+        else
+        {
+            Logger.Info("memory", $"Located backseat-mem helper at {locatedMemCli}");
+        }
+
+        Func<GameProfile, string>? pob2ContextProvider = EnablePob2Integration
+            ? profile => _pob2BuildService.RenderPromptBlock(profile.Key)
+            : null;
+        BackseatAgySetup? agySessionSetup = null;
+        if (Memory is not null && !string.IsNullOrEmpty(MemoryToken))
+        {
+            agySessionSetup = new BackseatAgySetup(
+                Memory,
+                rpcUrl: () => RpcServer?.BaseUrl ?? string.Empty,
+                memToken: MemoryToken!,
+                memoryConfig: Config.Memory,
+                memCliPath: MemCliPath ?? string.Empty,
+                shell: AgyShell.PowerShell,
+                denyWritePaths: [RepositoryRoot, ConfigPath, ConfigDirectory],
+                liveCharacter: () => LiveCharacterName(clientLogTracker),
+                logger: Logger,
+                pob2ContextProvider: pob2ContextProvider,
+                soulStore: SoulStore,
+                resourceLinksStore: ResourceLinksStore);
+        }
+
+        CliSessionSetup CreateCliSessionSetup() => new(
+            Memory!,
+            rpcUrl: () => RpcServer?.BaseUrl ?? string.Empty,
+            memToken: MemoryToken!,
+            memoryConfig: Config.Memory,
+            memCliPath: MemCliPath ?? string.Empty,
+            denyWritePaths: [RepositoryRoot, ConfigPath, ConfigDirectory],
+            liveCharacter: () => LiveCharacterName(clientLogTracker),
+            logger: Logger,
+            pob2ContextProvider: pob2ContextProvider,
+            soulStore: SoulStore,
+            resourceLinksStore: ResourceLinksStore);
+
+        bool setupErrorSent = false;
+        void HandleSetupError(Exception ex)
+        {
+            if (setupErrorSent)
+            {
+                return;
+            }
+
+            setupErrorSent = true;
+            Bus.EmitError(new UiErrorInfo
+            {
+                Code = "memory_tools_unavailable",
+                Title = "Memory tools unavailable",
+                Message = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message,
+                Hint = "Voice and chat still work. Restart Backseat to retry memory tools.",
+                Recoverable = true,
+            });
+        }
+
+        ILlmBackend CreateProviderBackend(string providerKey)
+        {
+            string key = LlmProviderCatalog.NormalizeKey(providerKey);
+            string providerWorkdir = Path.Combine(SessionWorkdir, key);
+            IAgySessionSetup? setup = key == LlmProviderCatalog.Agy
+                ? agySessionSetup
+                : Memory is not null && !string.IsNullOrEmpty(MemoryToken)
+                    ? CreateCliSessionSetup()
+                    : null;
+            return key switch
+            {
+                LlmProviderCatalog.Claude => new ClaudeCliBackend(
+                    Config.Llm,
+                    logger: Logger,
+                    workdir: providerWorkdir,
+                    sessionSetup: setup),
+                LlmProviderCatalog.Codex => new CodexCliBackend(
+                    Config.Llm,
+                    logger: Logger,
+                    workdir: providerWorkdir,
+                    sessionSetup: setup),
+                LlmProviderCatalog.Omp => new OmpCliBackend(
+                    Config.Llm,
+                    logger: Logger,
+                    workdir: providerWorkdir,
+                    sessionSetup: setup),
+                _ => new AgyBackend(
+                    Config.Llm,
+                    logger: Logger,
+                    workdir: SessionWorkdir,
+                    sessionSetup: agySessionSetup,
+                    onRecycle: reason => orchestratorRef?.HandleBackendRecycle(reason),
+                    onSetupError: HandleSetupError),
+            };
+        }
+
+        if (deps.LlmBackend is not null)
+        {
+            LlmBackend = deps.LlmBackend;
+        }
+        else
+        {
+            LlmBackend = new SwitchableLlmBackend(Config.Llm, CreateProviderBackend, Logger);
+        }
+
+        Recorder = deps.Recorder ?? new WasapiRecorder(Config.Audio, Logger);
+        Player = deps.Player ?? new WasapiPlayer(Config.Audio, Logger);
+        SpeechToText = deps.SpeechToText ?? new LazySpeechToText(
+            _ => new WhisperSpeechToText(Config, Logger),
+            Config.Stt.Model,
+            NormalizeDevice(Config.Stt.Device),
+            _lifetime.Token);
+        PocketTtsModelManager = deps.PocketTtsModelManager
+            ?? new PocketTtsModelStore(logger: Logger);
+        SupertonicModelManager = deps.SupertonicModelManager
+            ?? new SupertonicModelStore(logger: Logger);
+        SwitchableTextToSpeech? switchableTts = null;
+        if (deps.TextToSpeech is not null)
+        {
+            TextToSpeech = deps.TextToSpeech;
+        }
+        else
+        {
+            switchableTts = new SwitchableTextToSpeech(
+                Config,
+                kokoroFactory: () => new KokoroTextToSpeech(Config, Logger, autoInstallCudnn: false),
+                pocketFactory: () => new PocketTextToSpeech(Config, PocketTtsModelManager, Logger),
+                logger: Logger,
+                pocketModelManager: PocketTtsModelManager,
+                supertonicFactory: () => new SupertonicTextToSpeech(Config, SupertonicModelManager, Logger),
+                supertonicModelManager: SupertonicModelManager);
+            TextToSpeech = switchableTts;
+        }
+
+        if (!deps.DisableChimes)
+        {
+            if (deps.Chimes is not null)
+            {
+                Chimes = deps.Chimes;
+            }
+            else
+            {
+                try
+                {
+                    Chimes = new ChimePlayer(Config.Audio, Player, Logger);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn("audio", "Audio cues unavailable; continuing without chimes", ex);
+                }
+            }
+        }
+
+        ScreenCapture = deps.ScreenCapture ?? new ScreenCaptureService();
+        Clipboard = deps.Clipboard ?? new ClipboardWin32();
+        VoiceActivityDetector = deps.VoiceActivityDetector ?? new SileroVoiceActivityDetector(logger: Logger);
+
+        if (deps.Orchestrator is not null)
+        {
+            Orchestrator = deps.Orchestrator;
+        }
+        else
+        {
+            Orchestrator = new CopilotOrchestrator(
+                Config,
+                SpeechToText,
+                TextToSpeech,
+                LlmBackend,
+                Recorder,
+                Player,
+                ScreenCapture,
+                Clipboard,
+                chimes: Chimes,
+                memory: Memory,
+                eventSink: Bus,
+                clientLog: clientLogTracker,
+                gearLockerFactory: path => new GearLocker(path),
+                logger: Logger,
+                imageImporter: new ImageCodecImporter(Logger),
+                vad: VoiceActivityDetector,
+                sessions: SessionStore,
+                pob2BuildService: _pob2BuildService,
+                soulStore: SoulStore,
+                resourceLinksStore: ResourceLinksStore);
+        }
+
+        orchestratorRef = Orchestrator;
+        if (EnablePob2Integration)
+        {
+            _pob2BuildService.SnapshotChanged += HandlePob2SnapshotChanged;
+        }
+
+        _profileSubscription = Bus.Subscribe(HandleHostBusEvent);
+
+        _clipboardWatcher = deps.ClipboardWatcher ?? new ClipboardWatcherService(Logger);
+        IClock clock = new SystemClock();
+        _clipboardAutoStage = new ClipboardAutoStageController(
+            Config,
+            Clipboard,
+            Orchestrator,
+            _clipboardWatcher,
+            Clipboard as IClipboardWriteNotifier,
+            clock,
+            Logger,
+            extraWatcherDemand: IsGearAutoCaptureWatcherDemandOpen);
+
+        Hotkeys = deps.Hotkeys ?? new HotkeyListenerService(Config.Hotkeys, logger: Logger);
+        Hotkeys.PttReceived += evt => EnqueueOrchestratorEvent(
+            () => Orchestrator.HandlePttAsync(evt),
+            "PTT");
+        Hotkeys.ActionReceived += HandleKeyboardActionReceived;
+        ControllerHotkeys = deps.ControllerHotkeys
+            ?? new ControllerHotkeyService(Config.ControllerHotkeys, logger: Logger);
+        ControllerHotkeys.PttReceived += HandleControllerPttReceived;
+        ControllerHotkeys.ActionReceived += HandleControllerActionReceived;
+        _hotkeyConsumerTask = Task.Run(ProcessHotkeyEventsAsync);
+
+        var configService = new ConfigService(ConfigPath, Config, new AtomicFileStore(), Logger);
+        SettingsViewModel? settingsVmRef = null;
+        Func<string, CancellationToken, Task>? onTtsEngineChanged = null;
+        if (switchableTts is not null)
+        {
+            SwitchableTextToSpeech engineSwitch = switchableTts;
+            onTtsEngineChanged = async (engineKey, ct) =>
+            {
+                await engineSwitch.SwitchEngineAsync(engineKey, ct).ConfigureAwait(false);
+                RefreshTtsEngineStatus(engineSwitch);
+                settingsVmRef?.RefreshTtsModelStatuses();
+            };
+        }
+
+        Settings = new SettingsServiceAdapter(
+            configService,
+            Bus,
+            Hotkeys,
+            Logger,
+            Orchestrator,
+            vad: VoiceActivityDetector,
+            onAutoStageConfigChanged: () => _clipboardAutoStage.NotifyConfigChanged(),
+            onPob2PathChanged: HandlePob2PathChanged,
+            onTtsEngineChanged: onTtsEngineChanged,
+            controllerHotkeys: ControllerHotkeys);
+
+        var guideStore = new GuideStore(
+            RepositoryRoot,
+            key => Config.Profiles.TryGetValue(key, out GameProfile? profile) ? profile : null,
+            atomicFileStore: new AtomicFileStore(),
+            clock: new SystemClock(),
+            onPromptUpdated: (key, content) => Orchestrator.ReloadProfilePromptAsync(key, content),
+            logger: Logger);
+        Guides = guideStore;
+
+        Profiles = new ProfileDocumentService(
+            Config,
+            Orchestrator,
+            guideStore,
+            RepositoryRoot,
+            new AtomicFileStore(),
+            Logger);
+        ProfileManager = new ProfileManagerService(
+            configService,
+            Orchestrator,
+            RepositoryRoot,
+            memory: Memory,
+            guides: guideStore,
+            sink: Bus,
+            fileStore: new AtomicFileStore(),
+            logger: Logger);
+
+        AudioDevices = deps.AudioDeviceService ?? new WasapiDeviceService(Logger);
+        Func<string, string, string, double, CancellationToken, SpeechPcm>? previewSynthesizeWithEngine =
+            null;
+        if (switchableTts is not null)
+        {
+            previewSynthesizeWithEngine = switchableTts.SynthesizeWithEngine;
+        }
+
+        AudioTestService = deps.AudioTestService
+            ?? new Backseat.Windows.Audio.AudioTestService(
+                Logger,
+                textToSpeech: TextToSpeech,
+                vad: VoiceActivityDetector,
+                synthesizeWithEngine: previewSynthesizeWithEngine);
+        VoicePreviewService = deps.VoicePreviewService ?? AudioTestService as IVoicePreviewService;
+        VoiceCatalog = deps.VoiceCatalog ?? new KokoroVoiceCatalog();
+        HotkeyDiagnostics = deps.HotkeyDiagnostics ?? new HotkeyDiagnosticsLauncher(Logger);
+        LlmModelDiscovery = deps.LlmModelDiscoveryService
+            ?? new LlmModelDiscoveryService(Config.Llm, Logger);
+        var providerDetector = new CliProviderDetector();
+
+        if (clientLogTracker is not null)
+        {
+            ClientLogPoller = new ClientLogPoller(
+                clientLogTracker,
+                Bus,
+                intervalSeconds: 2.0,
+                initialSnapshot: Bus.Snapshot.ClientLog,
+                logger: Logger);
+        }
+
+        ShellViewModel? shellRef = null;
+        var liveVm = new LiveViewModel(
+            Dispatcher,
+            _toasts,
+            Orchestrator,
+            Memory,
+            Clipboard,
+            onNavigateCharacterNotes: () => shellRef?.ShowCharacterNotes(),
+            onNavigateCharacterGearSlot: slot => shellRef?.ShowCharacterGearSlot(slot),
+            onNavigateGuides: () => shellRef?.ShowGuides(),
+            profileDocuments: Profiles,
+            supportsCompaction: () => LlmBackend.SupportsCompaction,
+            configService: Settings,
+            chatSessions: SessionStore,
+            stageMatcher: new BuildStageMatcher(),
+            gearDiffCalculator: new GearDiffCalculator(),
+            modelDiscovery: LlmModelDiscovery,
+            isPlayerProfilePromptDismissed: IsPlayerProfilePromptDismissed,
+            onDismissPlayerProfilePrompt: DismissPlayerProfilePrompt,
+            initialCompanionWidth: storedWindowState.State.CompanionWidth,
+            onCompanionWidthChanged: SaveCompanionWidth,
+            createQuickGame: QuickAddGameAsync,
+            resourceLinksStore: ResourceLinksStore);
+        var guidesVm = new GuidesViewModel(
+            Dispatcher,
+            _toasts,
+            Profiles,
+            guideStore);
+        var pob2BuildVm = new Pob2BuildViewModel(
+            _pob2BuildService,
+            profileKey: Config.ActiveProfileKey,
+            clock: clock);
+        var characterVm = new CharacterViewModel(
+            Dispatcher,
+            _toasts,
+            Orchestrator,
+            Memory,
+            Clipboard,
+            Bus,
+            pob2Build: pob2BuildVm,
+            soulStore: SoulStore,
+            guidesViewModel: guidesVm,
+            clipboardWatcher: _clipboardWatcher,
+            clipboardWriteNotifier: Clipboard as IClipboardWriteNotifier,
+            onGearAutoCaptureStateChanged: () => _clipboardAutoStage.NotifyConfigChanged(),
+            clock: clock);
+        var settingsVm = new SettingsViewModel(
+            Dispatcher,
+            _toasts,
+            Settings,
+            AudioDevices,
+            audioTest: AudioTestService,
+            hotkeyDiagnostics: HotkeyDiagnostics,
+            voicePreview: VoicePreviewService,
+            voiceCatalog: VoiceCatalog,
+            vad: VoiceActivityDetector,
+            profileManager: ProfileManager,
+            providerDetector: providerDetector,
+            modelDiscovery: LlmModelDiscovery,
+            soulStore: SoulStore,
+            pocketTtsModelManager: PocketTtsModelManager,
+            supertonicModelManager: SupertonicModelManager,
+            resourceLinksStore: ResourceLinksStore,
+            controllerHotkeys: ControllerHotkeys);
+        settingsVmRef = settingsVm;
+        shellRef = new ShellViewModel(
+            Dispatcher,
+            _toasts,
+            Orchestrator,
+            Settings,
+            Profiles,
+            guideStore,
+            AudioDevices,
+            Clipboard,
+            Memory,
+            liveVm,
+            characterVm,
+            guidesVm,
+            settingsVm,
+            events: Bus,
+            onDismissPlayerProfilePrompt: DismissPlayerProfilePrompt,
+            createQuickGame: QuickAddGameAsync);
+        Shell = shellRef;
+        settingsVm.ClearChatCommand = liveVm.ResetSessionCommand;
+        settingsVm.CompactNowCommand = liveVm.CompactCommand;
+        _character = characterVm;
+        BeginModelDiscovery(providerDetector);
+
+        _prepareCuda = deps.PrepareCuda;
+        _prepareCudaWithProgress = deps.PrepareCuda is null
+            ? (ct, progress) => PrepareCudaRuntimeAsync(Config, Logger, deps, ct, progress)
+            : null;
+    }
+
+    public StartupOptions Options { get; }
+
+    public string RepositoryRoot { get; }
+
+    public string ConfigPath { get; }
+
+    public string ConfigDirectory { get; }
+
+    public string ProfilesDirectory { get; }
+
+    public IChatSessionStore SessionStore { get; }
+
+    public UiWindowStateStore WindowStateStore { get; }
+
+    public string LoggerDirectory { get; }
+
+    public AppConfig Config { get; }
+
+    public RotatingFileLogger Logger { get; }
+
+    public IUiDispatcher Dispatcher { get; }
+
+    public UiEventBus Bus { get; }
+
+    public ShellViewModel Shell { get; }
+
+    private async Task<ProfileRecord> QuickAddGameAsync(string gameName, CancellationToken ct)
+    {
+        ProfileRecord record = await ProfileManager
+            .CreateQuickGameProfileAsync(gameName, activate: true, ct)
+            .ConfigureAwait(false);
+        if (Memory is not null && ProfilePolicies.SupportsMemory(record.Key))
+        {
+            try
+            {
+                MemoryView view = Memory.View(record.Key);
+                Bus.EmitMemoryUpdated(view, []);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn(
+                    "memory",
+                    $"Could not refresh memory snapshot after quick-adding profile '{record.Key}'",
+                    ex);
+            }
+        }
+
+        return record;
+    }
+
+    public IOrchestrator Orchestrator { get; }
+
+    public IMemoryService? Memory { get; }
+
+    public ISpeechToText SpeechToText { get; }
+
+    public ITextToSpeech TextToSpeech { get; }
+
+    public IPocketTtsModelManager PocketTtsModelManager { get; }
+
+    public ISupertonicModelManager SupertonicModelManager { get; }
+
+    public ILlmBackend LlmBackend { get; }
+
+    public IAudioRecorder Recorder { get; }
+
+    public IAudioPlayer Player { get; }
+
+    public IScreenCapture ScreenCapture { get; }
+
+    public IClipboard Clipboard { get; }
+
+    public IClipboardWatcher ClipboardWatcher => _clipboardWatcher;
+
+    public IPob2BuildService Pob2BuildService => _pob2BuildService;
+
+    public SoulStoreImpl SoulStore { get; }
+
+    public TrustedResourceLinksStore ResourceLinksStore { get; }
+
+    public IHotkeyService Hotkeys { get; }
+
+    public IControllerHotkeyService ControllerHotkeys { get; }
+
+    public ChimePlayer? Chimes { get; }
+
+    public ClientLogTracker? ClientLog { get; }
+
+    public ClientLogPoller? ClientLogPoller { get; }
+
+    public LoopbackHttpServer? RpcServer { get; }
+
+    public IConfigService Settings { get; }
+
+    public IGuideService Guides { get; }
+
+    public IProfileDocumentService Profiles { get; }
+
+    public IProfileManager ProfileManager { get; }
+
+    public IAudioDeviceService AudioDevices { get; }
+
+    public IAudioTestService AudioTestService { get; }
+
+    public IVoicePreviewService? VoicePreviewService { get; }
+
+    public IVoiceCatalog VoiceCatalog { get; }
+
+    public ILlmModelDiscoveryService LlmModelDiscovery { get; }
+
+    public IHotkeyDiagnosticsLauncher HotkeyDiagnostics { get; }
+
+    public IVoiceActivityDetector VoiceActivityDetector { get; }
+
+    public string? MemoryToken { get; }
+
+    public string? MemCliPath { get; }
+
+    public string SessionWorkdir { get; }
+
+    public bool IsShutdown { get; private set; }
+
+    public Task StartAsync(CancellationToken ct = default)
+    {
+        lock (_startGate)
+        {
+            _startTask ??= Task.Run(() => StartCoreAsync(ct), CancellationToken.None);
+            return _startTask;
+        }
+    }
+
+    public Task InitializeAsync(CancellationToken ct = default) => StartAsync(ct);
+
+    public Task ShutdownAsync()
+    {
+        lock (_shutdownGate)
+        {
+            _shutdownTask ??= ShutdownCoreAsync();
+            return _shutdownTask;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        await ShutdownAsync().ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        try
+        {
+            ShutdownAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", "Shutdown failed", ex);
+        }
+    }
+
+    private async Task StartCoreAsync(CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        CancellationToken ct = linked.Token;
+        await Shell.InitializeAsync().ConfigureAwait(false);
+        if (_initError is not null)
+        {
+            Logger.Error("startup", "Fatal engine initialization failure", _initError);
+            Bus.EmitError(new UiErrorInfo
+            {
+                Code = "startup_failed",
+                Title = "Engine startup failed",
+                Message = string.IsNullOrWhiteSpace(_initError.Message)
+                    ? _initError.GetType().Name
+                    : _initError.Message,
+                Hint = "Check CUDA drivers, audio devices, and agy login.",
+                Recoverable = false,
+            });
+            return;
+        }
+
+        try
+        {
+            _clipboardAutoStage.Start();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("poe2", "Clipboard auto-stage watcher failed to start", ex);
+        }
+
+        var coordinator = new StartupCoordinator(
+            Config,
+            Bus,
+            Orchestrator,
+            SpeechToText,
+            TextToSpeech,
+            LlmBackend,
+            Hotkeys,
+            Logger,
+            RpcServer,
+            ClientLogPoller,
+            prepareCuda: _prepareCuda,
+            prepareCudaWithProgress: _prepareCudaWithProgress,
+            vad: VoiceActivityDetector,
+            onTtsWarmedUp: () => Shell.Settings.RefreshTtsModelStatuses());
+        await coordinator.RunAsync(ct).ConfigureAwait(false);
+
+        // ControllerHotkeyService.Start is a no-op (zero threads, zero XInput
+        // calls) when ControllerHotkeys.Enabled is false.
+        try
+        {
+            ControllerHotkeys.Start();
+            Logger.Info("controller", "Controller hotkey service started");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("controller", "Controller hotkey service failed to start", ex);
+        }
+    }
+
+    private async Task ShutdownCoreAsync()
+    {
+        try
+        {
+            _lifetime.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        Task? startTask;
+        lock (_startGate)
+        {
+            startTask = _startTask;
+        }
+
+        if (startTask is { IsCompleted: false })
+        {
+            try
+            {
+                await startTask.WaitAsync(StartupCancelShutdownTimeout).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Startup is allowed to be mid-flight during a bounded shutdown.
+            }
+        }
+
+        try
+        {
+            ControllerHotkeys.PttReceived -= HandleControllerPttReceived;
+            ControllerHotkeys.ActionReceived -= HandleControllerActionReceived;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", "Controller hotkey unsubscribe failed", ex);
+        }
+
+        try
+        {
+            ControllerHotkeys.Stop();
+            Logger.Info("shutdown", "Controller hotkey service stopped");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", "Controller hotkey service stop failed", ex);
+        }
+
+        try
+        {
+            Hotkeys.Stop();
+            Logger.Info("shutdown", "Hotkey listener stopped");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", "Hotkey listener stop failed", ex);
+        }
+
+        if (EnablePob2Integration)
+        {
+            _pob2BuildService.SnapshotChanged -= HandlePob2SnapshotChanged;
+        }
+
+        _profileSubscription?.Dispose();
+        DisposeQuietly(_clipboardAutoStage, "clipboard auto-stage");
+
+        CompleteHotkeyChannel();
+        try
+        {
+            await _hotkeyConsumerTask.WaitAsync(HotkeyDrainShutdownTimeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            Logger.Warn(
+                "shutdown",
+                $"Hotkey event queue did not drain within {HotkeyDrainShutdownTimeout.TotalMilliseconds:0} ms");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", "Hotkey event queue drain failed", ex);
+        }
+
+        if (ClientLogPoller is not null)
+        {
+            try
+            {
+                await ClientLogPoller.StopAsync().WaitAsync(PollerStopShutdownTimeout).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("shutdown", "Client.txt poller stop failed", ex);
+            }
+        }
+
+        bool orchestratorClosed = false;
+        try
+        {
+            await Orchestrator.CloseAsync().WaitAsync(OrchestratorCloseShutdownTimeout).ConfigureAwait(false);
+            orchestratorClosed = true;
+            Logger.Info("shutdown", "Orchestrator closed");
+        }
+        catch (TimeoutException)
+        {
+            Logger.Warn(
+                "shutdown",
+                $"Orchestrator close timed out after {OrchestratorCloseShutdownTimeout.TotalSeconds:0.#} seconds");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", "Orchestrator close failed", ex);
+        }
+        finally
+        {
+            if (!orchestratorClosed)
+            {
+                try
+                {
+                    await LlmBackend.CloseAsync()
+                        .WaitAsync(LlmFallbackCloseShutdownTimeout)
+                        .ConfigureAwait(false);
+                    Logger.Info("shutdown", "LLM backend closed during shutdown fallback");
+                }
+                catch (TimeoutException)
+                {
+                    Logger.Warn("shutdown", "LLM backend close timed out during shutdown fallback");
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn("shutdown", "LLM backend close failed during shutdown fallback", ex);
+                }
+            }
+        }
+        DisposeQuietly(ProfileManager, "profile manager");
+        DisposeQuietly(_pob2BuildService, "PoB2 build service");
+
+        if (RpcServer is not null && _ownsRpcServer)
+        {
+            try
+            {
+                await RpcServer.StopAsync().WaitAsync(RpcStopShutdownTimeout).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("shutdown", "Memory RPC server stop failed", ex);
+            }
+
+            try
+            {
+                RpcServer.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("shutdown", "Memory RPC server dispose failed", ex);
+            }
+        }
+
+        if (Memory is not null)
+        {
+            try
+            {
+                Memory.Close();
+                Logger.Info("shutdown", "Memory service closed");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("shutdown", "Memory service close failed", ex);
+            }
+        }
+
+        DisposeQuietly(SpeechToText, "speech-to-text");
+        DisposeQuietly(TextToSpeech, "text-to-speech");
+        DisposeQuietly(Hotkeys, "hotkey listener");
+        DisposeQuietly(ControllerHotkeys, "controller hotkey service");
+
+        await DisposeUiResourceAsync(() => Shell.Dispose(), "shell").ConfigureAwait(false);
+        await DisposeUiResourceAsync(
+            () => DisposeQuietly(HotkeyDiagnostics, "hotkey diagnostics"),
+            "hotkey diagnostics").ConfigureAwait(false);
+        DisposeQuietly(AudioTestService, "audio test");
+        DisposeQuietly(Settings, "settings service");
+        DisposeQuietly(LlmModelDiscovery, "model discovery");
+        if (VoiceActivityDetector is IDisposable disposableVad)
+        {
+            DisposeQuietly(disposableVad, "voice activity detector");
+        }
+
+        await DisposeUiResourceAsync(() => _character.Dispose(), "character").ConfigureAwait(false);
+        await DisposeUiResourceAsync(() => _toasts.Dispose(), "toasts").ConfigureAwait(false);
+        Logger.Info("shutdown", "UI resources disposed");
+
+        if (_ownsLogger)
+        {
+            Logger.Dispose();
+        }
+
+        _lifetime.Dispose();
+        IsShutdown = true;
+    }
+
+    private bool IsPlayerProfilePromptDismissed(string profileKey)
+    {
+        if (string.IsNullOrWhiteSpace(profileKey))
+        {
+            return false;
+        }
+
+        string normalized = profileKey.Trim().ToLowerInvariant();
+        lock (_dismissStateGate)
+        {
+            UiWindowState state = WindowStateStore.Load().State;
+            if (state.DismissedPlayerProfilePrompts is null)
+            {
+                return false;
+            }
+
+            foreach (string? stored in state.DismissedPlayerProfilePrompts)
+            {
+                if (string.Equals(
+                    stored?.Trim().ToLowerInvariant(),
+                    normalized,
+                    StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    private void SaveCompanionWidth(int width)
+    {
+        lock (_dismissStateGate)
+        {
+            UiWindowState state = WindowStateStore.Load().State;
+            UiWindowState updated = state with
+            {
+                CompanionWidth = UiWindowState.ClampCompanionWidth(width),
+            };
+            if (!WindowStateStore.Save(updated))
+            {
+                Logger.Warn("ui", "Could not persist companion width");
+            }
+        }
+    }
+
+    private void DismissPlayerProfilePrompt(string profileKey)
+    {
+        if (string.IsNullOrWhiteSpace(profileKey))
+        {
+            return;
+        }
+
+        string normalized = profileKey.Trim().ToLowerInvariant();
+        if (normalized.Length == 0)
+        {
+            return;
+        }
+
+        lock (_dismissStateGate)
+        {
+            UiWindowState state = WindowStateStore.Load().State;
+            var keys = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (state.DismissedPlayerProfilePrompts is not null)
+            {
+                foreach (string? stored in state.DismissedPlayerProfilePrompts)
+                {
+                    string key = (stored ?? string.Empty).Trim().ToLowerInvariant();
+                    if (key.Length > 0 && seen.Add(key))
+                    {
+                        keys.Add(key);
+                    }
+                }
+            }
+
+            if (seen.Add(normalized))
+            {
+                keys.Add(normalized);
+            }
+
+            UiWindowState updated = state with { DismissedPlayerProfilePrompts = keys };
+            if (!WindowStateStore.Save(updated))
+            {
+                Logger.Warn(
+                    "ui",
+                    $"Could not persist dismissed player profile prompt for '{normalized}'");
+            }
+        }
+    }
+
+    private void PublishInitialPob2Build()
+    {
+        try
+        {
+            Bus.EmitPob2Build(_pob2BuildService.GetSummary(Config.ActiveProfileKey));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("poe2", "Failed to publish initial PoB2 build summary", ex);
+        }
+    }
+
+    private void HandlePob2SnapshotChanged(string profileKey, Pob2BuildSnapshot? snapshot)
+    {
+        if (!string.Equals(profileKey, Config.ActiveProfileKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            Bus.EmitPob2Build(snapshot?.ToSummary());
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("poe2", "Failed to publish PoB2 build summary", ex);
+        }
+
+        try
+        {
+            Orchestrator.NotifyPob2BuildChanged(snapshot);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("poe2", "Failed to notify orchestrator of PoB2 build change", ex);
+        }
+    }
+
+    private void HandleHostBusEvent(UiEvent evt)
+    {
+        if (evt is not UiProfileChangedEvent profileEvent)
+        {
+            return;
+        }
+
+        string activeKey = string.IsNullOrWhiteSpace(profileEvent.ActiveKey)
+            ? Config.ActiveProfileKey
+            : profileEvent.ActiveKey;
+        if (EnablePob2Integration)
+        {
+            try
+            {
+                _pob2BuildService.WatchConfiguredPath(
+                    activeKey,
+                    IsPob2WatchEnabled(activeKey) ? Config.Poe2.Pob2BuildPath : null);
+                Bus.EmitPob2Build(_pob2BuildService.GetSummary(activeKey));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("poe2", "Failed to refresh PoB2 build state on profile switch", ex);
+            }
+        }
+
+        try
+        {
+            _clipboardAutoStage.NotifyConfigChanged();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("poe2", "Failed to refresh clipboard auto-stage state on profile switch", ex);
+        }
+    }
+
+    private bool IsGearAutoCaptureWatcherDemandOpen()
+    {
+        if (_character is null || !_character.Gear.IsAutoCaptureEnabled || !Config.Poe2.Enabled)
+        {
+            return false;
+        }
+
+        try
+        {
+            return Poe2ProfileHelper.IsPoe2Profile(Config.ActiveProfile());
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private bool IsPob2WatchEnabled(string? profileKey)
+    {
+        if (!Config.Poe2.Enabled)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(profileKey)
+            && !string.Equals(profileKey, Config.ActiveProfileKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            return Poe2ProfileHelper.IsPoe2Profile(Config.ActiveProfile());
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private void ApplyPob2Watch(string? profileKey)
+    {
+        string key = string.IsNullOrWhiteSpace(profileKey) ? Config.ActiveProfileKey : profileKey;
+        _pob2BuildService.WatchConfiguredPath(
+            key,
+            IsPob2WatchEnabled(key) ? Config.Poe2.Pob2BuildPath : null);
+    }
+
+    private void HandlePob2PathChanged(string profileKey, string? nextPath)
+    {
+        if (!EnablePob2Integration)
+        {
+            return;
+        }
+
+        bool watchEnabled = IsPob2WatchEnabled(profileKey);
+        try
+        {
+            _pob2BuildService.WatchConfiguredPath(profileKey, watchEnabled ? nextPath : null);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("poe2", $"Failed to watch PoB2 build path for profile '{profileKey}'", ex);
+        }
+
+        if (!watchEnabled || string.IsNullOrWhiteSpace(nextPath))
+        {
+            return;
+        }
+
+        CancellationToken token;
+        try
+        {
+            token = _lifetime.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _pob2BuildService.SyncFromConfiguredPathAsync(profileKey, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("poe2", $"PoB2 sync from configured path failed for profile '{profileKey}'", ex);
+            }
+        }, CancellationToken.None);
+    }
+
+    private void BeginModelDiscovery(CliProviderDetector providerDetector)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var providers = new List<string>();
+                string active = LlmProviderCatalog.NormalizeKey(Config.Llm.Provider);
+                providers.Add(LlmProviderCatalog.IsKnown(active)
+                    ? active
+                    : LlmProviderCatalog.DefaultProviderKey);
+                foreach (ProviderAvailability availability in providerDetector.DetectAll())
+                {
+                    if (availability.Installed
+                        && !providers.Contains(availability.Provider, StringComparer.Ordinal))
+                    {
+                        providers.Add(availability.Provider);
+                    }
+                }
+
+                foreach (string provider in providers)
+                {
+                    if (_lifetime.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    try
+                    {
+                        await LlmModelDiscovery
+                            .RefreshAsync(provider, forceRefresh: false, _lifetime.Token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        Logger.Warn("llm", $"Model discovery refresh failed for {provider}", ex);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("llm", "Model discovery startup sweep failed", ex);
+            }
+        });
+    }
+
+    private async Task DisposeUiResourceAsync(Action dispose, string label)
+    {
+        try
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                dispose();
+                return;
+            }
+
+            Task dispatchTask;
+            try
+            {
+                dispatchTask = Dispatcher.InvokeAsync(dispose);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+            {
+                Logger.Warn("shutdown", $"UI dispatcher unavailable for {label}; disposing directly", ex);
+                dispose();
+                return;
+            }
+
+            try
+            {
+                await dispatchTask.WaitAsync(UiDisposalShutdownTimeout).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (dispatchTask.IsCanceled || ex is TimeoutException)
+            {
+                Logger.Warn("shutdown", $"UI dispatcher did not complete {label} disposal; disposing directly", ex);
+                dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", $"UI resource disposal failed ({label})", ex);
+        }
+    }
+
+    private void DisposeQuietly(object? target, string label)
+    {
+        if (target is not IDisposable disposable)
+        {
+            return;
+        }
+
+        try
+        {
+            disposable.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", $"Failed to dispose {label}", ex);
+        }
+    }
+
+    private void HandleKeyboardActionReceived(ActionEvent evt)
+    {
+        if (evt.Action == HotkeyActionKind.ToggleMute)
+        {
+            EnqueueOrchestratorEvent(ToggleMuteActionAsync, "toggle mute");
+            return;
+        }
+
+        EnqueueOrchestratorEvent(
+            () => Orchestrator.HandleActionAsync(evt),
+            "hotkey action");
+    }
+
+    private void HandleControllerPttReceived(PttEvent evt)
+    {
+        EnqueueOrchestratorEvent(
+            () => Orchestrator.HandlePttAsync(evt),
+            "controller PTT");
+    }
+
+    private void HandleControllerActionReceived(ActionEvent evt)
+    {
+        if (evt.Action == HotkeyActionKind.ToggleMute)
+        {
+            EnqueueOrchestratorEvent(ToggleMuteActionAsync, "controller toggle mute");
+            return;
+        }
+
+        EnqueueOrchestratorEvent(
+            () => Orchestrator is CopilotOrchestrator copilot
+                ? copilot.HandleControllerActionAsync(evt)
+                : Orchestrator.HandleActionAsync(evt),
+            "controller action");
+    }
+
+    private async Task ToggleMuteActionAsync()
+    {
+        bool nextMuted = !Config.Audio.TtsMuted;
+        if (nextMuted)
+        {
+            // Play the mute cue before muting so the player hears confirmation.
+            PlayControllerChime(ChimeKind.MuteOn);
+        }
+
+        try
+        {
+            await Settings.PatchAsync(new ConfigPatch
+            {
+                Audio = new AudioConfigPatch { TtsMuted = nextMuted },
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("controller", $"Controller mute toggle failed: {ex.Message}", ex);
+            return;
+        }
+
+        if (!nextMuted)
+        {
+            PlayControllerChime(ChimeKind.MuteOff);
+        }
+
+        PublishControllerDetail(
+            nextMuted ? "Controller: Voice muted" : "Controller: Voice unmuted");
+    }
+
+    private void PlayControllerChime(ChimeKind kind)
+    {
+        if (Chimes is null || !Config.Audio.ChimesEnabled)
+        {
+            return;
+        }
+
+        try
+        {
+            Chimes.Play(kind);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("audio", $"Failed to play controller chime '{kind.ToCueName()}'", ex);
+        }
+    }
+
+    private void PublishControllerDetail(string detail)
+    {
+        if (Orchestrator is CopilotOrchestrator copilot)
+        {
+            copilot.PublishControllerDetail(detail);
+            return;
+        }
+
+        try
+        {
+            UiSnapshot snapshot = Bus.Snapshot;
+            if (snapshot.State is UiState.Starting or UiState.Error)
+            {
+                return;
+            }
+
+            Bus.EmitState(snapshot.State, snapshot.Mode, detail, snapshot.StartedAt);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("controller", "Failed to publish controller status detail", ex);
+        }
+    }
+
+    private void EnqueueOrchestratorEvent(Func<Task> action, string label)
+    {
+        if (!_hotkeyChannel.Writer.TryWrite(new HotkeyDispatch(action, label)))
+        {
+            Logger.Warn("hotkeys", $"Hotkey handler dropped ({label}); host is shutting down");
+        }
+    }
+
+    private void CompleteHotkeyChannel()
+    {
+        if (Interlocked.Exchange(ref _hotkeyChannelCompleted, 1) == 0)
+        {
+            _hotkeyChannel.Writer.TryComplete();
+        }
+    }
+
+    private async Task ProcessHotkeyEventsAsync()
+    {
+        try
+        {
+            await foreach (HotkeyDispatch dispatch in _hotkeyChannel.Reader.ReadAllAsync().ConfigureAwait(false))
+            {
+                try
+                {
+                    await dispatch.Action().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn("hotkeys", $"Hotkey handler failed ({dispatch.Label})", ex);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("hotkeys", "Hotkey event dispatcher stopped unexpectedly", ex);
+        }
+    }
+
+    private readonly record struct HotkeyDispatch(Func<Task> Action, string Label);
+
+    private static RepoRootResult ResolveRepository(string? repositoryRoot, string? configOverride)
+    {
+        if (!string.IsNullOrWhiteSpace(repositoryRoot))
+        {
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryRoot));
+            string configPath = !string.IsNullOrWhiteSpace(configOverride)
+                ? Path.GetFullPath(configOverride)
+                : Path.Combine(root, "config.toml");
+            return new RepoRootResult
+            {
+                RepositoryRoot = root,
+                ConfigPath = configPath,
+                FromExplicitConfig = !string.IsNullOrWhiteSpace(configOverride),
+                CheckedDirectories = [root],
+            };
+        }
+
+        IReadOnlyList<string> args = !string.IsNullOrWhiteSpace(configOverride)
+            ? ["--config", configOverride!]
+            : [];
+        return RepoRootLocator.Locate(args);
+    }
+
+    private static IUiDispatcher ResolveDispatcher()
+    {
+        Application? application = Application.Current;
+        Dispatcher? dispatcher = application?.Dispatcher;
+        if (dispatcher is not null && dispatcher.CheckAccess())
+        {
+            return new WpfUiDispatcher(dispatcher);
+        }
+
+        return new ImmediateUiDispatcher();
+    }
+
+    private void RefreshTtsEngineStatus(SwitchableTextToSpeech switchableTts)
+    {
+        try
+        {
+            string engineKey = TtsEngineCatalog.NormalizeKey(Config.Tts.Engine);
+            bool cpuOnly = TtsEngineCatalog.IsCpuOnly(engineKey);
+            EngineStatus updated = SnapshotBuilder.CloneEngine(Bus.Snapshot.Engine) with
+            {
+                TtsEngine = engineKey,
+                TtsDevice = cpuOnly ? "cpu" : switchableTts.ActiveDevice,
+                TtsVoice = switchableTts.Voice,
+                TtsReady = switchableTts.IsReady,
+            };
+            Bus.EmitEngine(updated);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("tts", "Failed to refresh engine status after TTS engine switch", ex);
+        }
+    }
+
+    internal static async Task PrepareCudaRuntimeAsync(
+        AppConfig config,
+        ILogger logger,
+        AppHostDependencies deps,
+        CancellationToken ct,
+        IProgress<double>? progress = null)
+    {
+        if (!CudaRuntimeBootstrap.RequiresCudaRuntime(
+                config.Stt.Device,
+                config.Tts.Device,
+                config.Tts.Engine))
+        {
+            logger.LogInformation(
+                "STT and TTS are configured for CPU; skipping CUDA runtime discovery and cuDNN 9 setup.");
+            return;
+        }
+
+        bool ttsWantsCuda = CudaRuntimeBootstrap.RequiresCudnn9(
+            config.Tts.Device,
+            config.Tts.Engine);
+        CudaRuntimeDiscovery discovery = CudaRuntimeBootstrap.Initialize(includeCudnn: ttsWantsCuda);
+        logger.LogInformation(
+            "CUDA discovery: cuda={CudaDirectory} cudnn={CudnnDirectory} complete={Complete}",
+            discovery.CudaDirectory ?? "missing",
+            discovery.CudnnDirectory ?? "missing",
+            discovery.Complete);
+
+        bool realTts = deps.TextToSpeech is null;
+        if (ttsWantsCuda
+            && realTts
+            && deps.AutoInstallCudnn
+            && discovery.CudaAvailable
+            && !discovery.CudnnAvailable)
+        {
+            logger.LogInformation(
+                "cuDNN 9 is missing; attempting first-run install from NVIDIA redistributable archive.");
+            bool available = await CudaRuntimeBootstrap
+                .EnsureCudnn9Async(ct, progress: progress, logger: logger)
+                .ConfigureAwait(false);
+            logger.LogInformation(
+                "cuDNN 9 installation {Outcome}; Kokoro TTS will fall back to CPU if unavailable.",
+                available ? "succeeded" : "failed");
+        }
+    }
+
+    private static string LiveCharacterName(ClientLogTracker? tracker)
+    {
+        if (tracker is null)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return tracker.Poll().Character ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string ResolveProfilesDirectory(AppConfig config, string configDirectory)
+    {
+        foreach (GameProfile profile in config.Profiles.Values)
+        {
+            string raw = (profile.PromptFile ?? "").Trim();
+            if (raw.Length == 0)
+            {
+                continue;
+            }
+
+            string full = Path.GetFullPath(raw);
+            string? directory = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(directory)
+                && string.Equals(Path.GetFileName(directory), "profiles", StringComparison.OrdinalIgnoreCase))
+            {
+                return directory;
+            }
+        }
+
+        return Path.GetFullPath(Path.Combine(configDirectory, "profiles"));
+    }
+
+    private static string NormalizeDevice(string? device)
+    {
+        return string.Equals(device?.Trim(), "cuda", StringComparison.OrdinalIgnoreCase) ? "cuda" : "cpu";
+    }
+
+    private static string GenerateMemoryToken()
+    {
+        return Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+            .ToLowerInvariant();
+    }
+
+    private sealed class OrchestratorRpcEventBus : IMemoryRpcEventBus
+    {
+        private readonly Func<string?> _activeTurnId;
+        private readonly Action<string, string, bool> _emitToolStep;
+
+        public OrchestratorRpcEventBus(
+            Func<string?> activeTurnId,
+            Action<string, string, bool> emitToolStep)
+        {
+            _activeTurnId = activeTurnId;
+            _emitToolStep = emitToolStep;
+        }
+
+        public string? ActiveTurnId() => _activeTurnId();
+
+        public void EmitToolStep(string turnId, string label, bool done) => _emitToolStep(turnId, label, done);
+    }
+
+    internal sealed class LazySpeechToText : ISpeechToText, IDisposable
+    {
+        private readonly object _gate = new();
+        private readonly Func<CancellationToken, ISpeechToText> _factory;
+        private readonly CancellationTokenSource _cancellation;
+        private readonly string _modelName;
+        private readonly string _configuredDevice;
+        private ISpeechToText? _inner;
+        private bool _creating;
+        private bool _disposed;
+
+        public LazySpeechToText(
+            Func<CancellationToken, ISpeechToText> factory,
+            string modelName,
+            string configuredDevice,
+            CancellationToken startupToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(factory);
+            _factory = factory;
+            _modelName = modelName;
+            _configuredDevice = configuredDevice;
+            _cancellation = startupToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(startupToken)
+                : new CancellationTokenSource();
+        }
+
+        public string ModelName
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _inner?.ModelName ?? _modelName;
+                }
+            }
+        }
+
+        public string ConfiguredDevice
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _inner?.ConfiguredDevice ?? _configuredDevice;
+                }
+            }
+        }
+
+        public string ActiveDevice
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _inner?.ActiveDevice ?? _configuredDevice;
+                }
+            }
+        }
+
+        public void Warmup() => EnsureInner().Warmup();
+
+        public void Warmup(IProgress<double>? progress) => EnsureInner().Warmup(progress);
+
+        public string Transcribe(float[] audio16kMono, string initialPrompt) =>
+            EnsureInner().Transcribe(audio16kMono, initialPrompt);
+
+        public void Dispose()
+        {
+            ISpeechToText? inner = null;
+            bool disposeCancellation = false;
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                inner = _inner;
+                _inner = null;
+                disposeCancellation = !_creating;
+                Monitor.PulseAll(_gate);
+            }
+
+            try
+            {
+                _cancellation.Cancel();
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException)
+            {
+            }
+
+            if (disposeCancellation)
+            {
+                _cancellation.Dispose();
+            }
+
+            if (inner is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+
+        private ISpeechToText EnsureInner()
+        {
+            lock (_gate)
+            {
+                while (true)
+                {
+                    if (_disposed)
+                    {
+                        throw new ObjectDisposedException(nameof(LazySpeechToText));
+                    }
+
+                    if (_inner is not null)
+                    {
+                        return _inner;
+                    }
+
+                    if (!_creating)
+                    {
+                        _creating = true;
+                        break;
+                    }
+
+                    Monitor.Wait(_gate);
+                }
+            }
+
+            ISpeechToText created;
+            try
+            {
+                created = _factory(_cancellation.Token);
+            }
+            catch
+            {
+                bool cancelled = false;
+                lock (_gate)
+                {
+                    _creating = false;
+                    cancelled = _disposed;
+                    Monitor.PulseAll(_gate);
+                }
+
+                if (cancelled)
+                {
+                    _cancellation.Dispose();
+                }
+
+                throw;
+            }
+
+            ISpeechToText? discard = null;
+            bool disposed;
+            lock (_gate)
+            {
+                _creating = false;
+                disposed = _disposed;
+                if (disposed)
+                {
+                    discard = created;
+                }
+                else
+                {
+                    _inner = created;
+                }
+
+                Monitor.PulseAll(_gate);
+            }
+
+            if (disposed)
+            {
+                if (discard is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+
+                _cancellation.Dispose();
+                throw new ObjectDisposedException(nameof(LazySpeechToText));
+            }
+
+            return created;
+        }
+    }
+
+    internal sealed class LazyTextToSpeech : ITextToSpeech, IDisposable
+    {
+        private readonly object _gate = new();
+        private readonly Func<CancellationToken, ITextToSpeech> _factory;
+        private readonly CancellationTokenSource _cancellation;
+        private readonly string _voice;
+        private readonly Func<string>? _voiceProvider;
+        private readonly string _configuredDevice;
+        private ITextToSpeech? _inner;
+        private bool _creating;
+        private bool _disposed;
+
+        public LazyTextToSpeech(
+            Func<CancellationToken, ITextToSpeech> factory,
+            string voice,
+            string configuredDevice,
+            CancellationToken startupToken = default,
+            Func<string>? voiceProvider = null)
+        {
+            ArgumentNullException.ThrowIfNull(factory);
+            _factory = factory;
+            _voice = voice;
+            _voiceProvider = voiceProvider;
+            _configuredDevice = configuredDevice;
+            _cancellation = startupToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(startupToken)
+                : new CancellationTokenSource();
+        }
+
+        public string Voice
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _inner?.Voice ?? _voiceProvider?.Invoke() ?? _voice;
+                }
+            }
+        }
+
+        public bool IsReady
+        {
+            get
+            {
+                ITextToSpeech? inner;
+                lock (_gate)
+                {
+                    inner = _inner;
+                }
+
+                return inner?.IsReady ?? false;
+            }
+        }
+
+        public string ConfiguredDevice
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _inner?.ConfiguredDevice ?? _configuredDevice;
+                }
+            }
+        }
+
+        public string ActiveDevice
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _inner?.ActiveDevice ?? _configuredDevice;
+                }
+            }
+        }
+
+        public void Warmup() => EnsureInner().Warmup();
+
+        public void Warmup(IProgress<double>? progress) => EnsureInner().Warmup(progress);
+
+        public SpeechPcm Synthesize(string text) => EnsureInner().Synthesize(text);
+
+        public IReadOnlyList<VoiceOption> ListVoices()
+        {
+            ITextToSpeech? inner;
+            lock (_gate)
+            {
+                inner = _inner;
+            }
+
+            return inner?.ListVoices() ?? [];
+        }
+
+        public SpeechPcm SynthesizeWith(string text, string voice, double speed) =>
+            EnsureInner().SynthesizeWith(text, voice, speed);
+
+        public void Dispose()
+        {
+            ITextToSpeech? inner = null;
+            bool disposeCancellation = false;
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                inner = _inner;
+                _inner = null;
+                disposeCancellation = !_creating;
+                Monitor.PulseAll(_gate);
+            }
+
+            try
+            {
+                _cancellation.Cancel();
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException)
+            {
+            }
+
+            if (disposeCancellation)
+            {
+                _cancellation.Dispose();
+            }
+
+            if (inner is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+
+        private ITextToSpeech EnsureInner()
+        {
+            lock (_gate)
+            {
+                while (true)
+                {
+                    if (_disposed)
+                    {
+                        throw new ObjectDisposedException(nameof(LazyTextToSpeech));
+                    }
+
+                    if (_inner is not null)
+                    {
+                        return _inner;
+                    }
+
+                    if (!_creating)
+                    {
+                        _creating = true;
+                        break;
+                    }
+
+                    Monitor.Wait(_gate);
+                }
+            }
+
+            ITextToSpeech created;
+            try
+            {
+                created = _factory(_cancellation.Token);
+            }
+            catch
+            {
+                bool cancelled = false;
+                lock (_gate)
+                {
+                    _creating = false;
+                    cancelled = _disposed;
+                    Monitor.PulseAll(_gate);
+                }
+
+                if (cancelled)
+                {
+                    _cancellation.Dispose();
+                }
+
+                throw;
+            }
+
+            ITextToSpeech? discard = null;
+            bool disposed;
+            lock (_gate)
+            {
+                _creating = false;
+                disposed = _disposed;
+                if (disposed)
+                {
+                    discard = created;
+                }
+                else
+                {
+                    _inner = created;
+                }
+
+                Monitor.PulseAll(_gate);
+            }
+
+            if (disposed)
+            {
+                if (discard is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+
+                _cancellation.Dispose();
+                throw new ObjectDisposedException(nameof(LazyTextToSpeech));
+            }
+
+            return created;
+        }
+    }
+}

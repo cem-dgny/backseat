@@ -1,0 +1,439 @@
+<Window x:Class="Backseat.App.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+        xmlns:live="clr-namespace:Backseat.App.Controls.Live"
+        Title="Backseat"
+        Icon="pack://application:,,,/Backseat.App;component/Assets/Backseat.ico"
+        Width="1280"
+        Height="800"
+        MinWidth="560"
+        MinHeight="560"
+        Background="{StaticResource BgCanvasBrush}"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType">
+    <Grid Background="{StaticResource BgCanvasBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="{Binding SidebarWidthGridLength}" />
+                <ColumnDefinition Width="1" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="SidebarBorder"
+                    Grid.Column="0"
+                    Background="{StaticResource BgSidebarBrush}"
+                    AutomationProperties.AutomationId="Sidebar"
+                    AutomationProperties.Name="Navigation sidebar"
+                    SnapsToDevicePixels="True">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Height="52">
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="12,0">
+                            <common:IconView Icon="IconMark"
+                                             Size="20"
+                                             Foreground="{StaticResource AccentBrush}"
+                                             VerticalAlignment="Center" />
+                            <TextBlock x:Name="BrandText"
+                                       Text="Backseat"
+                                       Margin="8,0,0,0"
+                                       FontFamily="{StaticResource FontDisplay}"
+                                       FontSize="{StaticResource FsLg}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Button x:Name="ProfileButton"
+                            Grid.Row="1"
+                            Command="{Binding ToggleProfileMenuCommand}"
+                            Padding="{Binding SidebarNavPadding}"
+                            HorizontalContentAlignment="{Binding SidebarContentAlignment}"
+                            MinHeight="44"
+                            Margin="8,0,8,8"
+                            AutomationProperties.AutomationId="ProfileSwitcher"
+                            AutomationProperties.Name="{Binding ActiveProfileDisplayName}">
+                        <Button.Style>
+                            <Style TargetType="{x:Type Button}" BasedOn="{StaticResource QuietButtonStyle}">
+                                <Setter Property="ToolTip" Value="{Binding ActiveProfileDisplayName}" />
+                                <Setter Property="ToolTipService.IsEnabled" Value="True" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsProfileMenuOpen}" Value="True">
+                                        <Setter Property="ToolTip" Value="{x:Null}" />
+                                        <Setter Property="ToolTipService.IsEnabled" Value="False" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <common:IconView Grid.Column="0"
+                                             Icon="IconUser"
+                                             Size="18"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                             VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1"
+                                        Margin="12,0,8,0"
+                                        VerticalAlignment="Center"
+                                        Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="{Binding ActiveProfileDisplayName}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap" />
+                                <TextBlock Text="{Binding ActiveProfileSubLabel}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap" />
+                            </StackPanel>
+                            <common:IconView Grid.Column="2"
+                                             Icon="IconChevronDown"
+                                             Size="14"
+                                             Foreground="{StaticResource TextMutedBrush}"
+                                             VerticalAlignment="Center"
+                                             Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        </Grid>
+                    </Button>
+
+                    <Popup x:Name="ProfilePopup"
+                           PlacementTarget="{Binding ElementName=ProfileButton}"
+                           Placement="Right"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           IsOpen="{Binding IsProfileMenuOpen, Mode=TwoWay}"
+                           DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
+                           Closed="OnProfilePopupClosed">
+                        <Border Background="{StaticResource BgCardBrush}"
+                                CornerRadius="{StaticResource RMd}"
+                                Padding="{StaticResource PadList}"
+                                MinWidth="248"
+                                MaxWidth="280"
+                                Effect="{StaticResource ShadowPop}"
+                                SnapsToDevicePixels="True">
+                            <StackPanel>
+                                <TextBlock Text="Profiles"
+                                           Margin="8,4,8,8"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}" />
+                                <ItemsControl ItemsSource="{Binding ProfileMenuItems}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource QuietButtonStyle}"
+                                                    Command="{Binding SelectCommand}"
+                                                    HorizontalContentAlignment="Left"
+                                                    Padding="{StaticResource PadControlSm}"
+                                                    AutomationProperties.Name="{Binding DisplayName}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <common:IconView Grid.Column="0"
+                                                                     Icon="IconCheck"
+                                                                     Size="14"
+                                                                     Foreground="{StaticResource AccentBrush}"
+                                                                     VerticalAlignment="Center"
+                                                                     Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding DisplayName}"
+                                                               Margin="8,0,0,0"
+                                                               FontFamily="{StaticResource FontUi}"
+                                                               FontSize="{StaticResource FsSm}"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="NoWrap" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Border Height="1"
+                                        Margin="4,8,4,8"
+                                        Background="{StaticResource DividerBrush}" />
+                                <StackPanel x:Name="ProfilePopupQuickAddPanel"
+                                            DataContext="{Binding QuickAddGame}"
+                                            Margin="4,0,4,0">
+                                    <TextBlock Text="Add a game"
+                                               Margin="4,0,4,6"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}" />
+                                    <Grid Margin="4,0,4,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" MinWidth="0">
+                                            <TextBox x:Name="ProfilePopupQuickAddInput"
+                                                     Style="{StaticResource DarkTextBoxStyle}"
+                                                     MinHeight="32"
+                                                     FontSize="{StaticResource FsSm}"
+                                                     Padding="8,5"
+                                                     MaxLength="60"
+                                                     IsEnabled="{Binding CanSubmit}"
+                                                     Text="{Binding GameName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     KeyDown="OnProfilePopupQuickAddKeyDown"
+                                                     AutomationProperties.Name="Quick add game name" />
+                                            <TextBlock Text="Game name..."
+                                                       Margin="9,0,8,0"
+                                                       VerticalAlignment="Center"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       TextWrapping="NoWrap"
+                                                       IsHitTestVisible="False"
+                                                       Visibility="{Binding HasGameName, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                        </Grid>
+                                        <Button x:Name="ProfilePopupQuickAddButton"
+                                                Grid.Column="1"
+                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                Content="{Binding CompactSubmitButtonText}"
+                                                Command="{Binding SubmitCommand}"
+                                                MinHeight="32"
+                                                Padding="10,4"
+                                                FontSize="{StaticResource FsXs}"
+                                                Margin="6,0,0,0"
+                                                AutomationProperties.Name="Add game"
+                                                ToolTip="Create and switch to this game profile" />
+                                    </Grid>
+                                    <TextBlock x:Name="ProfilePopupQuickAddError"
+                                               Text="{Binding ErrorMessage}"
+                                               Foreground="{StaticResource StateErrorBrush}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               TextWrapping="Wrap"
+                                               Margin="4,6,4,0"
+                                               Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}"
+                                               AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                                <Border Height="1"
+                                        Margin="4,8,4,8"
+                                        Background="{StaticResource DividerBrush}" />
+                                <Grid Margin="8,0,8,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="Cycle profiles in game"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                    <common:KeycapBadge Grid.Column="1"
+                                                        Text="{Binding SwitchProfileKey}"
+                                                        VerticalAlignment="Center" />
+                                </Grid>
+                                <Border Height="1"
+                                        Margin="4,8,4,8"
+                                        Background="{StaticResource DividerBrush}" />
+                                <Button x:Name="ManageProfilesButton"
+                                        Style="{StaticResource QuietButtonStyle}"
+                                        Content="+ Manage profiles..."
+                                        Command="{Binding OpenProfilesSettingsCommand}"
+                                        HorizontalContentAlignment="Left"
+                                        Padding="{StaticResource PadControlSm}"
+                                        AutomationProperties.Name="Manage profiles"
+                                        ToolTip="Create, edit, or delete game profiles" />
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+
+                    <StackPanel Grid.Row="2" Margin="8,0,8,0">
+                        <Button x:Name="NavLive"
+                                Style="{StaticResource NavButtonStyle}"
+                                Tag="{Binding LiveNavTag}"
+                                Command="{Binding NavigateCommand}"
+                                CommandParameter="Live"
+                                Padding="{Binding SidebarNavPadding}"
+                                HorizontalContentAlignment="{Binding SidebarContentAlignment}"
+                                Margin="0,0,0,4"
+                                ToolTip="Live"
+                                AutomationProperties.AutomationId="NavLive"
+                                AutomationProperties.Name="Live">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <common:IconView Grid.Column="0"
+                                                 Icon="IconLive"
+                                                 Size="18"
+                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                 VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="Live"
+                                           Margin="12,0,0,0"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                        </Button>
+
+                        <Button x:Name="NavCharacter"
+                                Style="{StaticResource NavButtonStyle}"
+                                Tag="{Binding CharacterNavTag}"
+                                Command="{Binding NavigateCommand}"
+                                CommandParameter="Character"
+                                Padding="{Binding SidebarNavPadding}"
+                                HorizontalContentAlignment="{Binding SidebarContentAlignment}"
+                                Margin="0,0,0,4"
+                                Visibility="{Binding ShowCharacterNav, Converter={StaticResource BoolToVisibilityConverter}}"
+                                ToolTip="Character"
+                                AutomationProperties.AutomationId="NavCharacter"
+                                AutomationProperties.Name="Character">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <common:IconView Grid.Column="0"
+                                                 Icon="IconCharacter"
+                                                 Size="18"
+                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                 VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="Character"
+                                           Margin="12,0,0,0"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                        </Button>
+
+                        <Button x:Name="NavSettings"
+                                Style="{StaticResource NavButtonStyle}"
+                                Tag="{Binding SettingsNavTag}"
+                                Command="{Binding NavigateCommand}"
+                                CommandParameter="Settings"
+                                Padding="{Binding SidebarNavPadding}"
+                                HorizontalContentAlignment="{Binding SidebarContentAlignment}"
+                                ToolTip="Settings"
+                                AutomationProperties.AutomationId="NavSettings"
+                                AutomationProperties.Name="Settings">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <common:IconView Grid.Column="0"
+                                                 Icon="IconSliders"
+                                                 Size="18"
+                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                 VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="Settings"
+                                           Margin="12,0,0,0"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                        </Button>
+
+                    </StackPanel>
+
+                    <live:StatusDockControl x:Name="SidebarStatusDock"
+                                            Grid.Row="4"
+                                            State="{Binding Live.State}"
+                                            Label="{Binding Live.StatusHeadline}"
+                                            Detail="{Binding Live.StatusDetail}"
+                                            MicLevel="{Binding Live.MicLevel}"
+                                            StopSpeakingCommand="{Binding Live.StopSpeakingCommand}"
+                                            ResetSessionCommand="{Binding Live.ResetSessionCommand}"
+                                            StopSpeakingTooltip="{Binding Live.StopSpeakingTooltip}"
+                                            NewChatTooltip="{Binding Live.NewChatTooltip}"
+                                            IsTtsMuted="{Binding Live.IsTtsMuted}"
+                                            ToggleMuteCommand="{Binding Live.ToggleMuteCommand}"
+                                            Visibility="{Binding IsDockInSidebar, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            AutomationProperties.AutomationId="StatusDockSidebar"
+                                            AutomationProperties.Name="Status" />
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="1"
+                    Background="{StaticResource DividerBrush}"
+                    SnapsToDevicePixels="True" />
+
+            <Border Grid.Column="2"
+                    Background="{StaticResource BgCanvasBrush}"
+                    SnapsToDevicePixels="True">
+                <ContentControl x:Name="ViewHost"
+                                Focusable="False"
+                                AutomationProperties.AutomationId="ViewHost"
+                                AutomationProperties.Name="Main view" />
+            </Border>
+        </Grid>
+
+        <Border x:Name="BottomDockHost"
+                Grid.Row="1"
+                BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0"
+                Background="{StaticResource BgSidebarBrush}"
+                Visibility="{Binding IsDockInBottomBar, Converter={StaticResource BoolToVisibilityConverter}}"
+                SnapsToDevicePixels="True">
+            <live:StatusDockControl x:Name="BottomStatusDock"
+                                    State="{Binding Live.State}"
+                                    Label="{Binding Live.StatusHeadline}"
+                                    Detail="{Binding Live.StatusDetail}"
+                                    MicLevel="{Binding Live.MicLevel}"
+                                    StopSpeakingCommand="{Binding Live.StopSpeakingCommand}"
+                                    ResetSessionCommand="{Binding Live.ResetSessionCommand}"
+                                    StopSpeakingTooltip="{Binding Live.StopSpeakingTooltip}"
+                                    NewChatTooltip="{Binding Live.NewChatTooltip}"
+                                    IsTtsMuted="{Binding Live.IsTtsMuted}"
+                                    ToggleMuteCommand="{Binding Live.ToggleMuteCommand}"
+                                    AutomationProperties.AutomationId="StatusDockBottom"
+                                    AutomationProperties.Name="Status" />
+        </Border>
+
+        <common:ToastHost x:Name="ToastOverlay"
+                          Grid.RowSpan="2"
+                          Panel.ZIndex="10"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Bottom"
+                          Margin="0,0,16,16"
+                          ItemsSource="{Binding ToastItems}"
+                          AutomationProperties.AutomationId="ToastHost"
+                          AutomationProperties.Name="Notifications" />
+
+        <common:ImageLightboxControl x:Name="ImageLightbox"
+                                     Grid.RowSpan="2"
+                                     Panel.ZIndex="20" />
+    </Grid>
+</Window>

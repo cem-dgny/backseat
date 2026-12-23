@@ -1,0 +1,140 @@
+<UserControl x:Class="Backseat.App.Controls.Character.LoadoutTabControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             x:Name="Root"
+             Focusable="False">
+    <ScrollViewer Style="{StaticResource DarkScrollViewerStyle}">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <TextBlock Text="Loadout"
+                           FontFamily="{StaticResource FontDisplay}"
+                           FontSize="{StaticResource FsLg}"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding LoadoutMeta}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           Margin="10,0,0,0" />
+            </StackPanel>
+
+            <TextBlock Text="No loadout saved yet. Add what you use below, or hold F9 and say &quot;save my loadout&quot;."
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       LineHeight="19.5"
+                       LineStackingStrategy="BlockLineHeight"
+                       Visibility="{Binding ShowLoadoutEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+            <ItemsControl ItemsSource="{Binding LoadoutEntries}" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource CardBorderStyle}"
+                                Padding="12"
+                                Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{Binding Label}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsBase}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Value}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsSm}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Command="{Binding RemoveCommand}"
+                                        Style="{StaticResource IconButtonStyle}"
+                                        VerticalAlignment="Top"
+                                        AutomationProperties.Name="{Binding RemoveAutomationName}"
+                                        ToolTip="Remove">
+                                    <common:IconView Icon="IconTrash"
+                                                     Size="15"
+                                                     Foreground="{StaticResource TextSecondaryBrush}" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Grid.Column="0">
+                    <TextBox x:Name="LoadoutLabelBox"
+                             Text="{Binding NewLoadoutLabel, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource DarkTextBoxStyle}"
+                             MaxLength="80"
+                             AutomationProperties.Name="Loadout label"
+                             ToolTip="Label, like Bow">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Command="{Binding AddLoadoutCommand}" />
+                        </TextBox.InputBindings>
+                    </TextBox>
+                    <TextBlock Text="Label, like Bow"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsBase}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center"
+                               Margin="13,0,0,0"
+                               IsHitTestVisible="False"
+                               Visibility="{Binding NewLoadoutLabel, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                </Grid>
+                <Grid Grid.Row="0" Grid.Column="1" Margin="8,0,8,0">
+                    <TextBox x:Name="LoadoutValueBox"
+                             Text="{Binding NewLoadoutValue, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource DarkTextBoxStyle}"
+                             MaxLength="280"
+                             AutomationProperties.Name="Loadout value"
+                             ToolTip="What you use">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Command="{Binding AddLoadoutCommand}" />
+                        </TextBox.InputBindings>
+                    </TextBox>
+                    <TextBlock Text="What you use"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsBase}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center"
+                               Margin="13,0,0,0"
+                               IsHitTestVisible="False"
+                               Visibility="{Binding NewLoadoutValue, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                </Grid>
+                <Button Grid.Row="0" Grid.Column="2"
+                        Content="Add"
+                        Command="{Binding AddLoadoutCommand}"
+                        Style="{StaticResource QuietButtonStyle}" />
+                <TextBlock Grid.Row="1"
+                           Grid.ColumnSpan="3"
+                           Text="{Binding LoadoutError}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource StateErrorBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0"
+                           Visibility="{Binding HasLoadoutError, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

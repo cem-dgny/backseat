@@ -1,0 +1,40 @@
+{
+  "schema": "backseat.character/v1",
+  "game": "poe2",
+  "profile": "poe2",
+  "rev": 2,
+  "updated_at": "2026-12-16T12:00:00Z",
+  "character": {
+    "name": "Café",
+    "class": "Witch",
+    "ascendancy": "",
+    "level": 30,
+    "league": "Standard"
+  },
+  "goals": [],
+  "notes": [
+    {
+      "id": "n-abc123",
+      "text": "Line with <tag> & \"quotes\" Café",
+      "created_at": "2026-12-16T12:00:00Z"
+    }
+  ],
+  "skills": [],
+  "passives": {
+    "keystones": [],
+    "notables": [],
+    "ascendancy": [],
+    "points_total": null,
+    "source": "",
+    "updated_at": ""
+  },
+  "custom": {
+    "nested": [
+      1,
+      2,
+      {
+        "ok": true
+      }
+    ]
+  }
+}

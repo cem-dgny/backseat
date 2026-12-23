@@ -1,0 +1,211 @@
+<UserControl x:Class="Backseat.App.Controls.Live.GearDiffCardControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             xmlns:poe2="clr-namespace:Backseat.Core.Poe2;assembly=Backseat.Core"
+             x:Name="Root"
+             Focusable="False"
+             Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+    <Border Background="{StaticResource BgInsetBrush}"
+            CornerRadius="{StaticResource RSm}"
+            Padding="{StaticResource PadControlSm}"
+            Margin="0,0,0,8"
+            SnapsToDevicePixels="True">
+        <StackPanel>
+            <Grid x:Name="HeaderRow">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <common:IconView Grid.Column="0"
+                                Icon="IconCompare"
+                                Size="14"
+                                Foreground="{StaticResource AccentBrush}"
+                                VerticalAlignment="Center"
+                                Margin="0,0,6,0" />
+                <Grid Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding CandidateName}"
+                               ToolTip="{Binding CandidateName}"
+                               MinWidth="0"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               FontWeight="SemiBold"
+                               Foreground="{Binding CandidateRarity, Converter={StaticResource RarityToBrushConverter}}"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Text="vs"
+                               Margin="6,0"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2"
+                               Text="{Binding EquippedTitle}"
+                               ToolTip="{Binding EquippedTitle}"
+                               MinWidth="0"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{Binding EquippedRarity, Converter={StaticResource RarityToBrushConverter}}"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap"
+                               VerticalAlignment="Center" />
+                </Grid>
+                <TextBlock Grid.Column="2"
+                           Text="{Binding SlotLabel, StringFormat='· {0}'}"
+                           Margin="0,0,8,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           TextWrapping="NoWrap" />
+                <Button Grid.Column="3"
+                        x:Name="SaveToGearButton"
+                        Style="{StaticResource PillButtonStyle}"
+                        Content="Save to Gear"
+                        Command="{Binding SaveToGearCommand}"
+                        Background="{StaticResource AccentTintBrush}"
+                        Foreground="{StaticResource AccentBrush}"
+                        Margin="0,0,4,0"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Save item to Gear"
+                        ToolTip="Save this staged item to the gear locker" />
+                <Button Grid.Column="4"
+                        x:Name="CompareButton"
+                        Style="{StaticResource IconButtonStyle}"
+                        Command="{Binding ToggleCompareCommand}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Toggle gear comparison details"
+                        ToolTip="Toggle gear comparison details">
+                    <common:IconView Icon="{Binding ToggleCompareIcon}"
+                                    Size="14"
+                                    Foreground="{StaticResource TextMutedBrush}"
+                                    VerticalAlignment="Center" />
+                </Button>
+                <Button Grid.Column="5"
+                        x:Name="DismissButton"
+                        Style="{StaticResource IconButtonStyle}"
+                        Command="{Binding DismissCommand}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Dismiss comparison"
+                        ToolTip="Dismiss comparison">
+                    <common:IconView Icon="IconClose"
+                                    Size="14"
+                                    Foreground="{StaticResource TextMutedBrush}"
+                                    VerticalAlignment="Center" />
+                </Button>
+            </Grid>
+
+            <StackPanel Margin="0,8,0,0"
+                        Visibility="{Binding ShowExpanded, Converter={StaticResource BoolToVisibilityConverter}}">
+                <ItemsControl ItemsSource="{Binding InlineDeltas}"
+                              Margin="0,0,0,0"
+                              Focusable="False"
+                              Visibility="{Binding HasDeltas, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding Label}"
+                                           MinWidth="0"
+                                           Margin="0,0,8,0"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding DetailText}"
+                                           MinWidth="0"
+                                           Margin="0,0,8,0"
+                                           FontFamily="{StaticResource FontMono}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2"
+                                           Text="{Binding DeltaText}"
+                                           FontFamily="{StaticResource FontMono}"
+                                           FontSize="{StaticResource FsXs}"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Direction}"
+                                                             Value="{x:Static poe2:GearDiffDirection.Up}">
+                                                    <Setter Property="Foreground" Value="{StaticResource StateReadyBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Direction}"
+                                                             Value="{x:Static poe2:GearDiffDirection.Down}">
+                                                    <Setter Property="Foreground" Value="{StaticResource StateErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="{Binding CompactOverflowText}"
+                           Margin="0,4,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           Visibility="{Binding ShowCompactOverflow, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <ItemsControl ItemsSource="{Binding AddedMods}"
+                              Margin="0,8,0,0"
+                              Focusable="False"
+                              Visibility="{Binding ShowAddedMods, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Margin="0,0,0,2"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"><Run Text="Added: " /><Run Text="{Binding Mode=OneWay}" /></TextBlock>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <ItemsControl ItemsSource="{Binding RemovedMods}"
+                              Margin="0,4,0,0"
+                              Focusable="False"
+                              Visibility="{Binding ShowRemovedMods, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Margin="0,0,0,2"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextWrapping="Wrap"><Run Text="Removed: " /><Run Text="{Binding Mode=OneWay}" /></TextBlock>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

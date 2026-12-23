@@ -1,0 +1,136 @@
+<UserControl x:Class="Backseat.App.Controls.Live.TrustedResourceLinksPanelControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             Focusable="False"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True"
+             AutomationProperties.Name="Trusted resource links panel">
+    <StackPanel>
+        <TextBlock x:Name="DescriptionText"
+                   Text="Preferred wikis and build guide sites for this game (one URL per line). Backseat prefers these sources during web search and falls back to general results if a site blocks direct access."
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsXs}"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   TextWrapping="Wrap"
+                   LineHeight="18"
+                   LineStackingStrategy="BlockLineHeight"
+                   Margin="0,0,0,12" />
+
+        <!-- Stateless empty state (General Gaming) -->
+        <Border x:Name="StatelessNoticeCard"
+                Style="{StaticResource CardBorderStyle}"
+                Padding="14,12"
+                Visibility="{Binding IsStateless, Converter={StaticResource BoolToVisibilityConverter}}">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <common:IconView Icon="IconBook"
+                                     Size="16"
+                                     Foreground="{StaticResource TextMutedBrush}"
+                                     VerticalAlignment="Center" />
+                    <TextBlock Text="Stateless mode"
+                               Margin="8,0,0,0"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock x:Name="StatelessNoticeText"
+                           Text="General Gaming is stateless. Switch to a game profile or use Add Game to save trusted resource links."
+                           Margin="0,6,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           LineHeight="19.5"
+                           LineStackingStrategy="BlockLineHeight" />
+            </StackPanel>
+        </Border>
+
+        <!-- Unavailable fallback when no store is wired -->
+        <Border x:Name="UnavailableNoticeCard"
+                Style="{StaticResource CardBorderStyle}"
+                Padding="14,12"
+                Visibility="{Binding ShowUnavailableNotice, Converter={StaticResource BoolToVisibilityConverter}}">
+            <TextBlock Text="Trusted resource links storage is not available in this session."
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       LineHeight="19.5"
+                       LineStackingStrategy="BlockLineHeight" />
+        </Border>
+
+        <!-- Editor card (available named game profile) -->
+        <Border x:Name="EditorCard"
+                Style="{StaticResource CardBorderStyle}"
+                Padding="14,12"
+                Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVisibilityConverter}}">
+            <StackPanel>
+                <TextBox x:Name="LinksEditorBox"
+                         Style="{StaticResource DarkMultilineTextBoxStyle}"
+                         FontFamily="{StaticResource FontMono}"
+                         FontSize="{StaticResource FsXs}"
+                         Text="{Binding Content, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         MinHeight="130"
+                         MaxHeight="260"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         HorizontalScrollBarVisibility="Disabled"
+                         VerticalScrollBarVisibility="Auto"
+                         AutomationProperties.Name="Trusted resource links" />
+
+                <TextBlock x:Name="LinksErrorText"
+                           Text="{Binding ErrorMessage}"
+                           Foreground="{StaticResource StateErrorBrush}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           TextWrapping="Wrap"
+                           Margin="0,8,0,0"
+                           Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}"
+                           AutomationProperties.LiveSetting="Polite" />
+
+                <WrapPanel Orientation="Horizontal"
+                           Margin="0,10,0,0">
+                    <Button x:Name="SaveLinksButton"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Content="Save"
+                            Command="{Binding SaveCommand}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,6"
+                            AutomationProperties.Name="Save trusted resource links"
+                            ToolTip="Save trusted resource links" />
+                    <Button x:Name="ResetLinksButton"
+                            Style="{StaticResource PillButtonStyle}"
+                            Content="Reset to default"
+                            Command="{Binding ResetToDefaultCommand}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,6"
+                            AutomationProperties.Name="Reset trusted resource links to default"
+                            ToolTip="Restore shipped default resource links for this game" />
+                    <Button x:Name="DiscardLinksButton"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Content="Discard"
+                            Command="{Binding DiscardChangesCommand}"
+                            Visibility="{Binding IsDirty, Converter={StaticResource BoolToVisibilityConverter}}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,6"
+                            AutomationProperties.Name="Discard unsaved trusted resource links"
+                            ToolTip="Discard unsaved changes" />
+                    <TextBlock x:Name="LinksStatusText"
+                               Text="{Binding StatusText}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center"
+                               Margin="0,0,0,6"
+                               Visibility="{Binding StatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}"
+                               AutomationProperties.LiveSetting="Polite" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

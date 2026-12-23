@@ -1,0 +1,1049 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Windows.Input;
+using System.Windows.Media;
+using Backseat.App.Infrastructure;
+using Backseat.Core.Contracts;
+
+namespace Backseat.App.ViewModels;
+
+public sealed record TurnModeInfo(string Key, string Icon, string Word);
+
+public sealed class AttachmentViewModel
+{
+    private readonly Action<ImageLightboxRequest>? _onOpenImage;
+
+    public AttachmentViewModel(AttachmentSummary attachment)
+        : this(attachment, null)
+    {
+    }
+
+    public AttachmentViewModel(AttachmentSummary attachment, Action<ImageLightboxRequest>? onOpenImage)
+    {
+        ArgumentNullException.ThrowIfNull(attachment);
+        Kind = string.IsNullOrWhiteSpace(attachment.Kind) ? "image" : attachment.Kind;
+        Label = attachment.Label ?? string.Empty;
+        Detail = attachment.Detail ?? string.Empty;
+        Preview = attachment.Preview;
+        _onOpenImage = onOpenImage;
+        if (Preview is not null)
+        {
+            OpenImageCommand = new RelayCommand(ExecuteOpenImage);
+        }
+    }
+
+    public string Kind { get; }
+
+    public string Label { get; }
+
+    public string Detail { get; }
+
+    public ImagePreview? Preview { get; }
+
+    public bool HasImagePreview => Preview is not null;
+
+    public ImageSource? Thumbnail => ImagePreviewLoader.ToThumbnail(Preview);
+
+    public ICommand? OpenImageCommand { get; }
+
+    public string OpenImageAutomationName => $"Open image {Label}";
+
+    public string Icon => string.Equals(Kind, "image", StringComparison.OrdinalIgnoreCase)
+        ? "IconScreen"
+        : "IconClipboard";
+
+    public string DetailDisplay => !string.IsNullOrWhiteSpace(Detail)
+        ? Detail
+        : string.Equals(Kind, "image", StringComparison.OrdinalIgnoreCase)
+            ? "Screenshot"
+            : "Clipboard";
+
+    private void ExecuteOpenImage()
+    {
+        if (Preview is ImagePreview preview)
+        {
+            _onOpenImage?.Invoke(new ImageLightboxRequest(preview, $"{Label} \u00b7 {DetailDisplay}"));
+        }
+    }
+}
+
+public sealed class ToolStepViewModel : ObservableObject
+{
+    private string _label;
+    private bool _done;
+    private bool _isActive;
+
+    public ToolStepViewModel(string label, bool done, bool isActive)
+    {
+        _label = label ?? string.Empty;
+        _done = done;
+        _isActive = isActive;
+    }
+
+    public string Label => _label;
+
+    public bool Done => _done;
+
+    public bool IsActive => _isActive;
+
+    public bool IsWaiting => !_done && !_isActive;
+
+    public string StatusText => _done ? "Completed" : _isActive ? "Active" : "Waiting";
+
+    public string Status => StatusText;
+
+    internal void Apply(ToolStep step, bool turnActive)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        bool done = step.Done;
+        bool active = !done && turnActive;
+        string label = step.Label ?? string.Empty;
+        bool labelChanged = !string.Equals(_label, label, StringComparison.Ordinal);
+        if (_done == done && _isActive == active && !labelChanged)
+        {
+            return;
+        }
+
+        _label = label;
+        _done = done;
+        _isActive = active;
+        if (labelChanged)
+        {
+            OnPropertyChanged(nameof(Label));
+        }
+
+        OnPropertyChanged(nameof(Done));
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(IsWaiting));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(Status));
+    }
+}
+
+public sealed class MemoryChipViewModel : ObservableObject
+{
+    private readonly Action<int>? _undoRequested;
+    private bool _undone;
+    private bool _undoPending;
+
+    public MemoryChipViewModel(MemoryChangeInfo change, Action<int>? undoRequested = null)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        Kind = change.Kind;
+        Label = change.Label ?? string.Empty;
+        Rev = change.Rev;
+        Origin = change.Origin;
+        Undoable = change.Undoable;
+        _undone = change.Undone;
+        _undoRequested = undoRequested;
+        UndoCommand = new RelayCommand(ExecuteUndo, () => CanUndo);
+    }
+
+    public ChangeKind Kind { get; }
+
+    public string Label { get; }
+
+    public int Rev { get; }
+
+    public MemoryOrigin Origin { get; }
+
+    public bool Undoable { get; }
+
+    public bool Undone
+    {
+        get => _undone;
+        internal set
+        {
+            if (!SetProperty(ref _undone, value))
+            {
+                return;
+            }
+
+            NotifyUndoState();
+        }
+    }
+
+    public bool UndoPending
+    {
+        get => _undoPending;
+        internal set
+        {
+            if (!SetProperty(ref _undoPending, value))
+            {
+                return;
+            }
+
+            NotifyUndoState();
+        }
+    }
+
+    public bool CanUndo => Undoable && !Undone && !UndoPending;
+
+    public ICommand UndoCommand { get; }
+
+    public string UndoAutomationName => $"Undo: {Label}";
+
+    public string UndoTooltip => "Undo";
+
+    public string LabelTooltip => Label;
+
+    private void ExecuteUndo()
+    {
+        if (!CanUndo)
+        {
+            return;
+        }
+
+        _undoRequested?.Invoke(Rev);
+    }
+
+    private void NotifyUndoState()
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        if (UndoCommand is RelayCommand relay)
+        {
+            relay.NotifyCanExecuteChanged();
+        }
+    }
+}
+
+/// <summary>
+/// View model for one conversation turn (question, attachments, tool steps, streamed answer,
+/// memory confirmation chips, timings and per-turn actions).
+/// </summary>
+public sealed class TurnItemViewModel : ObservableObject
+{
+    private readonly Action<int>? _onUndo;
+    private readonly Action<string>? _onCopy;
+    private readonly Action? _onStopSpeaking;
+    private readonly Action<string>? _onReplay;
+    private readonly Action<string>? _onCopyQuestion;
+    private readonly Action<ImageLightboxRequest>? _onOpenImage;
+
+    private PttMode _mode = PttMode.Vision;
+    private TurnModeInfo _modeInfo = new("F9", "IconScreen", "screen");
+    private string _question = string.Empty;
+    private string _answer = string.Empty;
+    private string _status = "thinking";
+    private string? _errorMessage;
+    private string _model = string.Empty;
+    private int? _sttMs;
+    private int? _ttftMs;
+    private int? _ttsMs;
+    private int? _totalMs;
+    private double _micLevel;
+    private double _recordingElapsed;
+    private bool _isPending;
+    private bool _isStreaming;
+    private bool _isReplaying;
+    private bool _isChipsExpanded;
+    private bool _isTapMode;
+
+    public TurnItemViewModel() : this(string.Empty, null, null, null)
+    {
+    }
+
+    public TurnItemViewModel(
+        string turnId,
+        Action<int>? onUndo = null,
+        Action<string>? onCopy = null,
+        Action? onStopSpeaking = null,
+        Action<string>? onReplay = null,
+        Action<string>? onCopyQuestion = null,
+        Action<ImageLightboxRequest>? onOpenImage = null)
+    {
+        TurnId = turnId ?? string.Empty;
+        _onUndo = onUndo;
+        _onCopy = onCopy;
+        _onStopSpeaking = onStopSpeaking;
+        _onReplay = onReplay;
+        _onCopyQuestion = onCopyQuestion;
+        _onOpenImage = onOpenImage;
+        CopyAnswerCommand = new RelayCommand(() => _onCopy?.Invoke(TurnId), () => CanCopy);
+        CopyQuestionCommand = new RelayCommand(() => _onCopyQuestion?.Invoke(TurnId), () => CanCopyQuestion);
+        ReplayCommand = new RelayCommand(() => _onReplay?.Invoke(TurnId), () => CanReplay);
+        StopSpeakingCommand = new RelayCommand(() => _onStopSpeaking?.Invoke());
+        ToggleChipsCommand = new RelayCommand(ToggleChips, () => HasMoreChips);
+    }
+
+    public string TurnId { get; }
+
+    public PttMode Mode => _mode;
+
+    public TurnModeInfo ModeInfo => _modeInfo;
+
+    public string Question => _question;
+
+    public string QuestionDisplay => string.IsNullOrWhiteSpace(_question) ? "Voice question" : _question;
+
+    public string Answer => _answer;
+
+    public string Status => _status;
+
+    public string? ErrorMessage => _errorMessage;
+
+    public string Model => _model;
+
+    public int? SttMs => _sttMs;
+
+    public int? TtftMs => _ttftMs;
+
+    public int? TtsMs => _ttsMs;
+
+    public int? TotalMs => _totalMs;
+
+    public double MicLevel => _micLevel;
+
+    public double RecordingElapsed => _recordingElapsed;
+
+    public string MicLevelPercentText => $"{Math.Round(Math.Clamp(_micLevel, 0, 1) * 100)}%";
+
+    public string RecordingElapsedText => RelativeTimeFormatter.FormatClock(_recordingElapsed);
+
+    public bool IsPending => _isPending;
+
+    public bool IsListening => string.Equals(_status, "listening", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsThinking => string.Equals(_status, "thinking", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSpeaking => string.Equals(_status, "speaking", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsDone => string.Equals(_status, "done", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsError => string.Equals(_status, "error", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsStreaming => _isStreaming;
+
+    public bool IsReplaying => _isReplaying;
+
+    public bool StopSpeakingVisible => _isStreaming || _isReplaying;
+
+    public bool CanCopy => !string.IsNullOrWhiteSpace(_answer);
+
+    public bool CanCopyQuestion => !string.IsNullOrWhiteSpace(_question);
+
+    public bool CanReplay => !_isPending && !IsStreaming && !_isReplaying && !string.IsNullOrWhiteSpace(_answer);
+
+    public bool MetaTextVisible => !string.IsNullOrWhiteSpace(MetaText);
+
+    public bool HasAssistantActions => CanCopy || CanReplay || StopSpeakingVisible;
+
+    public ICommand CopyAnswerCommand { get; }
+
+    public ICommand CopyQuestionCommand { get; }
+
+    public ICommand ReplayCommand { get; }
+
+    public ICommand StopSpeakingCommand { get; }
+
+    public ICommand ToggleChipsCommand { get; }
+
+    public bool HasErrorMessage => IsError && !string.IsNullOrWhiteSpace(_errorMessage);
+
+    public bool IsFailed => IsError;
+
+    public string ErrorMessageDisplay => _errorMessage ?? string.Empty;
+
+    public ObservableCollection<AttachmentViewModel> Attachments { get; } = [];
+
+    public bool HasAttachments => Attachments.Count > 0;
+
+    public ObservableCollection<ToolStepViewModel> ToolSteps { get; } = [];
+
+    public bool HasToolSteps => ToolSteps.Count > 0;
+
+    public ObservableCollection<MemoryChipViewModel> MemoryChanges { get; } = [];
+
+    public ObservableCollection<MemoryChipViewModel> VisibleMemoryChanges { get; } = [];
+
+    public bool HasMemoryChanges => MemoryChanges.Count > 0;
+
+    public bool IsChipsExpanded => _isChipsExpanded;
+
+    public bool HasMoreChips => MemoryChanges.Count > 3;
+
+    public bool ChipsOverflow => MemoryChanges.Count > 3 && !_isChipsExpanded;
+
+    public int HiddenChipCount => ChipsOverflow ? MemoryChanges.Count - 3 : 0;
+
+    public string MoreChipsLabel => ChipsOverflow
+        ? $"+{HiddenChipCount} more"
+        : HasMoreChips && _isChipsExpanded
+            ? "Show less"
+            : string.Empty;
+
+    public string MoreChipsTooltip => ChipsOverflow
+        ? $"Show {HiddenChipCount} more changes"
+        : "Show fewer changes";
+
+    public string TotalSecondsText => _totalMs is int total
+        ? ((total / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + "s")
+        : string.Empty;
+
+    public string TimingsText
+    {
+        get
+        {
+            var parts = new List<string>(4);
+            if (_sttMs is int stt)
+            {
+                parts.Add($"stt {stt} ms");
+            }
+
+            if (_ttftMs is int ttft)
+            {
+                parts.Add($"ttft {ttft} ms");
+            }
+
+            if (_ttsMs is int tts)
+            {
+                parts.Add($"tts {tts} ms");
+            }
+
+            if (_totalMs is int total)
+            {
+                parts.Add($"total {(total / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)}s");
+            }
+
+            return string.Join(" \u00b7 ", parts);
+        }
+    }
+
+    public bool HasDetailedTimings => _sttMs is not null || _ttftMs is not null || _ttsMs is not null;
+
+    public string MetaText
+    {
+        get
+        {
+            var parts = new List<string>(2);
+            if (TotalSecondsText.Length > 0)
+            {
+                parts.Add(TotalSecondsText);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_model))
+            {
+                parts.Add(LlmModelCatalog.LabelFor(_model));
+            }
+
+            return string.Join(" \u00b7 ", parts);
+        }
+    }
+
+    public string MetaTooltip
+    {
+        get
+        {
+            string timings = TimingsText;
+            return timings.Length > 0 ? timings : _model;
+        }
+    }
+
+    public bool MetaVisible => !string.IsNullOrWhiteSpace(MetaText) || CanCopy || CanReplay || StopSpeakingVisible;
+
+    public string ModeActionText
+    {
+        get
+        {
+            if (_mode == PttMode.Typed)
+            {
+                return "Typed";
+            }
+
+            if (_isPending)
+            {
+                return _isTapMode ? "Listening" : "Holding";
+            }
+
+            return _isTapMode ? "Tapped" : "Held";
+        }
+    }
+
+    public string ModeMetaText => _mode == PttMode.Typed
+        ? "Typed question"
+        : $"{ModeActionText} {_modeInfo.Key} with {_modeInfo.Word}";
+
+    public bool ShowQuestionBlock => !_isPending || IsListening;
+
+    public bool ShowAssistantBlock => !_isPending || !IsListening;
+
+    public bool QuestionTextVisible => !IsListening && !_isPending;
+
+    public bool ListeningVisible => IsListening;
+
+    public bool ModeMetaVisible => ShowQuestionBlock;
+
+    public bool StateBadgeVisible => IsThinking || IsSpeaking;
+
+    public bool ThinkingBadgeVisible => IsThinking;
+
+    public bool SpeakingBadgeVisible => IsSpeaking;
+
+    public bool AnswerVisible => !string.IsNullOrWhiteSpace(_answer);
+
+    public bool ShowStreamingCaret => _isStreaming;
+
+    public bool ShowPlaceholder => !AnswerVisible && !_isStreaming && (IsThinking || IsSpeaking);
+
+    public string PlaceholderText => IsThinking ? "Thinking..." : IsSpeaking ? "Speaking..." : string.Empty;
+
+    public bool HasAnswerAndStreaming => AnswerVisible && _isStreaming;
+
+    internal void Apply(
+        TurnRecord turn,
+        UiSnapshot snapshot,
+        bool isLast,
+        bool isPending,
+        IReadOnlySet<int> pendingUndos)
+    {
+        ArgumentNullException.ThrowIfNull(turn);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(pendingUndos);
+
+        _isPending = isPending;
+        _mode = turn.Mode;
+        _isTapMode = string.Equals(snapshot.Ui?.RecordingMode, "tap_silence", StringComparison.OrdinalIgnoreCase);
+        _modeInfo = BuildModeInfo(snapshot, turn.Mode);
+        _question = turn.Question ?? string.Empty;
+        _answer = turn.Answer ?? string.Empty;
+        _status = string.IsNullOrWhiteSpace(turn.Status) ? "thinking" : turn.Status;
+        if (snapshot.State == UiState.Ready && IsActiveStatus(_status))
+        {
+            _status = "done";
+        }
+
+        _errorMessage = turn.ErrorMessage;
+        _model = turn.Model ?? string.Empty;
+        _sttMs = turn.SttMs;
+        _ttftMs = turn.TtftMs;
+        _ttsMs = turn.TtsMs;
+        _totalMs = turn.TotalMs;
+
+        double rawLevel = snapshot.MicLevel;
+        _micLevel = double.IsFinite(rawLevel) ? Math.Clamp(rawLevel, 0, 1) : 0;
+        _recordingElapsed = snapshot.RecordingElapsedS >= 0 && double.IsFinite(snapshot.RecordingElapsedS)
+            ? snapshot.RecordingElapsedS
+            : 0;
+
+        _isStreaming = snapshot.State == UiState.Speaking
+            && isLast
+            && !string.Equals(_status, "done", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(_status, "error", StringComparison.OrdinalIgnoreCase);
+
+        bool turnActive = IsThinking || IsSpeaking;
+
+        Attachments.Clear();
+        if (turn.Attachments is not null)
+        {
+            foreach (AttachmentSummary attachment in turn.Attachments)
+            {
+                Attachments.Add(new AttachmentViewModel(attachment, _onOpenImage));
+            }
+        }
+
+        if (ToolSteps.Count == turn.ToolSteps?.Count)
+        {
+            for (int index = 0; index < ToolSteps.Count; index++)
+            {
+                ToolSteps[index].Apply(turn.ToolSteps[index], turnActive);
+            }
+        }
+        else
+        {
+            ToolSteps.Clear();
+            if (turn.ToolSteps is not null)
+            {
+                foreach (ToolStep step in turn.ToolSteps)
+                {
+                    ToolSteps.Add(new ToolStepViewModel(step.Label, step.Done, !step.Done && turnActive));
+                }
+            }
+        }
+
+        RebuildChips(turn.MemoryChanges, pendingUndos);
+        NotifyAll();
+    }
+
+    internal void AppendToken(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _answer += text;
+        if (!IsDone && !IsError)
+        {
+            _status = "speaking";
+            _isStreaming = true;
+        }
+
+        NotifyAll();
+    }
+
+    internal void MarkDone(string answer, TurnTimings? timings, string model)
+    {
+        _answer = answer ?? _answer;
+        if (timings is not null)
+        {
+            _sttMs = timings.SttMs;
+            _ttftMs = timings.TtftMs;
+            _ttsMs = timings.TtsMs;
+            _totalMs = timings.TotalMs;
+        }
+
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            _model = model;
+        }
+
+        _status = "done";
+        _isStreaming = false;
+        _isPending = false;
+        NotifyAll();
+    }
+
+    internal void CloseActiveStatus()
+    {
+        if (!IsActiveStatus(_status))
+        {
+            return;
+        }
+
+        _status = "done";
+        _isStreaming = false;
+        NotifyAll();
+    }
+
+    public void SetReplaying(bool isReplaying)
+    {
+        if (_isReplaying == isReplaying)
+        {
+            return;
+        }
+
+        _isReplaying = isReplaying;
+        OnPropertyChanged(nameof(IsReplaying));
+        OnPropertyChanged(nameof(StopSpeakingVisible));
+        OnPropertyChanged(nameof(CanReplay));
+        OnPropertyChanged(nameof(HasAssistantActions));
+        OnPropertyChanged(nameof(MetaVisible));
+        if (ReplayCommand is RelayCommand replay)
+        {
+            replay.NotifyCanExecuteChanged();
+        }
+    }
+
+    internal void UpdateLiveLevel(double micLevel, double recordingElapsed)
+    {
+        double nextLevel = double.IsFinite(micLevel) ? Math.Clamp(micLevel, 0, 1) : 0;
+        double nextElapsed = double.IsFinite(recordingElapsed) && recordingElapsed >= 0
+            ? recordingElapsed
+            : 0;
+        if (Math.Abs(_micLevel - nextLevel) < 0.0001 && Math.Abs(_recordingElapsed - nextElapsed) < 0.0001)
+        {
+            return;
+        }
+
+        bool levelChanged = Math.Abs(_micLevel - nextLevel) >= 0.0001;
+        bool elapsedChanged = Math.Abs(_recordingElapsed - nextElapsed) >= 0.0001;
+        _micLevel = nextLevel;
+        _recordingElapsed = nextElapsed;
+        if (levelChanged)
+        {
+            OnPropertyChanged(nameof(MicLevel));
+            OnPropertyChanged(nameof(MicLevelPercentText));
+        }
+
+        if (elapsedChanged)
+        {
+            OnPropertyChanged(nameof(RecordingElapsed));
+            OnPropertyChanged(nameof(RecordingElapsedText));
+        }
+    }
+
+    internal void ToggleChips()
+    {
+        if (!HasMoreChips)
+        {
+            return;
+        }
+
+        _isChipsExpanded = !_isChipsExpanded;
+        UpdateVisibleChips();
+        OnPropertyChanged(nameof(IsChipsExpanded));
+        NotifyChipLayout();
+    }
+
+    internal void SetUndoPending(int rev, bool pending)
+    {
+        foreach (MemoryChipViewModel chip in MemoryChanges)
+        {
+            if (chip.Rev == rev)
+            {
+                chip.UndoPending = pending;
+            }
+        }
+    }
+
+    internal void MarkUndone(int rev)
+    {
+        foreach (MemoryChipViewModel chip in MemoryChanges)
+        {
+            if (chip.Rev == rev)
+            {
+                chip.UndoPending = false;
+                chip.Undone = true;
+            }
+        }
+
+        UpdateVisibleChips();
+    }
+
+    internal static TurnModeInfo BuildModeInfo(UiSnapshot snapshot, PttMode mode)
+    {
+        HotkeysConfigView keys = snapshot.Hotkeys ?? new HotkeysConfigView();
+        return mode switch
+        {
+            PttMode.Typed => new TurnModeInfo("Enter", "IconEdit", "typed"),
+            PttMode.Clipboard => new TurnModeInfo(
+                string.IsNullOrWhiteSpace(keys.PttClipboard) ? "Voice + Clipboard" : keys.PttClipboard,
+                "IconClipboard",
+                "item"),
+            PttMode.Voice => new TurnModeInfo(
+                !string.IsNullOrWhiteSpace(keys.PttVoiceOnly)
+                    ? keys.PttVoiceOnly
+                    : !string.IsNullOrWhiteSpace(keys.Conversation)
+                        ? keys.Conversation
+                        : "Voice",
+                "IconMic",
+                "voice"),
+            _ => new TurnModeInfo(
+                string.IsNullOrWhiteSpace(keys.PttVision) ? "F9" : keys.PttVision,
+                "IconScreen",
+                "screen"),
+        };
+    }
+
+    private static bool IsActiveStatus(string status)
+    {
+        return string.Equals(status, "thinking", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "speaking", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "listening", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void RebuildChips(
+        IReadOnlyList<MemoryChangeInfo>? changes,
+        IReadOnlySet<int> pendingUndos)
+    {
+        MemoryChanges.Clear();
+        if (changes is not null)
+        {
+            foreach (MemoryChangeInfo change in changes)
+            {
+                var chip = new MemoryChipViewModel(change, _onUndo);
+                if (pendingUndos.Contains(change.Rev))
+                {
+                    chip.UndoPending = true;
+                }
+
+                MemoryChanges.Add(chip);
+            }
+        }
+
+        UpdateVisibleChips();
+    }
+
+    private void UpdateVisibleChips()
+    {
+        VisibleMemoryChanges.Clear();
+        int take = ChipsOverflow ? 3 : MemoryChanges.Count;
+        for (int index = 0; index < take; index++)
+        {
+            VisibleMemoryChanges.Add(MemoryChanges[index]);
+        }
+    }
+
+    private void NotifyChipLayout()
+    {
+        OnPropertyChanged(nameof(HasMemoryChanges));
+        OnPropertyChanged(nameof(HasMoreChips));
+        OnPropertyChanged(nameof(ChipsOverflow));
+        OnPropertyChanged(nameof(HiddenChipCount));
+        OnPropertyChanged(nameof(MoreChipsLabel));
+        OnPropertyChanged(nameof(MoreChipsTooltip));
+        if (ToggleChipsCommand is RelayCommand relay)
+        {
+            relay.NotifyCanExecuteChanged();
+        }
+    }
+
+    private void NotifyAll()
+    {
+        string[] names =
+        [
+            nameof(Mode),
+            nameof(ModeInfo),
+            nameof(Question),
+            nameof(QuestionDisplay),
+            nameof(Answer),
+            nameof(Status),
+            nameof(ErrorMessage),
+            nameof(ErrorMessageDisplay),
+            nameof(Model),
+            nameof(SttMs),
+            nameof(TtftMs),
+            nameof(TtsMs),
+            nameof(TotalMs),
+            nameof(MicLevel),
+            nameof(RecordingElapsed),
+            nameof(MicLevelPercentText),
+            nameof(RecordingElapsedText),
+            nameof(IsPending),
+            nameof(IsListening),
+            nameof(IsThinking),
+            nameof(IsSpeaking),
+            nameof(IsDone),
+            nameof(IsError),
+            nameof(IsStreaming),
+            nameof(IsReplaying),
+            nameof(StopSpeakingVisible),
+            nameof(CanCopy),
+            nameof(CanCopyQuestion),
+            nameof(CanReplay),
+            nameof(MetaTextVisible),
+            nameof(HasAssistantActions),
+            nameof(HasErrorMessage),
+            nameof(IsFailed),
+            nameof(HasAttachments),
+            nameof(HasToolSteps),
+            nameof(HasMemoryChanges),
+            nameof(IsChipsExpanded),
+            nameof(HasMoreChips),
+            nameof(ChipsOverflow),
+            nameof(HiddenChipCount),
+            nameof(MoreChipsLabel),
+            nameof(MoreChipsTooltip),
+            nameof(TotalSecondsText),
+            nameof(TimingsText),
+            nameof(HasDetailedTimings),
+            nameof(MetaText),
+            nameof(MetaTooltip),
+            nameof(MetaVisible),
+            nameof(ModeActionText),
+            nameof(ModeMetaText),
+            nameof(ShowQuestionBlock),
+            nameof(ShowAssistantBlock),
+            nameof(QuestionTextVisible),
+            nameof(ListeningVisible),
+            nameof(ModeMetaVisible),
+            nameof(StateBadgeVisible),
+            nameof(ThinkingBadgeVisible),
+            nameof(SpeakingBadgeVisible),
+            nameof(AnswerVisible),
+            nameof(ShowStreamingCaret),
+            nameof(ShowPlaceholder),
+            nameof(PlaceholderText),
+            nameof(HasAnswerAndStreaming),
+        ];
+
+        foreach (string name in names)
+        {
+            OnPropertyChanged(name);
+        }
+
+        NotifyChipLayout();
+        if (CopyAnswerCommand is RelayCommand copy)
+        {
+            copy.NotifyCanExecuteChanged();
+        }
+
+        if (CopyQuestionCommand is RelayCommand copyQuestion)
+        {
+            copyQuestion.NotifyCanExecuteChanged();
+        }
+
+        if (ReplayCommand is RelayCommand replay)
+        {
+            replay.NotifyCanExecuteChanged();
+        }
+    }
+}
+
+public sealed class CompactionDividerItem
+{
+    public CompactionDividerItem(CompactionMarker marker, ICommand? viewHandoffCommand)
+    {
+        ArgumentNullException.ThrowIfNull(marker);
+        Marker = marker;
+        ViewHandoffCommand = viewHandoffCommand;
+    }
+
+    public CompactionMarker Marker { get; }
+
+    public string Message => "Chat compacted. Handoff saved.";
+
+    public string? AfterTurnId => Marker.AfterTurnId;
+
+    public string Reason => Marker.Reason;
+
+    public ICommand? ViewHandoffCommand { get; }
+}
+
+public sealed class SessionRestoreDividerItem
+{
+    public SessionRestoreDividerItem(UiSessionRestoredInfo restored)
+    {
+        ArgumentNullException.ThrowIfNull(restored);
+        SessionId = restored.SessionId ?? string.Empty;
+        Title = "Earlier in this chat";
+        RelativeTime = RelativeTimeFormatter.FormatRelative(restored.UpdatedAt, useYesterday: true);
+    }
+
+    public string SessionId { get; }
+
+    public string Title { get; }
+
+    public string RelativeTime { get; }
+}
+
+public sealed class CompactionNoticeItem
+{
+    public bool IsFailed { get; init; }
+
+    public bool IsCancelled { get; init; }
+
+    public string Message { get; init; } = string.Empty;
+
+    public ICommand? RetryCommand { get; init; }
+
+    public ICommand? ResetCommand { get; init; }
+}
+
+public sealed class ErrorCardViewModel
+{
+    public string Title { get; init; } = "Something went wrong";
+
+    public string Message { get; init; } = string.Empty;
+
+    public string Hint { get; init; } = string.Empty;
+
+    public bool HasHint => !string.IsNullOrWhiteSpace(Hint);
+
+    public ICommand? ResetCommand { get; init; }
+}
+
+public sealed class WarmupRowViewModel : ObservableObject
+{
+    private string _id = string.Empty;
+    private string _label = string.Empty;
+    private string _detail = string.Empty;
+    private bool _isDone;
+    private bool _isRunning;
+    private bool _isWaiting;
+    private bool _isFailed;
+    private double? _progressPercent;
+
+    public string Id
+    {
+        get => _id;
+        set => SetProperty(ref _id, value);
+    }
+
+    public string Label
+    {
+        get => _label;
+        set => SetProperty(ref _label, value);
+    }
+
+    public string Detail
+    {
+        get => _detail;
+        set => SetProperty(ref _detail, value);
+    }
+
+    public bool IsDone
+    {
+        get => _isDone;
+        set => SetStatusProperty(ref _isDone, value);
+    }
+
+    public bool IsRunning
+    {
+        get => _isRunning;
+        set => SetStatusProperty(ref _isRunning, value);
+    }
+
+    public bool IsWaiting
+    {
+        get => _isWaiting;
+        set => SetStatusProperty(ref _isWaiting, value);
+    }
+
+    public bool IsFailed
+    {
+        get => _isFailed;
+        set => SetStatusProperty(ref _isFailed, value);
+    }
+
+    public double? ProgressPercent
+    {
+        get => _progressPercent;
+        set => SetStatusProperty(ref _progressPercent, value);
+    }
+
+    public string StatusText => IsDone
+        ? "Ready"
+        : IsFailed
+            ? "Error"
+            : IsRunning
+                ? ProgressPercent is double percent && double.IsFinite(percent)
+                    ? Math.Round(percent).ToString("0", CultureInfo.InvariantCulture) + "%"
+                    : "Loading"
+                : "Waiting";
+
+    internal void Apply(WarmupStepInfo step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        Id = step.Id ?? string.Empty;
+        Label = step.Label ?? string.Empty;
+        Detail = step.Detail ?? string.Empty;
+        IsDone = step.State == WarmupStepState.Done;
+        IsRunning = step.State == WarmupStepState.Running;
+        IsWaiting = step.State == WarmupStepState.Waiting;
+        IsFailed = step.State == WarmupStepState.Failed;
+        ProgressPercent = step.ProgressPercent;
+    }
+
+    internal void Update(
+        string id,
+        string label,
+        string detail,
+        bool isDone,
+        bool isRunning,
+        bool isWaiting,
+        bool isFailed,
+        double? progressPercent)
+    {
+        Id = id;
+        Label = label;
+        Detail = detail;
+        IsDone = isDone;
+        IsRunning = isRunning;
+        IsWaiting = isWaiting;
+        IsFailed = isFailed;
+        ProgressPercent = progressPercent;
+    }
+
+    private bool SetStatusProperty<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (!SetProperty(ref field, value, propertyName))
+        {
+            return false;
+        }
+
+        OnPropertyChanged(nameof(StatusText));
+        return true;
+    }
+}

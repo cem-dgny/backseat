@@ -1,0 +1,45 @@
+{
+  "name": "ED Contagion Lich",
+  "author": "DEADRABB1T",
+  "link": "https://mobalytics.gg/poe-2/builds/example",
+  "class": "Witch",
+  "ascendancy": "Lich",
+  "description": "Chaos damage over time.",
+  "skillGroups": [
+    {
+      "name": "Act 1",
+      "skills": [
+        {
+          "name": "Essence Drain",
+          "supports": ["Swift Affliction", "Chain"],
+          "level_interval": [6, 100]
+        },
+        {
+          "name": "Contagion",
+          "supports": [
+            {"name": "Unleash"},
+            {"name": "Magnified Effect"}
+          ]
+        }
+      ]
+    }
+  ],
+  "passives": {
+    "notables": [
+      "Whispers of Doom",
+      {"id": "Chaos Mastery", "weapon_set": 1}
+    ],
+    "keystones": ["Eldritch Battery"]
+  },
+  "inventory_slots": [
+    {
+      "inventory_id": "Weapon1",
+      "unique_name": "Withered Wand",
+      "additional_text": "Blight Spire\n1. +1 to Chaos Spell Skills"
+    },
+    {
+      "inventory_id": "BodyArmour1",
+      "additional_text": "<m>{Ghostwrithe}</m>\n+100 to maximum Energy Shield"
+    }
+  ]
+}

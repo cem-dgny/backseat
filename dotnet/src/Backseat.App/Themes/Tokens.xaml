@@ -1,0 +1,132 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+
+    <!-- Surfaces (DESIGN.md locked values) -->
+    <Color x:Key="BgSidebar">#111214</Color>
+    <Color x:Key="BgCanvas">#17181c</Color>
+    <Color x:Key="BgPanel">#14151a</Color>
+    <Color x:Key="BgCard">#1f2127</Color>
+    <Color x:Key="BgHover">#272a32</Color>
+    <Color x:Key="BgActive">#2e3139</Color>
+    <Color x:Key="BgInset">#0f1013</Color>
+
+    <SolidColorBrush x:Key="BgSidebarBrush" Color="{StaticResource BgSidebar}" />
+    <SolidColorBrush x:Key="BgCanvasBrush" Color="{StaticResource BgCanvas}" />
+    <SolidColorBrush x:Key="BgPanelBrush" Color="{StaticResource BgPanel}" />
+    <SolidColorBrush x:Key="BgCardBrush" Color="{StaticResource BgCard}" />
+    <SolidColorBrush x:Key="BgHoverBrush" Color="{StaticResource BgHover}" />
+    <SolidColorBrush x:Key="BgActiveBrush" Color="{StaticResource BgActive}" />
+    <SolidColorBrush x:Key="BgInsetBrush" Color="{StaticResource BgInset}" />
+
+    <!-- Dividers and subtle fills -->
+    <Color x:Key="Divider">#25272e</Color>
+    <Color x:Key="FillKey">#12FFFFFF</Color>
+    <Color x:Key="FillTrack">#363943</Color>
+    <Color x:Key="Scrim">#80000000</Color>
+
+    <SolidColorBrush x:Key="DividerBrush" Color="{StaticResource Divider}" />
+    <SolidColorBrush x:Key="FillKeyBrush" Color="{StaticResource FillKey}" />
+    <SolidColorBrush x:Key="FillTrackBrush" Color="{StaticResource FillTrack}" />
+    <SolidColorBrush x:Key="ScrimBrush" Color="{StaticResource Scrim}" />
+
+    <!-- Typography colors -->
+    <Color x:Key="TextPrimary">#eceef2</Color>
+    <Color x:Key="TextSecondary">#b6bbc4</Color>
+    <Color x:Key="TextMuted">#8c929d</Color>
+
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimary}" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondary}" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMuted}" />
+
+    <!-- Brand accent -->
+    <Color x:Key="Accent">#5b9cf6</Color>
+    <Color x:Key="AccentHover">#7db1f8</Color>
+    <Color x:Key="AccentFg">#0b1220</Color>
+    <Color x:Key="AccentTint">#245b9cf6</Color>
+
+    <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource Accent}" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource AccentHover}" />
+    <SolidColorBrush x:Key="AccentFgBrush" Color="{StaticResource AccentFg}" />
+    <SolidColorBrush x:Key="AccentTintBrush" Color="{StaticResource AccentTint}" />
+
+    <!-- Semantic copilot states -->
+    <Color x:Key="StateReady">#48b86e</Color>
+    <Color x:Key="StateListening">#f0704f</Color>
+    <Color x:Key="StateThinking">#e8ad3e</Color>
+    <Color x:Key="StateSpeaking">#5b9cf6</Color>
+    <Color x:Key="StateStarting">#9ba2ad</Color>
+    <Color x:Key="StateError">#f2555d</Color>
+    <Color x:Key="StateErrorBg">#2b1c20</Color>
+
+    <SolidColorBrush x:Key="StateReadyBrush" Color="{StaticResource StateReady}" />
+    <SolidColorBrush x:Key="StateListeningBrush" Color="{StaticResource StateListening}" />
+    <SolidColorBrush x:Key="StateThinkingBrush" Color="{StaticResource StateThinking}" />
+    <SolidColorBrush x:Key="StateSpeakingBrush" Color="{StaticResource StateSpeaking}" />
+    <SolidColorBrush x:Key="StateStartingBrush" Color="{StaticResource StateStarting}" />
+    <SolidColorBrush x:Key="StateErrorBrush" Color="{StaticResource StateError}" />
+    <SolidColorBrush x:Key="StateErrorBgBrush" Color="{StaticResource StateErrorBg}" />
+
+    <!-- PoE2 rarity tints -->
+    <Color x:Key="RarityNormal">#d9dce2</Color>
+    <Color x:Key="RarityMagic">#8eaaf2</Color>
+    <Color x:Key="RarityRare">#e7cf6f</Color>
+    <Color x:Key="RarityUnique">#de8c4c</Color>
+
+    <SolidColorBrush x:Key="RarityNormalBrush" Color="{StaticResource RarityNormal}" />
+    <SolidColorBrush x:Key="RarityMagicBrush" Color="{StaticResource RarityMagic}" />
+    <SolidColorBrush x:Key="RarityRareBrush" Color="{StaticResource RarityRare}" />
+    <SolidColorBrush x:Key="RarityUniqueBrush" Color="{StaticResource RarityUnique}" />
+
+    <!-- Native Windows typography -->
+    <FontFamily x:Key="FontUi">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <FontFamily x:Key="FontDisplay">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <FontFamily x:Key="FontMono">Cascadia Mono, Consolas</FontFamily>
+
+    <!-- 6-step type scale -->
+    <sys:Double x:Key="FsXs">12</sys:Double>
+    <sys:Double x:Key="FsSm">13</sys:Double>
+    <sys:Double x:Key="FsBase">14</sys:Double>
+    <sys:Double x:Key="FsMd">15</sys:Double>
+    <sys:Double x:Key="FsLg">16</sys:Double>
+    <sys:Double x:Key="FsXl">20</sys:Double>
+
+    <!-- 4px spacing grid -->
+    <sys:Double x:Key="Sp1">4</sys:Double>
+    <sys:Double x:Key="Sp2">8</sys:Double>
+    <sys:Double x:Key="Sp3">12</sys:Double>
+    <sys:Double x:Key="Sp4">16</sys:Double>
+    <sys:Double x:Key="Sp5">20</sys:Double>
+    <sys:Double x:Key="Sp6">24</sys:Double>
+    <sys:Double x:Key="Sp8">32</sys:Double>
+
+    <!-- Repeated thickness presets derived from the spacing grid -->
+    <Thickness x:Key="PadCard">16</Thickness>
+    <Thickness x:Key="PadView">24</Thickness>
+    <Thickness x:Key="PadButton">16,8</Thickness>
+    <Thickness x:Key="PadButtonSm">8,4</Thickness>
+    <Thickness x:Key="PadControl">12,8</Thickness>
+    <Thickness x:Key="PadControlSm">8,4</Thickness>
+    <Thickness x:Key="PadInset">12</Thickness>
+    <Thickness x:Key="PadHeader">16,0</Thickness>
+    <Thickness x:Key="PadKeycap">4,0</Thickness>
+    <Thickness x:Key="PadPill">12,4</Thickness>
+    <Thickness x:Key="PadList">4</Thickness>
+
+    <!-- Radii -->
+    <CornerRadius x:Key="RXs">4</CornerRadius>
+    <CornerRadius x:Key="RSm">6</CornerRadius>
+    <CornerRadius x:Key="RMd">8</CornerRadius>
+    <CornerRadius x:Key="RLg">10</CornerRadius>
+    <CornerRadius x:Key="RXl">14</CornerRadius>
+
+    <!-- Elevation: popovers, dialogs, and toasts only -->
+    <DropShadowEffect x:Key="ShadowPop"
+                      Color="#000000"
+                      Opacity="0.5"
+                      BlurRadius="32"
+                      ShadowDepth="12"
+                      Direction="270"
+                      RenderingBias="Performance" />
+
+</ResourceDictionary>

@@ -1,0 +1,436 @@
+<UserControl x:Class="Backseat.App.Controls.Live.TurnBubbleControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             xmlns:live="clr-namespace:Backseat.App.Controls.Live"
+             x:Name="Root"
+             Focusable="False"
+             Margin="0,0,0,16">
+    <UserControl.Resources>
+        <Style x:Key="BubbleLevelBarStyle" TargetType="{x:Type ProgressBar}">
+            <Setter Property="Minimum" Value="0" />
+            <Setter Property="Maximum" Value="1" />
+            <Setter Property="Height" Value="4" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ProgressBar}">
+                        <Grid SnapsToDevicePixels="True">
+                            <Border x:Name="PART_Track"
+                                    Background="{StaticResource FillTrackBrush}"
+                                    CornerRadius="2"
+                                    SnapsToDevicePixels="True" />
+                            <Border x:Name="PART_Indicator"
+                                    Background="{StaticResource StateListeningBrush}"
+                                    CornerRadius="2"
+                                    HorizontalAlignment="Left"
+                                    SnapsToDevicePixels="True" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="InlineActionButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource QuietButtonStyle}">
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="{StaticResource PadControlSm}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+        </Style>
+        <Style x:Key="RevealActionsRowStyle" TargetType="{x:Type StackPanel}">
+            <Setter Property="Orientation" Value="Horizontal" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Opacity" Value="0" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, ElementName=Root}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=Root}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <DataTemplate x:Key="AttachmentImageChipTemplate">
+            <Button Command="{Binding OpenImageCommand}"
+                    Style="{StaticResource QuietButtonStyle}"
+                    Padding="{StaticResource PadControlSm}"
+                    Margin="0,0,8,8"
+                    AutomationProperties.Name="{Binding OpenImageAutomationName}"
+                    ToolTip="View image">
+                <StackPanel Orientation="Horizontal">
+                    <Border Width="32"
+                            Height="24"
+                            Background="{StaticResource BgInsetBrush}"
+                            CornerRadius="{StaticResource RXs}"
+                            VerticalAlignment="Center"
+                            SnapsToDevicePixels="True">
+                        <Image Source="{Binding Thumbnail}"
+                               Stretch="UniformToFill"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Border>
+                    <StackPanel Margin="8,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Label}"
+                                   MaxWidth="180"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap" />
+                        <TextBlock Text="{Binding DetailDisplay}"
+                                   MaxWidth="180"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+        <DataTemplate x:Key="AttachmentCardTemplate">
+            <Border Background="{StaticResource BgCardBrush}"
+                    CornerRadius="{StaticResource RMd}"
+                    Padding="{StaticResource PadControlSm}"
+                    Margin="0,0,8,8"
+                    SnapsToDevicePixels="True">
+                <StackPanel Orientation="Horizontal">
+                    <common:IconView Icon="{Binding Icon}"
+                                    Size="16"
+                                    Foreground="{StaticResource TextMutedBrush}"
+                                    VerticalAlignment="Center" />
+                    <StackPanel Margin="8,0,0,0">
+                        <TextBlock Text="{Binding Label}"
+                                   MaxWidth="180"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap" />
+                        <TextBlock Text="{Binding DetailDisplay}"
+                                   MaxWidth="180"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+    <StackPanel>
+        <StackPanel Visibility="{Binding ShowQuestionBlock, Converter={StaticResource BoolToVisibilityConverter}}">
+            <ItemsControl ItemsSource="{Binding Attachments}"
+                          Visibility="{Binding HasAttachments, Converter={StaticResource BoolToVisibilityConverter}}"
+                          Margin="0,0,0,8"
+                          Focusable="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <ContentControl Content="{Binding}" Focusable="False">
+                            <ContentControl.Style>
+                                <Style TargetType="{x:Type ContentControl}">
+                                    <Setter Property="ContentTemplate" Value="{StaticResource AttachmentCardTemplate}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasImagePreview}" Value="True">
+                                            <Setter Property="ContentTemplate" Value="{StaticResource AttachmentImageChipTemplate}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ContentControl.Style>
+                        </ContentControl>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Border Background="{StaticResource BgCardBrush}"
+                    CornerRadius="{StaticResource RXl}"
+                    Padding="{StaticResource PadControl}"
+                    Visibility="{Binding QuestionTextVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                    SnapsToDevicePixels="True">
+                <TextBlock Text="{Binding QuestionDisplay}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsBase}"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           TextWrapping="Wrap"
+                             LineHeight="21"
+                             LineStackingStrategy="BlockLineHeight" />
+            </Border>
+
+            <StackPanel x:Name="QuestionActionsPanel"
+                        Style="{StaticResource RevealActionsRowStyle}"
+                        Visibility="{Binding CanCopyQuestion, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Button Style="{StaticResource InlineActionButtonStyle}"
+                        Command="{Binding CopyQuestionCommand}"
+                        AutomationProperties.Name="Copy question"
+                        ToolTip="Copy question">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconCopy"
+                                        Size="14"
+                                        Foreground="{StaticResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="Copy" Margin="6,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <Border Background="{StaticResource BgCardBrush}"
+                    CornerRadius="{StaticResource RXl}"
+                    Padding="{StaticResource PadControl}"
+                    Visibility="{Binding ListeningVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                    SnapsToDevicePixels="True">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Ellipse Grid.Column="0"
+                             Width="8"
+                             Height="8"
+                             Fill="{StaticResource StateListeningBrush}"
+                             VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Text="Listening"
+                               Margin="8,0,0,0"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsBase}"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center" />
+                    <ProgressBar Grid.Column="2"
+                                 Style="{StaticResource BubbleLevelBarStyle}"
+                                 Value="{Binding MicLevel, Mode=OneWay}"
+                                 MaxWidth="160"
+                                 MinWidth="40"
+                                 Margin="12,0"
+                                 VerticalAlignment="Center"
+                                 HorizontalAlignment="Stretch" />
+                    <TextBlock Grid.Column="3"
+                               Text="{Binding RecordingElapsedText}"
+                               Margin="12,0,0,0"
+                               FontFamily="{StaticResource FontMono}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <StackPanel Orientation="Horizontal"
+                        Margin="0,6,0,0"
+                        Visibility="{Binding ModeMetaVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                <common:IconView Icon="{Binding ModeInfo.Icon}"
+                                Size="14"
+                                Foreground="{StaticResource TextMutedBrush}"
+                                VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ModeMetaText}"
+                           Margin="6,0,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="· Not answered"
+                           Margin="4,0,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource StateErrorBrush}"
+                           VerticalAlignment="Center"
+                           Visibility="{Binding IsFailed, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </StackPanel>
+        </StackPanel>
+
+        <StackPanel Margin="0,12,0,0"
+                    Visibility="{Binding ShowAssistantBlock, Converter={StaticResource BoolToVisibilityConverter}}">
+            <StackPanel Orientation="Horizontal">
+                <Border Background="{StaticResource FillKeyBrush}"
+                        CornerRadius="{StaticResource RXs}"
+                        Padding="{StaticResource PadKeycap}"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        SnapsToDevicePixels="True">
+                    <common:IconView Icon="IconMark"
+                                    Size="14"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="Backseat"
+                           Margin="8,0,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal"
+                            Margin="10,0,0,0"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding ThinkingBadgeVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <live:SpinnerControl Size="12"
+                                        Foreground="{StaticResource StateThinkingBrush}"
+                                        IsSpinning="{Binding ThinkingBadgeVisible}"
+                                        VerticalAlignment="Center" />
+                    <TextBlock Text="Thinking"
+                               Margin="6,0,0,0"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="Speaking"
+                           Margin="10,0,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           Visibility="{Binding SpeakingBadgeVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </StackPanel>
+
+            <ItemsControl ItemsSource="{Binding ToolSteps}"
+                          Visibility="{Binding HasToolSteps, Converter={StaticResource BoolToVisibilityConverter}}"
+                          Margin="0,8,0,0"
+                          Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="18" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0" VerticalAlignment="Center">
+                                <common:IconView Icon="IconCheck"
+                                                Size="14"
+                                                Foreground="{StaticResource StateReadyBrush}"
+                                                Visibility="{Binding Done, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <live:SpinnerControl Size="12"
+                                                     Foreground="{StaticResource AccentBrush}"
+                                                     IsSpinning="{Binding IsActive}"
+                                                     Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <Ellipse Width="10"
+                                         Height="10"
+                                         Stroke="{StaticResource FillTrackBrush}"
+                                         StrokeThickness="{StaticResource IconStrokeThickness}"
+                                         Fill="Transparent"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center"
+                                         Visibility="{Binding IsWaiting, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding Label}"
+                                       ToolTip="{Binding Label}"
+                                       Margin="4,0,0,0"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextWrapping="NoWrap"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <live:MarkdownContentView Grid.Column="0"
+                                          Text="{Binding Answer}"
+                                          IsStreaming="{Binding IsStreaming}"
+                                          Visibility="{Binding AnswerVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <TextBlock Grid.Column="0"
+                           Text="{Binding PlaceholderText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsMd}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextWrapping="Wrap"
+                           LineHeight="22.5"
+                           LineStackingStrategy="BlockLineHeight"
+                           Visibility="{Binding ShowPlaceholder, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <Border Grid.Column="1"
+                        Width="2"
+                        Height="18"
+                        Background="{StaticResource TextPrimaryBrush}"
+                        CornerRadius="1"
+                        VerticalAlignment="Bottom"
+                        Margin="4,0,0,0"
+                        Visibility="{Binding ShowStreamingCaret, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </Grid>
+
+            <live:MemoryChipBar />
+
+            <TextBlock Text="{Binding ErrorMessageDisplay}"
+                       Margin="0,6,0,0"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       Foreground="{StaticResource StateErrorBrush}"
+                       TextWrapping="Wrap"
+                       LineHeight="19.5"
+                       LineStackingStrategy="BlockLineHeight"
+                       Visibility="{Binding HasErrorMessage, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+            <Grid Margin="0,8,0,0"
+                  Visibility="{Binding MetaTextVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                <TextBlock x:Name="MetaLine"
+                           Text="{Binding MetaText}"
+                           ToolTip="{Binding MetaTooltip}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap"
+                           VerticalAlignment="Center" />
+            </Grid>
+
+            <StackPanel x:Name="AssistantActionsPanel"
+                        Style="{StaticResource RevealActionsRowStyle}"
+                        Visibility="{Binding HasAssistantActions, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Button Style="{StaticResource InlineActionButtonStyle}"
+                        Command="{Binding CopyAnswerCommand}"
+                        AutomationProperties.Name="Copy answer"
+                        ToolTip="Copy answer"
+                        Visibility="{Binding CanCopy, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconCopy"
+                                        Size="14"
+                                        Foreground="{StaticResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="Copy" Margin="6,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource InlineActionButtonStyle}"
+                        Margin="4,0,0,0"
+                        Command="{Binding ReplayCommand}"
+                        AutomationProperties.Name="Replay answer"
+                        ToolTip="Speak this reply aloud"
+                        Visibility="{Binding CanReplay, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconSpeaker"
+                                        Size="14"
+                                        Foreground="{StaticResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="Replay" Margin="6,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource InlineActionButtonStyle}"
+                        Margin="4,0,0,0"
+                        Command="{Binding StopSpeakingCommand}"
+                        AutomationProperties.Name="Stop speaking"
+                        ToolTip="Stop speaking"
+                        Visibility="{Binding StopSpeakingVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconStop"
+                                        Size="14"
+                                        Foreground="{StaticResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="Stop speaking" Margin="6,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

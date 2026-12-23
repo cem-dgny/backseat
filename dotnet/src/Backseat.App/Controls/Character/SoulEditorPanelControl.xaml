@@ -1,0 +1,128 @@
+<UserControl x:Class="Backseat.App.Controls.Character.SoulEditorPanelControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             x:Name="Root"
+             Focusable="False"
+             SnapsToDevicePixels="True">
+    <StackPanel>
+        <Grid x:Name="HeaderGrid">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="BackButton"
+                    Grid.Column="0"
+                    Style="{StaticResource QuietButtonStyle}"
+                    Padding="{StaticResource PadButtonSm}"
+                    Command="{Binding BackCommand}"
+                    AutomationProperties.Name="Back to soul and memory"
+                    VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <common:IconView Icon="IconChevronLeft"
+                                     Size="16"
+                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                     VerticalAlignment="Center" />
+                    <TextBlock Text="Back"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                               VerticalAlignment="Center"
+                               Margin="4,0,0,0" />
+                </StackPanel>
+            </Button>
+            <TextBlock Grid.Column="1"
+                       Text="Soul"
+                       FontFamily="{StaticResource FontDisplay}"
+                       FontSize="{StaticResource FsLg}"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource TextPrimaryBrush}"
+                       VerticalAlignment="Center"
+                       Margin="12,0,0,0" />
+        </Grid>
+
+        <TextBlock x:Name="SubtitleText"
+                   Text="Global across all games. Backseat cannot edit SOUL.md."
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsXs}"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,6,0,0" />
+
+        <TextBox x:Name="SoulEditorTextBox"
+                 Text="{Binding SoulDraftText, UpdateSourceTrigger=PropertyChanged}"
+                 Style="{StaticResource DarkMultilineTextBoxStyle}"
+                 FontFamily="{StaticResource FontMono}"
+                 FontSize="{StaticResource FsSm}"
+                 Background="{StaticResource BgInsetBrush}"
+                 Padding="{StaticResource PadInset}"
+                 MinHeight="280"
+                 MaxHeight="420"
+                 VerticalScrollBarVisibility="Auto"
+                 AcceptsReturn="True"
+                 TextWrapping="Wrap"
+                 AutomationProperties.Name="Soul editor"
+                 Margin="0,12,0,0" />
+
+        <TextBlock x:Name="SoulErrorText"
+                   Text="{Binding SoulError}"
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsXs}"
+                   Foreground="{StaticResource StateErrorBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,8,0,0"
+                   Visibility="{Binding HasSoulError, Converter={StaticResource BoolToVisibilityConverter}}"
+                   AutomationProperties.LiveSetting="Polite" />
+
+        <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0"
+                       Text="{Binding SoulStatusText}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsXs}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       VerticalAlignment="Center"
+                       TextWrapping="Wrap"
+                       Margin="0,0,8,0" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="ResetSoulButton"
+                        Content="Reset to default"
+                        Style="{StaticResource QuietButtonStyle}"
+                        Command="{Binding RequestResetSoulCommand}"
+                        Visibility="{Binding ShowResetSoulButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                        AutomationProperties.Name="Reset soul to default" />
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding IsConfirmingResetSoul, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock Text="Reset SOUL.md?"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <Button x:Name="ConfirmResetSoulButton"
+                            Content="Confirm reset"
+                            Style="{StaticResource DangerButtonStyle}"
+                            Command="{Binding ConfirmResetSoulCommand}"
+                            AutomationProperties.Name="Confirm reset soul to default" />
+                    <Button x:Name="CancelResetSoulButton"
+                            Content="Cancel"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Command="{Binding CancelResetSoulCommand}"
+                            Margin="4,0,0,0"
+                            AutomationProperties.Name="Cancel soul reset" />
+                </StackPanel>
+                <Button x:Name="SaveSoulButton"
+                        Content="Save"
+                        Style="{StaticResource PillButtonStyle}"
+                        Command="{Binding SaveSoulCommand}"
+                        Margin="8,0,0,0"
+                        AutomationProperties.Name="Save soul" />
+            </StackPanel>
+        </Grid>
+    </StackPanel>
+</UserControl>

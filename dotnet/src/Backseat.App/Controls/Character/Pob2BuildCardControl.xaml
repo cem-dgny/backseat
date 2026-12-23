@@ -1,0 +1,262 @@
+<UserControl x:Class="Backseat.App.Controls.Character.Pob2BuildCardControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             Focusable="False"
+             PreviewKeyDown="OnPreviewKeyDown"
+             SnapsToDevicePixels="True"
+             TextOptions.TextFormattingMode="Display"
+             TextOptions.TextRenderingMode="ClearType">
+    <Border Background="{StaticResource BgCardBrush}"
+            CornerRadius="{StaticResource RLg}"
+            Padding="{StaticResource PadCard}"
+            SnapsToDevicePixels="True"
+            AutomationProperties.Name="Path of Building 2">
+        <StackPanel>
+            <!-- Empty state -->
+            <Grid x:Name="EmptyHeaderGrid"
+                  Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="EmptyTitleBlock"
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Margin="0,0,12,0">
+                    <TextBlock Text="Path of Building 2"
+                               FontFamily="{StaticResource FontDisplay}"
+                               FontSize="{StaticResource FsLg}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               TextWrapping="Wrap" />
+                    <TextBlock Text="No local build synced yet. Works 100% offline."
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+                <WrapPanel x:Name="EmptyActionsPanel"
+                           Grid.Column="1"
+                           Orientation="Horizontal"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center">
+                    <Button Content="Import XML..."
+                            Command="{Binding ImportXmlCommand}"
+                            Style="{StaticResource PillButtonStyle}"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="Import XML"
+                            ToolTip="Import a local Path of Building 2 XML export" />
+                    <Button Content="Paste code"
+                            Command="{Binding TogglePasteCodeCommand}"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Padding="{StaticResource PadButtonSm}"
+                            MinHeight="24"
+                            AutomationProperties.Name="Paste code"
+                            ToolTip="Paste a PoB2 export code" />
+                </WrapPanel>
+            </Grid>
+
+            <!-- Synced state -->
+            <StackPanel Visibility="{Binding HasSummary, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Grid x:Name="SyncedHeaderGrid">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="SyncedTitleBlock"
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                Margin="0,0,12,0">
+                        <TextBlock Text="Path of Building 2"
+                                   FontFamily="{StaticResource FontDisplay}"
+                                   FontSize="{StaticResource FsLg}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding SourceLine}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0"
+                                   Visibility="{Binding SourceLine, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                    </StackPanel>
+                    <WrapPanel x:Name="SyncedActionsPanel"
+                               Grid.Column="1"
+                               Orientation="Horizontal"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center">
+                        <Button Content="Sync now"
+                                Command="{Binding SyncNowCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="24"
+                                Margin="0,0,8,0"
+                                AutomationProperties.Name="Sync now"
+                                ToolTip="Re-read the configured PoB2 XML file"
+                                Visibility="{Binding HasSourcePath, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <Button Content="Import XML..."
+                                Command="{Binding ImportXmlCommand}"
+                                Style="{StaticResource PillButtonStyle}"
+                                Margin="0,0,8,0"
+                                AutomationProperties.Name="Import XML"
+                                ToolTip="Import a local Path of Building 2 XML export" />
+                        <Button Content="Paste code"
+                                Command="{Binding TogglePasteCodeCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="24"
+                                Margin="0,0,8,0"
+                                AutomationProperties.Name="Paste code"
+                                ToolTip="Paste a PoB2 export code" />
+                        <Button Content="Clear"
+                                Command="{Binding RequestClearCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="24"
+                                AutomationProperties.Name="Clear build"
+                                ToolTip="Remove the synced build snapshot"
+                                Visibility="{Binding IsConfirmingClear, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                    </WrapPanel>
+                </Grid>
+
+                <StackPanel Margin="0,8,0,0">
+                    <TextBlock Text="{Binding BuildLine}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsBase}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               Visibility="{Binding BuildLine, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                    <TextBlock Text="{Binding PoolsLine}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,0"
+                               Visibility="{Binding PoolsLine, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                    <TextBlock Text="{Binding DefencesLine}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0"
+                               Visibility="{Binding DefencesLine, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                    <TextBlock Text="{Binding CountsLine}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,0"
+                               Visibility="{Binding CountsLine, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Inline two-step clear confirmation -->
+            <Border Background="{StaticResource BgInsetBrush}"
+                    CornerRadius="{StaticResource RMd}"
+                    Padding="{StaticResource PadControlSm}"
+                    Margin="0,8,0,0"
+                    Visibility="{Binding IsConfirmingClear, Converter={StaticResource BoolToVisibilityConverter}}">
+                <WrapPanel Orientation="Horizontal">
+                    <TextBlock Text="Clear this build snapshot?"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <Button Content="Cancel"
+                            Command="{Binding CancelClearCommand}"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Padding="{StaticResource PadButtonSm}"
+                            MinHeight="32"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="Cancel clear" />
+                    <Button Content="Confirm clear"
+                            Command="{Binding ConfirmClearCommand}"
+                            Style="{StaticResource DangerButtonStyle}"
+                            Padding="{StaticResource PadButtonSm}"
+                            MinHeight="32"
+                            AutomationProperties.Name="Confirm clear" />
+                </WrapPanel>
+            </Border>
+
+            <!-- Inline paste-code drawer -->
+            <Border Background="{StaticResource BgInsetBrush}"
+                    CornerRadius="{StaticResource RMd}"
+                    Padding="{StaticResource PadControl}"
+                    Margin="0,8,0,0"
+                    Visibility="{Binding IsPasteCodeOpen, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel>
+                    <Grid>
+                        <TextBox x:Name="PasteCodeTextBox"
+                                 Style="{StaticResource DarkMultilineTextBoxStyle}"
+                                 MinHeight="56"
+                                 MaxHeight="80"
+                                 Text="{Binding ShareCodeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 VerticalContentAlignment="Top"
+                                 AutomationProperties.Name="PoB2 export code"
+                                 ToolTip="Paste a Path of Building 2 export code" />
+                        <TextBlock Text="Paste PoB2 export code (Base64)..."
+                                   IsHitTestVisible="False"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   VerticalAlignment="Top"
+                                   TextWrapping="Wrap"
+                                   Margin="13,9,8,0"
+                                   Visibility="{Binding ShareCodeText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                    </Grid>
+                    <WrapPanel Orientation="Horizontal"
+                               Margin="0,8,0,0">
+                        <Button Content="Import"
+                                Command="{Binding SubmitShareCodeCommand}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="32"
+                                Margin="0,0,8,0"
+                                AutomationProperties.Name="Import share code" />
+                        <Button Content="Cancel"
+                                Command="{Binding CancelPasteCodeCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="32"
+                                AutomationProperties.Name="Cancel paste code" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Syncing status and inline error -->
+            <TextBlock Text="{Binding StatusText}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsXs}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,8,0,0"
+                       Visibility="{Binding StatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+            <Border Background="{StaticResource StateErrorBgBrush}"
+                    CornerRadius="{StaticResource RMd}"
+                    Padding="{StaticResource PadControlSm}"
+                    Margin="0,8,0,0"
+                    Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}">
+                <TextBlock Text="{Binding ErrorMessage}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource StateErrorBrush}"
+                           TextWrapping="Wrap" />
+            </Border>
+        </StackPanel>
+    </Border>
+</UserControl>

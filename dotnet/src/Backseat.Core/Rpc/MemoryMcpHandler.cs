@@ -1,0 +1,798 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Backseat.Core.Contracts;
+using Backseat.Core.Memory;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Backseat.Core.Rpc;
+
+/// <summary>
+/// Loopback Streamable HTTP MCP endpoint (JSON-RPC 2.0, MCP 2025-03-26) hosted at
+/// POST /mcp inside <see cref="MemoryRpcApp"/>. Dispatches typed memory tools directly
+/// to <see cref="IMemoryService"/> with zero child processes.
+/// </summary>
+public sealed class MemoryMcpHandler
+{
+    public const string EndpointPath = "/mcp";
+    public const string ProtocolVersion = "2025-03-26";
+    public const string ServerName = "backseat";
+    public const string ServerVersion = "1.0.0";
+
+    public const string ListTool = "backseat_memory_list";
+    public const string ReadTool = "backseat_memory_read";
+    public const string SearchTool = "backseat_memory_search";
+    public const string HistoryTool = "backseat_memory_history";
+    public const string CharacterShowTool = "backseat_character_show";
+    public const string ApplyTool = "backseat_memory_apply";
+    public const string UndoTool = "backseat_memory_undo";
+    public const string SessionCompactTool = "backseat_session_compact";
+
+    private static readonly UTF8Encoding StrictUtf8 =
+        new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static readonly string[] CharacterSections =
+        ["all", "skills", "passives", "gear", "goals", "notes"];
+
+    private static readonly string[] CompactWhenValues = ["after_turn", "now"];
+
+    private readonly MemoryRpcApp _app;
+    private readonly ILogger _logger;
+
+    public MemoryMcpHandler(MemoryRpcApp app, ILogger? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        _app = app;
+        _logger = logger ?? NullLogger.Instance;
+    }
+
+    public static JsonArray BuildToolCatalog() =>
+    [
+        Tool(
+            ListTool,
+            "List durable memory files for the active profile: MEMORY.md, topic notes, and monthly journal files. Read-only.",
+            ObjectSchema(new JsonObject())),
+        Tool(
+            ReadTool,
+            "Read one durable memory file for the active profile. Read-only.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["target"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["description"] = "Target file: MEMORY.md, a topic slug, or journal/YYYY-MM.",
+                    },
+                },
+                "target")),
+        Tool(
+            SearchTool,
+            "Case-insensitive literal search across all durable memory files for the active profile. Read-only.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["query"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["minLength"] = 1,
+                        ["description"] = "Literal text to search for (case-insensitive).",
+                    },
+                    ["limit"] = new JsonObject
+                    {
+                        ["type"] = "integer",
+                        ["minimum"] = 1,
+                        ["maximum"] = 50,
+                        ["default"] = MemoryGuardrails.DefaultSearchLimit,
+                        ["description"] = "Maximum number of hits to return (1-50).",
+                    },
+                },
+                "query")),
+        Tool(
+            HistoryTool,
+            "List recent memory revisions for the active profile, newest first. Read-only.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["limit"] = new JsonObject
+                    {
+                        ["type"] = "integer",
+                        ["minimum"] = 1,
+                        ["maximum"] = 50,
+                        ["default"] = 20,
+                        ["description"] = "Maximum number of revisions to return (1-50).",
+                    },
+                })),
+        Tool(
+            CharacterShowTool,
+            "Show full Character Memory for the active profile, optionally filtered to one section. Use when the compact prompt view is truncated. Read-only.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["section"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = StringArray(CharacterSections),
+                        ["default"] = "all",
+                        ["description"] = "Character Memory section to return.",
+                    },
+                })),
+        Tool(
+            ApplyTool,
+            "Apply a memory update synchronously through the validated memory pipeline. Use for explicit confirmations or when synchronous error feedback is needed.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["reason"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["minLength"] = 1,
+                        ["description"] = "Short reason recorded in memory history.",
+                    },
+                    ["ops"] = new JsonObject
+                    {
+                        ["type"] = "array",
+                        ["items"] = new JsonObject { ["type"] = "object" },
+                        ["description"] = "Ordered list of memory op objects.",
+                    },
+                    ["confirm"] = new JsonObject
+                    {
+                        ["type"] = "boolean",
+                        ["default"] = false,
+                        ["description"] = "Confirm large or destructive removals.",
+                    },
+                },
+                "reason",
+                "ops")),
+        Tool(
+            UndoTool,
+            "Undo the latest or a specific memory revision for the active profile when the player asks to undo.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["rev"] = new JsonObject
+                    {
+                        ["type"] = "integer",
+                        ["minimum"] = 1,
+                        ["description"] = "Revision number to undo. Omit to undo the latest revision.",
+                    },
+                })),
+        Tool(
+            SessionCompactTool,
+            "Trigger chat session compaction for the active profile, either now or after the current turn, when the player asks to refresh chat.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["when"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = StringArray(CompactWhenValues),
+                        ["default"] = "now",
+                        ["description"] = "Compact immediately or after the current turn.",
+                    },
+                })),
+    ];
+
+    /// <summary>
+    /// Handles an already host/origin/token-authenticated POST /mcp request.
+    /// Resolves the loopback session binding to its profile before any protocol work.
+    /// </summary>
+    public async Task<RpcResponse> HandleAsync(RpcRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        IMemoryService memory = _app.RequireMcpMemory();
+        (string profile, string sessionId) = _app.ResolveMcpSession(memory, request);
+
+        string bodyText;
+        try
+        {
+            bodyText = StrictUtf8.GetString(request.Body);
+        }
+        catch (DecoderFallbackException)
+        {
+            return ParseError();
+        }
+
+        if (string.IsNullOrWhiteSpace(bodyText))
+        {
+            return ParseError();
+        }
+
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(bodyText);
+        }
+        catch (JsonException)
+        {
+            return ParseError();
+        }
+
+        if (node is not JsonObject rpc)
+        {
+            return InvalidRequest(null, "Request body must be a single JSON-RPC object");
+        }
+
+        bool hasId = rpc.TryGetPropertyValue("id", out JsonNode? idNode);
+        if (!hasId)
+        {
+            return HandleNotification(rpc);
+        }
+
+        JsonNode? id = idNode?.DeepClone();
+        if (!TryGetMethod(rpc, out string method))
+        {
+            return InvalidRequest(id, "Invalid Request");
+        }
+
+        JsonObject? paramsObj = null;
+        if (rpc.TryGetPropertyValue("params", out JsonNode? paramsNode) && paramsNode is not null)
+        {
+            if (paramsNode is not JsonObject parsedParams)
+            {
+                return InvalidParams(id, "params must be an object");
+            }
+
+            paramsObj = parsedParams;
+        }
+
+        switch (method)
+        {
+            case "initialize":
+                return Result(id, InitializeResult());
+            case "ping":
+                return Result(id, new JsonObject());
+            case "tools/list":
+                return Result(id, new JsonObject { ["tools"] = BuildToolCatalog() });
+            case "tools/call":
+                return await CallToolAsync(id, paramsObj, memory, profile, sessionId, ct).ConfigureAwait(false);
+            default:
+                return RpcError(id, -32601, "Method not found", 200);
+        }
+    }
+
+    private static RpcResponse HandleNotification(JsonObject rpc)
+    {
+        bool valid = rpc.TryGetPropertyValue("jsonrpc", out JsonNode? versionNode)
+            && versionNode is JsonValue versionValue
+            && versionValue.TryGetValue<string>(out string? version)
+            && string.Equals(version, "2.0", StringComparison.Ordinal)
+            && TryGetMethod(rpc, out _);
+        if (!valid)
+        {
+            return InvalidRequest(null, "Invalid Request");
+        }
+
+        return RpcResponse.Json(202, null);
+    }
+
+    private static bool TryGetMethod(JsonObject rpc, out string method)
+    {
+        method = "";
+        if (!rpc.TryGetPropertyValue("jsonrpc", out JsonNode? versionNode)
+            || versionNode is not JsonValue versionValue
+            || !versionValue.TryGetValue<string>(out string? version)
+            || !string.Equals(version, "2.0", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!rpc.TryGetPropertyValue("method", out JsonNode? methodNode)
+            || methodNode is not JsonValue methodValue
+            || !methodValue.TryGetValue<string>(out string? parsed)
+            || string.IsNullOrWhiteSpace(parsed))
+        {
+            return false;
+        }
+
+        method = parsed;
+        return true;
+    }
+
+    private static JsonObject InitializeResult() => new()
+    {
+        ["protocolVersion"] = ProtocolVersion,
+        ["capabilities"] = new JsonObject
+        {
+            ["tools"] = new JsonObject(),
+        },
+        ["serverInfo"] = new JsonObject
+        {
+            ["name"] = ServerName,
+            ["version"] = ServerVersion,
+        },
+    };
+
+    private async Task<RpcResponse> CallToolAsync(
+        JsonNode? id,
+        JsonObject? paramsObj,
+        IMemoryService memory,
+        string profile,
+        string sessionId,
+        CancellationToken ct)
+    {
+        if (paramsObj is null)
+        {
+            return InvalidParams(id, "params is required");
+        }
+
+        if (!paramsObj.TryGetPropertyValue("name", out JsonNode? nameNode)
+            || nameNode is not JsonValue nameValue
+            || !nameValue.TryGetValue<string>(out string? rawName)
+            || string.IsNullOrWhiteSpace(rawName))
+        {
+            return InvalidParams(id, "Tool name is required");
+        }
+
+        string toolName = rawName.Trim();
+        long start = Stopwatch.GetTimestamp();
+        string logName = SanitizeToolName(toolName);
+        string status = "error";
+        try
+        {
+            JsonObject args = new();
+            if (paramsObj.TryGetPropertyValue("arguments", out JsonNode? argsNode) && argsNode is not null)
+            {
+                if (argsNode is not JsonObject parsedArgs)
+                {
+                    throw new McpInvalidParamsException("arguments must be an object");
+                }
+
+                args = parsedArgs;
+            }
+
+            if (!IsKnownTool(toolName))
+            {
+                throw new McpInvalidParamsException($"Unknown tool: {logName}");
+            }
+
+            JsonObject payload = await DispatchToolAsync(toolName, args, memory, profile, sessionId, ct)
+                .ConfigureAwait(false);
+            status = "ok";
+            return Result(id, ToolResult(MemoryJson.Serialize(payload), isError: false));
+        }
+        catch (McpInvalidParamsException ex)
+        {
+            return InvalidParams(id, ex.Message);
+        }
+        catch (MemoryOpError error)
+        {
+            return Result(id, ToolErrorResult(error.Code, error.Message));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "[mcp] tools/call name={Tool} failed with an unhandled error", logName);
+            return Result(id, ToolErrorResult(MemoryErrorCodes.InternalError, "Tool execution failed"));
+        }
+        finally
+        {
+            long elapsedMs = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            _logger.LogInformation(
+                "[mcp] tools/call name={Tool} status={Status} elapsed_ms={ElapsedMs} session={Session}",
+                logName,
+                status,
+                elapsedMs,
+                sessionId);
+        }
+    }
+
+    private async Task<JsonObject> DispatchToolAsync(
+        string toolName,
+        JsonObject args,
+        IMemoryService memory,
+        string profile,
+        string sessionId,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        switch (toolName)
+        {
+            case ListTool:
+            {
+                EnabledMemory(memory);
+                IReadOnlyList<MemoryFileEntry> files = memory.ListMemoryFiles(profile);
+                return new JsonObject
+                {
+                    ["ok"] = true,
+                    ["profile"] = profile,
+                    ["files"] = MemoryJson.MemoryFilesJson(files),
+                };
+            }
+
+            case ReadTool:
+            {
+                EnabledMemory(memory);
+                string target = RequireNonEmptyString(args, "target").Trim();
+                string content = memory.ReadMemoryFile(profile, target);
+                return new JsonObject
+                {
+                    ["ok"] = true,
+                    ["profile"] = profile,
+                    ["target"] = target,
+                    ["content"] = content,
+                };
+            }
+
+            case SearchTool:
+            {
+                EnabledMemory(memory);
+                string query = RequireNonEmptyString(args, "query");
+                int limit = OptionalInt(args, "limit", 1, MemoryGuardrails.MaxSearchLimit, MemoryGuardrails.DefaultSearchLimit);
+                IReadOnlyList<MemorySearchHit> hits = memory.SearchMemory(profile, query, limit);
+                return new JsonObject
+                {
+                    ["ok"] = true,
+                    ["profile"] = profile,
+                    ["query"] = query,
+                    ["limit"] = limit,
+                    ["hits"] = MemoryJson.MemorySearchHitsJson(hits),
+                };
+            }
+
+            case HistoryTool:
+            {
+                EnabledMemory(memory);
+                int limit = OptionalInt(args, "limit", 1, 50, 20);
+                IReadOnlyList<MemoryHistoryEntry> entries = memory.History(profile, limit);
+                return new JsonObject
+                {
+                    ["ok"] = true,
+                    ["profile"] = profile,
+                    ["limit"] = limit,
+                    ["entries"] = MemoryJson.HistoryEntriesJson(entries),
+                };
+            }
+
+            case CharacterShowTool:
+            {
+                EnabledMemory(memory);
+                string section = OptionalEnum(args, "section", CharacterSections, "all");
+                return CharacterShow(memory, profile, section);
+            }
+
+            case ApplyTool:
+            {
+                EnabledMemory(memory);
+                string reason = RequireNonEmptyString(args, "reason");
+                if (!args.TryGetPropertyValue("ops", out JsonNode? opsNode) || opsNode is not JsonArray opsArray)
+                {
+                    throw new McpInvalidParamsException("ops must be an array");
+                }
+
+                var payload = new JsonObject
+                {
+                    ["reason"] = reason,
+                    ["ops"] = opsArray.DeepClone(),
+                };
+                if (args.TryGetPropertyValue("confirm", out JsonNode? confirmNode) && confirmNode is not null)
+                {
+                    if (confirmNode is not JsonValue confirmValue || !confirmValue.TryGetValue<bool>(out bool confirm))
+                    {
+                        throw new McpInvalidParamsException("confirm must be a boolean");
+                    }
+
+                    payload["confirm"] = confirm;
+                }
+
+                OpsRequest opsRequest = MemoryRpcApp.ParseOpsRequest(payload);
+                string? turnId = _app.EventBus?.ActiveTurnId();
+                if (!string.IsNullOrEmpty(turnId))
+                {
+                    _app.EventBus!.EmitToolStep(turnId, MemoryRpcApp.ToolStepLabel, done: false);
+                }
+
+                try
+                {
+                    ApplyResult result = memory.Apply(profile, opsRequest, MemoryOrigin.Agent, sessionId);
+                    return MemoryJson.ApplyResultJson(result, richChanges: true);
+                }
+                finally
+                {
+                    if (!string.IsNullOrEmpty(turnId))
+                    {
+                        _app.EventBus?.EmitToolStep(turnId, MemoryRpcApp.ToolStepLabel, done: true);
+                    }
+                }
+            }
+
+            case UndoTool:
+            {
+                EnabledMemory(memory);
+                int? rev = OptionalNullableInt(args, "rev", int.MinValue, int.MaxValue);
+                ApplyResult result = memory.Undo(profile, rev, MemoryOrigin.Agent);
+                return MemoryJson.ApplyResultJson(result, richChanges: true);
+            }
+
+            case SessionCompactTool:
+                return await CompactAsync(args).ConfigureAwait(false);
+
+            default:
+                throw new McpInvalidParamsException($"Unknown tool: {SanitizeToolName(toolName)}");
+        }
+    }
+
+    private JsonObject CharacterShow(IMemoryService memory, string profile, string section)
+    {
+        MemoryView view = memory.View(profile);
+        IReadOnlyList<GearSlotInfo> slots = memory.GearSlots(profile);
+        JsonObject full = MemoryJson.ViewJson(view);
+        var gear = new JsonObject
+        {
+            ["slots"] = MemoryJson.GearSlotsJson(slots),
+            ["gear_file"] = _app.Config.Profiles.TryGetValue(profile, out GameProfile? profileCfg)
+                ? profileCfg.GearFile
+                : "",
+        };
+        var result = new JsonObject
+        {
+            ["ok"] = true,
+            ["profile"] = profile,
+            ["section"] = section,
+        };
+
+        if (string.Equals(section, "all", StringComparison.Ordinal))
+        {
+            foreach (KeyValuePair<string, JsonNode?> pair in full)
+            {
+                result[pair.Key] = pair.Value?.DeepClone();
+            }
+
+            result["gear"] = gear;
+            return result;
+        }
+
+        result["rev"] = view.Rev;
+        result["updated_at"] = view.UpdatedAt;
+        switch (section)
+        {
+            case "skills":
+                result["character"] = full["character"]?.DeepClone();
+                result["skills"] = full["skills"]?.DeepClone();
+                break;
+            case "passives":
+                result["passives"] = full["passives"]?.DeepClone();
+                break;
+            case "gear":
+                result["gear"] = gear;
+                break;
+            case "goals":
+                result["goals"] = full["goals"]?.DeepClone();
+                break;
+            case "notes":
+                result["notes"] = full["notes"]?.DeepClone();
+                break;
+        }
+
+        return result;
+    }
+
+    private async Task<JsonObject> CompactAsync(JsonObject args)
+    {
+        string when = OptionalEnum(args, "when", CompactWhenValues, "now");
+        if (!_app.Config.Memory.Enabled || _app.OnCompact is null)
+        {
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["status"] = "skipped",
+                ["reason"] = "disabled",
+            };
+        }
+
+        string? result = await _app.OnCompact(when).ConfigureAwait(false);
+        if (string.Equals(result, "busy", StringComparison.Ordinal))
+        {
+            throw new MemoryOpError(MemoryErrorCodes.Busy, "Compaction is already running");
+        }
+
+        if (result is "started" or "scheduled")
+        {
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["status"] = result,
+            };
+        }
+
+        if (string.Equals(result, "skipped", StringComparison.Ordinal))
+        {
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["status"] = "skipped",
+                ["reason"] = "nothing_to_compact",
+            };
+        }
+
+        string status = string.Equals(when, "now", StringComparison.Ordinal) ? "started" : "scheduled";
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["status"] = status,
+        };
+    }
+
+    private IMemoryService EnabledMemory(IMemoryService memory)
+    {
+        _app.RequireMcpMemoryEnabled();
+        return memory;
+    }
+
+    private static bool IsKnownTool(string toolName) => toolName is
+        ListTool or ReadTool or SearchTool or HistoryTool or CharacterShowTool or ApplyTool or UndoTool or SessionCompactTool;
+
+    private static string SanitizeToolName(string name)
+    {
+        const int maxLength = 64;
+        int length = Math.Min(name.Length, maxLength);
+        var builder = new StringBuilder(length);
+        for (int index = 0; index < length; index++)
+        {
+            char ch = name[index];
+            builder.Append(char.IsControl(ch) ? '?' : ch);
+        }
+
+        return builder.Length == 0 ? "unknown" : builder.ToString();
+    }
+
+    private static string RequireNonEmptyString(JsonObject args, string name)
+    {
+        if (!args.TryGetPropertyValue(name, out JsonNode? node)
+            || node is not JsonValue value
+            || !value.TryGetValue<string>(out string? text)
+            || string.IsNullOrWhiteSpace(text))
+        {
+            throw new McpInvalidParamsException($"{name} must be a non-empty string");
+        }
+
+        return text;
+    }
+
+    private static int OptionalInt(JsonObject args, string name, int min, int max, int defaultValue) =>
+        OptionalNullableInt(args, name, min, max) ?? defaultValue;
+
+    private static int? OptionalNullableInt(JsonObject args, string name, int min, int max)
+    {
+        if (!args.TryGetPropertyValue(name, out JsonNode? node) || node is null)
+        {
+            return null;
+        }
+
+        if (!MemoryRpcApp.TryGetInt(node, out int value))
+        {
+            throw new McpInvalidParamsException($"{name} must be an integer");
+        }
+
+        if (value < min || value > max)
+        {
+            throw new McpInvalidParamsException(
+                max == int.MaxValue
+                    ? $"{name} must be at least {min.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+                    : $"{name} must be between {min.ToString(System.Globalization.CultureInfo.InvariantCulture)} and {max.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+        }
+
+        return value;
+    }
+
+    private static string OptionalEnum(JsonObject args, string name, string[] allowed, string defaultValue)
+    {
+        if (!args.TryGetPropertyValue(name, out JsonNode? node) || node is null)
+        {
+            return defaultValue;
+        }
+
+        if (node is not JsonValue value
+            || !value.TryGetValue<string>(out string? text)
+            || Array.IndexOf(allowed, text) < 0)
+        {
+            throw new McpInvalidParamsException($"{name} must be one of: {string.Join(", ", allowed)}");
+        }
+
+        return text;
+    }
+
+    private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()
+    {
+        ["name"] = name,
+        ["description"] = description,
+        ["inputSchema"] = inputSchema,
+    };
+
+    private static JsonObject ObjectSchema(JsonObject properties, params string[] required)
+    {
+        var schema = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = properties,
+        };
+        if (required.Length > 0)
+        {
+            var requiredArray = new JsonArray();
+            foreach (string name in required)
+            {
+                requiredArray.Add(JsonValue.Create(name));
+            }
+
+            schema["required"] = requiredArray;
+        }
+
+        return schema;
+    }
+
+    private static JsonArray StringArray(IEnumerable<string> values)
+    {
+        var array = new JsonArray();
+        foreach (string value in values)
+        {
+            array.Add(JsonValue.Create(value));
+        }
+
+        return array;
+    }
+
+    private static JsonObject ToolResult(string text, bool isError) => new()
+    {
+        ["content"] = new JsonArray(
+            new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = text,
+            }),
+        ["isError"] = isError,
+    };
+
+    private static JsonObject ToolErrorResult(string code, string message) =>
+        ToolResult(
+            MemoryJson.Serialize(new JsonObject
+            {
+                ["code"] = code,
+                ["message"] = message,
+            }),
+            isError: true);
+
+    private static RpcResponse Result(JsonNode? id, JsonNode? result) =>
+        RpcResponse.Json(
+            200,
+            new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["result"] = result,
+            });
+
+    private static RpcResponse ParseError() =>
+        RpcError(null, -32700, "Parse error", 400);
+
+    private static RpcResponse InvalidRequest(JsonNode? id, string message) =>
+        RpcError(id, -32600, message, 400);
+
+    private static RpcResponse InvalidParams(JsonNode? id, string message) =>
+        RpcError(id, -32602, message, 200);
+
+    private static RpcResponse RpcError(JsonNode? id, int code, string message, int status) =>
+        RpcResponse.Json(
+            status,
+            new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["error"] = new JsonObject
+                {
+                    ["code"] = code,
+                    ["message"] = message,
+                },
+            });
+
+    private sealed class McpInvalidParamsException : Exception
+    {
+        public McpInvalidParamsException(string message)
+            : base(message)
+        {
+        }
+    }
+}

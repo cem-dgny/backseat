@@ -1,0 +1,120 @@
+<Window x:Class="Backseat.App.Views.Diagnostics.HotkeyDiagnosticsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+        Title="Hotkey Diagnostics"
+        Icon="pack://application:,,,/Backseat.App;component/Assets/Backseat.ico"
+        Width="620"
+        Height="460"
+        MinWidth="420"
+        MinHeight="320"
+        Background="{StaticResource BgCanvasBrush}"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType">
+    <Grid Background="{StaticResource BgCanvasBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="52" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Style="{StaticResource ViewHeaderBorderStyle}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="Hotkey Diagnostics"
+                           FontFamily="{StaticResource FontDisplay}"
+                           FontSize="{StaticResource FsLg}"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding HeaderText}"
+                           Margin="12,0,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap" />
+            </Grid>
+        </Border>
+
+        <Border x:Name="ControllerStatusBorder"
+                Grid.Row="1"
+                Background="{StaticResource BgCardBrush}"
+                BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="16,10"
+                Visibility="{Binding HasControllerDiagnostics, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <common:StateDot Grid.Column="0"
+                                 State="{Binding ControllerDotState}"
+                                 Size="8"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,8,0" />
+                <TextBlock x:Name="ControllerStatusTextBlock"
+                           Grid.Column="1"
+                           Text="{Binding ControllerStatusLine}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap" />
+                <TextBlock x:Name="ControllerButtonsTextBlock"
+                           Grid.Column="2"
+                           Text="{Binding ControllerButtonsLine}"
+                           Margin="12,0,0,0"
+                           FontFamily="{StaticResource FontMono}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap" />
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2"
+                Margin="{StaticResource PadView}"
+                Style="{StaticResource InsetWellStyle}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Focusable="False">
+                <ItemsControl ItemsSource="{Binding Lines}" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}"
+                                       FontFamily="{StaticResource FontMono}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <Border Grid.Row="3"
+                Padding="{StaticResource PadHeader}"
+                BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0">
+            <TextBlock Text="{Binding SummaryText}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       Foreground="{StaticResource TextSecondaryBrush}" />
+        </Border>
+    </Grid>
+</Window>

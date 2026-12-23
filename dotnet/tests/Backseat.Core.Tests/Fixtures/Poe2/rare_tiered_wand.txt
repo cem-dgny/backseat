@@ -1,0 +1,15 @@
+Item Class: Wands
+Rarity: Rare
+Blight Spire
+Withered Wand
+--------
+Wand
+Quality: +20% (augmented)
+Physical Damage: 12-24 (augmented)
+Critical Strike Chance: 8.00%
+Attacks per Second: 1.40
+Requires Level 28, 62 Int
+
+{ Prefix Modifier "Runic" (Tier: 2) - Defences }
+Grants +10% increased Spell Damage
+--------

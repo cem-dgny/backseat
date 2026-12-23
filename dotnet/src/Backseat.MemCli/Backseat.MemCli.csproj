@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(BackseatTfm)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>backseat-mem</AssemblyName>
+    <RootNamespace>Backseat.MemCli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Backseat.Core\Backseat.Core.csproj" />
+  </ItemGroup>
+</Project>

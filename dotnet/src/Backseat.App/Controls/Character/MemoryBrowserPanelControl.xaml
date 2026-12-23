@@ -1,0 +1,535 @@
+<UserControl x:Class="Backseat.App.Controls.Character.MemoryBrowserPanelControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             x:Name="Root"
+             Focusable="False"
+             SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <Style x:Key="MemoryFileItemStyle" TargetType="{x:Type ListBoxItem}">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                        <Border x:Name="Bd"
+                                Background="Transparent"
+                                CornerRadius="{StaticResource RSm}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="8,6,8,6" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgActiveBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="MutedTextStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="BodyTextStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsSm}" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="19.5" />
+            <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BackButton"
+                        Style="{StaticResource QuietButtonStyle}"
+                        Padding="{StaticResource PadButtonSm}"
+                        Command="{Binding BackCommand}"
+                        AutomationProperties.Name="Back to soul and memory"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <common:IconView Icon="IconChevronLeft"
+                                         Size="16"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                         VerticalAlignment="Center" />
+                        <TextBlock Text="Back"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                   VerticalAlignment="Center"
+                                   Margin="4,0,0,0" />
+                    </StackPanel>
+                </Button>
+                <TextBlock Text="Memory"
+                           FontFamily="{StaticResource FontDisplay}"
+                           FontSize="{StaticResource FsLg}"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"
+                           Margin="12,0,0,0" />
+                <TextBlock Text="{Binding MemoryFileCountText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           Margin="8,0,0,0" />
+            </StackPanel>
+            <Button x:Name="PersonalizeMemoryButton"
+                    Grid.Column="2"
+                    Content="Personalize memory"
+                    Style="{StaticResource PillButtonStyle}"
+                    Command="{Binding StartInterviewCommand}"
+                    AutomationProperties.Name="Personalize memory"
+                    VerticalAlignment="Center" />
+        </Grid>
+
+        <TextBlock x:Name="MemoryErrorText"
+                   Text="{Binding MemoryError}"
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsXs}"
+                   Foreground="{StaticResource StateErrorBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,8,0,0"
+                   Visibility="{Binding HasMemoryError, Converter={StaticResource BoolToVisibilityConverter}}"
+                   AutomationProperties.LiveSetting="Polite" />
+
+        <Grid x:Name="SearchRow" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid Grid.Column="0">
+                <TextBox x:Name="SearchBox"
+                         Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                         Style="{StaticResource DarkTextBoxStyle}"
+                         AutomationProperties.Name="Search memory" />
+                <TextBlock Text="Search memory"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsBase}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           Margin="13,0,0,0"
+                           IsHitTestVisible="False"
+                           Visibility="{Binding SearchQuery, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+            </Grid>
+            <Button x:Name="ClearSearchButton"
+                    Grid.Column="1"
+                    Content="Clear"
+                    Style="{StaticResource QuietButtonStyle}"
+                    Command="{Binding ClearSearchCommand}"
+                    Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibilityConverter}}"
+                    Margin="8,0,0,0"
+                    AutomationProperties.Name="Clear memory search" />
+        </Grid>
+
+        <Border Style="{StaticResource InsetWellStyle}"
+                Padding="8"
+                Margin="0,8,0,0"
+                Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibilityConverter}}">
+            <StackPanel>
+                <TextBlock Text="No matches in memory."
+                           Style="{StaticResource MutedTextStyle}"
+                           Margin="4"
+                           Visibility="{Binding ShowSearchEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <ItemsControl x:Name="SearchResultList"
+                              ItemsSource="{Binding SearchResults}"
+                              Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource QuietButtonStyle}"
+                                    HorizontalContentAlignment="Stretch"
+                                    Padding="{StaticResource PadControlSm}"
+                                    MinHeight="0"
+                                    Command="{Binding OpenCommand}"
+                                    AutomationProperties.Name="{Binding AutomationName}"
+                                    Margin="0,0,0,2">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding MetaText}"
+                                               Style="{StaticResource MutedTextStyle}" />
+                                    <TextBlock Text="{Binding Snippet}"
+                                               Style="{StaticResource BodyTextStyle}"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <Grid x:Name="BodyGrid" Margin="0,12,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="FileRow" Height="Auto" />
+                <RowDefinition x:Name="DetailRow" Height="0" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="FileColumn" Width="180" />
+                <ColumnDefinition x:Name="DetailColumn" Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel x:Name="ListPane" Grid.Row="0" Grid.Column="0">
+                <ListBox x:Name="FileList"
+                         ItemsSource="{Binding Files}"
+                         SelectedItem="{Binding SelectedFile, Mode=TwoWay}"
+                         ItemContainerStyle="{StaticResource MemoryFileItemStyle}"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Padding="0"
+                         Focusable="False"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="Memory files">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <common:IconView Grid.Column="0"
+                                                 Icon="{Binding IconName}"
+                                                 Size="15"
+                                                 Foreground="{StaticResource TextSecondaryBrush}"
+                                                 VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding RowLabel}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center"
+                                           Margin="8,0,0,0" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <ComboBox x:Name="CompactPicker"
+                          ItemsSource="{Binding Files}"
+                          SelectedItem="{Binding SelectedFile, Mode=TwoWay}"
+                          DisplayMemberPath="PickerLabel"
+                          Style="{StaticResource DarkComboBoxStyle}"
+                          Visibility="Collapsed"
+                          AutomationProperties.Name="Memory file"
+                          Margin="0,0,0,8" />
+                <Button x:Name="NewTopicButton"
+                        Content="+ New topic"
+                        Style="{StaticResource QuietButtonStyle}"
+                        FontSize="{StaticResource FsXs}"
+                        Padding="{StaticResource PadButtonSm}"
+                        MinHeight="24"
+                        HorizontalAlignment="Left"
+                        Command="{Binding BeginCreateTopicCommand}"
+                        Visibility="{Binding ShowNewTopicButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                        AutomationProperties.Name="New memory topic"
+                        Margin="0,8,0,0" />
+                <StackPanel x:Name="NewTopicPanel"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding IsCreatingTopic, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <Grid>
+                        <TextBox x:Name="NewTopicSlugTextBox"
+                                 Text="{Binding NewTopicSlug, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource DarkTextBoxStyle}"
+                                 MaxLength="48"
+                                 AutomationProperties.Name="New topic name">
+                            <TextBox.InputBindings>
+                                <KeyBinding Key="Enter" Command="{Binding CreateTopicCommand}" />
+                            </TextBox.InputBindings>
+                        </TextBox>
+                        <TextBlock Text="New topic name"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsBase}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="13,0,0,0"
+                                   IsHitTestVisible="False"
+                                   Visibility="{Binding NewTopicSlug, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <Button x:Name="CreateTopicButton"
+                                Content="Create"
+                                Style="{StaticResource PillButtonStyle}"
+                                Command="{Binding CreateTopicCommand}"
+                                AutomationProperties.Name="Create memory topic" />
+                        <Button x:Name="CancelCreateTopicButton"
+                                Content="Cancel"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Command="{Binding CancelCreateTopicCommand}"
+                                Margin="6,0,0,0"
+                                AutomationProperties.Name="Cancel new memory topic" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+
+            <Border x:Name="Seam"
+                    Grid.Row="0"
+                    Grid.Column="0"
+                    Width="1"
+                    Background="{StaticResource DividerBrush}"
+                    HorizontalAlignment="Right" />
+
+            <Border x:Name="DetailPane"
+                    Grid.Row="0"
+                    Grid.Column="1"
+                    Padding="16,0,0,0">
+                <StackPanel>
+                    <StackPanel x:Name="IndexPanel"
+                                Visibility="{Binding IsMemoryIndexSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="Durable facts"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsBase}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="No durable facts yet. Add one below, or personalize memory."
+                                   Style="{StaticResource BodyTextStyle}"
+                                   Margin="0,6,0,0"
+                                   Visibility="{Binding ShowFactsEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <ItemsControl x:Name="FactList"
+                                      ItemsSource="{Binding Facts}"
+                                      Focusable="False"
+                                      Margin="0,8,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Date}"
+                                                   FontFamily="{StaticResource FontMono}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   VerticalAlignment="Top"
+                                                   Margin="0,2,10,0" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Text}"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsSm}"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,6,0" />
+                                        <Button Grid.Column="2"
+                                                Style="{StaticResource IconButtonStyle}"
+                                                Width="24"
+                                                Height="24"
+                                                MinHeight="24"
+                                                VerticalAlignment="Top"
+                                                Command="{Binding ForgetCommand}"
+                                                AutomationProperties.Name="{Binding ForgetAutomationName}"
+                                                ToolTip="Forget">
+                                            <common:IconView Icon="IconTrash"
+                                                             Size="14"
+                                                             Foreground="{StaticResource TextSecondaryBrush}"
+                                                             VerticalAlignment="Center" />
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="NewFactTextBox"
+                                         Text="{Binding NewFactText, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         MaxLength="200"
+                                         AutomationProperties.Name="Add a durable fact">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding AddFactCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="Add a durable fact"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsBase}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="13,0,0,0"
+                                           IsHitTestVisible="False"
+                                           Visibility="{Binding NewFactText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+                            <Button x:Name="AddFactButton"
+                                    Grid.Column="1"
+                                    Content="Add"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Command="{Binding AddFactCommand}"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.Name="Add memory fact" />
+                        </Grid>
+                        <TextBlock Text="{Binding MemoryCounterText}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,8,0,0" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="TopicPanel"
+                                Visibility="{Binding IsMemoryTopicSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="{Binding SelectedTopicTitle}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsBase}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap" />
+                        <TextBox x:Name="TopicEditor"
+                                 Text="{Binding SelectedTopicDraftText, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource DarkMultilineTextBoxStyle}"
+                                 FontFamily="{StaticResource FontMono}"
+                                 FontSize="{StaticResource FsSm}"
+                                 Background="{StaticResource BgInsetBrush}"
+                                 Padding="{StaticResource PadInset}"
+                                 MinHeight="220"
+                                 VerticalScrollBarVisibility="Disabled"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 AutomationProperties.Name="Topic content"
+                                 Margin="0,8,0,0" />
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button x:Name="SaveTopicButton"
+                                    Content="Save"
+                                    Style="{StaticResource PillButtonStyle}"
+                                    Command="{Binding SaveTopicCommand}"
+                                    AutomationProperties.Name="Save topic" />
+                            <Button x:Name="DeleteTopicButton"
+                                    Content="Delete topic"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Command="{Binding RequestDeleteTopicCommand}"
+                                    Visibility="{Binding ShowDeleteTopicButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.Name="Delete topic" />
+                            <StackPanel Orientation="Horizontal"
+                                        Visibility="{Binding IsConfirmingDeleteTopic, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        Margin="8,0,0,0">
+                                <TextBlock Text="Delete this topic?"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,8,0" />
+                                <Button x:Name="ConfirmDeleteTopicButton"
+                                        Content="Confirm delete"
+                                        Style="{StaticResource DangerButtonStyle}"
+                                        Command="{Binding ConfirmDeleteTopicCommand}"
+                                        AutomationProperties.Name="Confirm delete topic" />
+                                <Button x:Name="CancelDeleteTopicButton"
+                                        Content="Cancel"
+                                        Style="{StaticResource QuietButtonStyle}"
+                                        Command="{Binding CancelDeleteTopicCommand}"
+                                        Margin="6,0,0,0"
+                                        AutomationProperties.Name="Cancel delete topic" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel x:Name="JournalPanel"
+                                Visibility="{Binding IsMemoryJournalSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="{Binding SelectedJournalTitle}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsBase}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="No milestones logged yet."
+                                   Style="{StaticResource BodyTextStyle}"
+                                   Margin="0,6,0,0"
+                                   Visibility="{Binding ShowJournalEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <ItemsControl x:Name="JournalList"
+                                      ItemsSource="{Binding JournalEntries}"
+                                      Focusable="False"
+                                      Margin="0,8,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Date}"
+                                                   FontFamily="{StaticResource FontMono}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   VerticalAlignment="Top"
+                                                   Margin="0,2,10,0" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Text}"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsSm}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="NewJournalEntryTextBox"
+                                         Text="{Binding NewJournalEntryText, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         MaxLength="200"
+                                         AutomationProperties.Name="Add milestone">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding AddJournalEntryCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="Add milestone"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsBase}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="13,0,0,0"
+                                           IsHitTestVisible="False"
+                                           Visibility="{Binding NewJournalEntryText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+                            <Button x:Name="AddJournalEntryButton"
+                                    Grid.Column="1"
+                                    Content="Add"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Command="{Binding AddJournalEntryCommand}"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.Name="Add milestone" />
+                       </Grid>
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding MemoryStatusText}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="0,10,0,0"
+                               Visibility="{Binding MemoryStatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </StackPanel>
+</UserControl>

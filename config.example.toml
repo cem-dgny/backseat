@@ -1,0 +1,123 @@
+[hotkeys]
+ptt_vision = "F9"              # Hold: Voice + Screenshot (also supports XBUTTON1, XBUTTON2, RMENU, etc.)
+ptt_clipboard = ""             # Optional: Voice + Clipboard live grab (unbound by default; F8/F9 attach staged items)
+ptt_voice_only = ""            # Optional hold-to-talk voice only (unbound by default)
+conversation = "F8"            # Toggle: hands-free back-and-forth voice chat (press again to stop)
+stop_speaking = "CTRL+SHIFT+X" # Cancel active TTS playback (pressing any PTT also barges in)
+snap_vision = "CTRL+F9"        # Stage screenshot for multi-image questions
+snap_clipboard = "CTRL+F10"    # Stage clipboard item for multi-item comparisons
+switch_profile = "CTRL+SHIFT+P"# Cycle active game profile
+reset_memory = "CTRL+SHIFT+R"  # Recycle warm agy session + clear staged items
+save_gear = "CTRL+SHIFT+G"     # Save Ctrl+C PoE2 item into equipped gear locker
+compact_session = ""           # Optional hotkey to summarize chat and continue in a fresh session
+poll_hz = 50
+
+[controller_hotkeys]
+enabled = false                  # Opt-in passive gamepad polling (zero CPU when false)
+device_mode = "auto"             # "auto" (any active controller) or "slot" (pinned XInput slot 0..3)
+device_slot = 0                  # Pinned slot 0..3 when device_mode = "slot"
+glyph_style = "auto"             # "auto", "xbox", "playstation", or "nintendo"
+activation_mode = "chord"        # "chord" (instant with 40ms debounce) or "long_press"
+hold_threshold_ms = 400          # 250..800 ms hold duration when activation_mode = "long_press"
+voice_trigger_mode = "tap"       # "tap" (tap_silence, recommended) or "hold" (dedicated paddle only)
+poll_hz = 60                     # 30..60 Hz for connected slots; disconnected slots always probe at 1 Hz
+conversation = ""                # e.g. "VIEW+DPAD_UP"
+ptt_vision = ""                  # e.g. "VIEW+DPAD_RIGHT"
+ptt_clipboard = ""               # e.g. ""
+ptt_voice_only = ""              # e.g. ""
+stop_speaking = ""               # e.g. "VIEW+DPAD_DOWN"
+toggle_mute = ""                 # e.g. "VIEW+DPAD_LEFT"
+snap_vision = ""                 # e.g. ""
+
+[audio]
+input_device = ""              # Empty = Windows default mic; or substring match e.g. "HyperX"
+output_device = ""             # Empty = Windows default speaker/headset
+preroll_ms = 150
+min_hold_ms = 250
+max_record_s = 30
+chimes_enabled = true
+chimes_volume = 0.15
+tts_muted = false              # Mute spoken replies (Replay still works on demand)
+recording_mode = "hold"
+silence_detector = "vad"       # Tap mode: "vad" (Silero VAD) or "rms" (volume threshold)
+vad_threshold = 0.5            # Tap mode: speech probability cutoff (0.1..0.95) when using Silero VAD
+silence_stop_ms = 900
+silence_threshold_rms = 0.015
+min_speech_ms = 250
+no_speech_timeout_ms = 4000
+
+[ui]
+speak_typed_replies = false
+minimize_to_tray = false
+close_to_tray = false
+
+[screen]
+max_width = 1600               # 1280 = 720p, 1920 = 1080p, 2560 = 1440p, 0 = Native monitor resolution, default 1600
+format = "jpeg"                # "jpeg", "webp", or "png"
+quality = 85
+capture_active_monitor = true
+max_staged_images = 4
+max_staged_clips = 4
+staging_ttl_seconds = 90
+dedupe_live_capture = true
+
+[stt]
+model = "large-v3-turbo"       # ~950 MB VRAM (int8); use "small.en" for ~260 MB VRAM
+device = "cuda"                # "cuda" or "cpu"
+compute_type = "int8"
+language = "en"
+beam_size = 1
+
+[tts]
+voice = "af_heart"             # Kokoro-82M voice ID (e.g. af_heart, af_bella, am_fenrir)
+speed = 1.08
+device = "cuda"                # "cuda" or "cpu"
+
+[llm]
+backend = "agy"
+provider = "agy"               # Subscription CLI backend: agy, claude, codex, or omp (no API key)
+agy_binary = "agy"
+model = "gemini-4-neon-low"     # Fast default (also: gemini-4-neon-high, gemini-4-hydrogen-low, claude-sonnet-5-5-high)
+effort = ""                     # Optional agy --effort override: none, low, medium, high, xhigh, max. Leave empty when the model already includes an effort suffix
+max_turns = 20                  # Auto-reset warm chat after N turns (0 = unlimited)
+idle_reset_seconds = 600        # Auto-reset warm chat after N idle seconds (0 = disabled)
+turn_timeout_seconds = 45
+auto_compact = true             # Compact automatically before the hard limits
+compact_at_turns = 16           # Compact in idle time after this many answered turns
+compact_idle_seconds = 300      # Compact after this much idle time (0 = off)
+compact_timeout_seconds = 60    # Max time for the summary turn
+compact_barge_wait_ms = 2500    # Max time a new turn waits for a running compaction
+compact_prewarm = true          # Seed the fresh session after compaction to cut next-turn TTFT
+
+[memory]
+enabled = true                  # Master switch for memory tools, character memory, and handoff
+auto_capture = true             # Save a full Skills panel or passive tree seen in a screenshot
+confirm_mass_changes = true     # Mass removals need explicit confirmation
+handoff_max_age_hours = 72      # Older handoffs are not seeded
+history_limit = 50              # Revisions with post-images kept per profile
+
+[poe2]
+enabled = true
+client_log_path = ""            # Empty = auto-detect Steam/Standalone PoE2 Client.txt
+auto_stage_copied_items = false # Opt-in: auto-stage valid Ctrl+C PoE2 items (off by default)
+pob2_build_path = ""            # Optional local PoB2 .xml export path for auto-sync
+
+[profiles]
+active = "poe2"
+
+[profiles.poe2]
+display_name = "Path of Exile 2"
+prompt_file = "profiles/poe2.md"     # Editable Markdown file reloaded on startup & context reset
+gear_file = "profiles/poe2_gear.md"  # Auto-updated by Ctrl+Shift+G gear locker
+character_file = "profiles/poe2_character.json"  # Dedicated field: absent = derived default; "" = disabled
+handoff_file = "profiles/poe2_handoff.md"        # Dedicated field: absent = derived default; "" = disabled
+memory_schema = "poe2"
+whisper_prompt = "Path of Exile 2, PoE2, Exalted Orb, Divine Orb, Chaos Orb, Vaal Orb, Regal, Alchemy, Spirit, Energy Shield, Evasion, Armour, DPS, affixes, prefix, suffix, implicit, corrupted, Ascendancy, Waystone, Breach, Delirium, Ritual, Expedition, Atlas"
+
+[profiles.general]
+display_name = "General Gaming"
+prompt_file = "profiles/general.md"
+character_file = "profiles/general_character.json"
+handoff_file = "profiles/general_handoff.md"
+memory_schema = "generic"
+whisper_prompt = "gaming, boss, build, loadout, HUD, quest, inventory, damage, cooldown, DPS, buff, debuff"

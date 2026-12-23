@@ -1,0 +1,143 @@
+<UserControl x:Class="Backseat.App.Controls.Settings.KeybindRowControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             x:Name="Root"
+             Focusable="False"
+             SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <Style x:Key="KeybindButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsSm}" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Background" Value="{StaticResource BgInsetBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="{StaticResource PadControl}" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Width" Value="180" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{StaticResource RSm}"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="True"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgActiveBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsRecording}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="KeybindTextStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsSm}" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsRecording}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding HasBinding}" Value="True" />
+                        <Condition Binding="{Binding IsRecording}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
+                    <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+                    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
+            <TextBlock Text="{Binding Label}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsBase}"
+                       Foreground="{StaticResource TextPrimaryBrush}"
+                       TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Description}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       LineHeight="19.5"
+                       LineStackingStrategy="BlockLineHeight"
+                       Margin="0,2,0,0" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="0" Grid.Column="1"
+                    Orientation="Horizontal"
+                    VerticalAlignment="Center">
+            <Button Style="{StaticResource KeybindButtonStyle}"
+                    Command="{Binding StartCommand}"
+                    AutomationProperties.Name="{Binding AutomationName}"
+                    ToolTip="Click to record a key or mouse button">
+                <TextBlock Text="{Binding DisplayText}" Style="{StaticResource KeybindTextStyle}" />
+            </Button>
+            <Button Style="{StaticResource IconButtonStyle}"
+                    Command="{Binding ClearCommand}"
+                    AutomationProperties.Name="{Binding ClearAutomationName}"
+                    ToolTip="Clear hotkey"
+                    Margin="4,0,0,0"
+                    Visibility="{Binding CanClear, Converter={StaticResource BoolToVisibilityConverter}}">
+                <common:IconView Icon="IconClose"
+                                 Size="14"
+                                 Foreground="{StaticResource TextMutedBrush}" />
+            </Button>
+        </StackPanel>
+
+        <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
+                   Text="{Binding Error}"
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsSm}"
+                   Foreground="{StaticResource StateErrorBrush}"
+                   TextWrapping="Wrap"
+                   LineHeight="19.5"
+                   LineStackingStrategy="BlockLineHeight"
+                   Margin="0,-6,0,10"
+                   Visibility="{Binding Error, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+    </Grid>
+</UserControl>

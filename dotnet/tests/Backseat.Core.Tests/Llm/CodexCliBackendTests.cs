@@ -1,0 +1,683 @@
+using System.Text;
+using System.Text.Json;
+using Backseat.Core.Contracts;
+using Backseat.Core.Llm;
+using Backseat.Core.Tests.Infrastructure;
+using Xunit;
+
+namespace Backseat.Core.Tests.Llm;
+
+[Collection("AgyBackend")]
+public sealed class CodexCliBackendTests
+{
+    private static LlmConfig Config(
+        string model = "gpt-4.1",
+        string effort = "",
+        int timeoutSeconds = 10,
+        bool compactPrewarm = false)
+        => new()
+        {
+            Model = model,
+            Effort = effort,
+            TurnTimeoutSeconds = timeoutSeconds,
+            CompactPrewarm = compactPrewarm,
+        };
+
+    private static CodexCliBackend Create(
+        TempDirectory temp,
+        FakeCliScript fake,
+        LlmConfig? cfg = null,
+        string workSubdir = "work",
+        IAgySessionSetup? sessionSetup = null)
+        => new(
+            cfg ?? Config(),
+            workdir: temp.Combine(workSubdir),
+            sessionSetup: sessionSetup,
+            binaryPath: fake.CmdPath);
+
+    private static string[] Argv(JsonElement entry)
+        => entry.GetProperty("argv")
+            .EnumerateArray()
+            .Select(item => item.GetString() ?? string.Empty)
+            .ToArray();
+
+    [Fact]
+    public async Task Two_turns_resume_thread_and_parse_usage()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "normal");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        string first = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first question"));
+
+        Assert.Equal("Hello world", first);
+        Assert.Equal(1, backend.TurnCount);
+        Assert.StartsWith("thread-", backend.ConversationId);
+        Assert.Equal(0, backend.LastToolCallCount);
+        Assert.NotNull(backend.LastUsage);
+        Assert.Equal(100, backend.LastUsage!["input_tokens"]);
+        Assert.Equal(10, backend.LastUsage!["cached_input_tokens"]);
+        Assert.Equal(20, backend.LastUsage!["output_tokens"]);
+        Assert.Equal(7, backend.LastUsage!["reasoning_output_tokens"]);
+
+        ContextUsageInfo usage = Assert.IsType<ContextUsageInfo>(backend.LastContextUsage);
+        Assert.Equal(100, usage.InputTokens);
+        Assert.Equal(20, usage.OutputTokens);
+        Assert.Equal(10, usage.CacheReadTokens);
+        Assert.Equal(0, usage.CacheCreationTokens);
+        Assert.Equal(7, usage.ThinkingTokens);
+        Assert.Equal(120, usage.TotalTokens);
+        Assert.Equal(1047576, usage.ContextWindowTokens);
+        Assert.True(usage.IsEstimatedWindow);
+        Assert.Equal("gpt-4.1", usage.Model);
+
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Single(entries);
+        string[] argv = Argv(entries[0]);
+        Assert.Equal("exec", argv[0]);
+        Assert.Contains("--json", argv);
+        Assert.Contains("--skip-git-repo-check", argv);
+        Assert.Contains("--sandbox", argv);
+        Assert.Equal("read-only", argv[argv.ToList().IndexOf("--sandbox") + 1]);
+        Assert.Contains("--ignore-user-config", argv);
+        Assert.Contains("-m", argv);
+        Assert.Equal("gpt-4.1", argv[argv.ToList().IndexOf("-m") + 1]);
+        Assert.DoesNotContain("-c", argv);
+        Assert.DoesNotContain("resume", argv);
+        Assert.DoesNotContain("--ephemeral", argv);
+        Assert.Contains("--", argv);
+
+        string second = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second question"));
+
+        Assert.Equal("Hello world", second);
+        Assert.Equal(2, backend.TurnCount);
+        entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        Assert.NotEqual(
+            entries[0].GetProperty("pid").GetInt32(),
+            entries[1].GetProperty("pid").GetInt32());
+        string[] secondArgv = Argv(entries[1]);
+        Assert.Equal("exec", secondArgv[0]);
+        Assert.Equal("resume", secondArgv[1]);
+        Assert.Equal(backend.ConversationId, secondArgv[2]);
+        Assert.DoesNotContain("--ephemeral", secondArgv);
+        Assert.Equal("User question: second question", secondArgv[^1]);
+    }
+
+    [Fact]
+    public async Task First_turn_includes_system_instructions_and_memory_while_second_turn_does_not()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(
+            temp,
+            "codex",
+            "codex",
+            "normal",
+            rawParentCommand: true);
+        var setup = new FakeSessionSetup { Parts = ["MEMORY PART"] };
+        setup.SessionIds.Enqueue("codex-stag-1");
+        setup.ExtraEnv["BACKSEAT_TEST_ENV"] = "codex-env";
+        await using CodexCliBackend backend = Create(temp, fake, sessionSetup: setup);
+        var profile = AgyTestSupport.TestProfile();
+        await backend.StartAsync(profile);
+
+        Assert.True(setup.PromptCalls >= 1);
+        Assert.Equal([Path.GetFullPath(backend.Workdir)], setup.Spawns.Select(item => item.Workdir).ToArray());
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+        List<JsonElement> entries = fake.ReadLog();
+        JsonElement first = Assert.Single(entries);
+        Assert.Equal("codex-env", first.GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
+        string raw1 = first.GetProperty("raw").GetString()!;
+        Assert.Contains("[SYSTEM INSTRUCTIONS]", raw1);
+        Assert.Contains("SYSTEM PROMPT", raw1);
+        Assert.Contains("MEMORY PART", raw1);
+        Assert.Contains("User question: first", raw1);
+        Assert.Contains("codex", raw1);
+        Assert.Contains("--skip-git-repo-check", raw1);
+        Assert.Contains("--sandbox", raw1);
+        Assert.Contains("read-only", raw1);
+        Assert.Contains("--ignore-user-config", raw1);
+        Assert.DoesNotContain("--ephemeral", raw1);
+
+        string threadId = Assert.IsType<string>(backend.ConversationId);
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second")));
+        entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        string raw2 = entries[1].GetProperty("raw").GetString()!;
+        Assert.DoesNotContain("[SYSTEM INSTRUCTIONS]", raw2);
+        Assert.DoesNotContain("MEMORY PART", raw2);
+        Assert.Contains("resume", raw2);
+        Assert.Contains(threadId, raw2);
+        Assert.Contains("User question: second", raw2);
+        Assert.Equal(
+            "codex-env",
+            entries[1].GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
+    }
+
+    [Fact]
+    public async Task Prompt_includes_images_clipboard_extra_context_and_user_question()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(
+            temp,
+            "codex",
+            "codex",
+            "normal",
+            rawParentCommand: true);
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        var image = new CapturedImage(Encoding.UTF8.GetBytes("png"), "image/png", 0, 0, 0, 0);
+        var request = new CopilotRequest(
+            "what is this?",
+            PttMode.Vision,
+            [image],
+            ["BOOTS"],
+            "EXTRA CONTEXT");
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, request));
+
+        string raw = Assert.Single(fake.ReadLog()).GetProperty("raw").GetString()!;
+        Assert.Contains(
+            "Inspect the screenshot file(s) attached as images or at these paths before answering:",
+            raw);
+        Assert.Contains("shot_", raw);
+        Assert.Contains(".png", raw);
+        Assert.Contains("--- Clipboard ---", raw);
+        Assert.Contains("BOOTS", raw);
+        Assert.Contains("EXTRA CONTEXT", raw);
+        Assert.Contains("User question: what is this?", raw);
+        Assert.Empty(Directory.GetFiles(backend.Workdir, "shot_*"));
+    }
+
+    [Fact]
+    public async Task Images_are_attached_with_repeated_i_flags_and_cleaned()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "normal");
+        string workdir = temp.Combine("work");
+        Directory.CreateDirectory(workdir);
+        string stale = Path.Combine(workdir, "shot_stale_0.png");
+        File.WriteAllBytes(stale, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddSeconds(-300));
+
+        await using CodexCliBackend backend = new(
+            Config(),
+            workdir: workdir,
+            binaryPath: fake.CmdPath);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.False(File.Exists(stale));
+
+        CapturedImage[] images =
+        [
+            new(Encoding.UTF8.GetBytes("png"), "image/png", 0, 0, 0, 0),
+            new(Encoding.UTF8.GetBytes("jpeg"), "image/jpeg", 0, 0, 0, 0),
+            new(Encoding.UTF8.GetBytes("webp"), "image/webp", 0, 0, 0, 0),
+        ];
+
+        Assert.Equal(
+            "Hello world",
+            await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Vision("what is this?", images)));
+
+        JsonElement entry = Assert.Single(fake.ReadLog());
+        JsonElement probe = entry.GetProperty("images");
+        Assert.Equal(3, probe.GetArrayLength());
+        foreach (JsonElement item in probe.EnumerateArray())
+        {
+            Assert.True(item.GetProperty("exists").GetBoolean());
+            Assert.StartsWith(Path.GetFullPath(workdir), item.GetProperty("arg").GetString());
+        }
+
+        string[] argv = Argv(entry);
+        Assert.Equal(3, argv.Count(arg => arg == "-i"));
+        Assert.Empty(Directory.GetFiles(workdir, "shot_*"));
+    }
+
+    [Fact]
+    public async Task Delta_completion_text_only_and_tools_are_parsed_without_duplication()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript deltaFake = FakeCliTestSupport.Create(temp, "codex", "codex", "delta_mode");
+        await using CodexCliBackend deltaBackend = Create(temp, deltaFake, Config(), "delta");
+        await deltaBackend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(deltaBackend, FakeCliTestSupport.Voice("q")));
+
+        FakeCliScript completedFake = FakeCliTestSupport.Create(temp, "codex", "codex", "text_only_completed");
+        await using CodexCliBackend completedBackend = Create(temp, completedFake, Config(), "completed");
+        await completedBackend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal("Codex answer", await FakeCliTestSupport.AskAsync(completedBackend, FakeCliTestSupport.Voice("q")));
+
+        FakeCliScript toolsFake = FakeCliTestSupport.Create(temp, "codex", "codex", "tools");
+        await using CodexCliBackend toolsBackend = Create(temp, toolsFake, Config(), "tools");
+        await toolsBackend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(toolsBackend, FakeCliTestSupport.Voice("q")));
+        Assert.Equal(2, toolsBackend.LastToolCallCount);
+    }
+
+    [Fact]
+    public async Task Turn_failed_throws_clears_thread_and_next_turn_starts_new_thread()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "turn_failed_once");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+
+        Assert.Contains("codex returned error: codex failed hard", error.Message);
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.ConversationId);
+        Assert.Null(backend.LastContextUsage);
+        Assert.Null(backend.LastUsage);
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("retry")));
+        Assert.Equal(1, backend.TurnCount);
+        Assert.StartsWith("thread-", backend.ConversationId);
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        Assert.NotEqual(
+            entries[0].GetProperty("pid").GetInt32(),
+            entries[1].GetProperty("pid").GetInt32());
+        Assert.DoesNotContain("resume", Argv(entries[1]));
+    }
+
+    [Fact]
+    public async Task Failed_second_turn_resets_thread_and_third_turn_reincludes_system_instructions()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "turn_failed_once");
+        File.WriteAllText(fake.LogPath + ".faildone", "1");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+        Assert.Equal(1, backend.TurnCount);
+        Assert.NotNull(backend.ConversationId);
+
+        File.Delete(fake.LogPath + ".faildone");
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second")));
+        Assert.Contains("codex returned error: codex failed hard", error.Message);
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.ConversationId);
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("third")));
+        Assert.Equal(1, backend.TurnCount);
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(3, entries.Count);
+        string[] thirdArgv = Argv(entries[2]);
+        Assert.DoesNotContain("resume", thirdArgv);
+        Assert.Contains("[SYSTEM INSTRUCTIONS]", thirdArgv[^1]);
+        Assert.Contains("User question: third", thirdArgv[^1]);
+    }
+
+    [Fact]
+    public async Task Error_event_followed_by_turn_completed_does_not_fail_turn()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "error_then_success");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("q")));
+        Assert.Equal(1, backend.TurnCount);
+        Assert.NotNull(backend.LastContextUsage);
+    }
+
+    [Fact]
+    public async Task Nonzero_exit_before_turn_completed_includes_stderr()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "nonzero_exit");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("q")));
+
+        Assert.Contains("codex exited before turn.completed (exit 3)", error.Message);
+        Assert.Contains("codex fatal failure", error.Message);
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.ConversationId);
+        Assert.Null(backend.LastContextUsage);
+    }
+
+    [Fact]
+    public async Task Memory_env_prompt_and_reset_close_staging_are_wired()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(
+            temp,
+            "codex",
+            "codex",
+            "normal",
+            rawParentCommand: true);
+        var setup = new FakeSessionSetup { Parts = ["MEMORY PART"] };
+        setup.SessionIds.Enqueue("codex-s1");
+        setup.SessionIds.Enqueue("codex-s2");
+        setup.ExtraEnv["BACKSEAT_TEST_ENV"] = "codex-env";
+        await using CodexCliBackend backend = Create(temp, fake, sessionSetup: setup);
+        var profile = AgyTestSupport.TestProfile();
+
+        await backend.StartAsync(profile);
+        Assert.Equal("codex-s1", backend.SessionId);
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+        List<JsonElement> entries = fake.ReadLog();
+        JsonElement first = Assert.Single(entries);
+        Assert.Equal("codex-env", first.GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
+        Assert.Contains("MEMORY PART", first.GetProperty("raw").GetString()!);
+
+        await backend.ResetAsync(profile);
+
+        Assert.Equal("codex-s2", backend.SessionId);
+        Assert.Equal(["codex-s1"], setup.Closed);
+        Assert.Equal(2, setup.Spawns.Count);
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.ConversationId);
+        Assert.Null(backend.LastContextUsage);
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second")));
+        entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        string raw2 = entries[1].GetProperty("raw").GetString()!;
+        Assert.Contains("[SYSTEM INSTRUCTIONS]", raw2);
+        Assert.Contains("MEMORY PART", raw2);
+        Assert.Equal("codex-env", entries[1].GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
+
+        await backend.CloseAsync();
+        Assert.Equal(["codex-s1", "codex-s2"], setup.Closed);
+        Assert.False(backend.IsRunning);
+        await backend.CloseAsync();
+        Assert.Equal(["codex-s1", "codex-s2"], setup.Closed);
+    }
+
+    [Fact]
+    public async Task CliSessionSetup_registers_loopback_mcp_server_and_keeps_bearer_token_off_argv()
+    {
+        using var temp = new TempDirectory();
+        string memCli = temp.WriteFile("backseat-mem.cmd", "@echo off\r\n");
+        var cliSetup = new CliSessionSetup(
+            new FakeMemoryService(),
+            () => "http://127.0.0.1:9999",
+            "mem-token-xyz",
+            new MemoryConfig { Enabled = true },
+            memCli);
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "normal");
+        string workdir = temp.Combine("work");
+        await using var backend = new CodexCliBackend(
+            Config(),
+            workdir: workdir,
+            sessionSetup: cliSetup,
+            binaryPath: fake.CmdPath);
+
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        string stagingId = Assert.IsType<string>(backend.SessionId);
+
+        Assert.Equal(
+            "Hello world",
+            await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("mcp")));
+
+        JsonElement entry = Assert.Single(fake.ReadLog());
+        string[] argv = Argv(entry);
+        Assert.Contains("--skip-git-repo-check", argv);
+        Assert.Contains("--sandbox", argv);
+        Assert.Equal("read-only", argv[Array.IndexOf(argv, "--sandbox") + 1]);
+        Assert.Contains("--ignore-user-config", argv);
+
+        var configs = new List<string>();
+        for (int i = 0; i < argv.Length - 1; i++)
+        {
+            if (argv[i] == "-c")
+            {
+                configs.Add(argv[i + 1]);
+            }
+        }
+
+        Assert.Contains("mcp_servers.backseat.url=\"http://127.0.0.1:9999/mcp\"", configs);
+        Assert.Contains("mcp_servers.backseat.bearer_token_env_var=\"BACKSEAT_MEM_TOKEN\"", configs);
+        Assert.Contains(
+            "mcp_servers.backseat.env_http_headers={\"X-Backseat-Session-Id\"=\"BACKSEAT_SESSION_ID\"}",
+            configs);
+        Assert.DoesNotContain(argv, item => item.Contains("mem-token-xyz", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            "mem-token-xyz",
+            entry.GetProperty("raw").GetString() ?? string.Empty,
+            StringComparison.Ordinal);
+
+        JsonElement env = entry.GetProperty("env");
+        Assert.Equal("mem-token-xyz", env.GetProperty("BACKSEAT_MEM_TOKEN").GetString());
+        Assert.Equal(stagingId, env.GetProperty("BACKSEAT_SESSION_ID").GetString());
+    }
+
+    [Fact]
+    public async Task Timeout_reports_error_and_clears_state()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "hang");
+        await using CodexCliBackend backend = Create(temp, fake, Config(timeoutSeconds: 1));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hang")));
+
+        Assert.Contains("codex turn timed out after 1s", error.Message);
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.LastContextUsage);
+        Assert.Null(backend.LastUsage);
+    }
+
+    [Fact]
+    public async Task Cancel_mid_stream_ends_without_exception_and_clears_usage()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "slow");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        using var cts = new CancellationTokenSource();
+
+        await using IAsyncEnumerator<string> enumerator = backend
+            .AskStreamAsync(FakeCliTestSupport.Voice("slow"), cts.Token)
+            .GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.Equal("first ", enumerator.Current);
+
+        cts.Cancel();
+        Assert.False(await enumerator.MoveNextAsync());
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.LastContextUsage);
+        Assert.Null(backend.LastUsage);
+    }
+
+    [Fact]
+    public async Task Close_is_lock_free_and_kills_hung_process()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "hang");
+        await using CodexCliBackend backend = Create(temp, fake, Config(timeoutSeconds: 10));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Task<string> askTask = FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hang question"));
+        await fake.WaitForLogAsync(_ => true);
+
+        await backend.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAnyAsync<Exception>(() => askTask.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(backend.IsRunning);
+    }
+
+    [Fact]
+    public async Task Compact_skipped_before_turns_and_cancelled_when_cancelled()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "normal");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        CompactResult skipped = await backend.CompactAsync(
+            "COMPACT REQUEST",
+            _ => new ApplyResult(),
+            CancellationToken.None,
+            5.0);
+        Assert.Equal("skipped", skipped.Outcome);
+
+        await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first"));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        CompactResult cancelled = await backend.CompactAsync(
+            "COMPACT REQUEST",
+            _ => new ApplyResult(),
+            cts.Token,
+            5.0);
+        Assert.Equal("cancelled", cancelled.Outcome);
+    }
+
+    [Fact]
+    public async Task Compact_done_resumes_old_thread_then_resets_to_new_thread()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "normal");
+        await using CodexCliBackend backend = Create(temp, fake, Config(compactPrewarm: false));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+        string oldThread = Assert.IsType<string>(backend.ConversationId);
+
+        var replies = new List<string>();
+        CompactResult result = await backend.CompactAsync(
+            "COMPACT REQUEST",
+            reply =>
+            {
+                replies.Add(reply);
+                return new ApplyResult();
+            },
+            CancellationToken.None,
+            5.0);
+
+        Assert.Equal(new CompactResult("done", "", false), result);
+        Assert.Equal(["Hello world"], replies);
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.ConversationId);
+        Assert.Null(backend.LastContextUsage);
+
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        string[] compactArgv = Argv(entries[1]);
+        Assert.Equal("exec", compactArgv[0]);
+        Assert.Equal("resume", compactArgv[1]);
+        Assert.Equal(oldThread, compactArgv[2]);
+        Assert.Equal("COMPACT REQUEST", compactArgv[^1]);
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("after")));
+        Assert.Equal(1, backend.TurnCount);
+        string newThread = Assert.IsType<string>(backend.ConversationId);
+        Assert.NotEqual(oldThread, newThread);
+        entries = fake.ReadLog();
+        Assert.Equal(3, entries.Count);
+        Assert.DoesNotContain("resume", Argv(entries[2]));
+    }
+
+    [Fact]
+    public async Task Compact_prewarm_resumes_new_thread_on_next_turn()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "normal");
+        await using CodexCliBackend backend = Create(temp, fake, Config(compactPrewarm: true));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+        string oldThread = Assert.IsType<string>(backend.ConversationId);
+
+        var replies = new List<string>();
+        CompactResult result = await backend.CompactAsync(
+            "COMPACT REQUEST",
+            reply =>
+            {
+                replies.Add(reply);
+                return new ApplyResult();
+            },
+            CancellationToken.None,
+            5.0);
+
+        Assert.Equal(new CompactResult("done", "", true), result);
+        Assert.Equal(["Hello world"], replies);
+        Assert.Equal(0, backend.TurnCount);
+        string prewarmThread = Assert.IsType<string>(backend.ConversationId);
+        Assert.NotEqual(oldThread, prewarmThread);
+
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(3, entries.Count);
+        Assert.DoesNotContain("resume", Argv(entries[2]));
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("after prewarm")));
+        Assert.Equal(1, backend.TurnCount);
+        entries = fake.ReadLog();
+        Assert.Equal(4, entries.Count);
+        string[] nextArgv = Argv(entries[3]);
+        Assert.Equal("resume", nextArgv[1]);
+        Assert.Equal(prewarmThread, nextArgv[2]);
+    }
+
+    [Fact]
+    public async Task Compact_error_and_accept_failure_return_failed()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "normal");
+        await using CodexCliBackend backend = Create(temp, fake, Config(compactPrewarm: false));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+        string oldThread = Assert.IsType<string>(backend.ConversationId);
+
+        CompactResult acceptFailed = await backend.CompactAsync(
+            "COMPACT REQUEST",
+            _ => throw new InvalidOperationException("accept boom"),
+            CancellationToken.None,
+            5.0);
+
+        Assert.Equal("failed", acceptFailed.Outcome);
+        Assert.Equal("accept boom", acceptFailed.Error);
+        Assert.Equal(1, backend.TurnCount);
+        Assert.Equal(oldThread, backend.ConversationId);
+
+        using var temp2 = new TempDirectory();
+        FakeCliScript fake2 = FakeCliTestSupport.Create(temp2, "codex", "codex", "compact_error");
+        await using CodexCliBackend backend2 = Create(temp2, fake2, Config(compactPrewarm: false));
+        await backend2.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend2, FakeCliTestSupport.Voice("first")));
+
+        var replies = new List<string>();
+        CompactResult failed = await backend2.CompactAsync(
+            "COMPACT REQUEST",
+            reply =>
+            {
+                replies.Add(reply);
+                return new ApplyResult();
+            },
+            CancellationToken.None,
+            5.0);
+
+        Assert.Equal("failed", failed.Outcome);
+        Assert.Contains("codex returned error: compaction failed", failed.Error);
+        Assert.Empty(replies);
+        Assert.Equal(0, backend2.TurnCount);
+        Assert.Null(backend2.LastContextUsage);
+    }
+
+    [Fact]
+    public async Task Start_fails_fast_when_binary_missing()
+    {
+        using var temp = new TempDirectory();
+        string missing = temp.Combine("missing", "codex.exe");
+        await using var backend = new CodexCliBackend(
+            Config(),
+            workdir: temp.Combine("work"),
+            binaryPath: missing);
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => backend.StartAsync(AgyTestSupport.TestProfile()));
+
+        Assert.Equal($"Failed to launch codex ('{missing}'): executable not found", error.Message);
+        Assert.False(backend.IsRunning);
+        await backend.CloseAsync();
+        await backend.CloseAsync();
+    }
+}

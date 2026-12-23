@@ -1,0 +1,36 @@
+{
+  "schema": "backseat.character/v1",
+  "game": "generic",
+  "profile": "general",
+  "rev": 3,
+  "updated_at": "2026-12-16T12:34:56Z",
+  "character": {
+    "name": "Traveler",
+    "summary": "Level 30 stealth archer"
+  },
+  "goals": [
+    {
+      "id": "g-000001",
+      "text": "Find the hidden shrine",
+      "done": false,
+      "created_at": "2026-12-16T12:34:56Z"
+    }
+  ],
+  "notes": [
+    {
+      "id": "n-000001",
+      "text": "Avoid open water",
+      "created_at": "2026-12-16T12:34:56Z"
+    }
+  ],
+  "loadout": [
+    {
+      "label": "Bow",
+      "value": "Daedric Bow"
+    },
+    {
+      "label": "Armour",
+      "value": "Nightweave Cuirass"
+    }
+  ]
+}

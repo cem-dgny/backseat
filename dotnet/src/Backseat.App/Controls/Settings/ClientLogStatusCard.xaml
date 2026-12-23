@@ -1,0 +1,43 @@
+<UserControl x:Class="Backseat.App.Controls.Settings.ClientLogStatusCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Backseat.App.Controls.Settings"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             x:Name="Root"
+             Focusable="False"
+             SnapsToDevicePixels="True">
+    <local:SettingRowControl Title="Client.txt status"
+                             Description="Live readout from your game log">
+        <StackPanel Width="200" HorizontalAlignment="Right">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <common:StateDot State="{Binding ClientLogDotState}"
+                                 Size="8"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,8,0" />
+                <TextBlock Text="{Binding ClientLogStateText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsBase}"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Text="{Binding ClientLogSubText}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       TextAlignment="Right"
+                       LineHeight="19.5"
+                       LineStackingStrategy="BlockLineHeight"
+                       Margin="0,2,0,0" />
+            <TextBlock Text="{Binding ClientLogPathText}"
+                       FontFamily="{StaticResource FontMono}"
+                       FontSize="{StaticResource FsXs}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       TextWrapping="NoWrap"
+                       TextAlignment="Right"
+                       Margin="0,4,0,0"
+                       Visibility="{Binding HasClientLogPath, Converter={StaticResource BoolToVisibilityConverter}}" />
+        </StackPanel>
+    </local:SettingRowControl>
+</UserControl>

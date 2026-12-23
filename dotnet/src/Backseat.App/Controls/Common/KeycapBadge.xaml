@@ -1,0 +1,22 @@
+<UserControl x:Class="Backseat.App.Controls.Common.KeycapBadge"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             Focusable="False"
+             AutomationProperties.Name="{Binding Text, ElementName=Root}"
+             SnapsToDevicePixels="True">
+    <Border Background="{StaticResource FillKeyBrush}"
+            CornerRadius="{StaticResource RXs}"
+            Padding="{StaticResource PadKeycap}"
+            MinHeight="20"
+            VerticalAlignment="Center"
+            HorizontalAlignment="Left"
+            SnapsToDevicePixels="True">
+        <TextBlock Text="{Binding Text, ElementName=Root}"
+                   FontFamily="{StaticResource FontMono}"
+                   FontSize="{StaticResource FsXs}"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   VerticalAlignment="Center"
+                   HorizontalAlignment="Center" />
+    </Border>
+</UserControl>

@@ -1,0 +1,1604 @@
+using System.Collections.ObjectModel;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Windows.Input;
+using Backseat.App.Infrastructure;
+using Backseat.Core.Contracts;
+using Backseat.Core.Imaging;
+using Backseat.Core.Poe2;
+
+namespace Backseat.App.ViewModels;
+
+public enum GearAutoCaptureStatusKind
+{
+    None,
+    Updated,
+    Ignored,
+    Info,
+}
+
+public sealed class GearSlotItemViewModel : ObservableObject
+{
+    private bool _isRecentlyUpdated;
+
+    public GearSlotItemViewModel(GearSlotInfo source, bool showGroupHeader, bool isRecentlyUpdated = false)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Slot = source.Slot;
+        Group = string.Equals(source.Group, "flasks_charms", StringComparison.Ordinal)
+            ? "flasks_charms"
+            : "equipment";
+        GroupLabel = Group == "flasks_charms" ? "Flasks and charms" : "Equipment";
+        Occupied = source.Occupied;
+        Name = source.Name ?? string.Empty;
+        BaseType = source.BaseType ?? string.Empty;
+        ItemClass = source.ItemClass ?? string.Empty;
+        Rarity = source.Rarity ?? string.Empty;
+        RawText = source.RawText ?? string.Empty;
+        SummaryLines = source.SummaryLines ?? [];
+        ShowGroupHeader = showGroupHeader;
+        _isRecentlyUpdated = isRecentlyUpdated;
+    }
+
+    public string Slot { get; }
+
+    public string Group { get; }
+
+    public string GroupLabel { get; }
+
+    public bool ShowGroupHeader { get; }
+
+    public bool Occupied { get; }
+
+    public string Name { get; }
+
+    public string BaseType { get; }
+
+    public string ItemClass { get; }
+
+    public string Rarity { get; }
+
+    public string RawText { get; }
+
+    public IReadOnlyList<string> SummaryLines { get; }
+
+    public string DisplayName => Occupied
+        ? (string.IsNullOrWhiteSpace(Name) ? "Saved item" : Name)
+        : "Empty";
+
+    public string AutomationName => $"Slot: {Slot}, {(Occupied ? DisplayName : "Empty")}";
+
+    public bool HasBaseType => Occupied && !string.IsNullOrWhiteSpace(BaseType);
+
+    public string BaseTypeText => BaseType.Trim();
+
+    public bool IsSwap => string.Equals(Slot, "Weapon Swap", StringComparison.Ordinal)
+        || string.Equals(Slot, "Offhand Swap", StringComparison.Ordinal);
+
+    public bool IsRecentlyUpdated
+    {
+        get => _isRecentlyUpdated;
+        internal set => SetProperty(ref _isRecentlyUpdated, value);
+    }
+}
+
+public sealed class GearGroupViewModel
+{
+    public GearGroupViewModel(string key, string label, IReadOnlyList<GearSlotItemViewModel> slots)
+    {
+        Key = key;
+        Label = label;
+        Slots = slots;
+        Count = slots.Count;
+        OccupiedCount = slots.Count(slot => slot.Occupied);
+    }
+
+    public string Key { get; }
+
+    public string Label { get; }
+
+    public IReadOnlyList<GearSlotItemViewModel> Slots { get; }
+
+    public int Count { get; }
+
+    public int OccupiedCount { get; }
+
+    public string SummaryText => $"{OccupiedCount} of {Count}";
+}
+
+/// <summary>
+/// Master-detail gear locker state, clipboard save, slot delete, and clear-all
+/// confirmation for the Character view. Mirrors GearView.ts.
+/// </summary>
+public sealed class GearViewModel : ObservableObject, IDisposable
+{
+    public const int FallbackSlotCount = 17;
+    public const double DefaultSelfCopyWindowSeconds = 2.0;
+    public const string ListeningLabelText = "Listening for Ctrl+C";
+    public const string ListeningHintText = "Hover any equipped item in PoE2 and press Ctrl+C to update its slot";
+    public const string IgnoredNonGearText = "Ignored non-gear item";
+    public static readonly TimeSpan AutoCaptureHighlightDuration = TimeSpan.FromMilliseconds(1800);
+
+    private static readonly string[] LongestFirstSlots = ItemParser.SlotOrder
+        .OrderByDescending(static slot => slot.Length)
+        .ToArray();
+
+    private readonly IUiDispatcher _dispatcher;
+    private readonly ToastService _toasts;
+    private readonly IOrchestrator _orchestrator;
+    private readonly IMemoryService? _memory;
+    private readonly IClipboard _clipboard;
+    private readonly IClipboardWatcher? _clipboardWatcher;
+    private readonly IClipboardWriteNotifier? _writeNotifier;
+    private readonly IClock _clock;
+    private readonly Action? _navigateLive;
+    private readonly Action? _onMutation;
+    private readonly Action? _onAutoCaptureStateChanged;
+    private readonly Func<TimeSpan, Action, IDisposable> _highlightTimerFactory;
+    private readonly AsyncRelayCommand _askCommand;
+    private readonly AsyncRelayCommand _copyCommand;
+    private readonly AsyncRelayCommand _deleteCommand;
+    private readonly AsyncRelayCommand _saveCommand;
+    private readonly AsyncRelayCommand _confirmClearCommand;
+    private readonly AsyncRelayCommand _undoAutoCaptureCommand;
+    private readonly RelayCommand _clearCommand;
+    private readonly RelayCommand _cancelClearCommand;
+    private readonly RelayCommand _toggleRawCommand;
+    private readonly RelayCommand _toggleAutoCaptureCommand;
+    private readonly RelayCommand _dismissAutoCaptureStatusCommand;
+    private readonly object _autoCaptureGate = new();
+    private readonly SemaphoreSlim _autoCaptureProcessGate = new(1, 1);
+    private bool _updatingSlots;
+    private GearSlotItemViewModel? _selectedSlotItem;
+    private bool _isRawExpanded;
+    private bool _isConfirmingClearAll;
+    private bool _isPoe2Profile = true;
+    private bool _isAutoCaptureEnabled;
+    private string? _lastAutoUpdatedSlot;
+    private string _autoCaptureStatusText = string.Empty;
+    private GearAutoCaptureStatusKind _autoCaptureStatusKind = GearAutoCaptureStatusKind.None;
+    private int? _lastAutoCaptureRev;
+    private string? _lastAutoCaptureUndoSlot;
+    private uint _lastHandledSequence;
+    private uint _lastSelfWriteSequence;
+    private string? _lastSelfWriteHash;
+    private double _lastSelfWriteMono;
+    private IDisposable? _highlightTimer;
+    private int _disposed;
+
+    public GearViewModel(
+        IUiDispatcher dispatcher,
+        ToastService toasts,
+        IOrchestrator orchestrator,
+        IMemoryService? memory,
+        IClipboard clipboard,
+        Action? navigateLive = null,
+        Action? onMutation = null,
+        IClipboardWatcher? clipboardWatcher = null,
+        IClipboardWriteNotifier? writeNotifier = null,
+        Action? onAutoCaptureStateChanged = null,
+        IClock? clock = null,
+        Func<TimeSpan, Action, IDisposable>? highlightTimerFactory = null)
+    {
+        ArgumentNullException.ThrowIfNull(dispatcher);
+        ArgumentNullException.ThrowIfNull(toasts);
+        ArgumentNullException.ThrowIfNull(orchestrator);
+        ArgumentNullException.ThrowIfNull(clipboard);
+        _dispatcher = dispatcher;
+        _toasts = toasts;
+        _orchestrator = orchestrator;
+        _memory = memory;
+        _clipboard = clipboard;
+        _navigateLive = navigateLive;
+        _onMutation = onMutation;
+        _clipboardWatcher = clipboardWatcher;
+        _writeNotifier = writeNotifier ?? clipboard as IClipboardWriteNotifier;
+        _onAutoCaptureStateChanged = onAutoCaptureStateChanged;
+        _clock = clock ?? new SystemClock();
+        _highlightTimerFactory = highlightTimerFactory ?? CreateDefaultHighlightTimer;
+
+        _askCommand = new AsyncRelayCommand(AskAboutItemAsync, () => IsSelectedOccupied, HandleCommandError);
+        _copyCommand = new AsyncRelayCommand(CopyRawAsync, () => IsSelectedOccupied, HandleCommandError);
+        _deleteCommand = new AsyncRelayCommand(DeleteSlotAsync, () => IsSelectedOccupied, HandleCommandError);
+        _saveCommand = new AsyncRelayCommand(SaveFromClipboardAsync, () => true, HandleCommandError);
+        _clearCommand = new RelayCommand(StartClearAll, () => CanClearAll && !IsConfirmingClearAll, HandleCommandError);
+        _confirmClearCommand = new AsyncRelayCommand(
+            ConfirmClearAllAsync,
+            () => IsConfirmingClearAll && OccupiedCount > 0,
+            HandleCommandError);
+        _cancelClearCommand = new RelayCommand(CancelClearAll, () => IsConfirmingClearAll, HandleCommandError);
+        _toggleRawCommand = new RelayCommand(ToggleRaw);
+        _toggleAutoCaptureCommand = new RelayCommand(ToggleAutoCapture, () => _isPoe2Profile);
+        _undoAutoCaptureCommand = new AsyncRelayCommand(
+            UndoAutoCaptureAsync,
+            () => CanUndoAutoCapture,
+            HandleCommandError);
+        _dismissAutoCaptureStatusCommand = new RelayCommand(DismissAutoCaptureStatus);
+
+        if (_clipboardWatcher is not null)
+        {
+            _clipboardWatcher.ClipboardUpdated += OnClipboardWatcherUpdated;
+        }
+
+        if (_writeNotifier is not null)
+        {
+            _writeNotifier.TextWritten += OnClipboardTextWritten;
+        }
+    }
+
+    public ObservableCollection<GearSlotItemViewModel> Slots { get; } = [];
+
+    public string ProfileKey { get; set; } = "poe2";
+
+    public GearSlotItemViewModel? SelectedSlotItem
+    {
+        get => _selectedSlotItem;
+        set
+        {
+            if (_updatingSlots || ReferenceEquals(_selectedSlotItem, value))
+            {
+                return;
+            }
+
+            if (value is null && _selectedSlotItem is not null && Slots.Contains(_selectedSlotItem))
+            {
+                return;
+            }
+
+            SetSelected(value, resetRaw: true, notifySelection: true);
+        }
+    }
+
+    public string? SelectedSlot => _selectedSlotItem?.Slot;
+
+    public GearSlotItemViewModel? SelectedDetail => _selectedSlotItem;
+
+    public IReadOnlyList<GearGroupViewModel> Groups
+    {
+        get
+        {
+            var equipment = new List<GearSlotItemViewModel>();
+            var flasks = new List<GearSlotItemViewModel>();
+            foreach (GearSlotItemViewModel slot in Slots)
+            {
+                if (slot.Group == "flasks_charms")
+                {
+                    flasks.Add(slot);
+                }
+                else
+                {
+                    equipment.Add(slot);
+                }
+            }
+
+            return
+            [
+                new GearGroupViewModel("equipment", "Equipment", equipment),
+                new GearGroupViewModel("flasks_charms", "Flasks and charms", flasks),
+            ];
+        }
+    }
+
+    public int OccupiedCount => Slots.Count(slot => slot.Occupied);
+
+    public int TotalCount => Slots.Count > 0 ? Slots.Count : FallbackSlotCount;
+
+    public string GearMeta => $"{OccupiedCount} of {TotalCount} equipped";
+
+    public bool HasSlots => Slots.Count > 0;
+
+    public bool IsSelectedOccupied => _selectedSlotItem?.Occupied == true;
+
+    public bool ShowOnboarding => !IsSelectedOccupied;
+
+    public string OnboardingHeading
+    {
+        get
+        {
+            if (_selectedSlotItem is null)
+            {
+                return OccupiedCount > 0 ? "Select an equipped slot" : "No gear saved yet";
+            }
+
+            return $"Nothing saved for {_selectedSlotItem.Slot} yet";
+        }
+    }
+
+    public string OnboardingLead
+    {
+        get
+        {
+            if (_selectedSlotItem is null)
+            {
+                return OccupiedCount > 0
+                    ? "Pick a slot on the left to inspect its saved stats and affixes."
+                    : "Save what you are wearing so Backseat can judge upgrades against it.";
+            }
+
+            return _selectedSlotItem.IsSwap
+                ? "Save what you use on weapon set 2 so Backseat can compare swaps too."
+                : "Save what you are wearing in this slot so Backseat can judge upgrades against it.";
+        }
+    }
+
+    public bool ShowSlotChip => _selectedSlotItem is not null;
+
+    public string SlotChipText => _selectedSlotItem?.Slot ?? string.Empty;
+
+    public string DetailSlotLabel => _selectedSlotItem?.Slot ?? string.Empty;
+
+    public string DetailItemName
+    {
+        get
+        {
+            if (_selectedSlotItem is null)
+            {
+                return string.Empty;
+            }
+
+            return string.IsNullOrWhiteSpace(_selectedSlotItem.Name) ? "Unnamed item" : _selectedSlotItem.Name;
+        }
+    }
+
+    public string DetailRarity => _selectedSlotItem?.Rarity ?? string.Empty;
+
+    public string DetailSubtitle
+    {
+        get
+        {
+            if (_selectedSlotItem is null)
+            {
+                return string.Empty;
+            }
+
+            string baseType = _selectedSlotItem.BaseType.Trim();
+            if (baseType.Length > 0)
+            {
+                return baseType;
+            }
+
+            return _selectedSlotItem.ItemClass.Length > 0
+                ? $"{_selectedSlotItem.ItemClass} · {_selectedSlotItem.Slot}"
+                : _selectedSlotItem.Slot;
+        }
+    }
+
+    public string DetailMetaLine
+    {
+        get
+        {
+            if (_selectedSlotItem is null)
+            {
+                return string.Empty;
+            }
+
+            return _selectedSlotItem.BaseType.Trim().Length > 0 && _selectedSlotItem.ItemClass.Length > 0
+                ? $"{_selectedSlotItem.ItemClass} · {_selectedSlotItem.Slot}"
+                : string.Empty;
+        }
+    }
+
+    public bool HasDetailMeta => DetailMetaLine.Length > 0;
+
+    public IReadOnlyList<string> DetailAffixes => _selectedSlotItem?.SummaryLines ?? [];
+
+    public bool HasAffixes => DetailAffixes.Count > 0;
+
+    public bool HasNoAffixes => !HasAffixes && IsSelectedOccupied;
+
+    public string DetailRawText => _selectedSlotItem?.RawText ?? string.Empty;
+
+    public bool HasRawText => DetailRawText.Trim().Length > 0;
+
+    public bool IsRawExpanded
+    {
+        get => _isRawExpanded;
+        private set
+        {
+            if (SetProperty(ref _isRawExpanded, value))
+            {
+                OnPropertyChanged(nameof(ShowRawText));
+                OnPropertyChanged(nameof(RawChevronIcon));
+            }
+        }
+    }
+
+    public bool ShowRawText => IsRawExpanded && HasRawText;
+
+    public string RawChevronIcon => IsRawExpanded ? "IconChevronDown" : "IconChevronRight";
+
+    public bool CanClearAll => OccupiedCount > 0;
+
+    public bool IsConfirmingClearAll
+    {
+        get => _isConfirmingClearAll;
+        private set
+        {
+            if (SetProperty(ref _isConfirmingClearAll, value))
+            {
+                OnPropertyChanged(nameof(ShowClearAllButton));
+                OnPropertyChanged(nameof(ShowClearConfirm));
+                _clearCommand.NotifyCanExecuteChanged();
+                _confirmClearCommand.NotifyCanExecuteChanged();
+                _cancelClearCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool ShowClearAllButton => CanClearAll && !IsConfirmingClearAll;
+
+    public bool ShowClearConfirm => IsConfirmingClearAll;
+
+    public bool IsPoe2Profile => _isPoe2Profile;
+
+    public bool IsAutoCaptureEnabled
+    {
+        get
+        {
+            lock (_autoCaptureGate)
+            {
+                return _isAutoCaptureEnabled;
+            }
+        }
+        set => SetAutoCaptureEnabled(value);
+    }
+
+    public bool IsAutoCaptureListening
+    {
+        get
+        {
+            lock (_autoCaptureGate)
+            {
+                return _isAutoCaptureEnabled && _isPoe2Profile;
+            }
+        }
+    }
+
+    public string AutoCaptureToggleLabel => IsAutoCaptureEnabled ? "Auto-equip: On" : "Auto-equip on Ctrl+C";
+
+    public string ListeningLabel => ListeningLabelText;
+
+    public string ListeningHint => ListeningHintText;
+
+    public string? LastAutoUpdatedSlot
+    {
+        get => _lastAutoUpdatedSlot;
+        private set => SetProperty(ref _lastAutoUpdatedSlot, value);
+    }
+
+    public string AutoCaptureStatusText
+    {
+        get => _autoCaptureStatusText;
+        private set
+        {
+            if (SetProperty(ref _autoCaptureStatusText, value))
+            {
+                OnPropertyChanged(nameof(HasAutoCaptureStatus));
+                OnPropertyChanged(nameof(IsAutoCaptureStatusUpdated));
+                OnPropertyChanged(nameof(IsAutoCaptureStatusIgnored));
+                OnPropertyChanged(nameof(IsAutoCaptureStatusInfo));
+                OnPropertyChanged(nameof(ShowAutoCaptureBar));
+                OnPropertyChanged(nameof(ShowAutoCaptureDismiss));
+            }
+        }
+    }
+
+    public GearAutoCaptureStatusKind AutoCaptureStatusKind
+    {
+        get => _autoCaptureStatusKind;
+        private set
+        {
+            if (SetProperty(ref _autoCaptureStatusKind, value))
+            {
+                OnPropertyChanged(nameof(IsAutoCaptureStatusUpdated));
+                OnPropertyChanged(nameof(IsAutoCaptureStatusIgnored));
+                OnPropertyChanged(nameof(IsAutoCaptureStatusInfo));
+            }
+        }
+    }
+
+    public bool HasAutoCaptureStatus => !string.IsNullOrWhiteSpace(_autoCaptureStatusText);
+
+    public bool IsAutoCaptureStatusUpdated => _autoCaptureStatusKind == GearAutoCaptureStatusKind.Updated && HasAutoCaptureStatus;
+
+    public bool IsAutoCaptureStatusIgnored => _autoCaptureStatusKind == GearAutoCaptureStatusKind.Ignored && HasAutoCaptureStatus;
+
+    public bool IsAutoCaptureStatusInfo => _autoCaptureStatusKind == GearAutoCaptureStatusKind.Info && HasAutoCaptureStatus;
+
+    public bool ShowAutoCaptureBar => IsAutoCaptureListening || HasAutoCaptureStatus;
+
+    public bool ShowAutoCaptureDismiss => !IsAutoCaptureListening && HasAutoCaptureStatus;
+
+    public bool CanUndoAutoCapture => _lastAutoCaptureRev.HasValue
+        && _memory is not null
+        && IsAutoCaptureStatusUpdated;
+
+    public ICommand AskAboutItemCommand => _askCommand;
+
+    public ICommand CopyRawCommand => _copyCommand;
+
+    public ICommand DeleteSlotCommand => _deleteCommand;
+
+    public ICommand SaveFromClipboardCommand => _saveCommand;
+
+    public ICommand ClearAllCommand => _clearCommand;
+
+    public ICommand ConfirmClearAllCommand => _confirmClearCommand;
+
+    public ICommand CancelClearAllCommand => _cancelClearCommand;
+
+    public ICommand ToggleRawCommand => _toggleRawCommand;
+
+    public ICommand ToggleAutoCaptureCommand => _toggleAutoCaptureCommand;
+
+    public ICommand UndoAutoCaptureCommand => _undoAutoCaptureCommand;
+
+    public ICommand DismissAutoCaptureStatusCommand => _dismissAutoCaptureStatusCommand;
+
+    public event Action<GearSlotItemViewModel>? SlotSelectionRequested;
+
+    public event Action<string?>? SelectionChanged;
+
+    public void UpdateSlots(IReadOnlyList<GearSlotInfo>? slots)
+    {
+        slots ??= [];
+        if (SlotsAreEquivalent(slots))
+        {
+            return;
+        }
+
+        string? previousSlot = _selectedSlotItem?.Slot;
+        string? previousRawText = _selectedSlotItem?.RawText;
+        bool wasRawExpanded = _isRawExpanded;
+        _updatingSlots = true;
+        try
+        {
+            Slots.Clear();
+            var seenGroups = new HashSet<string>(StringComparer.Ordinal);
+            foreach (GearSlotInfo source in slots)
+            {
+                string groupKey = string.Equals(source.Group, "flasks_charms", StringComparison.Ordinal)
+                    ? "flasks_charms"
+                    : "equipment";
+                bool showHeader = seenGroups.Add(groupKey);
+                bool highlighted = _lastAutoUpdatedSlot is not null
+                    && string.Equals(source.Slot, _lastAutoUpdatedSlot, StringComparison.Ordinal);
+                Slots.Add(new GearSlotItemViewModel(source, showHeader, highlighted));
+            }
+
+            GearSlotItemViewModel? match = previousSlot is null
+                ? null
+                : Slots.FirstOrDefault(slot => string.Equals(slot.Slot, previousSlot, StringComparison.Ordinal));
+            if (match is null)
+            {
+                match = Slots.FirstOrDefault(slot => slot.Occupied);
+            }
+
+            _selectedSlotItem = match;
+            bool rawUnchanged = match is not null
+                && string.Equals(match.RawText, previousRawText, StringComparison.Ordinal);
+            IsConfirmingClearAll = false;
+            IsRawExpanded = wasRawExpanded && rawUnchanged;
+        }
+        finally
+        {
+            _updatingSlots = false;
+        }
+
+        NotifyAll();
+        RefreshCommands();
+        OnPropertyChanged(nameof(SelectedSlotItem));
+    }
+
+    private bool SlotsAreEquivalent(IReadOnlyList<GearSlotInfo> incoming)
+    {
+        if (incoming.Count != Slots.Count)
+        {
+            return false;
+        }
+
+        var seenGroups = new HashSet<string>(StringComparer.Ordinal);
+        for (int index = 0; index < incoming.Count; index++)
+        {
+            GearSlotInfo source = incoming[index];
+            GearSlotItemViewModel current = Slots[index];
+            string groupKey = string.Equals(source.Group, "flasks_charms", StringComparison.Ordinal)
+                ? "flasks_charms"
+                : "equipment";
+            string groupLabel = groupKey == "flasks_charms" ? "Flasks and charms" : "Equipment";
+            bool showHeader = seenGroups.Add(groupKey);
+            if (!string.Equals(current.Slot, source.Slot ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(current.Group, groupKey, StringComparison.Ordinal)
+                || !string.Equals(current.GroupLabel, groupLabel, StringComparison.Ordinal)
+                || current.ShowGroupHeader != showHeader
+                || current.Occupied != source.Occupied
+                || !string.Equals(current.Name, source.Name ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(current.BaseType, source.BaseType ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(current.ItemClass, source.ItemClass ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(current.Rarity, source.Rarity ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(current.RawText, source.RawText ?? string.Empty, StringComparison.Ordinal)
+                || !current.SummaryLines.SequenceEqual(source.SummaryLines ?? []))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public bool HasSlot(string? slot)
+    {
+        return !string.IsNullOrWhiteSpace(slot)
+            && Slots.Any(item => string.Equals(item.Slot, slot, StringComparison.Ordinal));
+    }
+
+    public bool SelectSlot(string? slot, bool scrollIntoView = true)
+    {
+        if (string.IsNullOrWhiteSpace(slot))
+        {
+            return false;
+        }
+
+        GearSlotItemViewModel? match = Slots.FirstOrDefault(
+            item => string.Equals(item.Slot, slot, StringComparison.Ordinal));
+        if (match is null)
+        {
+            return false;
+        }
+
+        if (!ReferenceEquals(_selectedSlotItem, match))
+        {
+            SetSelected(match, resetRaw: true, notifySelection: true);
+        }
+
+        if (scrollIntoView)
+        {
+            SlotSelectionRequested?.Invoke(match);
+        }
+
+        return true;
+    }
+
+    public Task AskAboutItemAsync()
+    {
+        GearSlotItemViewModel? item = _selectedSlotItem;
+        if (item is null || !item.Occupied)
+        {
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            _orchestrator.StageClipboardText(item.RawText);
+            _navigateLive?.Invoke();
+            string label = string.IsNullOrWhiteSpace(item.Name) ? item.Slot : item.Name;
+            _toasts.ShowSuccess($"Staged {label} for your next question");
+        }
+        catch (Exception)
+        {
+            _toasts.ShowError("Could not stage this item");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task CopyRawAsync()
+    {
+        GearSlotItemViewModel? item = _selectedSlotItem;
+        if (item is null || !item.Occupied)
+        {
+            return;
+        }
+
+        string rawText = item.RawText;
+        RecordSelfWriteText(rawText);
+        try
+        {
+            await Task.Run(() => _clipboard.WriteText(rawText)).ConfigureAwait(true);
+            await ShowToastAsync(success: true, "Copied raw item text").ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+            await ShowToastAsync(success: false, "Could not copy item text").ConfigureAwait(true);
+        }
+    }
+
+    public async Task DeleteSlotAsync()
+    {
+        GearSlotItemViewModel? item = _selectedSlotItem;
+        if (item is null || !item.Occupied)
+        {
+            return;
+        }
+
+        string slot = item.Slot;
+        if (_memory is null)
+        {
+            try
+            {
+                bool removed = await _orchestrator.RemoveGearSlotAsync(slot).ConfigureAwait(true);
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    if (removed)
+                    {
+                        RefreshSlotsFromOrchestrator();
+                        _toasts.ShowSuccess($"Removed {slot} from Gear Locker");
+                        IsConfirmingClearAll = false;
+                        _onMutation?.Invoke();
+                    }
+                    else
+                    {
+                        _toasts.ShowError("Could not remove this item");
+                    }
+                }).ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+                await ShowToastAsync(success: false, "Could not remove this item").ConfigureAwait(true);
+            }
+
+            return;
+        }
+
+        try
+        {
+            var op = new JsonObject
+            {
+                ["op"] = "gear.remove",
+                ["slot"] = slot,
+            };
+            _memory.Apply(ProfileKey, new OpsRequest { Ops = [op] }, MemoryOrigin.Ui);
+            _toasts.ShowSuccess($"Removed {slot} from Gear Locker");
+            IsConfirmingClearAll = false;
+            _onMutation?.Invoke();
+        }
+        catch (Exception)
+        {
+            _toasts.ShowError("Could not remove this item");
+        }
+    }
+
+    public async Task SaveFromClipboardAsync()
+    {
+        if (_memory is null)
+        {
+            try
+            {
+                GearSaveResult result = await _orchestrator.SaveGearFromClipboardAsync().ConfigureAwait(true);
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    if (result.Saved)
+                    {
+                        RefreshSlotsFromOrchestrator();
+                        string message = string.IsNullOrWhiteSpace(result.Slot)
+                            ? "Saved item to Gear Locker"
+                            : $"Saved item to {result.Slot}";
+                        _toasts.ShowSuccess(message);
+                        IsConfirmingClearAll = false;
+                        _onMutation?.Invoke();
+                    }
+                    else
+                    {
+                        string error = string.IsNullOrWhiteSpace(result.Error)
+                            ? "Could not save this item"
+                            : $"Could not save this item: {result.Error}";
+                        _toasts.ShowError(error);
+                    }
+                }).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                await ShowToastAsync(
+                    success: false,
+                    $"Could not save this item: {RelativeTimeFormatter.ErrorText(ex)}").ConfigureAwait(true);
+            }
+
+            return;
+        }
+
+        string? clipboardText;
+        try
+        {
+            clipboardText = await Task.Run(() => _clipboard.ReadText()).ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+            await ShowToastAsync(success: false, "Could not read the clipboard").ConfigureAwait(true);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(clipboardText))
+        {
+            await ShowToastAsync(success: false, "Clipboard is empty").ConfigureAwait(true);
+            return;
+        }
+
+        string? selectedSlot = _selectedSlotItem?.Slot;
+        await _dispatcher.InvokeAsync(() =>
+        {
+            try
+            {
+                var op = new JsonObject
+                {
+                    ["op"] = "gear.set",
+                    ["item_text"] = clipboardText,
+                };
+                if (!string.IsNullOrWhiteSpace(selectedSlot))
+                {
+                    op["slot"] = selectedSlot;
+                }
+
+                ApplyResult result = _memory.Apply(
+                    ProfileKey,
+                    new OpsRequest { Ops = [op] },
+                    MemoryOrigin.Ui);
+                string fallback = string.IsNullOrWhiteSpace(selectedSlot)
+                    ? "Saved item to Gear Locker"
+                    : $"Saved item to {selectedSlot}";
+                _toasts.ShowSuccess(string.IsNullOrWhiteSpace(result.Summary) ? fallback : result.Summary);
+                IsConfirmingClearAll = false;
+                _onMutation?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                _toasts.ShowError($"Could not save this item: {RelativeTimeFormatter.ErrorText(ex)}");
+            }
+        }).ConfigureAwait(true);
+    }
+
+    public Task ConfirmClearAllAsync()
+    {
+        if (!IsConfirmingClearAll)
+        {
+            return Task.CompletedTask;
+        }
+
+        List<string> occupiedSlots = Slots
+            .Where(slot => slot.Occupied)
+            .Select(slot => slot.Slot)
+            .ToList();
+        if (occupiedSlots.Count == 0)
+        {
+            IsConfirmingClearAll = false;
+            return Task.CompletedTask;
+        }
+
+        if (_memory is null)
+        {
+            IsConfirmingClearAll = false;
+            _toasts.ShowError("Could not clear saved gear");
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            var ops = new List<JsonObject>(occupiedSlots.Count);
+            foreach (string slot in occupiedSlots)
+            {
+                ops.Add(new JsonObject
+                {
+                    ["op"] = "gear.remove",
+                    ["slot"] = slot,
+                });
+            }
+
+            ApplyResult result = _memory.Apply(
+                ProfileKey,
+                new OpsRequest { Ops = ops, Confirm = true },
+                MemoryOrigin.Ui);
+            _toasts.ShowSuccess(string.IsNullOrWhiteSpace(result.Summary) ? "Cleared all saved gear" : result.Summary);
+            IsConfirmingClearAll = false;
+            _onMutation?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            IsConfirmingClearAll = false;
+            _toasts.ShowError($"Could not clear saved gear: {RelativeTimeFormatter.ErrorText(ex)}");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void SetProfileContext(string profileKey, bool isPoe2)
+    {
+        string nextKey = string.IsNullOrWhiteSpace(profileKey) ? "poe2" : profileKey;
+        bool profileChanged = !string.Equals(ProfileKey, nextKey, StringComparison.OrdinalIgnoreCase);
+        bool modeChanged;
+        bool shouldDisable;
+        lock (_autoCaptureGate)
+        {
+            modeChanged = _isPoe2Profile != isPoe2;
+            _isPoe2Profile = isPoe2;
+            shouldDisable = !isPoe2 && _isAutoCaptureEnabled;
+        }
+
+        ProfileKey = nextKey;
+
+        if (shouldDisable)
+        {
+            SetAutoCaptureEnabled(false, clearStatus: true);
+        }
+        else if (profileChanged)
+        {
+            ClearHighlight();
+            ClearAutoCaptureStatus();
+        }
+        else if (modeChanged)
+        {
+            NotifyAutoCaptureState();
+        }
+
+        if (modeChanged)
+        {
+            _toggleAutoCaptureCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    public async Task<bool> ProcessClipboardChangeAsync(uint sequenceNumber, CancellationToken ct = default)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || !IsAutoCaptureListening)
+        {
+            return false;
+        }
+
+        await _autoCaptureProcessGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || !IsAutoCaptureListening)
+            {
+                return false;
+            }
+
+            uint lastHandled;
+            uint lastSelfSequence;
+            string? selfHash;
+            double selfMono;
+            double now = _clock.MonotonicSeconds;
+            lock (_autoCaptureGate)
+            {
+                lastHandled = _lastHandledSequence;
+                lastSelfSequence = _lastSelfWriteSequence;
+                selfHash = _lastSelfWriteHash;
+                selfMono = _lastSelfWriteMono;
+            }
+
+            if (sequenceNumber != 0 && sequenceNumber == lastHandled)
+            {
+                return false;
+            }
+
+            if (sequenceNumber != 0 && sequenceNumber == lastSelfSequence)
+            {
+                return false;
+            }
+
+            string? raw;
+            try
+            {
+                raw = await Task.Run(() => _clipboard.ReadText(StagingManager.MaxItemTextBytes), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return false;
+            }
+
+            string normalized = NormalizeLineEndings(raw).Trim();
+            if (normalized.Length == 0)
+            {
+                return false;
+            }
+
+            string digest = ComputeHash(normalized);
+            if (selfHash is not null
+                && string.Equals(selfHash, digest, StringComparison.Ordinal)
+                && now - selfMono <= DefaultSelfCopyWindowSeconds)
+            {
+                return false;
+            }
+
+            if (!ItemParser.IsPoe2ItemText(normalized))
+            {
+                // Ignore non-PoE2 clipboard text silently; never log or surface raw clipboard text.
+                return false;
+            }
+
+            ParsedPoe2Item parsed;
+            try
+            {
+                parsed = ItemParser.Parse(normalized);
+            }
+            catch (FormatException)
+            {
+                lock (_autoCaptureGate)
+                {
+                    _lastHandledSequence = sequenceNumber;
+                }
+
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    if (!IsAutoCaptureListening)
+                    {
+                        return;
+                    }
+
+                    _lastAutoCaptureRev = null;
+                    _lastAutoCaptureUndoSlot = null;
+                    SetAutoCaptureStatus(IgnoredNonGearText, GearAutoCaptureStatusKind.Ignored);
+                }).ConfigureAwait(false);
+                return false;
+            }
+
+            bool applied = await _dispatcher.InvokeAsync(() => ApplyAutoCapturedItem(parsed)).ConfigureAwait(false);
+            if (applied)
+            {
+                lock (_autoCaptureGate)
+                {
+                    _lastHandledSequence = sequenceNumber;
+                }
+            }
+
+            return applied;
+        }
+        finally
+        {
+            _autoCaptureProcessGate.Release();
+        }
+    }
+
+    public Task UndoAutoCaptureAsync()
+    {
+        int? rev = _lastAutoCaptureRev;
+        string? undoSlot = _lastAutoCaptureUndoSlot;
+        if (_memory is null || !rev.HasValue)
+        {
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            _memory.Undo(ProfileKey, rev.Value, MemoryOrigin.Undo);
+            ClearHighlight();
+            _lastAutoCaptureRev = null;
+            _lastAutoCaptureUndoSlot = null;
+
+            IReadOnlyList<GearSlotInfo>? refreshed = TryReadMemoryGearSlots();
+            if (refreshed is not null)
+            {
+                UpdateSlots(refreshed);
+            }
+
+            string statusText = string.IsNullOrWhiteSpace(undoSlot)
+                ? "Undid last gear update"
+                : $"Undid update to {undoSlot}";
+            SetAutoCaptureStatus(statusText, GearAutoCaptureStatusKind.Info);
+            _onMutation?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            _lastAutoCaptureRev = null;
+            _lastAutoCaptureUndoSlot = null;
+            RefreshAutoCaptureCommands();
+            _toasts.ShowError($"Could not undo gear update: {RelativeTimeFormatter.ErrorText(ex)}");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        // Disposal happens during app shutdown and must not raise
+        // CanExecuteChanged notifications: WPF command bindings can reject
+        // those from a non-UI thread.
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        if (_clipboardWatcher is not null)
+        {
+            _clipboardWatcher.ClipboardUpdated -= OnClipboardWatcherUpdated;
+            if (_onAutoCaptureStateChanged is null)
+            {
+                try
+                {
+                    _clipboardWatcher.Stop();
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        if (_writeNotifier is not null)
+        {
+            _writeNotifier.TextWritten -= OnClipboardTextWritten;
+        }
+
+        CancelHighlightTimer();
+        GC.SuppressFinalize(this);
+    }
+
+    private void StartClearAll()
+    {
+        if (!CanClearAll)
+        {
+            return;
+        }
+
+        IsConfirmingClearAll = true;
+    }
+
+    private void CancelClearAll()
+    {
+        IsConfirmingClearAll = false;
+    }
+
+    private void ToggleRaw()
+    {
+        IsRawExpanded = !IsRawExpanded;
+    }
+
+    private void ToggleAutoCapture()
+    {
+        SetAutoCaptureEnabled(!IsAutoCaptureEnabled);
+    }
+
+    private void DismissAutoCaptureStatus()
+    {
+        ClearAutoCaptureStatus();
+    }
+
+    private void SetAutoCaptureEnabled(bool enabled, bool clearStatus = false)
+    {
+        bool next;
+        bool changed;
+        lock (_autoCaptureGate)
+        {
+            next = enabled && _isPoe2Profile;
+            changed = _isAutoCaptureEnabled != next;
+            _isAutoCaptureEnabled = next;
+        }
+
+        if (!changed && !clearStatus)
+        {
+            return;
+        }
+
+        if (next)
+        {
+            ClearAutoCaptureStatus();
+        }
+        else if (clearStatus)
+        {
+            ClearHighlight();
+            ClearAutoCaptureStatus();
+        }
+
+        NotifyAutoCaptureState();
+
+        if (changed)
+        {
+            if (_onAutoCaptureStateChanged is not null)
+            {
+                _onAutoCaptureStateChanged();
+            }
+            else if (_clipboardWatcher is not null)
+            {
+                try
+                {
+                    if (next)
+                    {
+                        if (!_clipboardWatcher.IsRunning)
+                        {
+                            _clipboardWatcher.Start();
+                        }
+                    }
+                    else if (_clipboardWatcher.IsRunning)
+                    {
+                        _clipboardWatcher.Stop();
+                    }
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+    }
+
+    private bool ApplyAutoCapturedItem(ParsedPoe2Item parsed)
+    {
+        if (!IsAutoCaptureListening)
+        {
+            return false;
+        }
+
+        if (_memory is null)
+        {
+            return false;
+        }
+
+        string? selectedSlot = _selectedSlotItem?.Slot;
+        IReadOnlyList<string> allowedSlots = ItemParser.AllowedSlotsForItem(parsed);
+        string? explicitSlot = !string.IsNullOrWhiteSpace(selectedSlot)
+            && allowedSlots.Contains(selectedSlot, StringComparer.Ordinal)
+            ? selectedSlot
+            : null;
+
+        var preRawBySlot = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (GearSlotItemViewModel slot in Slots)
+        {
+            preRawBySlot[slot.Slot] = NormalizeLineEndings(slot.RawText).Trim();
+        }
+
+        var op = new JsonObject
+        {
+            ["op"] = "gear.set",
+            ["item_text"] = parsed.RawText,
+        };
+        if (explicitSlot is not null)
+        {
+            op["slot"] = explicitSlot;
+        }
+
+        ApplyResult result;
+        try
+        {
+            result = _memory.Apply(
+                ProfileKey,
+                new OpsRequest { Ops = [op] },
+                MemoryOrigin.Ui);
+        }
+        catch (Exception ex)
+        {
+            _toasts.ShowError($"Could not save this item: {RelativeTimeFormatter.ErrorText(ex)}");
+            return false;
+        }
+
+        IReadOnlyList<GearSlotInfo>? updatedSlots = TryReadMemoryGearSlots();
+        string resolvedSlot = ResolveUpdatedSlotName(parsed, explicitSlot, updatedSlots, preRawBySlot, result.Summary);
+
+        if (updatedSlots is not null)
+        {
+            UpdateSlots(updatedSlots);
+        }
+
+        IsConfirmingClearAll = false;
+        ApplyHighlight(resolvedSlot);
+        SelectSlot(resolvedSlot, scrollIntoView: true);
+
+        _lastAutoCaptureRev = !result.NoOp && result.Rev > 0 ? result.Rev : null;
+        _lastAutoCaptureUndoSlot = resolvedSlot;
+
+        string itemLabel = !string.IsNullOrWhiteSpace(parsed.Name)
+            ? parsed.Name
+            : (!string.IsNullOrWhiteSpace(parsed.BaseType) ? parsed.BaseType : parsed.ItemClass);
+        SetAutoCaptureStatus($"Updated {resolvedSlot}: {itemLabel}", GearAutoCaptureStatusKind.Updated);
+        _onMutation?.Invoke();
+        return true;
+    }
+
+    private IReadOnlyList<GearSlotInfo>? TryReadMemoryGearSlots()
+    {
+        if (_memory is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            IReadOnlyList<GearSlotInfo>? slots = _memory.GearSlots(ProfileKey);
+            return slots is { Count: > 0 } ? slots : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string ResolveUpdatedSlotName(
+        ParsedPoe2Item parsed,
+        string? explicitSlot,
+        IReadOnlyList<GearSlotInfo>? updatedSlots,
+        IReadOnlyDictionary<string, string> preRawBySlot,
+        string? summary)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitSlot))
+        {
+            return explicitSlot;
+        }
+
+        if (updatedSlots is { Count: > 0 })
+        {
+            string normalizedNew = NormalizeLineEndings(parsed.RawText).Trim();
+            string? unchangedMatch = null;
+            foreach (GearSlotInfo slot in updatedSlots)
+            {
+                if (!slot.Occupied)
+                {
+                    continue;
+                }
+
+                string normalizedCurrent = NormalizeLineEndings(slot.RawText ?? string.Empty).Trim();
+                if (!string.Equals(normalizedCurrent, normalizedNew, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!preRawBySlot.TryGetValue(slot.Slot, out string? previous)
+                    || !string.Equals(previous, normalizedCurrent, StringComparison.Ordinal))
+                {
+                    return slot.Slot;
+                }
+
+                unchangedMatch ??= slot.Slot;
+            }
+
+            if (unchangedMatch is not null)
+            {
+                return unchangedMatch;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(summary))
+        {
+            foreach (string slotName in LongestFirstSlots)
+            {
+                if (summary.Contains(slotName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return slotName;
+                }
+            }
+        }
+
+        return parsed.Slot switch
+        {
+            "Ring" => "Ring 1",
+            "Charm" => "Charm 1",
+            _ => parsed.Slot,
+        };
+    }
+
+    private void ApplyHighlight(string slotName)
+    {
+        CancelHighlightTimer();
+        LastAutoUpdatedSlot = slotName;
+        foreach (GearSlotItemViewModel item in Slots)
+        {
+            item.IsRecentlyUpdated = string.Equals(item.Slot, slotName, StringComparison.Ordinal);
+        }
+
+        _highlightTimer = _highlightTimerFactory(AutoCaptureHighlightDuration, () =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    return;
+                }
+
+                if (string.Equals(_lastAutoUpdatedSlot, slotName, StringComparison.Ordinal))
+                {
+                    ClearHighlight();
+                }
+            });
+        });
+    }
+
+    private void ClearHighlight()
+    {
+        CancelHighlightTimer();
+        LastAutoUpdatedSlot = null;
+        foreach (GearSlotItemViewModel item in Slots)
+        {
+            item.IsRecentlyUpdated = false;
+        }
+    }
+
+    private void CancelHighlightTimer()
+    {
+        IDisposable? timer = Interlocked.Exchange(ref _highlightTimer, null);
+        timer?.Dispose();
+    }
+
+    private void SetAutoCaptureStatus(string text, GearAutoCaptureStatusKind kind)
+    {
+        AutoCaptureStatusText = text;
+        AutoCaptureStatusKind = kind;
+        OnPropertyChanged(nameof(CanUndoAutoCapture));
+        OnPropertyChanged(nameof(ShowAutoCaptureBar));
+        OnPropertyChanged(nameof(ShowAutoCaptureDismiss));
+        RefreshAutoCaptureCommands();
+    }
+
+    private void ClearAutoCaptureStatus()
+    {
+        _lastAutoCaptureRev = null;
+        _lastAutoCaptureUndoSlot = null;
+        AutoCaptureStatusKind = GearAutoCaptureStatusKind.None;
+        AutoCaptureStatusText = string.Empty;
+        OnPropertyChanged(nameof(CanUndoAutoCapture));
+        OnPropertyChanged(nameof(ShowAutoCaptureBar));
+        OnPropertyChanged(nameof(ShowAutoCaptureDismiss));
+        RefreshAutoCaptureCommands();
+    }
+
+    private void NotifyAutoCaptureState()
+    {
+        OnPropertyChanged(nameof(IsAutoCaptureEnabled));
+        OnPropertyChanged(nameof(IsAutoCaptureListening));
+        OnPropertyChanged(nameof(AutoCaptureToggleLabel));
+        OnPropertyChanged(nameof(ShowAutoCaptureBar));
+        OnPropertyChanged(nameof(ShowAutoCaptureDismiss));
+        OnPropertyChanged(nameof(CanUndoAutoCapture));
+        RefreshAutoCaptureCommands();
+    }
+
+    private void RefreshAutoCaptureCommands()
+    {
+        if (_disposed != 0)
+        {
+            return;
+        }
+
+        _undoAutoCaptureCommand.NotifyCanExecuteChanged();
+        _toggleAutoCaptureCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnClipboardWatcherUpdated(uint sequenceNumber)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || !IsAutoCaptureListening)
+        {
+            return;
+        }
+
+        _ = HandleClipboardWatcherUpdatedAsync(sequenceNumber);
+    }
+
+    private async Task HandleClipboardWatcherUpdatedAsync(uint sequenceNumber)
+    {
+        try
+        {
+            await ProcessClipboardChangeAsync(sequenceNumber).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void OnClipboardTextWritten(ClipboardWriteRecord record)
+    {
+        if (record.NormalizedText is null)
+        {
+            return;
+        }
+
+        string normalized = NormalizeLineEndings(record.NormalizedText).Trim();
+        string digest = ComputeHash(normalized);
+        lock (_autoCaptureGate)
+        {
+            _lastSelfWriteSequence = record.SequenceNumber;
+            _lastSelfWriteHash = digest;
+            _lastSelfWriteMono = record.MonotonicSeconds;
+        }
+    }
+
+    private void RecordSelfWriteText(string text)
+    {
+        string normalized = NormalizeLineEndings(text).Trim();
+        string digest = ComputeHash(normalized);
+        double now = _clock.MonotonicSeconds;
+        lock (_autoCaptureGate)
+        {
+            _lastSelfWriteHash = digest;
+            _lastSelfWriteMono = now;
+        }
+    }
+
+    private static string NormalizeLineEndings(string text)
+    {
+        return text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n');
+    }
+
+    private static string ComputeHash(string normalized)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(normalized);
+        byte[] hash = SHA256.HashData(bytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static IDisposable CreateDefaultHighlightTimer(TimeSpan delay, Action callback)
+    {
+        return new Timer(
+            _ => callback(),
+            null,
+            delay,
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private void SetSelected(GearSlotItemViewModel? item, bool resetRaw, bool notifySelection)
+    {
+        _selectedSlotItem = item;
+        if (resetRaw)
+        {
+            IsRawExpanded = false;
+        }
+
+        if (item is not null)
+        {
+            IsConfirmingClearAll = false;
+        }
+
+        NotifyAll();
+        RefreshCommands();
+        if (notifySelection)
+        {
+            SelectionChanged?.Invoke(item?.Slot);
+        }
+    }
+
+    private void NotifyAll()
+    {
+        OnPropertyChanged(string.Empty);
+    }
+
+    private void RefreshCommands()
+    {
+        _askCommand.NotifyCanExecuteChanged();
+        _copyCommand.NotifyCanExecuteChanged();
+        _deleteCommand.NotifyCanExecuteChanged();
+        _clearCommand.NotifyCanExecuteChanged();
+        _confirmClearCommand.NotifyCanExecuteChanged();
+        _cancelClearCommand.NotifyCanExecuteChanged();
+    }
+
+    private void HandleCommandError(Exception exception)
+    {
+        _dispatcher.BeginInvoke(() => _toasts.ShowError(RelativeTimeFormatter.ErrorText(exception)));
+    }
+
+    private async Task ShowToastAsync(bool success, string message)
+    {
+        await _dispatcher.InvokeAsync(() =>
+        {
+            if (success)
+            {
+                _toasts.ShowSuccess(message);
+            }
+            else
+            {
+                _toasts.ShowError(message);
+            }
+        }).ConfigureAwait(true);
+    }
+
+    private void RefreshSlotsFromOrchestrator()
+    {
+        try
+        {
+            IReadOnlyList<GearSlotInfo> slots = _orchestrator.GetGearSlots() ?? [];
+            UpdateSlots(slots);
+        }
+        catch (Exception)
+        {
+        }
+    }
+}

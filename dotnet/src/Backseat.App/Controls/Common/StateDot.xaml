@@ -1,0 +1,12 @@
+<UserControl x:Class="Backseat.App.Controls.Common.StateDot"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             Width="8"
+             Height="8"
+             Focusable="False"
+             IsHitTestVisible="False"
+             SnapsToDevicePixels="True">
+    <Ellipse Fill="{Binding State, ElementName=Root, Converter={StaticResource UiStateToBrushConverter}}"
+             SnapsToDevicePixels="True" />
+</UserControl>

@@ -1,0 +1,43 @@
+{
+  "data": {
+    "variants": [
+      {
+        "buildName": "Campaign Starter",
+        "class": "Witch",
+        "ascendancy": "Lich",
+        "description": "Early campaign setup.",
+        "skills": {
+          "groups": [
+            {
+              "name": "Act 1",
+              "gems": [
+                {"name": "Essence Drain", "supports": ["Chain"], "level": 6},
+                "Contagion"
+              ]
+            }
+          ]
+        },
+        "gear": {
+          "Weapon1": {
+            "name": "Withered Wand",
+            "rarity": "Rare",
+            "mods": ["+1 to Chaos Spell Skills", "Cast Speed"]
+          },
+          "Belt": "Long Belt"
+        }
+      },
+      {
+        "buildName": "Endgame Low Life",
+        "class": "Witch",
+        "ascendancy": "Lich",
+        "passives": {
+          "nodes": ["Chaos Mastery"],
+          "keystones": ["Eldritch Battery"]
+        },
+        "items": [
+          {"slot": "Body Armour", "unique_name": "Ghostwrithe", "level": [60, 100]}
+        ]
+      }
+    ]
+  }
+}

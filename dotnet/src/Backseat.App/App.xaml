@@ -1,0 +1,22 @@
+<Application x:Class="Backseat.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="clr-namespace:Backseat.App.Infrastructure"
+             StartupUri="Views/MainWindow.xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/Tokens.xaml" />
+                <ResourceDictionary Source="Themes/Icons.xaml" />
+                <ResourceDictionary Source="Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <infra:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+            <infra:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter" />
+            <infra:NullOrEmptyToVisibilityConverter x:Key="NullOrEmptyToVisibilityConverter" />
+            <infra:UiStateToBrushConverter x:Key="UiStateToBrushConverter" />
+            <infra:RarityToBrushConverter x:Key="RarityToBrushConverter" />
+            <infra:StringEqualsConverter x:Key="StringEqualsConverter" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

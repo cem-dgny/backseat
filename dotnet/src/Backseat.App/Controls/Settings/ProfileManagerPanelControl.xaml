@@ -1,0 +1,457 @@
+<UserControl x:Class="Backseat.App.Controls.Settings.ProfileManagerPanelControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             xmlns:settings="clr-namespace:Backseat.App.Controls.Settings"
+             Focusable="False"
+             Margin="0,0,0,20"
+             SnapsToDevicePixels="True">
+    <StackPanel x:Name="RootPanel">
+        <Grid Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0"
+                       Text="Profiles save automatically."
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsXs}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center"
+                       Margin="0,0,8,0" />
+            <Button x:Name="NewProfileButton"
+                    Grid.Column="1"
+                    Content="+ New profile"
+                    Style="{StaticResource PillButtonStyle}"
+                    Command="{Binding ToggleNewProfileCommand}"
+                    AutomationProperties.Name="New profile"
+                    ToolTip="Create a new game profile" />
+        </Grid>
+
+        <Border x:Name="PostCreatePromptBar"
+                Style="{StaticResource CardBorderStyle}"
+                Padding="12"
+                Margin="0,0,0,8"
+                Visibility="{Binding HasPostCreatePrompt, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="{Binding PostCreatePromptMessage}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           LineHeight="19.5"
+                           LineStackingStrategy="BlockLineHeight"
+                           VerticalAlignment="Center"
+                           Margin="0,0,12,0" />
+                <WrapPanel Grid.Column="1"
+                           Orientation="Horizontal"
+                           VerticalAlignment="Center">
+                    <Button x:Name="PersonalizeNewProfileButton"
+                            Content="Personalize now"
+                            Style="{StaticResource PillButtonStyle}"
+                            Command="{Binding PersonalizeNewProfileCommand}"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="Personalize new profile"
+                            ToolTip="Start a short player profile interview" />
+                    <Button x:Name="SkipNewProfilePersonalizationButton"
+                            Content="Skip"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Padding="{StaticResource PadButtonSm}"
+                            MinHeight="24"
+                            Command="{Binding SkipNewProfilePersonalizationCommand}"
+                            AutomationProperties.Name="Skip personalizing new profile"
+                            ToolTip="Skip player profile setup" />
+                </WrapPanel>
+            </Grid>
+        </Border>
+
+        <Border Style="{StaticResource CardBorderStyle}" Padding="8,4">
+            <StackPanel>
+                <StackPanel x:Name="NewProfilePanel"
+                            Margin="{StaticResource PadControl}"
+                            Visibility="{Binding IsCreatingProfile, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel>
+                        <TextBlock Text="Display name"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}" />
+                        <TextBox x:Name="NewDisplayNameBox"
+                                 Style="{StaticResource DarkTextBoxStyle}"
+                                 Text="{Binding NewDisplayName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 MaxLength="60"
+                                 Margin="0,4,0,0"
+                                 AutomationProperties.Name="Profile display name" />
+                    </StackPanel>
+
+                    <StackPanel Margin="0,8,0,0">
+                        <TextBlock Text="Template"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}" />
+                        <ComboBox x:Name="TemplateCombo"
+                                  Style="{StaticResource DarkComboBoxStyle}"
+                                  Width="200"
+                                  HorizontalAlignment="Left"
+                                  IsEditable="False"
+                                  ItemsSource="{Binding Templates}"
+                                  SelectedValuePath="Id"
+                                  DisplayMemberPath="Label"
+                                  SelectedValue="{Binding SelectedTemplateId, Mode=TwoWay}"
+                                  Margin="0,4,0,0"
+                                  AutomationProperties.Name="Profile template" />
+                    </StackPanel>
+
+                    <Button x:Name="AdvancedToggleButton"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Content="{Binding AdvancedToggleLabel}"
+                            Command="{Binding ToggleAdvancedCommand}"
+                            FontSize="{StaticResource FsXs}"
+                            Padding="{StaticResource PadControlSm}"
+                            MinHeight="24"
+                            HorizontalAlignment="Left"
+                            Margin="0,6,0,0"
+                            AutomationProperties.Name="Advanced profile options"
+                            ToolTip="Override the template memory schema" />
+
+                    <StackPanel x:Name="AdvancedPanel"
+                                Margin="0,4,0,0"
+                                Visibility="{Binding IsAdvancedExpanded, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="Memory schema"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}" />
+                        <ComboBox x:Name="SchemaCombo"
+                                  Style="{StaticResource DarkComboBoxStyle}"
+                                  Width="120"
+                                  HorizontalAlignment="Left"
+                                  IsEditable="False"
+                                  ItemsSource="{Binding SchemaOptions}"
+                                  SelectedValuePath="Value"
+                                  DisplayMemberPath="Label"
+                                  SelectedValue="{Binding NewMemorySchema, Mode=TwoWay}"
+                                  Margin="0,4,0,0"
+                                  AutomationProperties.Name="Memory schema" />
+                    </StackPanel>
+
+                    <TextBlock Text="Prompt (Markdown)"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="0,12,0,4" />
+                    <TextBox x:Name="NewPromptBox"
+                             Style="{StaticResource DarkMultilineTextBoxStyle}"
+                             FontFamily="{StaticResource FontMono}"
+                             FontSize="{StaticResource FsSm}"
+                             Text="{Binding NewPromptContent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             MinHeight="160"
+                             MaxHeight="320"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             AutomationProperties.Name="Profile prompt" />
+
+                    <TextBlock Text="{Binding NewError}"
+                               Foreground="{StaticResource StateErrorBrush}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0"
+                               Visibility="{Binding HasNewError, Converter={StaticResource BoolToVisibilityConverter}}"
+                               AutomationProperties.LiveSetting="Polite" />
+
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                            <Button x:Name="CreateProfileButton"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Content="Create"
+                                    Command="{Binding CreateProfileCommand}"
+                                    AutomationProperties.Name="Create profile"
+                                    ToolTip="Create this profile" />
+                            <Button x:Name="CancelNewProfileButton"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Content="Cancel"
+                                    Command="{Binding CancelNewProfileCommand}"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.Name="Cancel new profile"
+                                    ToolTip="Cancel creating a new profile" />
+                        </WrapPanel>
+                        <CheckBox x:Name="ActivateCheckBox"
+                                  Grid.Column="1"
+                                  Style="{StaticResource DarkToggleSwitchStyle}"
+                                  Content="Activate after creating"
+                                  IsChecked="{Binding NewActivate, Mode=TwoWay}"
+                                  FontSize="{StaticResource FsXs}"
+                                  HorizontalAlignment="Right"
+                                  VerticalAlignment="Center"
+                                  Margin="12,0,0,0"
+                                  AutomationProperties.Name="Activate after creating" />
+                    </Grid>
+                </StackPanel>
+
+                <ItemsControl x:Name="ProfilesList"
+                              ItemsSource="{Binding Profiles}"
+                              AlternationCount="2147483647"
+                              Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel>
+                                <Border Height="1"
+                                        Margin="16,0,16,0"
+                                        Background="{StaticResource DividerBrush}"
+                                        SnapsToDevicePixels="True">
+                                    <Border.Style>
+                                        <Style TargetType="{x:Type Border}">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType={x:Type ContentPresenter}}}" Value="0">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                </Border>
+                                <StackPanel Margin="8,8,8,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="8,0,8,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding DisplayName}"
+                                                       ToolTip="{Binding KeyTooltip}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsBase}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       TextWrapping="NoWrap"
+                                                       VerticalAlignment="Center" />
+                                            <Border Grid.Column="1"
+                                                    Background="{StaticResource AccentTintBrush}"
+                                                    CornerRadius="{StaticResource RXl}"
+                                                    Padding="{StaticResource PadPill}"
+                                                    Margin="8,0,0,0"
+                                                    Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                    SnapsToDevicePixels="True">
+                                                <TextBlock Text="Active"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource AccentBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border Grid.Column="2"
+                                                    Background="{StaticResource BgHoverBrush}"
+                                                    CornerRadius="{StaticResource RXs}"
+                                                    Padding="6,2"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    SnapsToDevicePixels="True">
+                                                <TextBlock Text="{Binding SchemaLabel}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Top">
+                                        <Button Content="Edit"
+                                                Style="{StaticResource PillButtonStyle}"
+                                                Command="{Binding EditCommand}"
+                                                IsEnabled="{Binding CanEdit}"
+                                                AutomationProperties.Name="Edit profile"
+                                                ToolTip="Edit name and prompt"
+                                                Margin="0,0,6,0" />
+                                        <Button Content="Delete?"
+                                                Style="{StaticResource DangerButtonStyle}"
+                                                Command="{Binding DeleteCommand}"
+                                                IsEnabled="{Binding CanDelete}"
+                                                ToolTip="{Binding DeleteTooltip}"
+                                                Visibility="{Binding IsConfirmingDelete, Converter={StaticResource InverseBoolToVisibilityConverter}}"
+                                                AutomationProperties.Name="Delete profile" />
+                                        <WrapPanel Visibility="{Binding IsConfirmingDelete, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                   VerticalAlignment="Center">
+                                            <TextBlock Text="Delete this profile?"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,8,0" />
+                                            <Button Content="Cancel"
+                                                    Style="{StaticResource QuietButtonStyle}"
+                                                    Command="{Binding CancelDeleteCommand}"
+                                                    IsEnabled="{Binding CanCancelDelete}"
+                                                    AutomationProperties.Name="Cancel delete profile"
+                                                    ToolTip="Keep this profile"
+                                                    Margin="0,0,6,0" />
+                                            <Button Content="Confirm delete"
+                                                    Style="{StaticResource DangerButtonStyle}"
+                                                    Command="{Binding ConfirmDeleteCommand}"
+                                                    IsEnabled="{Binding CanConfirmDelete}"
+                                                    AutomationProperties.Name="Confirm delete profile"
+                                                    ToolTip="Delete this profile permanently" />
+                                        </WrapPanel>
+                                        <Button Style="{StaticResource IconButtonStyle}"
+                                                Width="24"
+                                                Height="24"
+                                                MinHeight="24"
+                                                Command="{Binding DuplicateCommand}"
+                                                IsEnabled="{Binding CanDuplicate}"
+                                                Margin="6,0,0,0"
+                                                AutomationProperties.Name="Duplicate profile"
+                                                ToolTip="Duplicate profile">
+                                            <common:IconView Icon="IconCopy"
+                                                            Size="14"
+                                                            Foreground="{StaticResource TextMutedBrush}"
+                                                            VerticalAlignment="Center" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="{Binding ErrorMessage}"
+                                           Foreground="{StaticResource StateErrorBrush}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           TextWrapping="Wrap"
+                                           Margin="8,6,8,0"
+                                           Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                <StackPanel Margin="8,8,8,0"
+                                            Visibility="{Binding IsEditing, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <TextBlock Text="Display name"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBox Style="{StaticResource DarkTextBoxStyle}"
+                                             Text="{Binding DataContext.EditDisplayName, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             MaxLength="60"
+                                             Margin="0,4,0,0"
+                                             AutomationProperties.Name="Edit profile display name" />
+
+                                    <TextBlock Text="Prompt (Markdown)"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               Margin="0,12,0,4" />
+                                    <TextBox Style="{StaticResource DarkMultilineTextBoxStyle}"
+                                             FontFamily="{StaticResource FontMono}"
+                                             FontSize="{StaticResource FsSm}"
+                                             Text="{Binding DataContext.EditPromptContent, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             MinHeight="160"
+                                             MaxHeight="320"
+                                             AcceptsReturn="True"
+                                             TextWrapping="Wrap"
+                                             VerticalScrollBarVisibility="Auto"
+                                             AutomationProperties.Name="Edit profile prompt" />
+
+                                    <StackPanel Margin="0,12,0,0"
+                                                Visibility="{Binding DataContext.ShowEditResourceLinks, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                       Text="Trusted resource links"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,8,0" />
+                                            <Button Grid.Column="1"
+                                                    Content="Reset to default"
+                                                    Style="{StaticResource PillButtonStyle}"
+                                                    Command="{Binding DataContext.ResetEditResourceLinksCommand, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
+                                                    VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Reset edit trusted resource links to default"
+                                                    ToolTip="Restore shipped default resource links for this game" />
+                                        </Grid>
+                                        <TextBlock Text="One wiki or build guide URL per line. Backseat prefers these sources during web search."
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   LineHeight="18"
+                                                   LineStackingStrategy="BlockLineHeight"
+                                                   Margin="0,0,0,6" />
+                                        <TextBox Style="{StaticResource DarkMultilineTextBoxStyle}"
+                                                 FontFamily="{StaticResource FontMono}"
+                                                 FontSize="{StaticResource FsXs}"
+                                                 Text="{Binding DataContext.EditResourceLinksContent, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 MinHeight="100"
+                                                 MaxHeight="200"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 HorizontalScrollBarVisibility="Disabled"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 AutomationProperties.Name="Edit trusted resource links" />
+                                        <TextBlock Text="{Binding DataContext.EditResourceLinksHint, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,0"
+                                                   Visibility="{Binding DataContext.HasEditResourceLinksHint, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                   AutomationProperties.LiveSetting="Polite" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="{Binding DataContext.EditError, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
+                                               Foreground="{StaticResource StateErrorBrush}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,8,0,0"
+                                               Visibility="{Binding DataContext.HasEditError, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}"
+                                               AutomationProperties.LiveSetting="Polite" />
+
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                                Content="Save"
+                                                Command="{Binding DataContext.SaveEditCommand, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
+                                                AutomationProperties.Name="Save profile"
+                                                ToolTip="Save profile changes" />
+                                        <Button Style="{StaticResource QuietButtonStyle}"
+                                                Content="Revert"
+                                                Command="{Binding DataContext.RevertEditCommand, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
+                                                Margin="8,0,0,0"
+                                                AutomationProperties.Name="Revert profile edit"
+                                                ToolTip="Discard unsaved changes" />
+                                    </WrapPanel>
+                                </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="No profiles found."
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextWrapping="Wrap"
+                           Margin="{StaticResource PadControl}"
+                           Visibility="{Binding HasProfiles, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>
