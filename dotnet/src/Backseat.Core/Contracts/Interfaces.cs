@@ -413,6 +413,15 @@ public interface IUiEventSink
         int turnCount,
         int maxTurns);
 
+    void EmitTurnCancelled(
+        string turnId,
+        string partialAnswer,
+        TurnTimings timings,
+        string model,
+        int turnCount,
+        int maxTurns) =>
+        EmitTurnDone(turnId, partialAnswer, timings, model, turnCount, maxTurns);
+
     void EmitStaging(StagingState staging);
 
     void EmitClientLog(ClientLogState state);

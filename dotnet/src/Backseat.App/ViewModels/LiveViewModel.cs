@@ -99,6 +99,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private string _composerText = string.Empty;
     private bool _speakTypedReplies;
     private bool _isSending;
+    private bool _isCancelling;
     private bool _applyingUiSettings;
     private string _recordingMode = "hold";
     private ContextUsageInfo? _contextUsage;
@@ -201,6 +202,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         ResetSessionCommand = new AsyncRelayCommand(ResetSessionAsync, () => State != UiState.Starting);
         ToggleConversationCommand = new AsyncRelayCommand(ToggleConversationAsync);
         StopSpeakingCommand = new AsyncRelayCommand(StopSpeakingAsyncCore);
+        CancelTurnCommand = new AsyncRelayCommand(StopSpeakingAsyncCore, () => CanCancelTurn);
         CopyAnswerCommand = new RelayCommand<string>(
             turnId =>
             {
@@ -302,6 +304,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     public ICommand ResetSessionCommand { get; }
 
     public ICommand StopSpeakingCommand { get; }
+
+    public ICommand CancelTurnCommand { get; }
 
     public ICommand ToggleConversationCommand { get; }
 
@@ -698,6 +702,38 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         && !IsCompacting
         && !string.IsNullOrWhiteSpace(ComposerText);
 
+    public bool IsCancelling
+    {
+        get => _isCancelling;
+        private set
+        {
+            if (SetProperty(ref _isCancelling, value))
+            {
+                NotifyCancelDerived();
+            }
+        }
+    }
+
+    public bool CanCancelTurn => !_isCancelling && (State is UiState.Thinking or UiState.Speaking);
+
+    public bool ShowComposerCancelButton => State is UiState.Thinking or UiState.Speaking;
+
+    public bool ShowComposerSendButton => !ShowComposerCancelButton;
+
+    public string ComposerCancelLabel => _isCancelling
+        ? "Cancelling..."
+        : IsThinking
+            ? "Cancel"
+            : "Stop";
+
+    public string ComposerCancelTooltip => IsThinking
+        ? string.IsNullOrWhiteSpace(StopSpeakingKey)
+            ? "Cancel response (Esc)"
+            : $"Cancel response (Esc or {StopSpeakingKey})"
+        : string.IsNullOrWhiteSpace(StopSpeakingKey)
+            ? "Stop speaking (Esc)"
+            : $"Stop speaking (Esc or {StopSpeakingKey})";
+
     public ContextUsageInfo? ContextUsage => _contextUsage;
 
     public int ContextUsagePercent => ContextUsageFormatter.Percent(_contextUsage);
@@ -886,6 +922,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _stopSpeakingKey, value))
             {
                 OnPropertyChanged(nameof(StopSpeakingTooltip));
+                OnPropertyChanged(nameof(ComposerCancelTooltip));
             }
         }
     }
@@ -902,9 +939,13 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string StopSpeakingTooltip => string.IsNullOrWhiteSpace(StopSpeakingKey)
-        ? "Stop speaking"
-        : $"Stop speaking ({StopSpeakingKey})";
+    public string StopSpeakingTooltip => IsThinking
+        ? string.IsNullOrWhiteSpace(StopSpeakingKey)
+            ? "Cancel response"
+            : $"Cancel response ({StopSpeakingKey})"
+        : string.IsNullOrWhiteSpace(StopSpeakingKey)
+            ? "Stop speaking"
+            : $"Stop speaking ({StopSpeakingKey})";
 
     public string NewChatTooltip => string.IsNullOrWhiteSpace(ResetMemoryKey)
         ? "New chat"
@@ -1165,6 +1206,12 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             return true;
         }
 
+        if (CanCancelTurn)
+        {
+            CancelTurnCommand.Execute(null);
+            return true;
+        }
+
         return false;
     }
 
@@ -1354,7 +1401,14 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        turn.MarkDone(evt.Answer, evt.Timings, evt.Model);
+        if (evt.Cancelled)
+        {
+            turn.MarkCancelled(evt.Answer, evt.Timings, evt.Model);
+        }
+        else
+        {
+            turn.MarkDone(evt.Answer, evt.Timings, evt.Model);
+        }
         TurnCount = evt.TurnCount;
         if (evt.MaxTurns > 0)
         {
@@ -2142,14 +2196,26 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     private async Task StopSpeakingAsyncCore()
     {
+        if (_isCancelling)
+        {
+            return;
+        }
+
+        bool wasThinking = State == UiState.Thinking;
+        IsCancelling = true;
         try
         {
             await _orchestrator.StopSpeakingAsync();
-            _toasts.ShowSuccess("Stopped speaking");
+            _toasts.ShowSuccess(wasThinking ? "Cancelled response" : "Stopped speaking");
         }
         catch (Exception ex)
         {
-            _toasts.ShowError($"Could not stop speaking: {RelativeTimeFormatter.ErrorText(ex)}");
+            string action = wasThinking ? "cancel response" : "stop speaking";
+            _toasts.ShowError($"Could not {action}: {RelativeTimeFormatter.ErrorText(ex)}");
+        }
+        finally
+        {
+            IsCancelling = false;
         }
     }
 
@@ -2829,6 +2895,20 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         NotifyComposerDerived();
     }
 
+    private void NotifyCancelDerived()
+    {
+        OnPropertyChanged(nameof(CanCancelTurn));
+        OnPropertyChanged(nameof(ShowComposerCancelButton));
+        OnPropertyChanged(nameof(ShowComposerSendButton));
+        OnPropertyChanged(nameof(ComposerCancelLabel));
+        OnPropertyChanged(nameof(ComposerCancelTooltip));
+        OnPropertyChanged(nameof(StopSpeakingTooltip));
+        if (CancelTurnCommand is AsyncRelayCommand cancel)
+        {
+            cancel.NotifyCanExecuteChanged();
+        }
+    }
+
     private void NotifyComposerDerived()
     {
         OnPropertyChanged(nameof(CanSendComposer));
@@ -2846,6 +2926,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         {
             attachClipboard.NotifyCanExecuteChanged();
         }
+
+        NotifyCancelDerived();
     }
 
     private void NotifySnapshotDerived()
@@ -2907,6 +2989,12 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             nameof(SpeakTypedRepliesIcon),
             nameof(IsSending),
             nameof(CanSendComposer),
+            nameof(IsCancelling),
+            nameof(CanCancelTurn),
+            nameof(ShowComposerCancelButton),
+            nameof(ShowComposerSendButton),
+            nameof(ComposerCancelLabel),
+            nameof(ComposerCancelTooltip),
             nameof(ContextUsage),
             nameof(ContextUsagePercent),
             nameof(ContextUsageBand),

@@ -580,7 +580,35 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         TurnTimings timings,
         string model,
         int turnCount,
-        int maxTurns)
+        int maxTurns) =>
+        CommitTurnDone(turnId, answer, timings, model, turnCount, maxTurns, "done", cancelled: false);
+
+    public void EmitTurnCancelled(
+        string turnId,
+        string partialAnswer,
+        TurnTimings timings,
+        string model,
+        int turnCount,
+        int maxTurns) =>
+        CommitTurnDone(
+            turnId,
+            partialAnswer,
+            timings,
+            model,
+            turnCount,
+            maxTurns,
+            "cancelled",
+            cancelled: true);
+
+    private void CommitTurnDone(
+        string turnId,
+        string answer,
+        TurnTimings timings,
+        string model,
+        int turnCount,
+        int maxTurns,
+        string status,
+        bool cancelled)
     {
         TurnTimings timingsCopy = new()
         {
@@ -605,7 +633,7 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
                     TtsMs = timingsCopy.TtsMs,
                     TotalMs = timingsCopy.TotalMs,
                     Model = string.IsNullOrEmpty(model) ? turn.Model : model,
-                    Status = "done",
+                    Status = status,
                 };
                 turns[index] = updated;
             }
@@ -618,7 +646,14 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
                 MaxTurns = maxTurns,
             };
             BroadcastLocked(
-                new UiTurnDoneEvent(turnId, answer, timingsCopy, model, turnCount, maxTurns),
+                new UiTurnDoneEvent(
+                    turnId,
+                    answer,
+                    timingsCopy,
+                    model,
+                    turnCount,
+                    maxTurns,
+                    cancelled),
                 starts);
         }
 

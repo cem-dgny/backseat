@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Live;
@@ -1581,7 +1582,7 @@ public sealed class LiveViewBatchCStaTests
                 Assert.Equal(DragDropEffects.Copy, view.ProcessDragOver(validData));
                 Assert.Equal(Visibility.Visible, overlay.Visibility);
                 Layout(view, 1280, 800);
-                Assert.Equal(3, Grid.GetRowSpan(overlay));
+                Assert.Equal(rootGrid.RowDefinitions.Count, Grid.GetRowSpan(overlay));
                 Assert.True(
                     overlay.ActualHeight > 52,
                     $"DropOverlay height {overlay.ActualHeight} did not cover the 52px header row.");
@@ -1783,6 +1784,132 @@ public sealed class LiveViewBatchCStaTests
             Assert.True(vm.IsCompanionOpen);
             Assert.Equal(CompanionSubView.Handoff, vm.Companion.ActiveSubView);
             Assert.Equal(0, harness.NavigateNotesCalls);
+        });
+    }
+
+    [Fact]
+    public void LiveView_chat_composer_is_constrained_to_chat_column_across_widths()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new LiveHarness();
+            LiveViewModel vm = harness.ViewModel;
+            vm.ApplySnapshot(LiveTestData.Ready() with
+            {
+                TurnCount = 6,
+                Turns =
+                [
+                    LiveTestData.Turn("t1", question: "What should I upgrade first?", answer: "Upgrade your wand and boots for faster cast speed and movement speed through Act 1."),
+                    LiveTestData.Turn("t2", question: "Which resistance is low?", answer: "Check cold resistance before the Act 1 boss and craft it on your belt or gloves."),
+                    LiveTestData.Turn("t3", question: "Should I swap this ring?", answer: "Keep the rare sapphire ring until you replace the lost cold resistance elsewhere."),
+                    LiveTestData.Turn("t4", question: "Where do I farm next?", answer: "Run Clearfell for a quick level or two, then push into the Hunting Grounds."),
+                    LiveTestData.Turn("t5", question: "Is this flask better?", answer: "Yes, roll instant recovery on low life so you have a panic button during boss slams."),
+                    LiveTestData.Turn("t6", question: "Any gem swap tips?", answer: "Link Arcane Tempo to your main spell for smoother casting while repositioning."),
+                ],
+            });
+            var view = new LiveView { DataContext = vm };
+
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_VISUAL_QA_DIR");
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+            }
+
+            (int Width, int Height, bool CompanionOpen, bool ExpectInline)[] cases =
+            [
+                (560, 800, false, false),
+                (1280, 800, true, true),
+                (1280, 800, false, false),
+                (1600, 900, true, true),
+                (1600, 900, false, false),
+                (2560, 1440, true, true),
+                (2560, 1440, false, false),
+            ];
+
+            foreach ((int width, int height, bool companionOpen, bool expectInline) in cases)
+            {
+                vm.IsCompanionOpen = companionOpen;
+                Layout(view, width, height);
+
+                Grid workspaceGrid = FindNamed<Grid>(view, "WorkspaceGrid");
+                ScrollViewer streamScroll = FindNamed<ScrollViewer>(view, "StreamScroll");
+                Border dockBorder = FindNamed<Border>(view, "DockBorder");
+                ChatComposerControl composer = Assert.Single(FindVisualChildren<ChatComposerControl>(view));
+                GridSplitter splitter = FindNamed<GridSplitter>(view, "CompanionSplitter");
+                Border companionHost = FindNamed<Border>(view, "CompanionHost");
+                Button sendButton = FindNamed<Button>(composer, "SendButton");
+
+                Rect workspaceBounds = workspaceGrid.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, workspaceGrid.ActualWidth, workspaceGrid.ActualHeight));
+                Rect streamBounds = streamScroll.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, streamScroll.ActualWidth, streamScroll.ActualHeight));
+                Rect dockBounds = dockBorder.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, dockBorder.ActualWidth, dockBorder.ActualHeight));
+                Rect composerBounds = composer.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, composer.ActualWidth, composer.ActualHeight));
+                Rect sendBounds = sendButton.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, sendButton.ActualWidth, sendButton.ActualHeight));
+
+                Assert.Equal(expectInline ? Visibility.Visible : Visibility.Collapsed, companionHost.Visibility);
+                Assert.Equal(expectInline ? Visibility.Visible : Visibility.Collapsed, splitter.Visibility);
+
+                // Dock and composer must stay strictly inside the chat column ScrollViewer bounds.
+                Assert.True(
+                    dockBounds.Left >= streamBounds.Left - 0.5,
+                    $"DockBorder left ({dockBounds.Left:F1}) extended left of StreamScroll ({streamBounds.Left:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    dockBounds.Right <= streamBounds.Right + 0.5,
+                    $"DockBorder right ({dockBounds.Right:F1}) extended past StreamScroll right ({streamBounds.Right:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    composerBounds.Right <= streamBounds.Right + 0.5,
+                    $"ChatComposerControl right ({composerBounds.Right:F1}) extended past StreamScroll right ({streamBounds.Right:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    composerBounds.Right <= dockBounds.Right + 0.5,
+                    $"ChatComposerControl right ({composerBounds.Right:F1}) extended past DockBorder right ({dockBounds.Right:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    sendBounds.Right <= dockBounds.Right + 0.5,
+                    $"SendButton right ({sendBounds.Right:F1}) clipped past DockBorder right ({dockBounds.Right:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+
+                // Matches ItemsControl's 16px horizontal margin inside StreamScroll.
+                Assert.Equal(streamBounds.Left + 16, dockBounds.Left, 0.5);
+                Assert.Equal(streamBounds.Right - 16, dockBounds.Right, 0.5);
+
+                if (expectInline)
+                {
+                    Rect splitterBounds = splitter.TransformToAncestor(view)
+                        .TransformBounds(new Rect(0, 0, splitter.ActualWidth, splitter.ActualHeight));
+                    Rect companionBounds = companionHost.TransformToAncestor(view)
+                        .TransformBounds(new Rect(0, 0, companionHost.ActualWidth, companionHost.ActualHeight));
+
+                    double seamX = splitterBounds.Left + (splitterBounds.Width / 2.0);
+                    Assert.True(
+                        dockBounds.Right < seamX - 10,
+                        $"DockBorder right ({dockBounds.Right:F1}) must stop before Companion seam ({seamX:F1}) at {width}x{height}.");
+                    Assert.True(
+                        composerBounds.Right < companionBounds.Left,
+                        $"ChatComposerControl right ({composerBounds.Right:F1}) overlapped CompanionHost left ({companionBounds.Left:F1}) at {width}x{height}.");
+                    Assert.True(
+                        dockBounds.Right < companionBounds.Left,
+                        $"DockBorder right ({dockBounds.Right:F1}) overlapped CompanionHost left ({companionBounds.Left:F1}) at {width}x{height}.");
+                    Assert.Equal(workspaceBounds.Bottom, splitterBounds.Bottom, 0.5);
+                    Assert.Equal(workspaceBounds.Bottom, companionBounds.Bottom, 0.5);
+                }
+
+                // Offscreen visual QA capture (never opens an OS window).
+                if (!string.IsNullOrWhiteSpace(captureDir)
+                    && ((width == 1280 && height == 800)
+                        || (width == 560 && height == 800 && !companionOpen)
+                        || (width == 1600 && height == 900 && companionOpen)))
+                {
+                    var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(view);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    string state = companionOpen ? "companion-open" : "companion-closed";
+                    using FileStream stream = File.Create(Path.Combine(captureDir, $"item84-{width}x{height}-{state}.png"));
+                    encoder.Save(stream);
+                }
+            }
         });
     }
 

@@ -335,7 +335,7 @@ public sealed class OrchestratorHardeningTests
             TurnRecord turn = Assert.Single(after.Turns);
             Assert.NotEqual("speaking", turn.Status);
             Assert.NotEqual("thinking", turn.Status);
-            Assert.Equal("done", turn.Status);
+            Assert.Equal("cancelled", turn.Status);
         }
         finally
         {
@@ -369,7 +369,7 @@ public sealed class OrchestratorHardeningTests
             TurnRecord turn = Assert.Single(after.Turns);
             Assert.NotEqual("thinking", turn.Status);
             Assert.NotEqual("speaking", turn.Status);
-            Assert.Equal("done", turn.Status);
+            Assert.Equal("cancelled", turn.Status);
         }
         finally
         {

@@ -274,10 +274,40 @@ public partial class LiveView : UserControl
             return;
         }
 
-        if (viewModel.IsCompanionDrawerVisible && viewModel.HandleEscape())
+        if (IsInsideOpenComboBox(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        if (viewModel.HandleEscape())
         {
             e.Handled = true;
         }
+    }
+
+    private static bool IsInsideOpenComboBox(DependencyObject? source)
+    {
+        DependencyObject? current = source;
+        while (current is not null)
+        {
+            if (current is ComboBox { IsDropDownOpen: true })
+            {
+                return true;
+            }
+
+            if (current is Popup { IsOpen: true, PlacementTarget: DependencyObject placementTarget })
+            {
+                current = placementTarget;
+                continue;
+            }
+
+            DependencyObject? next = current is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                ? System.Windows.Media.VisualTreeHelper.GetParent(current)
+                : null;
+            current = next ?? LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
     }
 
     private void StartTtlTimer()

@@ -311,6 +311,8 @@ public sealed class TurnItemViewModel : ObservableObject
 
     public bool IsDone => string.Equals(_status, "done", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsCancelled => string.Equals(_status, "cancelled", StringComparison.OrdinalIgnoreCase);
+
     public bool IsError => string.Equals(_status, "error", StringComparison.OrdinalIgnoreCase);
 
     public bool IsStreaming => _isStreaming;
@@ -318,6 +320,16 @@ public sealed class TurnItemViewModel : ObservableObject
     public bool IsReplaying => _isReplaying;
 
     public bool StopSpeakingVisible => _isStreaming || _isReplaying;
+
+    public bool CancelInlineVisible => IsThinking || IsSpeaking;
+
+    public string CancelInlineLabel => IsThinking ? "Cancel" : "Stop";
+
+    public string CancelInlineTooltip => IsThinking ? "Cancel response (Esc)" : "Stop speaking (Esc)";
+
+    public string CancelInlineAutomationName => IsThinking ? "Cancel response" : "Stop speaking";
+
+    public bool CancelledBadgeVisible => IsCancelled;
 
     public bool CanCopy => !string.IsNullOrWhiteSpace(_answer);
 
@@ -484,9 +496,15 @@ public sealed class TurnItemViewModel : ObservableObject
 
     public bool ShowStreamingCaret => _isStreaming;
 
-    public bool ShowPlaceholder => !AnswerVisible && !_isStreaming && (IsThinking || IsSpeaking);
+    public bool ShowPlaceholder => !AnswerVisible && !_isStreaming && (IsThinking || IsSpeaking || IsCancelled);
 
-    public string PlaceholderText => IsThinking ? "Thinking..." : IsSpeaking ? "Speaking..." : string.Empty;
+    public string PlaceholderText => IsThinking
+        ? "Thinking..."
+        : IsSpeaking
+            ? "Speaking..."
+            : IsCancelled
+                ? "Response cancelled."
+                : string.Empty;
 
     public bool HasAnswerAndStreaming => AnswerVisible && _isStreaming;
 
@@ -529,7 +547,8 @@ public sealed class TurnItemViewModel : ObservableObject
         _isStreaming = snapshot.State == UiState.Speaking
             && isLast
             && !string.Equals(_status, "done", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(_status, "error", StringComparison.OrdinalIgnoreCase);
+            && !string.Equals(_status, "error", StringComparison.OrdinalIgnoreCase)
+            && !IsCancelled;
 
         bool turnActive = IsThinking || IsSpeaking;
 
@@ -573,7 +592,7 @@ public sealed class TurnItemViewModel : ObservableObject
         }
 
         _answer += text;
-        if (!IsDone && !IsError)
+        if (!IsDone && !IsError && !IsCancelled)
         {
             _status = "speaking";
             _isStreaming = true;
@@ -599,6 +618,28 @@ public sealed class TurnItemViewModel : ObservableObject
         }
 
         _status = "done";
+        _isStreaming = false;
+        _isPending = false;
+        NotifyAll();
+    }
+
+    internal void MarkCancelled(string partialAnswer, TurnTimings? timings, string model)
+    {
+        _answer = partialAnswer ?? _answer;
+        if (timings is not null)
+        {
+            _sttMs = timings.SttMs;
+            _ttftMs = timings.TtftMs;
+            _ttsMs = timings.TtsMs;
+            _totalMs = timings.TotalMs;
+        }
+
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            _model = model;
+        }
+
+        _status = "cancelled";
         _isStreaming = false;
         _isPending = false;
         NotifyAll();
@@ -805,10 +846,16 @@ public sealed class TurnItemViewModel : ObservableObject
             nameof(IsThinking),
             nameof(IsSpeaking),
             nameof(IsDone),
+            nameof(IsCancelled),
+            nameof(CancelledBadgeVisible),
             nameof(IsError),
             nameof(IsStreaming),
             nameof(IsReplaying),
             nameof(StopSpeakingVisible),
+            nameof(CancelInlineVisible),
+            nameof(CancelInlineLabel),
+            nameof(CancelInlineTooltip),
+            nameof(CancelInlineAutomationName),
             nameof(CanCopy),
             nameof(CanCopyQuestion),
             nameof(CanReplay),

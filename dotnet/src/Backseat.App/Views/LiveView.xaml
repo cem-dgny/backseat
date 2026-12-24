@@ -267,7 +267,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="52" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" x:Name="HeaderBorder" Style="{StaticResource ViewHeaderBorderStyle}">
@@ -423,8 +422,14 @@
                 <ColumnDefinition x:Name="CompanionColumn" Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <ScrollViewer Grid.Column="0"
-                          x:Name="StreamScroll"
+            <Grid x:Name="ChatColumnGrid" Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <ScrollViewer Grid.Row="0"
+                              x:Name="StreamScroll"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           PanningMode="VerticalOnly"
@@ -750,6 +755,149 @@
                 </Grid>
             </ScrollViewer>
 
+            <Border Grid.Row="1"
+                    x:Name="DockBorder"
+                    Background="{StaticResource BgCardBrush}"
+                    CornerRadius="{StaticResource RXl}"
+                    Padding="12,4"
+                    Margin="16,0,16,12"
+                    SnapsToDevicePixels="True">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <live:GearDiffCardControl Grid.Row="0"
+                                              x:Name="GearDiffCard"
+                                              DataContext="{Binding GearDiff}" />
+                    <live:StagingTrayControl Grid.Row="1"
+                                             Staging="{Binding Staging}"
+                                             RemoveCommand="{Binding RemoveStagedItemCommand}"
+                                             ClearCommand="{Binding ClearStagingCommand}"
+                                             OpenImageCommand="{Binding OpenStagedImageCommand}"
+                                             SnapVisionKey="{Binding SnapVisionKey}"
+                                             SnapClipboardKey="{Binding SnapClipboardKey}" />
+                    <live:ChatComposerControl Grid.Row="2" Margin="0" />
+                    <WrapPanel Grid.Row="3"
+                               x:Name="PttShortcutFooter"
+                               Orientation="Horizontal"
+                               VerticalAlignment="Center"
+                               Margin="2,3,0,0">
+                        <StackPanel x:Name="TalkShortcut"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasConversationKey, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Border Background="{StaticResource FillKeyBrush}"
+                                    CornerRadius="{StaticResource RXs}"
+                                    Padding="{StaticResource PadKeycap}"
+                                    VerticalAlignment="Center"
+                                    SnapsToDevicePixels="True">
+                                <TextBlock Text="{Binding ConversationKey}"
+                                           FontFamily="{StaticResource FontMono}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Talk"
+                                       Margin="4,0,0,0"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="&#x00B7;"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="6,0" />
+                        </StackPanel>
+                        <TextBlock x:Name="PttVerbText"
+                                   Text="{Binding PttVerb}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,4,0" />
+                        <Button x:Name="VisionButton"
+                                Style="{StaticResource PttVisionButtonStyle}"
+                                Tag="{Binding IsVisionPressed}"
+                                IsEnabled="{Binding IsPttEnabled}"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="{Binding VisionButtonName}"
+                                ToolTip="{Binding VisionButtonTooltip}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="{StaticResource FillKeyBrush}"
+                                        CornerRadius="{StaticResource RXs}"
+                                        Padding="{StaticResource PadKeycap}"
+                                        VerticalAlignment="Center"
+                                        SnapsToDevicePixels="True">
+                                    <TextBlock Text="{Binding VisionKey}"
+                                               FontFamily="{StaticResource FontMono}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="Talk + Screenshot"
+                                           Margin="4,0,0,0"
+                                           FontSize="{StaticResource FsXs}"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding IsVisionPressed, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                <TextBlock Text="{Binding PttPressedText}"
+                                           Margin="4,0,0,0"
+                                           FontSize="{StaticResource FsXs}"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding IsVisionPressed, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </StackPanel>
+                        </Button>
+                        <StackPanel x:Name="ClipboardShortcut"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasClipboardKey, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock Text="&#x00B7;"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="4,0" />
+                            <Button x:Name="ClipboardButton"
+                                    Style="{StaticResource PttClipboardButtonStyle}"
+                                    Tag="{Binding IsClipboardPressed}"
+                                    IsEnabled="{Binding IsPttEnabled}"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding ClipboardButtonName}"
+                                    ToolTip="{Binding ClipboardButtonTooltip}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Background="{StaticResource FillKeyBrush}"
+                                            CornerRadius="{StaticResource RXs}"
+                                            Padding="{StaticResource PadKeycap}"
+                                            VerticalAlignment="Center"
+                                            SnapsToDevicePixels="True">
+                                        <TextBlock Text="{Binding ClipboardKey}"
+                                                   FontFamily="{StaticResource FontMono}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="Clipboard"
+                                               Margin="4,0,0,0"
+                                               FontSize="{StaticResource FsXs}"
+                                               VerticalAlignment="Center"
+                                               Visibility="{Binding IsClipboardPressed, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                    <TextBlock Text="{Binding PttPressedText}"
+                                               Margin="4,0,0,0"
+                                               FontSize="{StaticResource FsXs}"
+                                               VerticalAlignment="Center"
+                                               Visibility="{Binding IsClipboardPressed, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </WrapPanel>
+                </Grid>
+            </Border>
+            </Grid>
+
             <GridSplitter x:Name="CompanionSplitter"
                           Grid.Column="1"
                           Width="6"
@@ -784,151 +932,8 @@
             </Border>
         </Grid>
 
-        <Border Grid.Row="2"
-                x:Name="DockBorder"
-                Background="{StaticResource BgCardBrush}"
-                CornerRadius="{StaticResource RXl}"
-                Padding="12,4"
-                Margin="16,0,16,12"
-                SnapsToDevicePixels="True">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <live:GearDiffCardControl Grid.Row="0"
-                                          x:Name="GearDiffCard"
-                                          DataContext="{Binding GearDiff}" />
-                <live:StagingTrayControl Grid.Row="1"
-                                         Staging="{Binding Staging}"
-                                         RemoveCommand="{Binding RemoveStagedItemCommand}"
-                                         ClearCommand="{Binding ClearStagingCommand}"
-                                         OpenImageCommand="{Binding OpenStagedImageCommand}"
-                                         SnapVisionKey="{Binding SnapVisionKey}"
-                                         SnapClipboardKey="{Binding SnapClipboardKey}" />
-                <live:ChatComposerControl Grid.Row="2" Margin="0" />
-                <WrapPanel Grid.Row="3"
-                           x:Name="PttShortcutFooter"
-                           Orientation="Horizontal"
-                           VerticalAlignment="Center"
-                           Margin="2,3,0,0">
-                    <StackPanel x:Name="TalkShortcut"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Visibility="{Binding HasConversationKey, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <Border Background="{StaticResource FillKeyBrush}"
-                                CornerRadius="{StaticResource RXs}"
-                                Padding="{StaticResource PadKeycap}"
-                                VerticalAlignment="Center"
-                                SnapsToDevicePixels="True">
-                            <TextBlock Text="{Binding ConversationKey}"
-                                       FontFamily="{StaticResource FontMono}"
-                                       FontSize="{StaticResource FsXs}"
-                                       Foreground="{StaticResource TextMutedBrush}"
-                                       VerticalAlignment="Center" />
-                        </Border>
-                        <TextBlock Text="Talk"
-                                   Margin="4,0,0,0"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsXs}"
-                                   Foreground="{StaticResource TextMutedBrush}"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Text="&#x00B7;"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsXs}"
-                                   Foreground="{StaticResource TextMutedBrush}"
-                                   VerticalAlignment="Center"
-                                   Margin="6,0" />
-                    </StackPanel>
-                    <TextBlock x:Name="PttVerbText"
-                               Text="{Binding PttVerb}"
-                               FontFamily="{StaticResource FontUi}"
-                               FontSize="{StaticResource FsXs}"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,4,0" />
-                    <Button x:Name="VisionButton"
-                            Style="{StaticResource PttVisionButtonStyle}"
-                            Tag="{Binding IsVisionPressed}"
-                            IsEnabled="{Binding IsPttEnabled}"
-                            VerticalAlignment="Center"
-                            AutomationProperties.Name="{Binding VisionButtonName}"
-                            ToolTip="{Binding VisionButtonTooltip}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="{StaticResource FillKeyBrush}"
-                                    CornerRadius="{StaticResource RXs}"
-                                    Padding="{StaticResource PadKeycap}"
-                                    VerticalAlignment="Center"
-                                    SnapsToDevicePixels="True">
-                                <TextBlock Text="{Binding VisionKey}"
-                                           FontFamily="{StaticResource FontMono}"
-                                           FontSize="{StaticResource FsXs}"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           VerticalAlignment="Center" />
-                            </Border>
-                            <TextBlock Text="Talk + Screenshot"
-                                       Margin="4,0,0,0"
-                                       FontSize="{StaticResource FsXs}"
-                                       VerticalAlignment="Center"
-                                       Visibility="{Binding IsVisionPressed, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
-                            <TextBlock Text="{Binding PttPressedText}"
-                                       Margin="4,0,0,0"
-                                       FontSize="{StaticResource FsXs}"
-                                       VerticalAlignment="Center"
-                                       Visibility="{Binding IsVisionPressed, Converter={StaticResource BoolToVisibilityConverter}}" />
-                        </StackPanel>
-                    </Button>
-                    <StackPanel x:Name="ClipboardShortcut"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Visibility="{Binding HasClipboardKey, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <TextBlock Text="&#x00B7;"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsXs}"
-                                   Foreground="{StaticResource TextMutedBrush}"
-                                   VerticalAlignment="Center"
-                                   Margin="4,0" />
-                        <Button x:Name="ClipboardButton"
-                                Style="{StaticResource PttClipboardButtonStyle}"
-                                Tag="{Binding IsClipboardPressed}"
-                                IsEnabled="{Binding IsPttEnabled}"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="{Binding ClipboardButtonName}"
-                                ToolTip="{Binding ClipboardButtonTooltip}">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="{StaticResource FillKeyBrush}"
-                                        CornerRadius="{StaticResource RXs}"
-                                        Padding="{StaticResource PadKeycap}"
-                                        VerticalAlignment="Center"
-                                        SnapsToDevicePixels="True">
-                                    <TextBlock Text="{Binding ClipboardKey}"
-                                               FontFamily="{StaticResource FontMono}"
-                                               FontSize="{StaticResource FsXs}"
-                                               Foreground="{StaticResource TextMutedBrush}"
-                                               VerticalAlignment="Center" />
-                                </Border>
-                                <TextBlock Text="Clipboard"
-                                           Margin="4,0,0,0"
-                                           FontSize="{StaticResource FsXs}"
-                                           VerticalAlignment="Center"
-                                           Visibility="{Binding IsClipboardPressed, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
-                                <TextBlock Text="{Binding PttPressedText}"
-                                           Margin="4,0,0,0"
-                                           FontSize="{StaticResource FsXs}"
-                                           VerticalAlignment="Center"
-                                           Visibility="{Binding IsClipboardPressed, Converter={StaticResource BoolToVisibilityConverter}}" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </WrapPanel>
-            </Grid>
-        </Border>
-
         <Border x:Name="CompanionDrawerScrim"
                 Grid.Row="1"
-                Grid.RowSpan="2"
                 Panel.ZIndex="3"
                 Background="{StaticResource ScrimBrush}"
                 Visibility="{Binding IsCompanionDrawerVisible, Converter={StaticResource BoolToVisibilityConverter}}"
@@ -937,7 +942,6 @@
 
         <Border x:Name="CompanionDrawerHost"
                 Grid.Row="1"
-                Grid.RowSpan="2"
                 Width="{Binding CompanionDrawerWidth}"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Stretch"
@@ -952,7 +956,7 @@
         </Border>
 
         <Border x:Name="DropOverlay"
-                Grid.RowSpan="3"
+                Grid.RowSpan="2"
                 Visibility="Collapsed"
                 IsHitTestVisible="False"
                 Panel.ZIndex="5"

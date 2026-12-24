@@ -23,6 +23,18 @@ public partial class ChatComposerControl : UserControl
             return false;
         }
 
+        if (key == Key.Escape && modifiers == ModifierKeys.None)
+        {
+            LiveViewModel? viewModel = ViewModel;
+            if (viewModel is { CanCancelTurn: true })
+            {
+                viewModel.CancelTurnCommand.Execute(null);
+                return true;
+            }
+
+            return false;
+        }
+
         if (key == Key.Enter)
         {
             if ((modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)

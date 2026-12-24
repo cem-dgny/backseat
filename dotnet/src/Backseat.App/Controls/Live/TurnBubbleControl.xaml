@@ -287,6 +287,32 @@
                            Foreground="{StaticResource TextMutedBrush}"
                            VerticalAlignment="Center"
                            Visibility="{Binding SpeakingBadgeVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <TextBlock Text="Cancelled"
+                           Margin="10,0,0,0"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           Visibility="{Binding CancelledBadgeVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <Button x:Name="InlineCancelTurnButton"
+                        Style="{StaticResource InlineActionButtonStyle}"
+                        Command="{Binding StopSpeakingCommand}"
+                        ToolTip="{Binding CancelInlineTooltip}"
+                        AutomationProperties.Name="{Binding CancelInlineAutomationName}"
+                        Margin="10,0,0,0"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding CancelInlineVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconStop"
+                                        Size="12"
+                                        Foreground="{StaticResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding CancelInlineLabel}"
+                                   Margin="4,0,0,0"
+                                   FontSize="{StaticResource FsXs}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
             </StackPanel>
 
             <ItemsControl ItemsSource="{Binding ToolSteps}"

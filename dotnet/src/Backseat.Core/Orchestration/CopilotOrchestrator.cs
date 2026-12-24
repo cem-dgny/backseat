@@ -4169,7 +4169,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
                 };
                 string partialAnswer = answer.ToString().Trim();
                 int currentTurnCount = Volatile.Read(ref _turnCount);
-                EmitToSink(sink => sink.EmitTurnDone(
+                EmitToSink(sink => sink.EmitTurnCancelled(
                     turnId,
                     partialAnswer,
                     cancelledTimings,

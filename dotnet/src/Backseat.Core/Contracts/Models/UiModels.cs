@@ -325,7 +325,8 @@ public sealed record UiTurnDoneEvent(
     TurnTimings Timings,
     string Model,
     int TurnCount,
-    int MaxTurns) : UiEvent;
+    int MaxTurns,
+    bool Cancelled = false) : UiEvent;
 
 public sealed record UiStagingEvent(StagingState Staging) : UiEvent;
 
