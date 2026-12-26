@@ -10,7 +10,7 @@ build/
 *.egg-info/
 config.toml
 .backseat-ui-state.json
-SOUL.md
+/SOUL.md
 profiles/memory/
 profiles/guides/
 profiles/*.md
