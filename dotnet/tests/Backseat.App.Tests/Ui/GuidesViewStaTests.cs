@@ -58,11 +58,19 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
             byte[] png = VisualFixture.RenderPng(view, width, height);
             Assert.NotEmpty(png);
 
+            string? exportDir = Environment.GetEnvironmentVariable("BACKSEAT_EXPORT_GUIDES_PNGS");
+            if (!string.IsNullOrWhiteSpace(exportDir))
+            {
+                Directory.CreateDirectory(exportDir);
+                File.WriteAllBytes(Path.Combine(exportDir, $"guides_{mode}_{width}x{height}.png"), png);
+            }
+
             FrameworkElement? header = FindByName<FrameworkElement>(view, "HeaderBorder");
             Assert.NotNull(header);
             Assert.Equal(52, header!.ActualHeight, 1);
 
             AssertNoHorizontalOverflow(view, width);
+            AssertNoLegacyMarkdownJargon(view, $"{mode}@{width}");
 
             switch (mode)
             {
@@ -73,6 +81,7 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
                     Assert.Equal(2, stageList.Items.Count);
                     Assert.True(HasVisibleText(view, "Act 1 Starter"));
                     Assert.True(HasVisibleText(view, "Weapon"));
+                    Assert.True(HasVisibleText(view, "Edit text"));
                     break;
                 case "empty":
                     Assert.True(HasVisibleText(view, "No build guide active"));
@@ -81,6 +90,9 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
                 case "add":
                     Assert.True(IsEffectivelyVisible(GetRequired(view, "GuideImportPanel")));
                     Assert.True(HasVisibleText(view, "Add build guide"));
+                    Assert.True(HasVisibleText(view, "Upload a guide file"));
+                    Assert.True(HasVisibleText(view, "Choose guide file"));
+                    Assert.True(HasVisibleText(view, "Or paste your build notes"));
                     Assert.True(HasVisibleText(view, "storm-weaver.build"));
                     Assert.True(HasVisibleText(view, "Save & Activate"));
                     break;
@@ -88,7 +100,10 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
                     Assert.True(IsEffectivelyVisible(GetRequired(view, "EditorControl")));
                     var editor = (GuideMarkdownEditorControl)GetRequired(view, "EditorControl");
                     var textBox = (TextBox)GetRequired(editor, "EditorTextBox");
+                    var uiFont = (FontFamily)Application.Current!.FindResource("FontUi");
+                    Assert.Equal(uiFont.Source, textBox.FontFamily.Source);
                     Assert.Equal(viewModel.Draft, textBox.Text);
+                    Assert.True(HasVisibleText(view, "Act 1 Starter \u00b7 Unsaved changes"));
                     Assert.True(HasVisibleText(view, "Changes apply on the next new chat."));
                     Assert.True(HasVisibleText(view, "Save"));
                     Assert.True(HasVisibleText(view, "Revert"));
@@ -262,6 +277,142 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
         });
     }
 
+    [Fact]
+    public void Guides_header_actions_have_descriptive_tooltips()
+    {
+        RunOnStaWithBindingTrace(() =>
+        {
+            using var toasts = CreateToastService();
+            GuidesViewModel viewModel = CreateViewModel("preview", toasts);
+            var view = new GuidesView { DataContext = viewModel };
+            VisualFixture.RenderPng(view, 1280, 800);
+
+            foreach (string name in new[]
+                     {
+                         "AddGuideHeaderButton",
+                         "ReplaceGuideHeaderButton",
+                         "RemoveGuideHeaderButton",
+                         "EditMarkdownHeaderButton",
+                         "PreviewHeaderButton",
+                         "RevertHeaderButton",
+                         "SaveHeaderButton",
+                     })
+            {
+                var button = (Button)GetRequired(view, name);
+                var tip = button.ToolTip as string;
+                Assert.False(string.IsNullOrWhiteSpace(tip), $"{name} should have a non-empty ToolTip.");
+                Assert.True(tip!.Length >= 20, $"{name} ToolTip is too terse: '{tip}'");
+                Assert.DoesNotContain('\u2014', tip);
+            }
+        });
+    }
+
+    [Fact]
+    public void GuidesView_centers_header_preview_and_editor_within_page_and_lane_bounds_on_wide_displays()
+    {
+        RunOnStaWithBindingTrace(() =>
+        {
+            double pageMaxWidth = (double)Application.Current!.FindResource("PageMaxWidth");
+            double laneMaxWidth = (double)Application.Current!.FindResource("LaneMaxWidth");
+            Assert.Equal(1080, pageMaxWidth);
+            Assert.Equal(780, laneMaxWidth);
+
+            foreach ((int width, int height) in new[] { (2560, 1440), (1600, 900), (1280, 800), (560, 800) })
+            {
+                using var toasts = CreateToastService();
+                GuidesViewModel previewVm = CreateViewModel("preview", toasts);
+                var previewView = new GuidesView { DataContext = previewVm };
+                VisualFixture.RenderPng(previewView, width, height);
+
+                var headerBorder = (Border)GetRequired(previewView, "HeaderBorder");
+                var headerContent = (Border)GetRequired(previewView, "HeaderContent");
+                var actionsPanel = (StackPanel)GetRequired(previewView, "HeaderActionsPanel");
+                var previewLane = (Grid)GetRequired(previewView, "PreviewLaneHost");
+
+                Assert.Equal(width, headerBorder.ActualWidth, 1.0);
+                Assert.Equal(52, headerBorder.ActualHeight, 1.0);
+
+                Rect headerContentBounds = GetBounds(headerContent, previewView);
+                Rect actionsBounds = GetBounds(actionsPanel, previewView);
+                Rect laneBounds = GetBounds(previewLane, previewView);
+
+                Assert.True(headerContentBounds.Width <= pageMaxWidth + 1.0, $"Preview@{width}: HeaderContent width {headerContentBounds.Width:F1} > {pageMaxWidth}.");
+                AssertCentered(headerContentBounds, width, 2.0, $"Preview@{width}: HeaderContent");
+                Assert.InRange(actionsBounds.Right, headerContentBounds.Left, headerContentBounds.Right + 1.0);
+                if (width > pageMaxWidth)
+                {
+                    double expectedSideMargin = (width - pageMaxWidth) / 2.0;
+                    Assert.True(
+                        width - actionsBounds.Right >= expectedSideMargin - 1.0,
+                        $"Preview@{width}: Header actions stranded near right edge (right={actionsBounds.Right:F1}).");
+                }
+
+                Assert.True(laneBounds.Width <= laneMaxWidth + 1.0, $"Preview@{width}: PreviewLaneHost width {laneBounds.Width:F1} > {laneMaxWidth}.");
+                AssertCentered(laneBounds, width, 12.0, $"Preview@{width}: PreviewLaneHost");
+                AssertNoHorizontalOverflow(previewView, width);
+
+                // Add guide mode (GuideImportPanel inside PreviewLaneHost).
+                GuidesViewModel addVm = CreateViewModel("add", toasts);
+                var addView = new GuidesView { DataContext = addVm };
+                VisualFixture.RenderPng(addView, width, height);
+                var importPanel = GetRequired(addView, "GuideImportPanel");
+                var addLane = (Grid)GetRequired(addView, "PreviewLaneHost");
+                Rect importBounds = GetBounds(importPanel, addView);
+                Rect addLaneBounds = GetBounds(addLane, addView);
+                Assert.True(importBounds.Width <= laneMaxWidth + 1.0, $"Add@{width}: GuideImportPanel width {importBounds.Width:F1} > {laneMaxWidth}.");
+                Assert.InRange(importBounds.Right, addLaneBounds.Left, addLaneBounds.Right + 1.0);
+                AssertNoHorizontalOverflow(addView, width);
+
+                // Editor mode (EditorHost bounded at PageMaxWidth and aligned with Save/Revert).
+                GuidesViewModel editorVm = CreateViewModel("editor", toasts);
+                var editorView = new GuidesView { DataContext = editorVm };
+                VisualFixture.RenderPng(editorView, width, height);
+                var editorHeaderContent = (Border)GetRequired(editorView, "HeaderContent");
+                var editorHost = (Grid)GetRequired(editorView, "EditorHost");
+                var saveButton = (Button)GetRequired(editorView, "SaveHeaderButton");
+                Rect editorHeaderBounds = GetBounds(editorHeaderContent, editorView);
+                Rect editorHostBounds = GetBounds(editorHost, editorView);
+                Rect saveBounds = GetBounds(saveButton, editorView);
+                Assert.True(editorHostBounds.Width <= pageMaxWidth + 1.0, $"Editor@{width}: EditorHost width {editorHostBounds.Width:F1} > {pageMaxWidth}.");
+                AssertCentered(editorHostBounds, width, 2.0, $"Editor@{width}: EditorHost");
+                Assert.InRange(saveBounds.Right, editorHeaderBounds.Left, editorHeaderBounds.Right + 1.0);
+                if (width > pageMaxWidth)
+                {
+                    Assert.True(
+                        width - saveBounds.Right >= (width - pageMaxWidth) / 2.0 - 1.0,
+                        $"Editor@{width}: SaveHeaderButton stranded near right edge (right={saveBounds.Right:F1}).");
+                }
+
+                if (width > pageMaxWidth)
+                {
+                    Assert.True(
+                        Math.Abs(editorHeaderBounds.Right - editorHostBounds.Right) <= 4.0,
+                        $"Editor@{width}: Header right ({editorHeaderBounds.Right:F1}) did not align with EditorHost right ({editorHostBounds.Right:F1}).");
+                }
+                else
+                {
+                    Assert.InRange(editorHeaderBounds.Right, editorHostBounds.Left, editorHostBounds.Right + 1.0);
+                }
+                AssertNoHorizontalOverflow(editorView, width);
+            }
+        });
+    }
+
+    private static Rect GetBounds(FrameworkElement element, Visual root)
+    {
+        return element.TransformToAncestor(root)
+            .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+    }
+
+    private static void AssertCentered(Rect bounds, double containerWidth, double tolerance, string label)
+    {
+        double center = bounds.Left + (bounds.Width / 2.0);
+        double expectedCenter = containerWidth / 2.0;
+        Assert.True(
+            Math.Abs(center - expectedCenter) <= tolerance,
+            $"{label} not centered (left={bounds.Left:F1}, right={bounds.Right:F1}, center={center:F1}, expected={expectedCenter:F1}).");
+    }
+
     private static GuidesViewModel CreateViewModel(string mode, ToastService toasts)
     {
         var profiles = new StaticProfileService(key => MakeDocument(
@@ -359,6 +510,55 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
         }
 
         return null;
+    }
+
+    private static void AssertNoLegacyMarkdownJargon(DependencyObject root, string label)
+    {
+        string[] forbidden = ["build.md", "profiles/poe2.md", "Edit Markdown", ".md / .build"];
+        foreach (DependencyObject child in Descendants(root))
+        {
+            if (child is TextBlock block && IsEffectivelyVisible(block))
+            {
+                if (!string.IsNullOrEmpty(block.Text))
+                {
+                    foreach (string term in forbidden)
+                    {
+                        Assert.DoesNotContain(term, block.Text, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
+                foreach (System.Windows.Documents.Inline inline in block.Inlines)
+                {
+                    if (inline is System.Windows.Documents.Run run && !string.IsNullOrEmpty(run.Text))
+                    {
+                        foreach (string term in forbidden)
+                        {
+                            Assert.DoesNotContain(term, run.Text, StringComparison.OrdinalIgnoreCase);
+                        }
+                    }
+                }
+            }
+            else if (child is Button button && IsEffectivelyVisible(button))
+            {
+                if (button.Content is string text)
+                {
+                    foreach (string term in forbidden)
+                    {
+                        Assert.DoesNotContain(term, text, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (button.ToolTip is string tip && button.DataContext is not GuidePillViewModel)
+                {
+                    foreach (string term in forbidden)
+                    {
+                        Assert.False(
+                            tip.Contains(term, StringComparison.OrdinalIgnoreCase),
+                            $"{label}: Button '{button.Name}' ToolTip leaked '{term}': '{tip}'");
+                    }
+                }
+            }
+        }
     }
 
     private static bool HasVisibleText(DependencyObject root, string text)

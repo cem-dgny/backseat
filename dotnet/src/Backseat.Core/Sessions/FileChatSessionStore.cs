@@ -328,7 +328,16 @@ public sealed class FileChatSessionStore : IChatSessionStore
         string id = string.IsNullOrWhiteSpace(compaction.Id)
             ? "cmp-" + Guid.NewGuid().ToString("N")[..10]
             : compaction.Id;
-        ChatSessionCompactionRecord normalized = compaction with { Id = id };
+        string kind = string.IsNullOrWhiteSpace(compaction.Kind)
+            ? CompactionMarker.CompactionKind
+            : compaction.Kind.Trim();
+        string label = (compaction.Label ?? "").Trim();
+        ChatSessionCompactionRecord normalized = compaction with
+        {
+            Id = id,
+            Kind = kind,
+            Label = label,
+        };
 
         lock (_gate)
         {
@@ -763,12 +772,15 @@ public sealed class FileChatSessionStore : IChatSessionStore
                     turnsCompacted = 0;
                 }
 
+                string dividerKind = NormalizeDividerKind(ReadString(obj, "divider_kind"));
                 entry = new ChatSessionCompactionEntry(new ChatSessionCompactionRecord
                 {
                     Id = id,
                     Summary = summary,
                     CreatedAt = ReadString(obj, "created_at"),
                     TurnsCompacted = turnsCompacted,
+                    Kind = dividerKind,
+                    Label = NormalizeDividerLabel(dividerKind, ReadString(obj, "label")),
                 });
                 return true;
             }
@@ -1077,7 +1089,37 @@ public sealed class FileChatSessionStore : IChatSessionStore
             ["created_at"] = compaction.CreatedAt,
             ["turns_compacted"] = compaction.TurnsCompacted,
         };
+        string dividerKind = NormalizeDividerKind(compaction.Kind);
+        if (!string.Equals(dividerKind, CompactionMarker.CompactionKind, StringComparison.Ordinal))
+        {
+            obj["divider_kind"] = dividerKind;
+        }
+
+        string label = (compaction.Label ?? "").Trim();
+        if (label.Length > 0)
+        {
+            obj["label"] = label;
+        }
+
         return obj.ToJsonString(JsonOptions);
+    }
+
+    private static string NormalizeDividerKind(string? kind)
+    {
+        string trimmed = (kind ?? "").Trim();
+        return trimmed.Length == 0 ? CompactionMarker.CompactionKind : trimmed;
+    }
+
+    private static string NormalizeDividerLabel(string kind, string? label)
+    {
+        string trimmed = (label ?? "").Trim();
+        if (trimmed.Length == 0
+            && string.Equals(kind, CompactionMarker.ContextReloadKind, StringComparison.Ordinal))
+        {
+            return CompactionMarker.DefaultContextReloadLabel;
+        }
+
+        return trimmed;
     }
 
     private static IReadOnlyList<ChatSessionAttachmentRecord> ReadAttachments(JsonObject obj)

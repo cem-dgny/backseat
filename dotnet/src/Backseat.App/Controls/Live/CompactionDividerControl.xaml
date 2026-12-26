@@ -4,30 +4,51 @@
              xmlns:common="clr-namespace:Backseat.App.Controls.Common"
              x:Name="Root"
              Focusable="False"
-             Margin="0,0,0,12">
-    <StackPanel Orientation="Horizontal"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center">
-        <common:IconView Icon="IconCompact"
-                        Size="16"
-                        Foreground="{StaticResource TextMutedBrush}"
-                        VerticalAlignment="Center" />
-        <TextBlock Text="{Binding Message, ElementName=Root}"
-                   Margin="8,0,0,0"
-                   FontFamily="{StaticResource FontUi}"
-                   FontSize="{StaticResource FsXs}"
-                   Foreground="{StaticResource TextMutedBrush}"
-                   VerticalAlignment="Center" />
-        <Button Style="{StaticResource QuietButtonStyle}"
-                Content="{Binding ViewHandoffText, ElementName=Root}"
-                Command="{Binding ViewHandoffCommand, ElementName=Root}"
-                Foreground="{StaticResource AccentBrush}"
-                FontSize="{StaticResource FsXs}"
-                MinHeight="24"
-                Padding="{StaticResource PadControlSm}"
-                Margin="8,0,0,0"
-                AutomationProperties.Name="View handoff"
-                ToolTip="Open the session handoff in Character notes"
-                Visibility="{Binding ShowViewHandoff, ElementName=Root, Converter={StaticResource BoolToVisibilityConverter}}" />
-    </StackPanel>
+             Margin="0,4,0,16">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Rectangle Grid.Column="0"
+                   Height="1"
+                   Fill="{StaticResource DividerBrush}"
+                   VerticalAlignment="Center"
+                   Margin="0,0,12,0"
+                   IsHitTestVisible="False" />
+        <StackPanel Grid.Column="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+            <common:IconView Icon="{Binding IconKey, ElementName=Root}"
+                             Size="14"
+                             Foreground="{StaticResource TextMutedBrush}"
+                             VerticalAlignment="Center" />
+            <TextBlock Text="{Binding Message, ElementName=Root}"
+                       Margin="8,0,0,0"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsXs}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" />
+            <Button Style="{StaticResource QuietButtonStyle}"
+                    Content="{Binding ViewHandoffText, ElementName=Root}"
+                    Command="{Binding ViewHandoffCommand, ElementName=Root}"
+                    Foreground="{StaticResource AccentBrush}"
+                    FontSize="{StaticResource FsXs}"
+                    MinHeight="24"
+                    Padding="{StaticResource PadControlSm}"
+                    Margin="8,0,0,0"
+                    AutomationProperties.Name="View handoff"
+                    ToolTip="Open the session handoff in Character notes"
+                    Visibility="{Binding ShowViewHandoff, ElementName=Root, Converter={StaticResource BoolToVisibilityConverter}}" />
+        </StackPanel>
+        <Rectangle Grid.Column="2"
+                   Height="1"
+                   Fill="{StaticResource DividerBrush}"
+                   VerticalAlignment="Center"
+                   Margin="12,0,0,0"
+                   IsHitTestVisible="False" />
+    </Grid>
 </UserControl>

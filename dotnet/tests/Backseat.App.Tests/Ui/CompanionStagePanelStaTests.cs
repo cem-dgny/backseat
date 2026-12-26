@@ -281,7 +281,7 @@ public sealed class CompanionStagePanelStaTests
             Application app = Application.Current
                 ?? throw new InvalidOperationException("Application not initialised.");
             TextBlock badge = allBlocks.First(block => block.Text == "Current · Act 2");
-            Assert.Same(app.FindResource("AccentBrush"), badge.Foreground);
+            Assert.Same(app.FindResource("AccentInkBrush"), badge.Foreground);
             Assert.Equal((double)app.FindResource("FsXs"), badge.FontSize);
             Assert.Equal(FontWeights.SemiBold, badge.FontWeight);
 
@@ -304,7 +304,10 @@ public sealed class CompanionStagePanelStaTests
             Assert.Equal((Thickness)app.FindResource("PadPill"), pill.Padding);
 
             TextBlock next = allBlocks.First(block => block.Text == "Up next: Act 3");
-            Assert.Same(app.FindResource("TextMutedBrush"), next.Foreground);
+            // MutedTextStyle clones the unfrozen theme-bound brush while keeping its live Color binding.
+            Assert.Equal(
+                Assert.IsType<SolidColorBrush>(app.FindResource("TextMutedBrush")).Color,
+                Assert.IsType<SolidColorBrush>(next.Foreground).Color);
             Assert.Equal((double)app.FindResource("FsXs"), next.FontSize);
 
             int firstHighlight = visibleTexts.ToList().IndexOf("Essence Drain (lvl 6+): Swift Affliction, Chain");

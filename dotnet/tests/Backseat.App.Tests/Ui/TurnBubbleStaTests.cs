@@ -97,7 +97,7 @@ public sealed class TurnBubbleStaTests
             copyQuestion.Command!.Execute(null);
             Assert.Equal(["t1"], copiedQuestions);
 
-            Button stop = FindVisualChildren<Button>(control)
+            Button stop = FindVisualChildren<Button>(assistantActions)
                 .Single(button => AutomationProperties.GetName(button) == "Stop speaking");
             Assert.Equal(Visibility.Collapsed, stop.Visibility);
             _ = stopCalls;
@@ -284,10 +284,11 @@ public sealed class TurnBubbleStaTests
             MarkdownContentView markdown = Assert.Single(FindVisualChildren<MarkdownContentView>(control));
             Assert.True(markdown.IsStreaming);
 
-            Button replay = FindVisualChildren<Button>(control)
+            var assistantActions = FindNamed<StackPanel>(control, "AssistantActionsPanel");
+            Button replay = FindVisualChildren<Button>(assistantActions)
                 .Single(button => AutomationProperties.GetName(button) == "Replay answer");
             Assert.Equal(Visibility.Collapsed, replay.Visibility);
-            Button stop = FindButton(control, "Stop speaking");
+            Button stop = FindButton(assistantActions, "Stop speaking");
             Assert.Equal(Visibility.Visible, stop.Visibility);
             stop.Command!.Execute(null);
             Assert.Equal(1, stopCalls);
@@ -306,10 +307,10 @@ public sealed class TurnBubbleStaTests
                 isPending: false,
                 new HashSet<int>());
             Layout(control, 480, 400);
-            replay = FindVisualChildren<Button>(control)
+            replay = FindVisualChildren<Button>(assistantActions)
                 .Single(button => AutomationProperties.GetName(button) == "Replay answer");
             Assert.Equal(Visibility.Visible, replay.Visibility);
-            stop = FindVisualChildren<Button>(control)
+            stop = FindVisualChildren<Button>(assistantActions)
                 .Single(button => AutomationProperties.GetName(button) == "Stop speaking");
             Assert.Equal(Visibility.Collapsed, stop.Visibility);
             var questionActions = FindNamed<StackPanel>(control, "QuestionActionsPanel");
@@ -348,10 +349,11 @@ public sealed class TurnBubbleStaTests
             Assert.True(turn.StopSpeakingVisible);
             Assert.False(turn.CanReplay);
             Assert.True(turn.HasAssistantActions);
+            var assistantActions = FindNamed<StackPanel>(control, "AssistantActionsPanel");
             Assert.Equal(
                 Visibility.Collapsed,
-                FindButton(control, "Replay answer").Visibility);
-            Button stop = FindButton(control, "Stop speaking");
+                FindButton(assistantActions, "Replay answer").Visibility);
+            Button stop = FindButton(assistantActions, "Stop speaking");
             Assert.Equal(Visibility.Visible, stop.Visibility);
             stop.Command!.Execute(null);
             Assert.Equal(1, stopCalls);
@@ -364,10 +366,10 @@ public sealed class TurnBubbleStaTests
             Assert.True(turn.CanReplay);
             Assert.Equal(
                 Visibility.Visible,
-                FindButton(control, "Replay answer").Visibility);
+                FindButton(assistantActions, "Replay answer").Visibility);
             Assert.Equal(
                 Visibility.Collapsed,
-                FindButton(control, "Stop speaking").Visibility);
+                FindButton(assistantActions, "Stop speaking").Visibility);
         });
     }
 

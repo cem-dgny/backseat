@@ -34,7 +34,9 @@ public sealed class HistoryViewModelTests
         Assert.Equal("Updated Weapon -> Brimstone Weaver", gear.Summary);
         Assert.Equal("IconShield", gear.KindIcon);
         Assert.Equal("Backseat in chat", gear.OriginLabel);
-        Assert.Equal("Backseat in chat · rev 15", gear.MetaText);
+        Assert.Equal("Backseat in chat", gear.MetaText);
+        Assert.Equal("Backseat in chat · Revision 15", gear.RevisionTooltip);
+        Assert.DoesNotContain("rev ", gear.MetaText, StringComparison.OrdinalIgnoreCase);
         Assert.True(gear.CanUndo);
         Assert.True(gear.ShowUndoButton);
         Assert.False(gear.ShowUndoneLabel);
@@ -77,11 +79,41 @@ public sealed class HistoryViewModelTests
         Assert.Equal("Backseat in chat", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Agent));
         Assert.Equal("You, Character view", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Ui));
         Assert.Equal("Ctrl+Shift+G", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Hotkey));
-        Assert.Equal("CLI", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Cli));
+        Assert.Equal("Command line", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Cli));
         Assert.Equal("Undo", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Undo));
         Assert.Equal("Compaction", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Compaction));
         Assert.Equal("New chat", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Reset));
         Assert.Equal("Restored from history", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Recovered));
+    }
+
+    [Fact]
+    public void HumanizeSummary_rewrites_core_memory_ops_and_preserves_other_entries()
+    {
+        using var harness = new HistoryHarness();
+        harness.Memory.HistoryEntries =
+        [
+            TestData.HistoryEntry(20, MemoryOrigin.Agent, "Saved topic -> boss-notes", [ChangeKind.MemoryTopic]),
+            TestData.HistoryEntry(19, MemoryOrigin.Cli, "Removed topic -> boss-notes", [ChangeKind.MemoryTopic]),
+            TestData.HistoryEntry(18, MemoryOrigin.Agent, "Saved memory -> Prefers cold spells", [ChangeKind.Memory]),
+            TestData.HistoryEntry(17, MemoryOrigin.Agent, "Updated memory -> Prefers fire spells", [ChangeKind.Memory]),
+            TestData.HistoryEntry(16, MemoryOrigin.Agent, "Forgot memory", [ChangeKind.Memory]),
+            TestData.HistoryEntry(15, MemoryOrigin.Agent, "Logged milestone -> Cleared Act 1", [ChangeKind.MemoryJournal]),
+            TestData.HistoryEntry(14, MemoryOrigin.Agent, "Updated Weapon -> Brimstone Weaver", [ChangeKind.Gear]),
+        ];
+
+        harness.Vm.OpenAsync();
+
+        Assert.Equal("Saved note: Boss Notes", harness.Vm.Entries[0].Summary);
+        Assert.Equal("Removed note: Boss Notes", harness.Vm.Entries[1].Summary);
+        Assert.Equal("Command line", harness.Vm.Entries[1].OriginLabel);
+        Assert.Equal("Command line", harness.Vm.Entries[1].MetaText);
+        Assert.Equal("Saved note: Prefers cold spells", harness.Vm.Entries[2].Summary);
+        Assert.Equal("Updated note: Prefers fire spells", harness.Vm.Entries[3].Summary);
+        Assert.Equal("Removed note", harness.Vm.Entries[4].Summary);
+        Assert.Equal("Logged milestone: Cleared Act 1", harness.Vm.Entries[5].Summary);
+        Assert.Equal("Updated Weapon -> Brimstone Weaver", harness.Vm.Entries[6].Summary);
+        Assert.All(harness.Vm.Entries, entry =>
+            Assert.DoesNotContain("rev ", entry.MetaText, StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

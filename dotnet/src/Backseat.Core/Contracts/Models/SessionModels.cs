@@ -47,6 +47,15 @@ public sealed record ChatSessionCompactionRecord
     public string Summary { get; init; } = "";
     public string CreatedAt { get; init; } = "";
     public int TurnsCompacted { get; init; }
+
+    /// <summary>
+    /// Divider kind persisted as optional JSON property <c>divider_kind</c>.
+    /// Missing values in legacy session files default to <c>compaction</c>.
+    /// </summary>
+    public string Kind { get; init; } = CompactionMarker.CompactionKind;
+
+    /// <summary>Optional human-readable divider label persisted as <c>label</c>.</summary>
+    public string Label { get; init; } = "";
 }
 
 public abstract record ChatSessionEntry;

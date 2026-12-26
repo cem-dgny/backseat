@@ -1131,6 +1131,8 @@ internal sealed class FakeMemoryService : IMemoryService
 
     public List<(string Profile, string Match, MemoryOrigin Origin)> ForgetFactCalls { get; } = [];
 
+    public List<(string Profile, string Match, string Fact, string? Date, MemoryOrigin Origin)> ReplaceFactCalls { get; } = [];
+
     public List<(string Profile, string Slug, string Content, MemoryOrigin Origin)> WriteTopicCalls { get; } = [];
 
     public List<(string Profile, string Slug, MemoryOrigin Origin)> RemoveTopicCalls { get; } = [];
@@ -1279,6 +1281,23 @@ internal sealed class FakeMemoryService : IMemoryService
         string? sessionId = null)
     {
         ForgetFactCalls.Add((profileKey, match, origin));
+        if (MemoryActionError is not null)
+        {
+            throw MemoryActionError;
+        }
+
+        return NextMemoryResult;
+    }
+
+    public ApplyResult ReplaceMemoryFact(
+        string profileKey,
+        string match,
+        string fact,
+        string? date = null,
+        MemoryOrigin origin = MemoryOrigin.Ui,
+        string? sessionId = null)
+    {
+        ReplaceFactCalls.Add((profileKey, match, fact, date, origin));
         if (MemoryActionError is not null)
         {
             throw MemoryActionError;

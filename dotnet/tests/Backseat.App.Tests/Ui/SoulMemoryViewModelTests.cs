@@ -20,7 +20,7 @@ public sealed class SoulMemoryViewModelTests
         Assert.False(vm.IsSoulOpen);
         Assert.False(vm.IsMemoryOpen);
         Assert.Equal("Coach personality and guardrails", vm.SoulSubtitle);
-        Assert.Equal("0 files", vm.MemoryFileCountText);
+        Assert.Equal("No saved notes yet", vm.MemoryFileCountText);
 
         vm.ApplyMemoryView(MemoryWith(
             files:
@@ -30,23 +30,25 @@ public sealed class SoulMemoryViewModelTests
                 File("crafting-goals.md", "topic", "crafting-goals", lines: 6),
             ],
             facts: [Fact("2026-12-19", "Prefers short callouts."), Fact("2026-12-18", "New to PoE2.")]));
-        Assert.Equal("3 files", vm.MemoryFileCountText);
+        Assert.Equal("3 saved notes", vm.MemoryFileCountText);
 
         vm.ApplyMemoryView(MemoryWith(files: [], facts: [Fact("2026-12-19", "Legacy fact")]));
-        Assert.Equal("1 file", vm.MemoryFileCountText);
+        Assert.Equal("1 saved note", vm.MemoryFileCountText);
 
         vm.ApplyMemoryView(MemoryWith(
             files: [File("MEMORY.md", "index", "MEMORY.md", lines: 0)],
             facts: []));
-        Assert.Equal("1 file", vm.MemoryFileCountText);
+        Assert.Equal("1 saved note", vm.MemoryFileCountText);
 
         vm.ApplyMemoryView(MemoryWith(files: [], facts: []));
-        Assert.Equal("0 files", vm.MemoryFileCountText);
+        Assert.Equal("No saved notes yet", vm.MemoryFileCountText);
         AuditFile audited = Assert.Single(vm.Files.Select(file => new AuditFile(file.RelativePath, file.Kind)));
         Assert.Equal("MEMORY.md", audited.Path);
         Assert.Equal("index", audited.Kind);
         Assert.NotNull(vm.SelectedFile);
         Assert.Equal("MEMORY.md", vm.SelectedFile!.RelativePath);
+        Assert.Equal("Key Facts", vm.SelectedFile!.RowLabel);
+        Assert.Equal("Key Facts (0 notes)", vm.SelectedFile!.PickerLabel);
     }
 
     [Fact]
@@ -98,6 +100,80 @@ public sealed class SoulMemoryViewModelTests
     }
 
     [Fact]
+    public void Structured_soul_chips_custom_instructions_and_raw_toggle_roundtrip_losslessly()
+    {
+        using var harness = new SoulMemoryHarness();
+        SoulMemoryViewModel vm = harness.Vm;
+        string template = SoulStore.LoadDefaultTemplate();
+
+        vm.OpenSoulCommand.Execute(null);
+        Assert.False(vm.IsEditingRawSoul);
+        Assert.True(vm.IsVisualSoulEditorVisible);
+        Assert.Equal("Edit raw text", vm.RawSoulToggleLabel);
+        Assert.Equal(SoulTone.CalmDirect, vm.SelectedSoulTone);
+        Assert.Equal(SoulReplyLength.ShortVoice, vm.SelectedSoulReplyLength);
+        Assert.Equal(SoulSpoilerGuard.LightHints, vm.SelectedSoulSpoilerGuard);
+        Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", vm.SoulStyleSummaryText);
+        Assert.Equal(4, vm.SoulFocusOptions.Count);
+        Assert.False(vm.IsSoulToneCustom);
+        Assert.False(vm.IsSoulReplyLengthCustom);
+        Assert.False(vm.IsSoulSpoilerGuardCustom);
+        Assert.DoesNotContain("SOUL.md", vm.SoulStyleSummaryText, StringComparison.OrdinalIgnoreCase);
+
+        vm.SelectSoulToneCommand.Execute(SoulTone.HypeFriendly);
+        Assert.Equal(SoulTone.HypeFriendly, vm.SelectedSoulTone);
+        Assert.True(vm.IsSoulToneHypeFriendly);
+        Assert.True(vm.IsSoulDirty);
+        Assert.Equal("Unsaved changes", vm.SoulStyleSummaryText);
+        Assert.Contains("- Tone: Hype & friendly", vm.SoulDraftText, StringComparison.Ordinal);
+
+        vm.SelectSoulReplyLengthCommand.Execute(SoulReplyLength.Balanced);
+        vm.SelectSoulSpoilerGuardCommand.Execute(SoulSpoilerGuard.NoSpoilers);
+        vm.SoulFocusOptions.Single(o => o.Label == "Builds & Gear").ToggleCommand.Execute(null);
+        vm.SoulFocusOptions.Single(o => o.Label == "Boss Mechanics").ToggleCommand.Execute(null);
+        vm.SoulCustomInstructions = "Always remind me to cap chaos resistance. ";
+
+        Assert.Equal("Always remind me to cap chaos resistance. ", vm.SoulCustomInstructions);
+        Assert.True(vm.HasSoulCustomInstructions);
+        Assert.Contains("## Never", vm.SoulDraftText, StringComparison.Ordinal);
+        Assert.Contains("- Reply length: Balanced", vm.SoulDraftText, StringComparison.Ordinal);
+        Assert.Contains("- Spoiler guard: No spoilers", vm.SoulDraftText, StringComparison.Ordinal);
+        Assert.Contains("- Coaching focus: Builds & Gear, Boss Mechanics", vm.SoulDraftText, StringComparison.Ordinal);
+        Assert.Contains("## Custom Instructions\nAlways remind me to cap chaos resistance.", vm.SoulDraftText, StringComparison.Ordinal);
+
+        vm.SaveSoulCommand.Execute(null);
+        Assert.False(vm.IsSoulDirty);
+        Assert.False(vm.HasSoulError);
+        Assert.Equal("Always remind me to cap chaos resistance.", vm.SoulCustomInstructions);
+        Assert.Equal(
+            "Hype & friendly \u00B7 Balanced \u00B7 No spoilers \u00B7 Builds & Gear, Boss Mechanics",
+            vm.SoulStyleSummaryText);
+
+        // Switching to raw editor and editing unrecognized wording surfaces Custom hint only for that dimension.
+        vm.ToggleRawSoulEditorCommand.Execute(null);
+        Assert.True(vm.IsEditingRawSoul);
+        Assert.Equal("Back to visual editor", vm.RawSoulToggleLabel);
+        vm.SoulDraftText = vm.SoulDraftText.Replace("- Tone: Hype & friendly", "- Tone: Poetic bard", StringComparison.Ordinal);
+        vm.ToggleRawSoulEditorCommand.Execute(null);
+        Assert.False(vm.IsEditingRawSoul);
+        Assert.Equal(SoulTone.Custom, vm.SelectedSoulTone);
+        Assert.True(vm.IsSoulToneCustom);
+        Assert.Equal(SoulReplyLength.Balanced, vm.SelectedSoulReplyLength);
+        Assert.False(vm.IsSoulReplyLengthCustom);
+
+        // Reset restores default template and visual state.
+        vm.RequestResetSoulCommand.Execute(null);
+        vm.ConfirmResetSoulCommand.Execute(null);
+        Assert.Equal(template, vm.SoulDraftText);
+        Assert.Equal(SoulTone.CalmDirect, vm.SelectedSoulTone);
+        Assert.Equal(SoulReplyLength.ShortVoice, vm.SelectedSoulReplyLength);
+        Assert.Equal(SoulSpoilerGuard.LightHints, vm.SelectedSoulSpoilerGuard);
+        Assert.All(vm.SoulFocusOptions, o => Assert.False(o.IsSelected));
+        Assert.Equal(string.Empty, vm.SoulCustomInstructions);
+        Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", vm.SoulStyleSummaryText);
+    }
+
+    [Fact]
     public void Soul_without_store_is_read_only_for_backseat()
     {
         using var harness = new SoulMemoryHarness(withSoulStore: false);
@@ -131,7 +207,7 @@ public sealed class SoulMemoryViewModelTests
         MemoryFactItemViewModel existing = Assert.Single(vm.Facts);
         Assert.Equal("2026-12-18", existing.Date);
         Assert.Equal("New to PoE2", existing.Text);
-        Assert.Equal("1 / 40 lines \u00b7 25 / 6144 B", vm.MemoryCounterText);
+        Assert.Equal("1 of 40 key facts", vm.MemoryCounterText);
 
         Assert.True(vm.StartInterviewCommand.CanExecute(null));
         vm.StartInterviewCommand.Execute(null);
@@ -157,23 +233,34 @@ public sealed class SoulMemoryViewModelTests
         Assert.Equal(2, vm.Facts.Count);
         Assert.Equal("Prefers spoiler-free hints", vm.Facts[0].Text);
         Assert.Equal("2026-12-19", vm.Facts[0].Date);
-        Assert.StartsWith("2 / 40 lines \u00b7 ", vm.MemoryCounterText, StringComparison.Ordinal);
-        Assert.Equal("1 file", vm.MemoryFileCountText);
+        Assert.Equal("2 of 40 key facts", vm.MemoryCounterText);
+        Assert.Equal("1 saved note", vm.MemoryFileCountText);
 
         vm.NewFactText = "prefers SPOILER-FREE HINTS";
         vm.AddFactCommand.Execute(null);
         Assert.Equal(2, harness.Memory.AddFactCalls.Count);
         Assert.Equal(2, vm.Facts.Count);
 
+        vm.Facts[0].BeginEditCommand.Execute(null);
+        Assert.True(vm.Facts[0].IsEditing);
+        vm.Facts[0].EditDraftText = "  Prefers   calm hints  ";
+        vm.Facts[0].SaveEditCommand.Execute(null);
+        Assert.False(vm.Facts[0].IsEditing);
+        Assert.Equal("Prefers calm hints", vm.Facts[0].Text);
+        (string Profile, string Match, string Fact, string? Date, MemoryOrigin Origin) replaced =
+            Assert.Single(harness.Memory.ReplaceFactCalls);
+        Assert.Equal("Prefers spoiler-free hints", replaced.Match);
+        Assert.Equal("Prefers calm hints", replaced.Fact);
+
         vm.Facts[0].ForgetCommand.Execute(null);
         (string Profile, string Match, MemoryOrigin Origin) forget =
             Assert.Single(harness.Memory.ForgetFactCalls);
         Assert.Equal("poe2", forget.Profile);
-        Assert.Equal("Prefers spoiler-free hints", forget.Match);
+        Assert.Equal("Prefers calm hints", forget.Match);
         Assert.Equal(MemoryOrigin.Ui, forget.Origin);
         Assert.Single(vm.Facts);
         Assert.Equal("New to PoE2", vm.Facts[0].Text);
-        Assert.StartsWith("1 / 40 lines \u00b7 ", vm.MemoryCounterText, StringComparison.Ordinal);
+        Assert.Equal("1 of 40 key facts", vm.MemoryCounterText);
 
         harness.Memory.MemoryActionError = new MemoryOpError("io_error", "disk full");
         vm.NewFactText = "Keep this draft";
@@ -190,16 +277,17 @@ public sealed class SoulMemoryViewModelTests
         using var harness = new SoulMemoryHarness();
         SoulMemoryViewModel vm = harness.Vm;
         vm.ApplyMemoryView(MemoryWith(files: [], facts: []));
-        Assert.Equal("0 files", vm.MemoryFileCountText);
+        Assert.Equal("No saved notes yet", vm.MemoryFileCountText);
 
         vm.OpenMemoryCommand.Execute(null);
         vm.NewFactText = "First durable fact";
         vm.AddFactCommand.Execute(null);
 
-        Assert.Equal("1 file", vm.MemoryFileCountText);
+        Assert.Equal("1 saved note", vm.MemoryFileCountText);
         Assert.Single(vm.Facts);
         Assert.Single(vm.Files);
         Assert.Equal("MEMORY.md", vm.Files[0].RelativePath);
+        Assert.Equal("Key Facts", vm.Files[0].RowLabel);
         Assert.False(vm.Files[0].IsVirtual);
     }
 
@@ -220,16 +308,32 @@ public sealed class SoulMemoryViewModelTests
         vm.OpenMemoryCommand.Execute(null);
         MemoryFileEntryViewModel boss = vm.Files.Single(file => file.RelativePath == "boss-notes.md");
         Assert.Equal("IconFile", boss.IconName);
-        Assert.Equal("boss-notes.md", boss.RowLabel);
+        Assert.Equal("Boss Notes", boss.RowLabel);
         vm.SelectedFile = boss;
         Assert.True(vm.IsMemoryTopicSelected);
-        Assert.Equal("boss-notes.md", vm.SelectedTopicTitle);
+        Assert.Equal("Boss notes", vm.SelectedTopicTitle);
+        Assert.Equal("Boss notes", boss.RowLabel);
+        Assert.False(vm.IsEditingTopicNote);
+        Assert.False(vm.IsViewingRawTopicMarkdown);
+        Assert.True(vm.ShowFormattedTopicReadView);
         Assert.Equal("# Boss notes", vm.SelectedTopicDraftText);
         Assert.False(vm.IsTopicDirty);
+
+        vm.BeginEditTopicNoteCommand.Execute(null);
+        Assert.True(vm.IsEditingTopicNote);
+        Assert.True(vm.ShowTopicUiEditor);
+        Assert.False(vm.ShowFormattedTopicReadView);
 
         vm.SelectedTopicDraftText = "# Boss notes v2";
         Assert.True(vm.IsTopicDirty);
         Assert.Equal("Unsaved changes", vm.MemoryStatusText);
+        vm.CancelEditTopicNoteCommand.Execute(null);
+        Assert.False(vm.IsEditingTopicNote);
+        Assert.Equal("# Boss notes", vm.SelectedTopicDraftText);
+        Assert.False(vm.IsTopicDirty);
+
+        vm.BeginEditTopicNoteCommand.Execute(null);
+        vm.SelectedTopicDraftText = "# Boss notes v2";
         vm.SaveTopicCommand.Execute(null);
         (string Profile, string Slug, string Content, MemoryOrigin Origin) write =
             Assert.Single(harness.Memory.WriteTopicCalls);
@@ -238,15 +342,22 @@ public sealed class SoulMemoryViewModelTests
         Assert.Equal("# Boss notes v2", write.Content);
         Assert.Equal(MemoryOrigin.Ui, write.Origin);
         Assert.False(vm.IsTopicDirty);
+        Assert.False(vm.IsEditingTopicNote);
+        Assert.True(vm.ShowFormattedTopicReadView);
+        Assert.Equal("Boss notes v2", vm.SelectedTopicTitle);
         Assert.Equal("Saved", vm.MemoryStatusText);
         Assert.Equal("# Boss notes v2", harness.Memory.FileContents["boss-notes.md"]);
 
+        vm.ToggleRawTopicMarkdownCommand.Execute(null);
+        Assert.True(vm.IsViewingRawTopicMarkdown);
+        Assert.True(vm.ShowTopicRawEditor);
         vm.SelectedTopicDraftText = "Bad \u2014 content";
         vm.SaveTopicCommand.Execute(null);
         Assert.True(vm.HasMemoryError);
         Assert.Contains("em dashes", vm.MemoryError, StringComparison.OrdinalIgnoreCase);
         Assert.Single(harness.Memory.WriteTopicCalls);
         Assert.Equal("Bad \u2014 content", vm.SelectedTopicDraftText);
+        Assert.True(vm.IsViewingRawTopicMarkdown);
 
         vm.RequestDeleteTopicCommand.Execute(null);
         Assert.True(vm.IsConfirmingDeleteTopic);
@@ -264,38 +375,40 @@ public sealed class SoulMemoryViewModelTests
         Assert.False(vm.IsConfirmingDeleteTopic);
         Assert.DoesNotContain(vm.Files, file => file.RelativePath == "boss-notes.md");
         Assert.Equal("MEMORY.md", vm.SelectedFile!.RelativePath);
-        Assert.Equal("1 file", vm.MemoryFileCountText);
+        Assert.Equal("1 saved note", vm.MemoryFileCountText);
 
         vm.BeginCreateTopicCommand.Execute(null);
         Assert.True(vm.IsCreatingTopic);
-        vm.NewTopicSlug = "Bad Slug!";
+        vm.NewTopicSlug = "!!!";
         vm.CreateTopicCommand.Execute(null);
         Assert.True(vm.HasMemoryError);
-        Assert.Contains("Topic name", vm.MemoryError, StringComparison.Ordinal);
+        Assert.Contains("letters or numbers", vm.MemoryError, StringComparison.OrdinalIgnoreCase);
         Assert.True(vm.IsCreatingTopic);
-        Assert.Equal("Bad Slug!", vm.NewTopicSlug);
+        Assert.Equal("!!!", vm.NewTopicSlug);
         Assert.Empty(harness.Memory.WriteTopicCalls.Skip(1));
 
         vm.NewTopicSlug = "memory";
         vm.CreateTopicCommand.Execute(null);
         Assert.Contains("reserved", vm.MemoryError, StringComparison.OrdinalIgnoreCase);
 
-        vm.NewTopicSlug = "crafting-goals";
+        vm.NewTopicSlug = "Act 3 Checklist!";
         vm.CreateTopicCommand.Execute(null);
         Assert.False(vm.IsCreatingTopic);
         Assert.Equal(string.Empty, vm.NewTopicSlug);
         Assert.False(vm.HasMemoryError);
         (string Profile, string Slug, string Content, MemoryOrigin Origin) create =
             harness.Memory.WriteTopicCalls[^1];
-        Assert.Equal("crafting-goals", create.Slug);
-        Assert.Equal(string.Empty, create.Content);
-        Assert.Equal("crafting-goals.md", vm.SelectedFile!.RelativePath);
+        Assert.Equal("act-3-checklist", create.Slug);
+        Assert.Equal("# Act 3 Checklist!\n\n", create.Content);
+        Assert.Equal("act-3-checklist.md", vm.SelectedFile!.RelativePath);
         Assert.True(vm.IsMemoryTopicSelected);
-        Assert.Equal("crafting-goals.md", vm.SelectedTopicTitle);
-        Assert.Equal(string.Empty, vm.SelectedTopicDraftText);
+        Assert.Equal("Act 3 Checklist!", vm.SelectedTopicTitle);
+        Assert.Equal("Act 3 Checklist!", vm.SelectedFile!.RowLabel);
+        Assert.Equal("# Act 3 Checklist!\n\n", vm.SelectedTopicDraftText);
+        Assert.True(vm.IsEditingTopicNote);
 
         vm.BeginCreateTopicCommand.Execute(null);
-        vm.NewTopicSlug = "crafting-goals";
+        vm.NewTopicSlug = "act 3 checklist";
         vm.CreateTopicCommand.Execute(null);
         Assert.Contains("already exists", vm.MemoryError, StringComparison.OrdinalIgnoreCase);
         vm.CancelCreateTopicCommand.Execute(null);
@@ -321,10 +434,10 @@ public sealed class SoulMemoryViewModelTests
         vm.OpenMemoryCommand.Execute(null);
         MemoryFileEntryViewModel journal = vm.Files.Single(file => file.RelativePath == "journal/2026-12.md");
         Assert.Equal("IconClock", journal.IconName);
-        Assert.Equal("journal/2026-12", journal.RowLabel);
+        Assert.Equal("Session Log (Dec 2026)", journal.RowLabel);
         vm.SelectedFile = journal;
         Assert.True(vm.IsMemoryJournalSelected);
-        Assert.Equal("journal/2026-12.md", vm.SelectedJournalTitle);
+        Assert.Equal("Session Log \u00b7 December 2026", vm.SelectedJournalTitle);
         Assert.Equal(2, vm.JournalEntries.Count);
         Assert.Equal("2026-12-01", vm.JournalEntries[0].Date);
         Assert.Equal("Beat Act 1", vm.JournalEntries[0].Text);
@@ -374,9 +487,9 @@ public sealed class SoulMemoryViewModelTests
 
         Assert.False(vm.HasMemoryError);
         Assert.Equal("journal/2026-12.md", vm.SelectedFile!.RelativePath);
-        Assert.Equal("journal/2026-12.md", vm.SelectedJournalTitle);
+        Assert.Equal("Session Log \u00b7 December 2026", vm.SelectedJournalTitle);
         Assert.Equal("Milestone logged", vm.MemoryStatusText);
-        Assert.Equal("3 files", vm.MemoryFileCountText);
+        Assert.Equal("3 saved notes", vm.MemoryFileCountText);
         Assert.Equal(2, older.LineCount);
         Assert.Equal(2, vm.Files.Single(file => file.RelativePath == "journal/2026-11.md").LineCount);
         MemoryFileEntryViewModel current = vm.Files[^1];
@@ -423,8 +536,9 @@ public sealed class SoulMemoryViewModelTests
         Assert.False(vm.ShowSearchEmpty);
         Assert.Equal(2, vm.SearchResults.Count);
         Assert.Equal("boss-notes.md", vm.SearchResults[0].RelativePath);
-        Assert.Equal("boss-notes.md · line 3", vm.SearchResults[0].MetaText);
+        Assert.Equal("Boss Notes", vm.SearchResults[0].MetaText);
         Assert.Equal("Avoid boss spoilers", vm.SearchResults[0].Snippet);
+        Assert.Equal("Session Log (Dec 2026)", vm.SearchResults[1].MetaText);
 
         vm.SearchResults[0].OpenCommand.Execute(null);
         Assert.Equal("boss-notes.md", vm.SelectedFile!.RelativePath);
@@ -480,7 +594,7 @@ public sealed class SoulMemoryViewModelTests
         vm.SelectedFile = vm.Files.Single(file => file.IsIndex);
         Assert.Equal(2, vm.Facts.Count);
         Assert.Equal("External fact", vm.Facts[0].Text);
-        Assert.StartsWith("2 / 40 lines \u00b7 ", vm.MemoryCounterText, StringComparison.Ordinal);
+        Assert.Equal("2 of 40 key facts", vm.MemoryCounterText);
     }
 
     [Fact]

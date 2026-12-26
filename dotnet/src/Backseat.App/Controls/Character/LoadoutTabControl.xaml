@@ -5,7 +5,7 @@
              x:Name="Root"
              Focusable="False">
     <ScrollViewer Style="{StaticResource DarkScrollViewerStyle}">
-        <StackPanel>
+        <StackPanel MaxWidth="{StaticResource LaneMaxWidth}" HorizontalAlignment="Stretch">
             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                 <TextBlock Text="Loadout"
                            FontFamily="{StaticResource FontDisplay}"
@@ -60,7 +60,7 @@
                                         Style="{StaticResource IconButtonStyle}"
                                         VerticalAlignment="Top"
                                         AutomationProperties.Name="{Binding RemoveAutomationName}"
-                                        ToolTip="Remove">
+                                        ToolTip="Remove this loadout entry from your character summary.">
                                     <common:IconView Icon="IconTrash"
                                                      Size="15"
                                                      Foreground="{StaticResource TextSecondaryBrush}" />
@@ -124,7 +124,8 @@
                 <Button Grid.Row="0" Grid.Column="2"
                         Content="Add"
                         Command="{Binding AddLoadoutCommand}"
-                        Style="{StaticResource QuietButtonStyle}" />
+                        Style="{StaticResource QuietButtonStyle}"
+                        ToolTip="Save this loadout slot and item note." />
                 <TextBlock Grid.Row="1"
                            Grid.ColumnSpan="3"
                            Text="{Binding LoadoutError}"

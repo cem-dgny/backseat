@@ -454,6 +454,18 @@ public interface IUiEventSink
         int? maxTurns = null,
         CompactionMarker? marker = null);
 
+    /// <summary>
+    /// Keeps the visible chat transcript on screen while marking a fresh model
+    /// context boundary (for example after a build guide or profile prompt
+    /// reload). Implementations must anchor the divider after the latest
+    /// visible turn and reset context usage without clearing existing turns.
+    /// </summary>
+    void EmitContextReloaded(
+        string reason,
+        string? label = null,
+        int? turnCount = null,
+        int? maxTurns = null) { }
+
     void EmitContextUsage(ContextUsageInfo? usage) { }
 
     void EmitLlmConfig(string model, string effort, int? turnCount = null, int? maxTurns = null, string provider = "agy") { }

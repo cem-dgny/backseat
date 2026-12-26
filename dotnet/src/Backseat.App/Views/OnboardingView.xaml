@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             xmlns:onboarding="clr-namespace:Backseat.App.Controls.Onboarding"
              Background="{StaticResource BgCanvasBrush}"
              UseLayoutRounding="True"
              SnapsToDevicePixels="True"
@@ -11,13 +12,6 @@
              SizeChanged="OnViewSizeChanged"
              PreviewKeyDown="OnPreviewKeyDown">
     <UserControl.Resources>
-        <Style x:Key="RecommendedBadgeStyle" TargetType="{x:Type Border}">
-            <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
-            <Setter Property="CornerRadius" Value="{StaticResource RXl}" />
-            <Setter Property="Padding" Value="8,2" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-
         <Style x:Key="DarkPasswordBoxStyle" TargetType="{x:Type PasswordBox}">
             <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
             <Setter Property="FontSize" Value="{StaticResource FsBase}" />
@@ -139,70 +133,150 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Choice / Connected Top Header (52px) -->
+        <!-- Choice / Connected / Wizard Steps Top Header (52px) -->
         <Border x:Name="ChoiceHeaderBorder"
                 Grid.Row="0"
-                Style="{StaticResource ViewHeaderBorderStyle}"
-                Visibility="{Binding ShowChoiceHeader, Converter={StaticResource BoolToVisibilityConverter}}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+                Background="{StaticResource BgSidebarBrush}"
+                Padding="0">
+            <Border.Style>
+                <Style TargetType="{x:Type Border}" BasedOn="{StaticResource ViewHeaderBorderStyle}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowChoiceHeader}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsAiStage}" Value="False">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Border MaxWidth="{StaticResource PageMaxWidth}"
+                    HorizontalAlignment="Stretch"
+                    Padding="{StaticResource PadHeader}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <common:IconView Icon="IconMark"
-                                     Size="20"
-                                     Foreground="{StaticResource AccentBrush}"
-                                     VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding HeaderTitle}"
-                               Margin="10,0,0,0"
-                               FontFamily="{StaticResource FontDisplay}"
-                               FontSize="{StaticResource FsLg}"
-                               FontWeight="SemiBold"
-                               Foreground="{StaticResource TextPrimaryBrush}"
-                               TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" />
-                </StackPanel>
+                    <StackPanel Grid.Column="0"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <Border Width="24"
+                                Height="24"
+                                CornerRadius="{StaticResource RSm}"
+                                Background="{StaticResource AccentCtaBrush}"
+                                BorderBrush="{StaticResource AccentRimBrush}"
+                                BorderThickness="0,1,0,0"
+                                VerticalAlignment="Center"
+                                SnapsToDevicePixels="True">
+                            <common:IconView Icon="IconMark"
+                                             Size="14"
+                                             Foreground="{StaticResource AccentCtaFgBrush}"
+                                             HorizontalAlignment="Center"
+                                             VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="{Binding HeaderTitle}"
+                                   Margin="9,0,0,0"
+                                   FontFamily="{StaticResource FontDisplay}"
+                                   FontSize="{StaticResource FsLg}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="{x:Type TextBlock}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsCompact}" Value="True" />
+                                                <Condition Binding="{Binding ShowStepper}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
 
-                <Button x:Name="HeaderSkipButton"
-                        Grid.Column="1"
-                        Style="{StaticResource QuietButtonStyle}"
-                        Content="{Binding HeaderSkipText}"
-                        Command="{Binding SkipCommand}"
-                        Margin="12,0,0,0"
-                        VerticalAlignment="Center"
-                        AutomationProperties.AutomationId="OnboardingSkipButton"
-                        AutomationProperties.Name="{Binding SkipButtonText}" />
-            </Grid>
+                    <onboarding:OnboardingStepperControl x:Name="WizardStepper"
+                                                         Grid.Column="1"
+                                                         IsCompact="{Binding IsCompact}"
+                                                         HorizontalAlignment="Center"
+                                                         VerticalAlignment="Center"
+                                                         Margin="8,0"
+                                                         Visibility="{Binding ShowStepper, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                    <Button x:Name="HeaderSkipButton"
+                            Grid.Column="2"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Content="{Binding HeaderSkipText}"
+                            Command="{Binding SkipCommand}"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="OnboardingSkipButton"
+                            AutomationProperties.Name="{Binding SkipButtonText}" />
+                </Grid>
+            </Border>
         </Border>
 
         <!-- Sub-step Breadcrumb Header (52px) -->
-        <common:SubViewHeaderControl x:Name="SubStepHeader"
-                                     Grid.Row="0"
-                                     ParentLabel="{Binding BackParentLabel}"
-                                     CurrentTitle="{Binding CurrentStepTitle}"
-                                     BackCommand="{Binding BackToChoiceCommand}"
-                                     Visibility="{Binding ShowSubViewHeader, Converter={StaticResource BoolToVisibilityConverter}}">
-            <common:SubViewHeaderControl.RightContent>
-                <Button Style="{StaticResource QuietButtonStyle}"
-                        Content="{Binding HeaderSkipText}"
-                        Command="{Binding SkipCommand}"
-                        VerticalAlignment="Center"
-                        AutomationProperties.Name="{Binding SkipButtonText}" />
-            </common:SubViewHeaderControl.RightContent>
-        </common:SubViewHeaderControl>
+        <Grid x:Name="SubStepHeaderHost"
+              Grid.Row="0"
+              Height="52">
+            <Grid.Style>
+                <Style TargetType="{x:Type Grid}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsAiStage}" Value="True" />
+                                <Condition Binding="{Binding ShowSubViewHeader}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Border VerticalAlignment="Bottom"
+                    Height="1"
+                    Background="{StaticResource DividerBrush}"
+                    IsHitTestVisible="False"
+                    SnapsToDevicePixels="True" />
+            <common:SubViewHeaderControl x:Name="SubStepHeader"
+                                         HorizontalAlignment="Stretch"
+                                         MaxWidth="{StaticResource PageMaxWidth}"
+                                         ParentLabel="{Binding BackParentLabel}"
+                                         CurrentTitle="{Binding CurrentStepTitle}"
+                                         BackCommand="{Binding BackToChoiceCommand}"
+                                         Visibility="{Binding ShowSubViewHeader, Converter={StaticResource BoolToVisibilityConverter}}">
+                <common:SubViewHeaderControl.RightContent>
+                    <Button Style="{StaticResource QuietButtonStyle}"
+                            Content="{Binding HeaderSkipText}"
+                            Command="{Binding SkipCommand}"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="{Binding SkipButtonText}" />
+                </common:SubViewHeaderControl.RightContent>
+            </common:SubViewHeaderControl>
+        </Grid>
 
         <!-- Main Centered Content Area -->
         <ScrollViewer x:Name="ContentScroll"
                       Grid.Row="1"
                       Style="{StaticResource DarkScrollViewerStyle}">
             <Grid Margin="{Binding ContentMargin}"
-                  MaxWidth="560"
                   HorizontalAlignment="Stretch"
                   VerticalAlignment="Top">
+                <!-- Step 1: AI Stage (560px reading lane preserved for Batch Q) -->
+                <Grid x:Name="AiStageHost"
+                      MaxWidth="560"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Top"
+                      Visibility="{Binding IsAiStage, Converter={StaticResource BoolToVisibilityConverter}}">
 
                 <!-- 1. Choice Step (3-Path Home) -->
                 <StackPanel x:Name="ChoicePanel"
@@ -244,7 +318,7 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Grouped 3-Path Card -->
+                    <!-- Grouped 3-Path Card (Provider-neutral) -->
                     <common:GroupedSectionControl>
                         <common:GroupedSectionControl.BodyContent>
                             <StackPanel>
@@ -264,34 +338,23 @@
                                                 Width="34"
                                                 Height="34"
                                                 CornerRadius="{StaticResource RMd}"
-                                                Background="{StaticResource AccentTintBrush}"
+                                                Background="{StaticResource FillKeyBrush}"
                                                 VerticalAlignment="Top"
                                                 Margin="0,2,14,0">
                                             <common:IconView Icon="IconSparkles"
                                                              Size="17"
-                                                             Foreground="{StaticResource AccentBrush}"
+                                                             Foreground="{StaticResource TextSecondaryBrush}"
                                                              HorizontalAlignment="Center"
                                                              VerticalAlignment="Center" />
                                         </Border>
 
                                         <StackPanel Grid.Column="1" MinWidth="0">
-                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="Sign in with ChatGPT"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsMd}"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                                           Margin="0,0,8,2"
-                                                           VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource RecommendedBadgeStyle}"
-                                                        Margin="0,0,0,2">
-                                                    <TextBlock Text="Recommended"
-                                                               FontFamily="{StaticResource FontUi}"
-                                                               FontSize="{StaticResource FsXs}"
-                                                               FontWeight="Medium"
-                                                               Foreground="{StaticResource AccentBrush}" />
-                                                </Border>
-                                            </WrapPanel>
+                                            <TextBlock Text="Sign in with ChatGPT"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsMd}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding ChatGptChoiceSubtitle}"
                                                        FontFamily="{StaticResource FontUi}"
                                                        FontSize="{StaticResource FsSm}"
@@ -313,11 +376,65 @@
                                         Margin="64,0,16,0"
                                         Background="{StaticResource DividerBrush}" />
 
-                                <!-- Path 2: API Key -->
+                                <!-- Path 2: Detect Gemini (Antigravity), Claude Code, or Codex -->
+                                <Button Style="{StaticResource PathRowButtonStyle}"
+                                        Command="{Binding OpenDetectPathCommand}"
+                                        AutomationProperties.AutomationId="OnboardingPathDetect"
+                                        AutomationProperties.Name="Use Gemini (Antigravity), Claude Code, or Codex">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0"
+                                                Width="34"
+                                                Height="34"
+                                                CornerRadius="{StaticResource RMd}"
+                                                Background="{StaticResource FillKeyBrush}"
+                                                VerticalAlignment="Top"
+                                                Margin="0,2,14,0">
+                                            <common:IconView Icon="IconCpu"
+                                                             Size="17"
+                                                             Foreground="{StaticResource TextSecondaryBrush}"
+                                                             HorizontalAlignment="Center"
+                                                             VerticalAlignment="Center" />
+                                        </Border>
+
+                                        <StackPanel Grid.Column="1" MinWidth="0">
+                                            <TextBlock Text="Use Gemini (Antigravity), Claude Code, or Codex"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsMd}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Text="Auto-detect installed Antigravity (agy), Claude Code, Codex, or Oh My Pi (omp) subscriptions."
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,4,0,0" />
+                                        </StackPanel>
+
+                                        <common:IconView Grid.Column="2"
+                                                         Icon="IconChevronRight"
+                                                         Size="16"
+                                                         Foreground="{StaticResource TextMutedBrush}"
+                                                         VerticalAlignment="Center"
+                                                         Margin="12,0,0,0" />
+                                    </Grid>
+                                </Button>
+
+                                <Border Height="1"
+                                        Margin="64,0,16,0"
+                                        Background="{StaticResource DividerBrush}" />
+
+                                <!-- Path 3: API Key -->
                                 <Button Style="{StaticResource PathRowButtonStyle}"
                                         Command="{Binding OpenApiKeyPathCommand}"
                                         AutomationProperties.AutomationId="OnboardingPathApiKey"
-                                        AutomationProperties.Name="Use a free or pay-as-you-go API key">
+                                        AutomationProperties.Name="Use a free or paid API key">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -362,60 +479,6 @@
                                                          Margin="12,0,0,0" />
                                     </Grid>
                                 </Button>
-
-                                <Border Height="1"
-                                        Margin="64,0,16,0"
-                                        Background="{StaticResource DividerBrush}" />
-
-                                <!-- Path 3: Detect existing coding assistant -->
-                                <Button Style="{StaticResource PathRowButtonStyle}"
-                                        Command="{Binding OpenDetectPathCommand}"
-                                        AutomationProperties.AutomationId="OnboardingPathDetect"
-                                        AutomationProperties.Name="Already have a coding assistant installed?">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <Border Grid.Column="0"
-                                                Width="34"
-                                                Height="34"
-                                                CornerRadius="{StaticResource RMd}"
-                                                Background="{StaticResource FillKeyBrush}"
-                                                VerticalAlignment="Top"
-                                                Margin="0,2,14,0">
-                                            <common:IconView Icon="IconCpu"
-                                                             Size="17"
-                                                             Foreground="{StaticResource TextSecondaryBrush}"
-                                                             HorizontalAlignment="Center"
-                                                             VerticalAlignment="Center" />
-                                        </Border>
-
-                                        <StackPanel Grid.Column="1" MinWidth="0">
-                                            <TextBlock Text="Already have a coding assistant installed?"
-                                                       FontFamily="{StaticResource FontUi}"
-                                                       FontSize="{StaticResource FsMd}"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{StaticResource TextPrimaryBrush}"
-                                                       TextWrapping="Wrap" />
-                                            <TextBlock Text="Auto-detect Antigravity (agy), Claude, Codex, or Oh My Pi (omp)."
-                                                       FontFamily="{StaticResource FontUi}"
-                                                       FontSize="{StaticResource FsSm}"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,4,0,0" />
-                                        </StackPanel>
-
-                                        <common:IconView Grid.Column="2"
-                                                         Icon="IconChevronRight"
-                                                         Size="16"
-                                                         Foreground="{StaticResource TextMutedBrush}"
-                                                         VerticalAlignment="Center"
-                                                         Margin="12,0,0,0" />
-                                    </Grid>
-                                </Button>
                             </StackPanel>
                         </common:GroupedSectionControl.BodyContent>
                     </common:GroupedSectionControl>
@@ -426,6 +489,29 @@
                                Foreground="{StaticResource TextMutedBrush}"
                                TextWrapping="Wrap"
                                Margin="4,16,4,0" />
+
+                    <Border BorderBrush="{StaticResource DividerBrush}"
+                            BorderThickness="0,1,0,0"
+                            Margin="0,20,0,0"
+                            Padding="0,14,0,0"
+                            Visibility="{Binding ShowStepper, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <DockPanel LastChildFill="True">
+                            <Button x:Name="SkipAiStageButton"
+                                    DockPanel.Dock="Right"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Content="Set up game &amp; voice first"
+                                    Command="{Binding ContinueFromAiCommand}"
+                                    Margin="12,0,0,0"
+                                    AutomationProperties.AutomationId="OnboardingAiContinueSkip"
+                                    AutomationProperties.Name="Skip AI setup for now and continue to Game" />
+                            <TextBlock Text="You can also set up your game, voice, and controls first."
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- 2. Path 1: Sign in with ChatGPT -->
@@ -1055,29 +1141,73 @@
                                    Visibility="{Binding HasConnectedDetail, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                         <Button x:Name="StartUsingBackseatButton"
-                                Style="{StaticResource PrimaryButtonStyle}"
-                                Content="Start using Backseat"
-                                Command="{Binding FinishCommand}"
                                 HorizontalAlignment="Left"
-                                AutomationProperties.AutomationId="OnboardingFinishButton" />
+                                AutomationProperties.AutomationId="OnboardingFinishButton">
+                            <Button.Style>
+                                <Style TargetType="{x:Type Button}" BasedOn="{StaticResource PrimaryButtonStyle}">
+                                    <Setter Property="Content" Value="Start using Backseat" />
+                                    <Setter Property="Command" Value="{Binding FinishCommand}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ShowStepper}" Value="True">
+                                            <Setter Property="Content" Value="Continue to Game" />
+                                            <Setter Property="Command" Value="{Binding ContinueFromAiCommand}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </StackPanel>
                 </Border>
+                </Grid>
+
+                <!-- Step 2: Game -->
+                <onboarding:OnboardingGameStepControl x:Name="GameStepView"
+                                                      MaxWidth="620"
+                                                      HorizontalAlignment="Stretch"
+                                                      VerticalAlignment="Top"
+                                                      Visibility="{Binding IsGameStage, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <!-- Step 3: Voice -->
+                <onboarding:OnboardingVoiceStepControl x:Name="VoiceStepView"
+                                                       MaxWidth="620"
+                                                       HorizontalAlignment="Stretch"
+                                                       VerticalAlignment="Top"
+                                                       Visibility="{Binding IsVoiceStage, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <!-- Step 4: Controls -->
+                <onboarding:OnboardingControlsStepControl x:Name="ControlsStepView"
+                                                          MaxWidth="620"
+                                                          HorizontalAlignment="Stretch"
+                                                          VerticalAlignment="Top"
+                                                          Visibility="{Binding IsControlsStage, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <!-- Step 5: Personalize -->
+                <onboarding:OnboardingPersonalizeStepControl x:Name="PersonalizeStepView"
+                                                             MaxWidth="620"
+                                                             HorizontalAlignment="Stretch"
+                                                             VerticalAlignment="Top"
+                                                             Visibility="{Binding IsPersonalizeStage, Converter={StaticResource BoolToVisibilityConverter}}" />
             </Grid>
         </ScrollViewer>
 
         <!-- Calm Footer -->
         <Border x:Name="FooterBorder"
                 Grid.Row="2"
+                Background="{StaticResource BgSidebarBrush}"
                 BorderBrush="{StaticResource DividerBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="20,12"
+                Padding="0"
                 Visibility="{Binding HasBackgroundStatus, Converter={StaticResource BoolToVisibilityConverter}}">
-            <TextBlock Text="{Binding BackgroundStatusText}"
-                       FontFamily="{StaticResource FontUi}"
-                       FontSize="{StaticResource FsXs}"
-                       Foreground="{StaticResource TextMutedBrush}"
-                       TextTrimming="CharacterEllipsis"
-                       VerticalAlignment="Center" />
+            <Border MaxWidth="{StaticResource PageMaxWidth}"
+                    HorizontalAlignment="Stretch"
+                    Padding="16,12">
+                <TextBlock Text="{Binding BackgroundStatusText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+            </Border>
         </Border>
     </Grid>
 </UserControl>

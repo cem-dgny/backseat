@@ -30,6 +30,12 @@ public partial class CompactionDividerControl : UserControl
         typeof(CompactionDividerControl),
         new PropertyMetadata("View handoff"));
 
+    public static readonly DependencyProperty IconKeyProperty = DependencyProperty.Register(
+        nameof(IconKey),
+        typeof(string),
+        typeof(CompactionDividerControl),
+        new PropertyMetadata("IconCompact"));
+
     public CompactionDividerControl()
     {
         InitializeComponent();
@@ -57,5 +63,11 @@ public partial class CompactionDividerControl : UserControl
     {
         get => (string)GetValue(ViewHandoffTextProperty);
         set => SetValue(ViewHandoffTextProperty, value);
+    }
+
+    public string IconKey
+    {
+        get => (string)GetValue(IconKeyProperty);
+        set => SetValue(IconKeyProperty, value);
     }
 }

@@ -183,6 +183,108 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
 
+        <Style x:Key="ThemePickerCardButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="4" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="ThemeCardBorder"
+                                Background="{StaticResource BgPanelBrush}"
+                                BorderBrush="{StaticResource DividerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource RMd}"
+                                Padding="12"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding Label}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsBase}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <Border x:Name="ActiveThemePill"
+                                            Grid.Column="1"
+                                            Background="{StaticResource AccentTintBrush}"
+                                            BorderBrush="{StaticResource AccentBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource RFull}"
+                                            Padding="8,1"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Visibility="Collapsed">
+                                        <TextBlock Text="Active"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource AccentInkBrush}" />
+                                    </Border>
+                                </Grid>
+
+                                <Border Grid.Row="1"
+                                        Height="14"
+                                        CornerRadius="{StaticResource RXs}"
+                                        BorderBrush="{StaticResource BorderRimBrush}"
+                                        BorderThickness="1"
+                                        ClipToBounds="True"
+                                        Margin="0,10,0,8"
+                                        SnapsToDevicePixels="True">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.1*" />
+                                            <ColumnDefinition Width="1.1*" />
+                                            <ColumnDefinition Width="0.9*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" CornerRadius="3,0,0,3" Background="{Binding CanvasBrush}" />
+                                        <Border Grid.Column="1" Background="{Binding SurfaceBrush}" />
+                                        <Border Grid.Column="2" CornerRadius="0,3,3,0" Background="{Binding AccentBrush}" />
+                                    </Grid>
+                                </Border>
+
+                                <TextBlock Grid.Row="2"
+                                           Text="{Binding Subtitle}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           LineHeight="17"
+                                           LineStackingStrategy="BlockLineHeight" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ThemeCardBorder" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="ThemeCardBorder" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="ThemeCardBorder" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="ThemeCardBorder" Property="BorderBrush" Value="{StaticResource AccentInkBrush}" />
+                                <Setter TargetName="ThemeCardBorder" Property="BorderThickness" Value="2" />
+                                <Setter TargetName="ThemeCardBorder" Property="Padding" Value="11" />
+                                <Setter TargetName="ActiveThemePill" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="DarkExpanderToggleStyle" TargetType="{x:Type ToggleButton}">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Cursor" Value="Hand" />
@@ -476,48 +578,64 @@
         <Border x:Name="HeaderBorder"
                 Grid.Row="0"
                 Style="{StaticResource ViewHeaderBorderStyle}"
+                Padding="0"
                 Visibility="{Binding IsOverview, Converter={StaticResource BoolToVisibilityConverter}}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <common:IconView Grid.Column="0"
-                                 Icon="IconSliders"
-                                 Size="18"
-                                 Foreground="{StaticResource AccentBrush}"
-                                 VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1"
-                           Text="Settings"
-                           FontFamily="{StaticResource FontDisplay}"
-                           FontSize="{StaticResource FsLg}"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource TextPrimaryBrush}"
-                           VerticalAlignment="Center"
-                           Margin="8,0,0,0" />
-                <TextBlock x:Name="SaveStatusText"
-                           Grid.Column="3"
-                           Text="{Binding SaveStatusText}"
-                           Style="{StaticResource SaveStatusTextStyle}"
-                           AutomationProperties.Name="Save status" />
-            </Grid>
+            <Border MaxWidth="{StaticResource PageMaxWidth}"
+                    HorizontalAlignment="Stretch"
+                    Padding="{StaticResource PadHeader}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <common:IconView Grid.Column="0"
+                                     Icon="IconSliders"
+                                     Size="18"
+                                     Foreground="{StaticResource AccentBrush}"
+                                     VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Text="Settings"
+                               FontFamily="{StaticResource FontDisplay}"
+                               FontSize="{StaticResource FsLg}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0" />
+                    <TextBlock x:Name="SaveStatusText"
+                               Grid.Column="3"
+                               Text="{Binding SaveStatusText}"
+                               Style="{StaticResource SaveStatusTextStyle}"
+                               AutomationProperties.Name="Save status" />
+                </Grid>
+            </Border>
         </Border>
 
         <!-- Drill-in Sub-Page Breadcrumb Header (52px) -->
-        <common:SubViewHeaderControl x:Name="SubPageHeader"
-                                     Grid.Row="0"
-                                     ParentLabel="Settings"
-                                     CurrentTitle="{Binding ActiveSectionTitle}"
-                                     BackCommand="{Binding BackToOverviewCommand}"
-                                     Visibility="{Binding IsSubPage, Converter={StaticResource BoolToVisibilityConverter}}">
-            <common:SubViewHeaderControl.RightContent>
-                <TextBlock Text="{Binding SaveStatusText}"
-                           Style="{StaticResource SaveStatusTextStyle}"
-                           AutomationProperties.Name="Sub-page save status" />
-            </common:SubViewHeaderControl.RightContent>
-        </common:SubViewHeaderControl>
+        <Grid x:Name="SubPageHeaderHost"
+              Grid.Row="0"
+              Height="52"
+              Visibility="{Binding IsSubPage, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Border VerticalAlignment="Bottom"
+                    Height="1"
+                    Background="{StaticResource DividerBrush}"
+                    IsHitTestVisible="False"
+                    SnapsToDevicePixels="True" />
+            <common:SubViewHeaderControl x:Name="SubPageHeader"
+                                         HorizontalAlignment="Stretch"
+                                         MaxWidth="{StaticResource PageMaxWidth}"
+                                         ParentLabel="Settings"
+                                         CurrentTitle="{Binding ActiveSectionTitle}"
+                                         BackCommand="{Binding BackToOverviewCommand}"
+                                         Visibility="{Binding IsSubPage, Converter={StaticResource BoolToVisibilityConverter}}">
+                <common:SubViewHeaderControl.RightContent>
+                    <TextBlock Text="{Binding SaveStatusText}"
+                               Style="{StaticResource SaveStatusTextStyle}"
+                               AutomationProperties.Name="Sub-page save status" />
+                </common:SubViewHeaderControl.RightContent>
+            </common:SubViewHeaderControl>
+        </Grid>
 
         <!-- Main Body -->
         <Grid Grid.Row="1">
@@ -556,13 +674,11 @@
             <!-- Pinned Banners (outside ContentScroll so always visible above Overview and scrolled sub-pages) -->
             <Grid x:Name="PinnedBannerGrid"
                   Grid.Row="0"
+                  HorizontalAlignment="Stretch"
+                  MaxWidth="{StaticResource LaneMaxWidth}"
                   Margin="24,0,24,0"
                   Visibility="{Binding ShowContent, Converter={StaticResource BoolToVisibilityConverter}}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MaxWidth="760" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0">
+                <StackPanel>
                     <Border x:Name="RestartBanner"
                             Background="{StaticResource BgCardBrush}"
                             CornerRadius="{StaticResource RMd}"
@@ -629,13 +745,12 @@
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto"
                           Visibility="{Binding ShowContent, Converter={StaticResource BoolToVisibilityConverter}}">
-                <Grid x:Name="ContentMeasureGrid" Margin="24,20,24,24">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MaxWidth="760" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                <Grid x:Name="ContentMeasureGrid"
+                      HorizontalAlignment="Stretch"
+                      MaxWidth="{StaticResource LaneMaxWidth}"
+                      Margin="24,20,24,24">
 
-                    <StackPanel x:Name="ContentPanel" Grid.Column="0">
+                    <StackPanel x:Name="ContentPanel">
                         <!-- ================= OVERVIEW HOME ================= -->
                         <StackPanel x:Name="OverviewPanel"
                                     Visibility="{Binding IsOverview, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -2709,6 +2824,38 @@
                         <!-- ================= SUB-PAGE 6: SYSTEM & HEALTH ================= -->
                         <StackPanel x:Name="SystemHealthSubPage"
                                     Visibility="{Binding IsSystemAndHealthSection, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <common:GroupedSectionControl Title="Appearance" Margin="0,0,0,16">
+                                <ItemsControl ItemsSource="{Binding ThemeOptions}"
+                                              Focusable="False"
+                                              Margin="10"
+                                              AutomationProperties.Name="Theme picker">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid>
+                                                <UniformGrid.Style>
+                                                    <Style TargetType="{x:Type UniformGrid}">
+                                                        <Setter Property="Columns" Value="2" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding DataContext.IsCompactVoiceEngineTable, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}" Value="True">
+                                                                <Setter Property="Columns" Value="1" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </UniformGrid.Style>
+                                            </UniformGrid>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Command="{Binding SelectCommand}"
+                                                    Style="{StaticResource ThemePickerCardButtonStyle}"
+                                                    AutomationProperties.Name="{Binding Label}"
+                                                    ToolTip="{Binding Subtitle}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </common:GroupedSectionControl>
+
                             <common:GroupedSectionControl Title="Window &amp; tray" Margin="0,0,0,16">
                                 <StackPanel Margin="14,4">
                                     <settings:SettingRowControl Title="Minimize to tray"
@@ -2736,6 +2883,22 @@
                             <common:GroupedSectionControl Title="Local engines">
                                 <Border Padding="14,4">
                                     <settings:EngineStatusCard />
+                                </Border>
+                            </common:GroupedSectionControl>
+
+                            <common:GroupedSectionControl Title="Setup wizard"
+                                                          Margin="0,16,0,0"
+                                                          Visibility="{Binding CanRunFullOnboarding, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Border Padding="14,4">
+                                    <settings:SettingRowControl Title="Setup wizard"
+                                                                Description="Re-run the 4-step AI, game, voice, and controls setup walkthrough.">
+                                        <Button Content="Run setup wizard"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Command="{Binding RunFullOnboardingCommand}"
+                                                VerticalAlignment="Center"
+                                                AutomationProperties.AutomationId="SettingsRunFullSetupWizardButton"
+                                                AutomationProperties.Name="Run setup wizard" />
+                                    </settings:SettingRowControl>
                                 </Border>
                             </common:GroupedSectionControl>
 

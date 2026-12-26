@@ -5,8 +5,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Windows.Input;
+using System.Windows.Media;
 using Backseat.App.Infrastructure;
 using Backseat.App.Services;
+using Backseat.App.Themes;
 using Backseat.App.Views.Diagnostics;
 using Backseat.Core.Config;
 using Backseat.Core.Contracts;
@@ -54,6 +56,70 @@ public sealed class SettingsSoulEditorViewModel : ObservableObject, IDisposable
         set => _soul.SoulDraftText = value;
     }
 
+    public SoulTone SelectedSoulTone
+    {
+        get => _soul.SelectedSoulTone;
+        set => _soul.SelectedSoulTone = value;
+    }
+
+    public bool IsSoulToneCalmDirect => _soul.IsSoulToneCalmDirect;
+
+    public bool IsSoulToneHypeFriendly => _soul.IsSoulToneHypeFriendly;
+
+    public bool IsSoulToneDryTactical => _soul.IsSoulToneDryTactical;
+
+    public bool IsSoulToneCustom => _soul.IsSoulToneCustom;
+
+    public SoulReplyLength SelectedSoulReplyLength
+    {
+        get => _soul.SelectedSoulReplyLength;
+        set => _soul.SelectedSoulReplyLength = value;
+    }
+
+    public bool IsSoulReplyLengthShortVoice => _soul.IsSoulReplyLengthShortVoice;
+
+    public bool IsSoulReplyLengthBalanced => _soul.IsSoulReplyLengthBalanced;
+
+    public bool IsSoulReplyLengthDetailed => _soul.IsSoulReplyLengthDetailed;
+
+    public bool IsSoulReplyLengthCustom => _soul.IsSoulReplyLengthCustom;
+
+    public SoulSpoilerGuard SelectedSoulSpoilerGuard
+    {
+        get => _soul.SelectedSoulSpoilerGuard;
+        set => _soul.SelectedSoulSpoilerGuard = value;
+    }
+
+    public bool IsSoulSpoilerGuardNoSpoilers => _soul.IsSoulSpoilerGuardNoSpoilers;
+
+    public bool IsSoulSpoilerGuardLightHints => _soul.IsSoulSpoilerGuardLightHints;
+
+    public bool IsSoulSpoilerGuardFullInfo => _soul.IsSoulSpoilerGuardFullInfo;
+
+    public bool IsSoulSpoilerGuardCustom => _soul.IsSoulSpoilerGuardCustom;
+
+    public IReadOnlyList<SoulFocusOptionViewModel> SoulFocusOptions => _soul.SoulFocusOptions;
+
+    public string SoulCustomInstructions
+    {
+        get => _soul.SoulCustomInstructions;
+        set => _soul.SoulCustomInstructions = value;
+    }
+
+    public bool HasSoulCustomInstructions => _soul.HasSoulCustomInstructions;
+
+    public bool IsEditingRawSoul => _soul.IsEditingRawSoul;
+
+    public bool IsVisualSoulEditorVisible => _soul.IsVisualSoulEditorVisible;
+
+    public string RawSoulToggleLabel => _soul.RawSoulToggleLabel;
+
+    public bool HasOpenSoulFile => _soul.HasOpenSoulFile;
+
+    public bool IsSoulDirty => _soul.IsSoulDirty;
+
+    public string SoulStyleSummaryText => _soul.SoulStyleSummaryText;
+
     public string SoulError => _soul.SoulError;
 
     public bool HasSoulError => _soul.HasSoulError;
@@ -72,6 +138,16 @@ public sealed class SettingsSoulEditorViewModel : ObservableObject, IDisposable
 
     public ICommand CancelResetSoulCommand => _soul.CancelResetSoulCommand;
 
+    public ICommand SelectSoulToneCommand => _soul.SelectSoulToneCommand;
+
+    public ICommand SelectSoulReplyLengthCommand => _soul.SelectSoulReplyLengthCommand;
+
+    public ICommand SelectSoulSpoilerGuardCommand => _soul.SelectSoulSpoilerGuardCommand;
+
+    public ICommand ToggleRawSoulEditorCommand => _soul.ToggleRawSoulEditorCommand;
+
+    public ICommand OpenSoulFileCommand => _soul.OpenSoulFileCommand;
+
     private void ExecuteBack()
     {
         if (_soul.BackCommand.CanExecute(null))
@@ -86,6 +162,29 @@ public sealed class SettingsSoulEditorViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrEmpty(e.PropertyName)
             || e.PropertyName is nameof(SoulMemoryViewModel.SoulDraftText)
+                or nameof(SoulMemoryViewModel.SelectedSoulTone)
+                or nameof(SoulMemoryViewModel.IsSoulToneCalmDirect)
+                or nameof(SoulMemoryViewModel.IsSoulToneHypeFriendly)
+                or nameof(SoulMemoryViewModel.IsSoulToneDryTactical)
+                or nameof(SoulMemoryViewModel.IsSoulToneCustom)
+                or nameof(SoulMemoryViewModel.SelectedSoulReplyLength)
+                or nameof(SoulMemoryViewModel.IsSoulReplyLengthShortVoice)
+                or nameof(SoulMemoryViewModel.IsSoulReplyLengthBalanced)
+                or nameof(SoulMemoryViewModel.IsSoulReplyLengthDetailed)
+                or nameof(SoulMemoryViewModel.IsSoulReplyLengthCustom)
+                or nameof(SoulMemoryViewModel.SelectedSoulSpoilerGuard)
+                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardNoSpoilers)
+                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardLightHints)
+                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardFullInfo)
+                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardCustom)
+                or nameof(SoulMemoryViewModel.SoulCustomInstructions)
+                or nameof(SoulMemoryViewModel.HasSoulCustomInstructions)
+                or nameof(SoulMemoryViewModel.IsEditingRawSoul)
+                or nameof(SoulMemoryViewModel.IsVisualSoulEditorVisible)
+                or nameof(SoulMemoryViewModel.RawSoulToggleLabel)
+                or nameof(SoulMemoryViewModel.HasOpenSoulFile)
+                or nameof(SoulMemoryViewModel.IsSoulDirty)
+                or nameof(SoulMemoryViewModel.SoulStyleSummaryText)
                 or nameof(SoulMemoryViewModel.SoulError)
                 or nameof(SoulMemoryViewModel.HasSoulError)
                 or nameof(SoulMemoryViewModel.SoulStatusText)
@@ -133,6 +232,65 @@ public sealed record ScreenResolutionOption(int MaxWidth, string Label, string G
     public override string ToString() => Label;
 }
 
+public sealed class ThemeOptionViewModel : ObservableObject
+{
+    private bool _isSelected;
+
+    public ThemeOptionViewModel(
+        ThemeDescriptor descriptor,
+        bool isSelected,
+        Action<string> onSelect)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        ArgumentNullException.ThrowIfNull(onSelect);
+        Key = descriptor.Key;
+        Label = descriptor.Label;
+        Subtitle = descriptor.Subtitle;
+        CanvasHex = descriptor.CanvasHex;
+        SurfaceHex = descriptor.SurfaceHex;
+        AccentHex = descriptor.AccentHex;
+        CanvasBrush = CreateFrozenBrush(descriptor.CanvasHex);
+        SurfaceBrush = CreateFrozenBrush(descriptor.SurfaceHex);
+        AccentBrush = CreateFrozenBrush(descriptor.AccentHex);
+        _isSelected = isSelected;
+        SelectCommand = new RelayCommand(() => onSelect(Key));
+    }
+
+    public string Key { get; }
+
+    public string Label { get; }
+
+    public string Subtitle { get; }
+
+    public string CanvasHex { get; }
+
+    public string SurfaceHex { get; }
+
+    public string AccentHex { get; }
+
+    public SolidColorBrush CanvasBrush { get; }
+
+    public SolidColorBrush SurfaceBrush { get; }
+
+    public SolidColorBrush AccentBrush { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+
+    public ICommand SelectCommand { get; }
+
+    private static SolidColorBrush CreateFrozenBrush(string hex)
+    {
+        var color = (Color)ColorConverter.ConvertFromString(hex)!;
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+}
+
 /// <summary>
 /// Backing ViewModel for the Settings view. Loads configuration and audio
 /// devices lazily, tracks a cloned draft, builds minimal typed ConfigPatch
@@ -160,7 +318,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private static readonly SettingOption[] ComputeDeviceOptionList =
     [
-        new("cuda", "CUDA (GPU)"),
+        new("cuda", "NVIDIA CUDA (GPU)"),
         new("cpu", "CPU"),
     ];
 
@@ -235,6 +393,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly ISecretStore? _secretStore;
     private readonly Func<string, string, CancellationToken, Task<HttpConnectionTestResult>>? _testHttpApiConnectionAsync;
     private readonly Action? _openOnboardingWizard;
+    private readonly Action? _openFullOnboarding;
     private readonly Action _restartAction;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private IReadOnlyList<VoiceOption>? _voiceCatalogCache;
@@ -415,6 +574,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, DownloadableEngineState> _downloadableEngines = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TtsEngineRowViewModel> _ttsEngineRowsByKey = new(StringComparer.Ordinal);
     private readonly ObservableCollection<SettingOption> _supertonicStepOptions = [];
+    private readonly List<ThemeOptionViewModel> _themeOptions = [];
     private readonly CancellationTokenSource _vadWarmupCts = new();
     private bool _disposed;
     private bool _lastTtsReady;
@@ -470,6 +630,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private AsyncRelayCommand? _testApiKeyCommand;
     private RelayCommand? _openApiKeyUrlCommand;
     private RelayCommand? _openOnboardingWizardCommand;
+    private RelayCommand? _openFullOnboardingCommand;
 
     private ClientLogState? _clientLog;
     private EngineStatus? _engine;
@@ -498,7 +659,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         ICodexRuntimeManager? codexRuntime = null,
         ISecretStore? secretStore = null,
         Func<string, string, CancellationToken, Task<HttpConnectionTestResult>>? testHttpApiConnectionAsync = null,
-        Action? openOnboardingWizard = null)
+        Action? openOnboardingWizard = null,
+        Action? openFullOnboarding = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -523,6 +685,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _secretStore = secretStore;
         _testHttpApiConnectionAsync = testHttpApiConnectionAsync;
         _openOnboardingWizard = openOnboardingWizard;
+        _openFullOnboarding = openFullOnboarding;
         _restartAction = restartAction ?? AppRestartHelper.Restart;
         if (autoSaveDebounceDelay is TimeSpan debounce && debounce >= TimeSpan.Zero)
         {
@@ -532,6 +695,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _lastVadReady = vad?.IsReady == true;
         InitializeTtsEngineRows();
         SyncSupertonicStepOptions();
+        InitializeThemeOptions(config.Config.Ui.Theme);
 
         Profiles = new ProfileManagerViewModel(
             profileManager,
@@ -719,6 +883,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _openOnboardingWizardCommand = new RelayCommand(
             () => _openOnboardingWizard?.Invoke(),
             () => _openOnboardingWizard is not null);
+        _openFullOnboardingCommand = new RelayCommand(
+            () => _openFullOnboarding?.Invoke(),
+            () => _openFullOnboarding is not null);
         if (_modelDiscovery is not null)
         {
             _modelDiscovery.ModelsChanged += OnModelsChanged;
@@ -1117,7 +1284,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public string AiModelSummaryText => $"{ShortProviderLabel(Provider)} \u00B7 {ModelDisplayText}";
 
-    public string SoulSummaryText => Soul.IsSoulDirty ? "SOUL.md \u00B7 Unsaved" : "SOUL.md \u00B7 Global";
+    public string SoulSummaryText => Soul.SoulStyleSummaryText;
 
     public string VoiceAudioSummaryText
     {
@@ -1227,7 +1394,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrEmpty(e.PropertyName)
             || e.PropertyName is nameof(SoulMemoryViewModel.IsSoulDirty)
-                or nameof(SoulMemoryViewModel.SoulStatusText))
+                or nameof(SoulMemoryViewModel.SoulStatusText)
+                or nameof(SoulMemoryViewModel.SoulStyleSummaryText))
         {
             OnPropertyChanged(nameof(SoulSummaryText));
         }
@@ -1375,6 +1543,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool ShowApiBaseUrl => IsOpenAiCompatibleProvider;
 
     public bool HasRunOnboardingWizard => _openOnboardingWizard is not null;
+
+    public bool CanRunOnboarding => _openOnboardingWizard is not null;
+
+    public bool CanRunFullOnboarding => _openFullOnboarding is not null;
 
     public string ProviderRowDescription => IsHttpApiProvider
         ? "Direct API connection using your own key. Keys stay in Windows Credential Manager."
@@ -1756,6 +1928,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public ICommand OpenApiKeyUrlCommand => _openApiKeyUrlCommand!;
 
     public ICommand OpenOnboardingWizardCommand => _openOnboardingWizardCommand!;
+
+    public ICommand RunOnboardingCommand => _openOnboardingWizardCommand!;
+
+    public ICommand RunFullOnboardingCommand => _openFullOnboardingCommand!;
 
     public bool SaveApiKey(string? rawApiKey)
     {
@@ -3380,6 +3556,38 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     }
 
     // ----- Live & Tray -----
+
+    public IReadOnlyList<ThemeOptionViewModel> ThemeOptions => _themeOptions;
+
+    public string SelectedThemeKey
+    {
+        get
+        {
+            string normalized = ThemeCatalog.NormalizeTheme(Draft?.Ui.Theme);
+            return ThemeCatalog.IsKnownTheme(normalized) ? normalized : ThemeCatalog.DefaultTheme;
+        }
+        set
+        {
+            if (Draft is null)
+            {
+                return;
+            }
+
+            string normalized = ThemeCatalog.NormalizeTheme(value);
+            string next = ThemeCatalog.IsKnownTheme(normalized) ? normalized : ThemeCatalog.DefaultTheme;
+            string current = ThemeCatalog.NormalizeTheme(Draft.Ui.Theme);
+            if (string.Equals(current, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Draft.Ui.Theme = next;
+            SyncThemeOptionSelection(next);
+            ThemePaletteService.ApplyTheme(next);
+            OnPropertyChanged();
+            RequestAutoSave(immediate: true);
+        }
+    }
 
     public bool SpeakTypedReplies
     {
@@ -5115,6 +5323,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         EnsureCurrentScreenResolutionOption(view.Screen.MaxWidth);
         SyncHotkeyRows();
         SyncControllerHotkeys();
+        SyncThemeOptionSelection(view.Ui.Theme);
         RestartRequired = restartRequired;
         SaveError = string.Empty;
         RaiseAllDraftProperties();
@@ -5770,6 +5979,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SilenceThresholdRmsText));
         OnPropertyChanged(nameof(MinSpeechMsText));
         OnPropertyChanged(nameof(NoSpeechTimeoutMsText));
+        OnPropertyChanged(nameof(SelectedThemeKey));
         OnPropertyChanged(nameof(SpeakTypedReplies));
         OnPropertyChanged(nameof(MinimizeToTray));
         OnPropertyChanged(nameof(CloseToTray));
@@ -7697,6 +7907,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private static UiConfigPatch? BuildUiPatch(UiConfigView draft, UiConfigView baseline)
     {
+        string draftTheme = ThemeCatalog.NormalizeTheme(draft.Theme);
+        string baselineTheme = ThemeCatalog.NormalizeTheme(baseline.Theme);
+        string? theme = !string.Equals(draftTheme, baselineTheme, StringComparison.Ordinal)
+            ? draftTheme
+            : null;
         bool? speakTypedReplies = draft.SpeakTypedReplies != baseline.SpeakTypedReplies
             ? draft.SpeakTypedReplies
             : null;
@@ -7707,13 +7922,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             ? draft.CloseToTray
             : null;
 
-        if (speakTypedReplies is null && minimizeToTray is null && closeToTray is null)
+        if (theme is null && speakTypedReplies is null && minimizeToTray is null && closeToTray is null)
         {
             return null;
         }
 
         return new UiConfigPatch
         {
+            Theme = theme,
             SpeakTypedReplies = speakTypedReplies,
             MinimizeToTray = minimizeToTray,
             CloseToTray = closeToTray,
@@ -8403,7 +8619,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         CancelDebounce();
         _debouncePending = false;
         _justResetToDefaults = false;
+        string previousTheme = ThemeCatalog.NormalizeTheme(Draft.Ui.Theme);
+        string restoredTheme = ThemeCatalog.NormalizeTheme(persisted.Ui.Theme);
         AdoptConfig(persisted, restart);
+        if (!string.Equals(previousTheme, restoredTheme, StringComparison.Ordinal))
+        {
+            ThemePaletteService.ApplyTheme(restoredTheme);
+        }
+
         SaveError = string.Empty;
         UpdateComputedState();
     }
@@ -8475,6 +8698,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 _hasSavedThisSession = true;
                 IReadOnlyList<string> restart = MergeRestartRequired(result.RestartRequired, result.Config);
                 AdoptConfig(result.Config, restart);
+                if (patch.Ui?.Theme is not null)
+                {
+                    ThemePaletteService.ApplyTheme(result.Config.Ui.Theme);
+                }
+
                 _justResetToDefaults = true;
                 RaiseSaveStatusProperties();
             }).ConfigureAwait(false);
@@ -8985,11 +9213,35 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             },
             Ui = new UiConfigView
             {
+                Theme = ThemeCatalog.NormalizeTheme(source.Ui.Theme),
                 SpeakTypedReplies = source.Ui.SpeakTypedReplies,
                 MinimizeToTray = source.Ui.MinimizeToTray,
                 CloseToTray = source.Ui.CloseToTray,
             },
             ActiveProfile = source.ActiveProfile,
         };
+    }
+
+    private void InitializeThemeOptions(string? initialTheme)
+    {
+        string normalized = ThemeCatalog.NormalizeTheme(initialTheme);
+        string selectedKey = ThemeCatalog.IsKnownTheme(normalized) ? normalized : ThemeCatalog.DefaultTheme;
+        foreach (ThemeDescriptor descriptor in ThemeCatalog.Themes)
+        {
+            _themeOptions.Add(new ThemeOptionViewModel(
+                descriptor,
+                string.Equals(descriptor.Key, selectedKey, StringComparison.Ordinal),
+                key => SelectedThemeKey = key));
+        }
+    }
+
+    private void SyncThemeOptionSelection(string? themeKey)
+    {
+        string normalized = ThemeCatalog.NormalizeTheme(themeKey);
+        string selectedKey = ThemeCatalog.IsKnownTheme(normalized) ? normalized : ThemeCatalog.DefaultTheme;
+        foreach (ThemeOptionViewModel option in _themeOptions)
+        {
+            option.IsSelected = string.Equals(option.Key, selectedKey, StringComparison.Ordinal);
+        }
     }
 }

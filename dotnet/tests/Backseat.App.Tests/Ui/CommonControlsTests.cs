@@ -66,10 +66,10 @@ public sealed class CommonControlsTests
             Assert.Equal(10, dot.ActualHeight);
             var ellipse = Assert.IsType<Ellipse>(dot.Content);
             var brush = Assert.IsType<SolidColorBrush>(ellipse.Fill);
-            Assert.Equal((Color)ColorConverter.ConvertFromString("#f0704f")!, brush.Color);
+            Assert.Equal((Color)ColorConverter.ConvertFromString("#f27468")!, brush.Color);
 
             dot.State = UiState.Error;
-            Assert.Equal((Color)ColorConverter.ConvertFromString("#f2555d")!, Assert.IsType<SolidColorBrush>(ellipse.Fill).Color);
+            Assert.Equal((Color)ColorConverter.ConvertFromString("#f47179")!, Assert.IsType<SolidColorBrush>(ellipse.Fill).Color);
         });
     }
 

@@ -1,3 +1,4 @@
+using System.IO;
 using Backseat.App.Infrastructure;
 using Backseat.App.Services;
 using Backseat.App.ViewModels;
@@ -1221,8 +1222,9 @@ public sealed class CompanionViewModelTests
             (CompanionSubView.GameStatus, "Path of Exile 2"),
             (CompanionSubView.BuildGuide, "Build Guide"),
             (CompanionSubView.EquippedGear, "Equipped Gear"),
-            (CompanionSubView.Memory, "Memory"),
+            (CompanionSubView.Memory, "Saved Notes"),
             (CompanionSubView.Handoff, "Session Handoff"),
+            (CompanionSubView.TrustedLinks, "Trusted Sites"),
         ];
 
         foreach ((CompanionSubView view, string title) in cases)
@@ -1300,8 +1302,8 @@ public sealed class CompanionViewModelTests
         Assert.Equal("Mirelle Lv 14", vm.CharacterDisplayText);
         Assert.Equal("1 of 2 saved", vm.GearRowValueText);
         Assert.Equal(2, vm.MemoryFileCount);
-        Assert.Equal("2 files", vm.MemoryRowValueText);
-        Assert.Equal("1 durable fact", vm.MemorySummaryText);
+        Assert.Equal("2 saved notes", vm.MemoryRowValueText);
+        Assert.Equal("1 key fact", vm.MemorySummaryText);
         Assert.Single(vm.MemoryFacts);
         Assert.Equal("Fresh \u00b7 13 turns", vm.HandoffRowValueText);
         Assert.Equal(["Reach maps"], vm.HandoffCurrentGoals);
@@ -1311,8 +1313,8 @@ public sealed class CompanionViewModelTests
 
         vm.ApplySnapshot(LiveTestData.Ready());
         Assert.Equal("No gear saved", vm.GearRowValueText);
-        Assert.Equal("0 files", vm.MemoryRowValueText);
-        Assert.Equal("No durable facts saved yet.", vm.MemorySummaryText);
+        Assert.Equal("No notes yet", vm.MemoryRowValueText);
+        Assert.Equal("No saved notes yet.", vm.MemorySummaryText);
         Assert.Equal("Empty", vm.HandoffRowValueText);
         Assert.Equal("Not connected", vm.ClientRowSubtitle);
         Assert.Equal("Unknown", vm.ZoneDisplayText);
@@ -1325,6 +1327,40 @@ public sealed class CompanionViewModelTests
             Handoff = new HandoffInfo { TurnsSummarized = 4, Stale = true },
         });
         Assert.Equal("Stale", vm.HandoffRowValueText);
+    }
+
+    [Fact]
+    public void Trusted_sites_row_value_formats_zero_one_and_multiple_sites()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"backseat-trusted-sites-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var store = new TrustedResourceLinksStore(tempRoot);
+            using var vm = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                resourceLinksStore: store);
+
+            vm.ApplySnapshot(LiveTestData.Ready());
+            Assert.Equal("6 sites", vm.TrustedLinksRowValueText);
+
+            vm.TrustedLinks.Content = "- https://www.poe2wiki.net/\n";
+            Assert.Equal("1 site", vm.TrustedLinksRowValueText);
+
+            vm.TrustedLinks.Content = "# Empty\n";
+            Assert.Equal("No sites", vm.TrustedLinksRowValueText);
+
+            vm.ApplySnapshot(LiveTestData.Ready() with { ActiveProfile = "general" });
+            Assert.Equal("Stateless", vm.TrustedLinksRowValueText);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
     }
 
     [Fact]
@@ -1384,7 +1420,7 @@ public sealed class CompanionViewModelTests
             });
 
             Assert.Equal(1, vm.MemoryFileCount);
-            Assert.Equal("1 file", vm.MemoryRowValueText);
+            Assert.Equal("1 saved note", vm.MemoryRowValueText);
             Assert.True(vm.CanUndoLastMemory);
             Assert.Equal(8, vm.UndoLastMemoryRev);
             Assert.Equal("Undo: Added fact", vm.UndoLastMemoryTooltip);
@@ -1396,7 +1432,7 @@ public sealed class CompanionViewModelTests
             vm.SoulMemory.NewTopicSlug = "boss-notes";
             vm.SoulMemory.CreateTopicCommand.Execute(null);
             Assert.Equal(2, vm.MemoryFileCount);
-            Assert.Equal("2 files", vm.MemoryRowValueText);
+            Assert.Equal("2 saved notes", vm.MemoryRowValueText);
 
             memory.HistoryEntries = [];
             vm.UndoLastMemoryCommand.Execute(null);

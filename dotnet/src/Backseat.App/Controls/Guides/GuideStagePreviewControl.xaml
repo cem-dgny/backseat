@@ -45,7 +45,8 @@
         </Style>
     </UserControl.Resources>
 
-    <StackPanel>
+    <StackPanel MaxWidth="{StaticResource PageMaxWidth}"
+                HorizontalAlignment="Stretch">
         <ListBox x:Name="StageList"
                  ItemsSource="{Binding Stages}"
                  SelectedItem="{Binding SelectedStage, Mode=TwoWay}"
@@ -59,7 +60,8 @@
                  ScrollViewer.CanContentScroll="False"
                  ItemContainerStyle="{StaticResource StagePillItemStyle}"
                  PreviewKeyDown="OnStageKeyDown"
-                 AutomationProperties.Name="Build stages">
+                 AutomationProperties.Name="Build stages"
+                 ToolTip="Select a build stage to inspect its gear, skill, and leveling notes.">
             <ListBox.ItemsPanel>
                 <ItemsPanelTemplate>
                     <WrapPanel />

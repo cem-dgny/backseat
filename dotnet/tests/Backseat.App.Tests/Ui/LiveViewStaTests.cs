@@ -162,7 +162,8 @@ public sealed class LiveViewStaTests
             Button pill = FindNamed<Button>(view, "ConversationPill");
             Assert.Equal(Visibility.Collapsed, pill.Visibility);
             Assert.Equal("End conversation mode", AutomationProperties.GetName(pill));
-            // Includes the Trusted links row added under Memory & continuity.
+            // Includes the Trusted links row under Memory & continuity.
+            // Starter prompt chips stay hidden until Personalize is skipped or completed.
             Assert.Equal(16, CountVisibleInteractiveControls(view));
 
             vm.ApplySnapshot(ready with
@@ -309,7 +310,9 @@ public sealed class LiveViewStaTests
                 Assert.Equal(Visibility.Visible, card.Visibility);
                 string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
                 Assert.Contains("Personalize Path of Exile 2", texts);
+                Assert.Contains("Recommended", texts);
                 Assert.Contains(LiveViewModel.PlayerProfilePromptCopy, texts);
+                Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(view, "StarterPromptsSection").Visibility);
 
                 Button personalize = FindNamed<Button>(view, "PersonalizePlayerProfileButton");
                 Assert.Equal("Personalize", personalize.Content);
@@ -612,7 +615,7 @@ public sealed class LiveViewStaTests
 
             string[] overviewTexts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
             Assert.Contains("Live context", overviewTexts);
-            Assert.Contains("Memory & continuity", overviewTexts);
+            Assert.Contains("Notes & continuity", overviewTexts);
             Assert.Contains("Session", overviewTexts);
             Assert.Contains("Path of Exile 2", overviewTexts);
             Assert.Contains("Clearfell · Area 4 · Mirelle Lv 12", overviewTexts);
@@ -620,7 +623,7 @@ public sealed class LiveViewStaTests
             Assert.Contains("Act 1", overviewTexts);
             Assert.Contains("Equipped Gear", overviewTexts);
             Assert.Contains("1 of 2 saved", overviewTexts);
-            Assert.Contains("Memory", overviewTexts);
+            Assert.Contains("Saved Notes", overviewTexts);
             Assert.Contains("Session Handoff", overviewTexts);
 
             vm.Companion.NavigateTo(CompanionSubView.GameStatus);
@@ -1671,10 +1674,10 @@ public sealed class LiveViewBatchCStaTests
                 Assert.Equal(
                     Visibility.Collapsed,
                     FindNamed<ScrollViewer>(view, "StreamScroll").ComputedHorizontalScrollBarVisibility);
+                TurnBubbleControl turnBubble = Assert.Single(FindVisualChildren<TurnBubbleControl>(view));
                 MarkdownContentView markdownView = Assert.Single(
-                    FindVisualChildren<MarkdownContentView>(view));
+                    FindVisualChildren<MarkdownContentView>(turnBubble));
                 Assert.Equal(markdown, markdownView.Text);
-                Assert.NotEmpty(FindVisualChildren<TurnBubbleControl>(view));
             }
         });
     }
@@ -1748,7 +1751,7 @@ public sealed class LiveViewBatchCStaTests
             });
             var view = new LiveView { DataContext = vm };
 
-            foreach ((int width, double maxDockHeight) in new[] { (1280, 108.0), (560, 112.0) })
+            foreach ((int width, double maxDockHeight) in new[] { (1280, 132.0), (560, 136.0) })
             {
                 Layout(view, width, 800);
                 Border dock = FindNamed<Border>(view, "DockBorder");
@@ -1870,9 +1873,41 @@ public sealed class LiveViewBatchCStaTests
                     sendBounds.Right <= dockBounds.Right + 0.5,
                     $"SendButton right ({sendBounds.Right:F1}) clipped past DockBorder right ({dockBounds.Right:F1}) at {width}x{height} (companionOpen={companionOpen}).");
 
-                // Matches ItemsControl's 16px horizontal margin inside StreamScroll.
-                Assert.Equal(streamBounds.Left + 16, dockBounds.Left, 0.5);
-                Assert.Equal(streamBounds.Right - 16, dockBounds.Right, 0.5);
+                // Centered reading lane: fills width minus 16px margins when narrow, capped at LaneMaxWidth and centered when wide.
+                double laneMaxWidth = (double)Application.Current!.FindResource("LaneMaxWidth");
+                double availableLaneWidth = streamBounds.Width - 32.0;
+                double expectedLaneWidth = Math.Min(availableLaneWidth, laneMaxWidth);
+                Assert.Equal(expectedLaneWidth, dockBounds.Width, 1.0);
+                Assert.True(
+                    dockBounds.Width <= laneMaxWidth + 2.0,
+                    $"DockBorder width ({dockBounds.Width:F1}) exceeded LaneMaxWidth ({laneMaxWidth:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    composerBounds.Width <= laneMaxWidth + 2.0,
+                    $"ChatComposerControl width ({composerBounds.Width:F1}) exceeded LaneMaxWidth ({laneMaxWidth:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+
+                double leftGap = dockBounds.Left - streamBounds.Left;
+                double rightGap = streamBounds.Right - dockBounds.Right;
+                Assert.Equal(leftGap, rightGap, 1.5);
+
+                ItemsControl streamItems = FindNamed<ItemsControl>(view, "StreamItemsControl");
+                Rect streamItemsBounds = streamItems.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, streamItems.ActualWidth, streamItems.ActualHeight));
+                Assert.True(
+                    streamItemsBounds.Width <= laneMaxWidth + 2.0,
+                    $"StreamItemsControl width ({streamItemsBounds.Width:F1}) exceeded LaneMaxWidth ({laneMaxWidth:F1}) at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    streamItemsBounds.Left >= streamBounds.Left + 15.0,
+                    $"StreamItemsControl left ({streamItemsBounds.Left:F1}) clipped at {width}x{height}.");
+                Assert.True(
+                    streamItemsBounds.Right <= streamBounds.Right - 15.0,
+                    $"StreamItemsControl right ({streamItemsBounds.Right:F1}) clipped at {width}x{height}.");
+
+                if (availableLaneWidth > laneMaxWidth + 40.0)
+                {
+                    Assert.True(
+                        leftGap > 24.0 && rightGap > 24.0,
+                        $"DockBorder was not centered with wide side gutters at {width}x{height} (left={leftGap:F1}, right={rightGap:F1}).");
+                }
 
                 if (expectInline)
                 {
@@ -1899,17 +1934,313 @@ public sealed class LiveViewBatchCStaTests
                 if (!string.IsNullOrWhiteSpace(captureDir)
                     && ((width == 1280 && height == 800)
                         || (width == 560 && height == 800 && !companionOpen)
-                        || (width == 1600 && height == 900 && companionOpen)))
+                        || (width == 1600 && height == 900)))
                 {
                     var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
                     bitmap.Render(view);
                     var encoder = new PngBitmapEncoder();
                     encoder.Frames.Add(BitmapFrame.Create(bitmap));
                     string state = companionOpen ? "companion-open" : "companion-closed";
-                    using FileStream stream = File.Create(Path.Combine(captureDir, $"item84-{width}x{height}-{state}.png"));
+                    using FileStream stream = File.Create(Path.Combine(captureDir, $"wave2-{width}x{height}-{state}.png"));
                     encoder.Save(stream);
                 }
             }
+        });
+    }
+
+    [Fact]
+    public void LiveView_centered_reading_lane_and_compact_right_aligned_user_bubble_hold_across_wide_and_compact_screens()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new LiveHarness();
+            LiveViewModel vm = harness.ViewModel;
+            vm.ApplySnapshot(LiveTestData.Ready() with
+            {
+                State = UiState.Thinking,
+                TurnCount = 3,
+                Turns =
+                [
+                    LiveTestData.Turn("t1", question: "Oh no spoilers.", answer: "Got it. I will keep all Path of Exile 2 callouts spoiler-free and stick to mechanics you have already seen.") with
+                    {
+                        Mode = PttMode.Voice,
+                        Model = "gemini-4-neon-low",
+                        TotalMs = 1850,
+                    },
+                    LiveTestData.Turn(
+                        "t2",
+                        question: "Is this rare wand worth swapping into right now for Act 3?",
+                        answer: "**Equip it.** Tempest Spire gives +2 to Lightning Spell Skills and +19% Cast Speed, beating your old wand for Spark clear.") with
+                    {
+                        Mode = PttMode.Clipboard,
+                        Model = "gemini-4-neon-low",
+                        TotalMs = 3400,
+                        Attachments =
+                        [
+                            new AttachmentSummary
+                            {
+                                Kind = "clipboard",
+                                Label = "Tempest Spire",
+                                Detail = "Rare Attuned Wand",
+                            },
+                        ],
+                        MemoryChanges =
+                        [
+                            LiveTestData.Change(7, "Updated Weapon -> Tempest Spire"),
+                        ],
+                    },
+                    LiveTestData.Turn("t3", status: "thinking", question: "Which support gems should I swap before this boss?", answer: string.Empty) with
+                    {
+                        Mode = PttMode.Vision,
+                        ToolSteps =
+                        [
+                            new ToolStep { Label = "Inspected skill gem panel from screenshot", Done = true },
+                            new ToolStep { Label = "Drafting single-target gem swap recommendation...", Done = false },
+                        ],
+                    },
+                ],
+                GearSlots =
+                [
+                    new GearSlotInfo { Slot = "Weapon", Occupied = true, Name = "Tempest Spire", Rarity = "rare" },
+                    new GearSlotInfo { Slot = "Body", Occupied = true, Name = "Ghostwrithe", Rarity = "unique" },
+                ],
+                ClientLog = new ClientLogState
+                {
+                    Connected = true,
+                    Zone = "Sandswept Marsh",
+                    AreaLevel = 42,
+                    Character = "Mirelle",
+                    Level = 42,
+                    Path = "C:/Games/PoE2/Client.txt",
+                },
+            });
+
+            var view = new LiveView { DataContext = vm };
+            double laneMaxWidth = (double)Application.Current!.FindResource("LaneMaxWidth");
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_VISUAL_QA_DIR");
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+            }
+
+            (int Width, int Height, bool CompanionOpen)[] viewports =
+            [
+                (1600, 900, false),
+                (1600, 900, true),
+                (2560, 1440, false),
+                (2560, 1440, true),
+                (1280, 800, true),
+                (560, 800, false),
+            ];
+
+            foreach ((int width, int height, bool companionOpen) in viewports)
+            {
+                vm.IsCompanionOpen = companionOpen;
+                Layout(view, width, height);
+
+                ScrollViewer streamScroll = FindNamed<ScrollViewer>(view, "StreamScroll");
+                ItemsControl streamItems = FindNamed<ItemsControl>(view, "StreamItemsControl");
+                Border dockBorder = FindNamed<Border>(view, "DockBorder");
+                ChatComposerControl composer = Assert.Single(FindVisualChildren<ChatComposerControl>(view));
+
+                Rect streamBounds = streamScroll.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, streamScroll.ActualWidth, streamScroll.ActualHeight));
+                Rect itemsBounds = streamItems.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, streamItems.ActualWidth, streamItems.ActualHeight));
+                Rect dockBounds = dockBorder.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, dockBorder.ActualWidth, dockBorder.ActualHeight));
+                Rect composerBounds = composer.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, composer.ActualWidth, composer.ActualHeight));
+
+                Assert.True(view.ActualWidth <= width + 0.5, $"View overflowed at {width}x{height}.");
+                Assert.True(view.DesiredSize.Width <= width + 0.5, $"Desired width overflowed at {width}x{height}.");
+                Assert.Equal(Visibility.Collapsed, streamScroll.ComputedHorizontalScrollBarVisibility);
+
+                // Both transcript lane and composer card stay capped at LaneMaxWidth and never stretch full-width on wide screens.
+                Assert.True(
+                    itemsBounds.Width <= laneMaxWidth + 2.0,
+                    $"Transcript lane width {itemsBounds.Width:F1} exceeded {laneMaxWidth:F1} at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    dockBounds.Width <= laneMaxWidth + 2.0,
+                    $"DockBorder width {dockBounds.Width:F1} exceeded {laneMaxWidth:F1} at {width}x{height} (companionOpen={companionOpen}).");
+                Assert.True(
+                    composerBounds.Width <= laneMaxWidth + 2.0,
+                    $"Composer width {composerBounds.Width:F1} exceeded {laneMaxWidth:F1} at {width}x{height} (companionOpen={companionOpen}).");
+
+                // Centered symmetrically inside the chat column.
+                double dockCenter = dockBounds.Left + (dockBounds.Width / 2.0);
+                double streamCenter = streamBounds.Left + (streamBounds.Width / 2.0);
+                Assert.InRange(Math.Abs(dockCenter - streamCenter), 0, 2.0);
+
+                // Short user prompt ("Oh no spoilers.") renders as a compact right-aligned bubble, NOT stretched full lane.
+                TurnBubbleControl firstTurn = FindVisualChildren<TurnBubbleControl>(view).First();
+                Border shortUserBubble = FindNamed<Border>(firstTurn, "UserMessageBubble");
+                Rect bubbleBounds = shortUserBubble.TransformToAncestor(view)
+                    .TransformBounds(new Rect(0, 0, shortUserBubble.ActualWidth, shortUserBubble.ActualHeight));
+                double laneWidth = itemsBounds.Width;
+
+                Assert.True(
+                    bubbleBounds.Width > 80.0 && bubbleBounds.Width < laneWidth * 0.75,
+                    $"Short user bubble width ({bubbleBounds.Width:F1}) should be compact (< 75% of lane {laneWidth:F1}) at {width}x{height}.");
+                Assert.True(
+                    Math.Abs(bubbleBounds.Right - itemsBounds.Right) <= 1.5,
+                    $"User bubble right ({bubbleBounds.Right:F1}) should align with lane right ({itemsBounds.Right:F1}) at {width}x{height}.");
+                Assert.True(
+                    bubbleBounds.Left > itemsBounds.Left + (laneWidth * 0.25),
+                    $"Short user bubble should be right-aligned (left={bubbleBounds.Left:F1}, laneLeft={itemsBounds.Left:F1}) at {width}x{height}.");
+
+                if (!string.IsNullOrWhiteSpace(captureDir)
+                    && (width == 1600 || width == 1280 || width == 560))
+                {
+                    var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(view);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    string state = companionOpen ? "companion-open" : "companion-closed";
+                    using FileStream stream = File.Create(Path.Combine(captureDir, $"qa-poe2-{width}x{height}-{state}.png"));
+                    encoder.Save(stream);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void LiveView_starter_prompt_chips_render_without_overflow_and_click_submits_and_hides()
+    {
+        RunWithBindingTrace(() =>
+        {
+            int dismissedCount = 0;
+            using var harness = new LiveHarness(
+                firstRunHintsDismissed: false,
+                onFirstRunHintsDismissed: () => dismissedCount++);
+            LiveViewModel vm = harness.ViewModel;
+            vm.ApplySnapshot(LiveTestData.Ready());
+            var view = new LiveView { DataContext = vm };
+
+            // Verify Personalize shows alone before skipping, never stacking with starter prompt chips.
+            foreach (int width in new[] { 1280, 560 })
+            {
+                Layout(view, width, 800);
+                Assert.Equal(Visibility.Visible, FindNamed<Border>(view, "PlayerProfilePromptCard").Visibility);
+                Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(view, "StarterPromptsSection").Visibility);
+            }
+
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_STARTER_QA_DIR");
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+                string previousTheme = Backseat.App.Themes.ThemePaletteService.CurrentThemeKey;
+                try
+                {
+                    foreach (string theme in new[] { Backseat.Core.Contracts.ThemeCatalog.CarbonCobalt, Backseat.Core.Contracts.ThemeCatalog.ObsidianAzure })
+                    {
+                        Backseat.App.Themes.ThemePaletteService.ApplyTheme(theme);
+                        foreach (int width in new[] { 1280, 560 })
+                        {
+                            vm.IsCompanionOpen = width >= 1200;
+                            Layout(view, width, 800);
+                            var bitmap = new RenderTargetBitmap(width, 800, 96, 96, PixelFormats.Pbgra32);
+                            bitmap.Render(view);
+                            var encoder = new PngBitmapEncoder();
+                            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                            using FileStream stream = File.Create(Path.Combine(captureDir, $"personalize-{theme}-{width}x800.png"));
+                            encoder.Save(stream);
+                        }
+                    }
+
+                    vm.SkipPlayerProfilePromptCommand.Execute(null);
+                    foreach (string theme in new[] { Backseat.Core.Contracts.ThemeCatalog.CarbonCobalt, Backseat.Core.Contracts.ThemeCatalog.ObsidianAzure })
+                    {
+                        Backseat.App.Themes.ThemePaletteService.ApplyTheme(theme);
+                        foreach (int width in new[] { 1280, 560 })
+                        {
+                            vm.IsCompanionOpen = width >= 1200;
+                            Layout(view, width, 800);
+                            var bitmap = new RenderTargetBitmap(width, 800, 96, 96, PixelFormats.Pbgra32);
+                            bitmap.Render(view);
+                            var encoder = new PngBitmapEncoder();
+                            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                            using FileStream stream = File.Create(Path.Combine(captureDir, $"starter-{theme}-{width}x800.png"));
+                            encoder.Save(stream);
+                        }
+                    }
+                    vm.IsCompanionOpen = true;
+                }
+                finally
+                {
+                    Backseat.App.Themes.ThemePaletteService.ApplyTheme(previousTheme);
+                }
+            }
+            else
+            {
+                vm.SkipPlayerProfilePromptCommand.Execute(null);
+            }
+
+            foreach (int width in new[] { 1280, 560 })
+            {
+                Layout(view, width, 800);
+                StackPanel section = FindNamed<StackPanel>(view, "StarterPromptsSection");
+                Assert.Equal(Visibility.Visible, section.Visibility);
+                Assert.True(view.ActualWidth <= width + 0.5, $"View overflowed at {width}.");
+                Assert.True(view.DesiredSize.Width <= width + 0.5, $"Desired width overflowed at {width}.");
+                Assert.Equal(
+                    Visibility.Collapsed,
+                    FindNamed<ScrollViewer>(view, "StreamScroll").ComputedHorizontalScrollBarVisibility);
+
+                string[] sectionTexts = FindVisualChildren<TextBlock>(section)
+                    .Where(block => IsEffectivelyVisible(block, section))
+                    .Select(block => block.Text)
+                    .ToArray();
+                Assert.Contains("Try asking", sectionTexts);
+                Assert.DoesNotContain(sectionTexts, text => text.Contains('\u2014'));
+
+                List<Button> chips = FindVisualChildren<Button>(section)
+                    .Where(button => IsEffectivelyVisible(button, section))
+                    .ToList();
+                Assert.Equal(3, chips.Count);
+                foreach (Button chip in chips)
+                {
+                    Rect bounds = chip.TransformToAncestor(view)
+                        .TransformBounds(new Rect(0, 0, chip.ActualWidth, chip.ActualHeight));
+                    Assert.True(bounds.Left >= -0.5, $"Starter chip clipped left at {width}: {bounds.Left}.");
+                    Assert.True(bounds.Right <= width + 0.5, $"Starter chip overflowed right at {width}: {bounds.Right}.");
+                }
+            }
+
+            // Long custom game name wraps cleanly inside compact 560x800 width without overflow.
+            vm.ApplySnapshot(LiveTestData.Ready() with
+            {
+                ActiveProfile = "shadow-of-mordor",
+                Profiles =
+                [
+                    new ProfileSummary
+                    {
+                        Key = "shadow-of-mordor",
+                        DisplayName = "Middle-earth: Shadow of Mordor GOTY Edition",
+                    },
+                ],
+            });
+            Layout(view, 560, 800);
+            Assert.True(view.ActualWidth <= 560 + 0.5, "Long custom game prompt overflowed at 560.");
+            Assert.True(view.DesiredSize.Width <= 560 + 0.5, "Long custom game desired width overflowed at 560.");
+            Assert.Equal(
+                Visibility.Collapsed,
+                FindNamed<ScrollViewer>(view, "StreamScroll").ComputedHorizontalScrollBarVisibility);
+
+            // Clicking a chip submits the prompt and immediately hides the starter section.
+            vm.ApplySnapshot(LiveTestData.Ready());
+            Layout(view, 1280, 800);
+            StackPanel starterSection = FindNamed<StackPanel>(view, "StarterPromptsSection");
+            Button firstChip = FindVisualChildren<Button>(starterSection).First();
+            string expectedPrompt = Assert.IsType<string>(firstChip.CommandParameter);
+            Assert.Equal("Review my current build goals", expectedPrompt);
+            WaitWithDispatcher(Assert.IsType<AsyncRelayCommand<string>>(firstChip.Command).ExecuteAsync(expectedPrompt));
+            Layout(view, 1280, 800);
+
+            Assert.Equal((expectedPrompt, false), Assert.Single(harness.Orchestrator.SubmitTextCalls));
+            Assert.True(vm.IsFirstRunHintsDismissed);
+            Assert.Equal(1, dismissedCount);
+            Assert.Equal(Visibility.Collapsed, starterSection.Visibility);
         });
     }
 

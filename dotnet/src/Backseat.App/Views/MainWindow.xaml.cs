@@ -1139,6 +1139,7 @@ public partial class MainWindow : Window
 
     private UiWindowState BuildWindowState()
     {
+        UiWindowState stored = _windowStateStore?.Load().State ?? new UiWindowState();
         WindowRect bounds;
         bool physicalBounds = false;
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -1155,12 +1156,10 @@ public partial class MainWindow : Window
         bool maximized = WindowState == WindowState.Maximized
             || _lastNonMinimizedState == WindowState.Maximized;
         ShellViewModel? shell = _shell ?? DataContext as ShellViewModel;
-        IReadOnlyList<string>? dismissedPlayerProfilePrompts =
-            _windowStateStore?.Load().State.DismissedPlayerProfilePrompts;
         int? companionWidth = shell is not null
             ? UiWindowState.ClampCompanionWidth((int)Math.Round(shell.Live.CompanionWidth))
             : null;
-        return new UiWindowState
+        return stored with
         {
             Version = UiWindowStateStore.CurrentVersion,
             Left = bounds.Left,
@@ -1172,7 +1171,7 @@ public partial class MainWindow : Window
             CompanionVisible = shell?.CompanionOpen,
             CompanionWidth = companionWidth,
             ActiveProfile = shell?.ActiveProfileKey,
-            DismissedPlayerProfilePrompts = dismissedPlayerProfilePrompts,
+            DismissedPlayerProfilePrompts = stored.DismissedPlayerProfilePrompts,
         };
     }
 

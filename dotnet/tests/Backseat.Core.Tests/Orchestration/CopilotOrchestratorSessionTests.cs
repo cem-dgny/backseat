@@ -69,6 +69,8 @@ public sealed class CopilotOrchestratorSessionTests
 
         public List<(CompactionState State, HandoffInfo? Handoff, int? TurnCount, int? MaxTurns, CompactionMarker? Marker)> Compactions { get; } = [];
 
+        public List<(string Reason, string? Label, int? TurnCount, int? MaxTurns)> ContextReloads { get; } = [];
+
         public List<(UiState State, PttMode? Mode, string Detail, double? StartedAt)> States { get; } = [];
 
         public void EmitState(UiState state, PttMode? mode = null, string detail = "", double? startedAt = null)
@@ -182,6 +184,19 @@ public sealed class CopilotOrchestratorSessionTests
             lock (_gate)
             {
                 Compactions.Add((state, handoff, turnCount, maxTurns, marker));
+            }
+        }
+
+        public void EmitContextReloaded(
+            string reason,
+            string? label = null,
+            int? turnCount = null,
+            int? maxTurns = null)
+        {
+            lock (_gate)
+            {
+                ContextReloads.Add((reason, label, turnCount, maxTurns));
+                EventOrder.Add("context_reloaded:" + reason);
             }
         }
 
@@ -1193,7 +1208,7 @@ public sealed class CopilotOrchestratorSessionTests
     }
 
     [Fact]
-    public async Task ReloadProfilePrompt_archives_and_rotates_on_success()
+    public async Task ReloadProfilePrompt_keeps_session_and_appends_context_reload_divider()
     {
         using var temp = new TempDirectory();
         string profile = "poe2";
@@ -1202,26 +1217,219 @@ public sealed class CopilotOrchestratorSessionTests
         {
             h.Orch.MarkReady();
             await RunTypedTurnAsync(h, "first question");
+            string sessionId = Assert.Single(h.Store!.ListSessions(profile)).Id;
+            int orderStart = h.Sink.EventOrder.Count;
 
             await h.Orch.ReloadProfilePromptAsync(profile, "updated prompt");
 
-            Assert.Single(h.Sink.SessionResets);
-            ChatSessionSummary oldSummary = Assert.Single(h.Store!.ListSessions(profile));
-            string oldId = oldSummary.Id;
-            ChatSessionRecord oldRecord = Assert.IsType<ChatSessionRecord>(
-                h.Store.LoadSession(profile, oldId));
-            Assert.True(oldRecord.Meta.Closed);
-            Assert.Equal(1, oldRecord.TurnCount);
+            Assert.Empty(h.Sink.SessionResets);
+            Assert.Equal(0, h.Orch.TurnCount);
+            (string reason, string? label, int? turnCount, int? maxTurns) =
+                Assert.Single(h.Sink.ContextReloads);
+            Assert.Equal(CompactionMarker.BuildGuideUpdatedReason, reason);
+            Assert.Equal(CompactionMarker.DefaultContextReloadLabel, label);
+            Assert.Equal(0, turnCount);
+            Assert.Equal(h.Cfg.Llm.MaxTurns, maxTurns);
+            Assert.Equal(
+                ["context_reloaded:" + CompactionMarker.BuildGuideUpdatedReason],
+                h.Sink.EventOrder.Skip(orderStart).ToArray());
+
+            ChatSessionSummary active = Assert.Single(h.Store.ListSessions(profile));
+            Assert.Equal(sessionId, active.Id);
+            Assert.True(active.IsActive);
+            Assert.Equal(1, active.TurnCount);
+            ChatSessionRecord record = Assert.IsType<ChatSessionRecord>(
+                h.Store.LoadSession(profile, sessionId));
+            Assert.False(record.Meta.Closed);
+            Assert.Equal(1, record.TurnCount);
+            ChatSessionCompactionRecord divider = Assert.Single(record.Compactions);
+            Assert.Equal(CompactionMarker.ContextReloadKind, divider.Kind);
+            Assert.Equal(CompactionMarker.DefaultContextReloadLabel, divider.Label);
+            Assert.Equal(CompactionMarker.DefaultContextReloadLabel, divider.Summary);
+            Assert.Equal(0, divider.TurnsCompacted);
+            Assert.StartsWith("cmp-", divider.Id, StringComparison.Ordinal);
+
+            string raw = File.ReadAllText(
+                ChatSessionPath.SessionFilePath(h.FileStore!.SessionsRoot, profile, sessionId),
+                Encoding.UTF8);
+            Assert.Contains("\"divider_kind\":\"context_reload\"", raw);
+            Assert.Contains("\"label\":\"Build guide updated \u00b7 fresh model context\"", raw);
 
             await RunTypedTurnAsync(h, "second question");
+            Assert.Equal(1, h.Orch.TurnCount);
+            Assert.Equal(1, h.Sink.TurnDone[^1].TurnCount);
             await h.Orch.CloseAsync();
 
-            IReadOnlyList<ChatSessionSummary> summaries = h.Store.ListSessions(profile);
-            Assert.Equal(2, summaries.Count);
-            ChatSessionSummary newSummary = Assert.Single(summaries, s => s.Id != oldId);
-            Assert.Equal(1, newSummary.TurnCount);
-            Assert.Equal("second question", newSummary.Title);
-            Assert.False(h.Store.LoadSession(profile, newSummary.Id)!.Meta.Closed);
+            Assert.Single(h.Store.ListSessions(profile));
+            record = Assert.IsType<ChatSessionRecord>(h.Store.LoadSession(profile, sessionId));
+            Assert.Equal(2, record.TurnCount);
+            Assert.Equal(
+                ["first question", "second question"],
+                record.Turns.Select(turn => turn.Question));
+            Assert.Equal(
+                [typeof(ChatSessionTurnEntry), typeof(ChatSessionCompactionEntry), typeof(ChatSessionTurnEntry)],
+                record.Entries.Select(entry => entry.GetType()));
+
+            Assert.True(h.Store.CloseSession(profile, sessionId));
+            ChatSessionRecord closed = Assert.IsType<ChatSessionRecord>(
+                h.Store.LoadSession(profile, sessionId));
+            Assert.True(closed.Meta.Closed);
+            ChatSessionCompactionRecord closedDivider = Assert.Single(closed.Compactions);
+            Assert.Equal(CompactionMarker.ContextReloadKind, closedDivider.Kind);
+            Assert.Equal(CompactionMarker.DefaultContextReloadLabel, closedDivider.Label);
+        }
+    }
+
+    [Fact]
+    public async Task ReloadProfilePrompt_divider_and_turns_survive_restart()
+    {
+        using var temp = new TempDirectory();
+        string profile = "poe2";
+        var clock = new FixedClock();
+        var store = new FileChatSessionStore(temp.Combine(".backseat-sessions"), clock);
+        string firstTurnId;
+        string sessionId;
+        var first = new SessionHarness(temp, store: store, clock: clock);
+        await using (first)
+        {
+            first.Orch.MarkReady();
+            await RunTypedTurnAsync(first, "before guide update");
+            firstTurnId = Assert.Single(first.Sink.Transcripts).TurnId;
+            sessionId = Assert.Single(first.Store!.ListSessions(profile)).Id;
+
+            await first.Orch.ReloadProfilePromptAsync(profile, "updated prompt");
+            await RunTypedTurnAsync(first, "after guide update");
+            await first.Orch.CloseAsync();
+        }
+
+        var h = new SessionHarness(temp, store: store, clock: clock);
+        await using (h)
+        {
+            await h.Orch.StartAsync(CancellationToken.None);
+
+            (string restoredId, _, _, IReadOnlyList<TurnRecord> turns, IReadOnlyList<CompactionMarker> markers) =
+                Assert.Single(h.Sink.Restores);
+            Assert.Equal(sessionId, restoredId);
+            Assert.Equal(
+                ["before guide update", "after guide update"],
+                turns.Select(turn => turn.Question));
+            CompactionMarker marker = Assert.Single(markers);
+            Assert.Equal(firstTurnId, marker.AfterTurnId);
+            Assert.Equal(CompactionMarker.ContextReloadKind, marker.Kind);
+            Assert.True(marker.IsContextReload);
+            Assert.Equal(CompactionMarker.ContextReloadKind, marker.Reason);
+            Assert.Equal(CompactionMarker.DefaultContextReloadLabel, marker.Label);
+            Assert.Equal(0, h.Orch.TurnCount);
+        }
+    }
+
+    [Fact]
+    public async Task ReloadProfilePrompt_with_event_bus_preserves_visible_turns_and_resets_context_usage()
+    {
+        using var temp = new TempDirectory();
+        string profile = "poe2";
+        var cfg = new AppConfig();
+        var bus = new UiEventBus(SnapshotBuilder.CreateInitial(cfg));
+        var h = new SessionHarness(temp, cfg: cfg, eventSink: bus);
+        await using (h)
+        {
+            h.Orch.MarkReady();
+            await RunTypedTurnAsync(h, "first question");
+            bus.EmitContextUsage(new ContextUsageInfo
+            {
+                InputTokens = 500,
+                TotalTokens = 500,
+                Model = cfg.Llm.Model,
+            });
+            UiSnapshot before = bus.GetSnapshot();
+            string turnId = Assert.Single(before.Turns).TurnId;
+
+            await h.Orch.ReloadProfilePromptAsync(profile, "updated prompt");
+
+            UiSnapshot after = bus.GetSnapshot();
+            TurnRecord kept = Assert.Single(after.Turns);
+            Assert.Equal(turnId, kept.TurnId);
+            Assert.Equal("first question", kept.Question);
+            Assert.Equal(0, after.TurnCount);
+            Assert.Equal(cfg.Llm.MaxTurns, after.MaxTurns);
+            Assert.Null(after.ContextUsage);
+            CompactionMarker marker = Assert.Single(after.CompactionMarkers);
+            Assert.Equal(turnId, marker.AfterTurnId);
+            Assert.Equal(CompactionMarker.ContextReloadKind, marker.Kind);
+            Assert.Equal(CompactionMarker.DefaultContextReloadLabel, marker.Label);
+            Assert.Equal(CompactionMarker.BuildGuideUpdatedReason, marker.Reason);
+        }
+    }
+
+    [Fact]
+    public async Task ReloadProfilePrompt_with_zero_turns_resets_silently_without_divider()
+    {
+        using var temp = new TempDirectory();
+        string profile = "poe2";
+        var h = new SessionHarness(temp);
+        await using (h)
+        {
+            await h.Orch.StartAsync(CancellationToken.None);
+
+            await h.Orch.ReloadProfilePromptAsync(profile, "updated prompt");
+
+            Assert.Empty(h.Sink.ContextReloads);
+            Assert.Single(h.Sink.SessionResets);
+            Assert.Empty(h.Store!.ListSessions(profile));
+            string profileDir = ChatSessionPath.ProfileDirectory(h.FileStore!.SessionsRoot, profile);
+            Assert.False(Directory.Exists(profileDir));
+        }
+    }
+
+    [Fact]
+    public async Task Legacy_session_file_without_divider_fields_loads_and_restores_compaction_marker()
+    {
+        using var temp = new TempDirectory();
+        string profile = "poe2";
+        var clock = new FixedClock();
+        string root = temp.Combine(".backseat-sessions");
+        string sessionId = "20261218-094512-a1b2c3d4";
+        string createdAt = Timestamp(BaseTime);
+        string metaLine = "{\"kind\":\"meta\",\"version\":1,\"id\":\"" + sessionId
+            + "\",\"profile\":\"poe2\",\"created_at\":\"" + createdAt
+            + "\",\"updated_at\":\"" + createdAt
+            + "\",\"title\":\"Legacy question\",\"model\":\"gemini-4-neon-low\",\"closed\":false}";
+        string turnLine = "{\"kind\":\"turn\",\"turn_id\":\"turn-1\",\"question\":\"Legacy question\","
+            + "\"answer\":\"Legacy answer\",\"mode\":\"vision\",\"status\":\"done\","
+            + "\"model\":\"gemini-4-neon-low\",\"created_at\":\"" + createdAt + "\"}";
+        string legacyCompactionLine = "{\"kind\":\"compaction\",\"id\":\"cmp-legacy\","
+            + "\"summary\":\"Legacy summary\",\"created_at\":\"" + createdAt + "\","
+            + "\"turns_compacted\":1}";
+        string path = ChatSessionPath.SessionFilePath(root, profile, sessionId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(
+            path,
+            metaLine + "\n" + turnLine + "\n" + legacyCompactionLine + "\n",
+            new UTF8Encoding(false));
+        var store = new FileChatSessionStore(root, clock);
+
+        ChatSessionRecord? record = store.LoadSession(profile, sessionId);
+
+        Assert.NotNull(record);
+        Assert.Equal(1, record!.TurnCount);
+        ChatSessionCompactionRecord compaction = Assert.Single(record.Compactions);
+        Assert.Equal("cmp-legacy", compaction.Id);
+        Assert.Equal(CompactionMarker.CompactionKind, compaction.Kind);
+        Assert.Equal("", compaction.Label);
+
+        var h = new SessionHarness(temp, store: store, clock: clock);
+        await using (h)
+        {
+            await h.Orch.StartAsync(CancellationToken.None);
+
+            (_, _, _, IReadOnlyList<TurnRecord> turns, IReadOnlyList<CompactionMarker> markers) =
+                Assert.Single(h.Sink.Restores);
+            Assert.Single(turns);
+            CompactionMarker marker = Assert.Single(markers);
+            Assert.Equal("turn-1", marker.AfterTurnId);
+            Assert.Equal(CompactionMarker.CompactionKind, marker.Kind);
+            Assert.Equal("compaction", marker.Reason);
+            Assert.Equal("", marker.Label);
         }
     }
 
@@ -1240,6 +1448,7 @@ public sealed class CopilotOrchestratorSessionTests
             await h.Orch.ReloadProfilePromptAsync(profile, "updated prompt");
 
             Assert.Empty(h.Sink.SessionResets);
+            Assert.Empty(h.Sink.ContextReloads);
             await h.Orch.CloseAsync();
 
             ChatSessionSummary summary = Assert.Single(h.Store!.ListSessions(profile));
@@ -1248,6 +1457,7 @@ public sealed class CopilotOrchestratorSessionTests
                 h.Store.LoadSession(profile, summary.Id));
             Assert.False(record.Meta.Closed);
             Assert.Equal(1, record.TurnCount);
+            Assert.Empty(record.Compactions);
         }
     }
 

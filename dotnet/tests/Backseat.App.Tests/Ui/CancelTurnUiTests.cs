@@ -446,7 +446,9 @@ public sealed class CancelTurnUiTests
                         Assert.Equal("CancelMessageButton", AutomationProperties.GetAutomationId(cancel));
                         AssertNoClipping(cancel, view, width, $"{scenario.Label} CancelButton");
                         SolidColorBrush bg = Assert.IsType<SolidColorBrush>(cancel.Background);
-                        Assert.Equal(Color.FromRgb(0x2b, 0x1c, 0x20), bg.Color);
+                        SolidColorBrush expectedErrorBg = Assert.IsType<SolidColorBrush>(
+                            Application.Current!.FindResource("StateErrorBgBrush"));
+                        Assert.Equal(expectedErrorBg.Color, bg.Color);
                     }
 
                     TurnBubbleControl? bubble = FindVisualChildren<TurnBubbleControl>(view).FirstOrDefault();

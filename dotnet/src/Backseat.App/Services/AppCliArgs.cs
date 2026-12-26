@@ -7,14 +7,14 @@ namespace Backseat.App.Services;
 /// Parsed command line surface for Backseat.App:
 /// <c>--config &lt;path&gt;</c>, <c>--profile &lt;key&gt;</c>,
 /// <c>--test-hotkeys [seconds]</c> (also <c>--seconds N</c>),
-/// <c>--list-devices</c>, <c>--help</c>, and <c>--version</c>.
+/// <c>--list-devices</c>, <c>--fresh-onboarding</c>, <c>--help</c>, and <c>--version</c>.
 /// </summary>
 public sealed class AppCliArgs
 {
     public const double DefaultTestHotkeysSeconds = 10.0;
 
     public const string UsageLine =
-        "Usage: Backseat.App [--config <path>] [--profile <key>] [--test-hotkeys [seconds]] [--list-devices] [--help] [--version]";
+        "Usage: Backseat.App [--config <path>] [--profile <key>] [--test-hotkeys [seconds]] [--list-devices] [--fresh-onboarding] [--help] [--version]";
 
     private const string ParameterArgsSuffix = " (Parameter 'args')";
 
@@ -24,6 +24,7 @@ public sealed class AppCliArgs
         + "  --profile <key>          Start on a [profiles.<key>] profile" + Environment.NewLine
         + "  --test-hotkeys [seconds] Hotkey diagnostics window (default 10 s)" + Environment.NewLine
         + "  --list-devices           Print audio input and output devices" + Environment.NewLine
+        + "  --fresh-onboarding       Open the full 4-step setup wizard on launch" + Environment.NewLine
         + "  --help                   Show this help" + Environment.NewLine
         + "  --version                Show the application version";
 
@@ -38,6 +39,8 @@ public sealed class AppCliArgs
     public double TestHotkeysSeconds { get; init; } = DefaultTestHotkeysSeconds;
 
     public bool ListDevices { get; init; }
+
+    public bool FreshOnboarding { get; init; }
 
     public bool ShowHelp { get; init; }
 
@@ -100,6 +103,7 @@ public sealed class AppCliArgs
         bool testHotkeys = false;
         double testSeconds = DefaultTestHotkeysSeconds;
         bool listDevices = false;
+        bool freshOnboarding = false;
         bool showHelp = false;
         bool showVersion = false;
 
@@ -188,6 +192,12 @@ public sealed class AppCliArgs
                 continue;
             }
 
+            if (string.Equals(arg, "--fresh-onboarding", StringComparison.Ordinal))
+            {
+                freshOnboarding = true;
+                continue;
+            }
+
             if (arg is "--help" or "-h")
             {
                 showHelp = true;
@@ -218,6 +228,7 @@ public sealed class AppCliArgs
             TestHotkeys = testHotkeys,
             TestHotkeysSeconds = testSeconds,
             ListDevices = listDevices,
+            FreshOnboarding = freshOnboarding,
             ShowHelp = showHelp,
             ShowVersion = showVersion,
         };

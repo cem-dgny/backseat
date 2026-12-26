@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Threading;
 using Backseat.App.Infrastructure;
+using Backseat.App.Themes;
 using Backseat.App.ViewModels;
 using Backseat.Core.Audio;
 using Backseat.Core.Config;
@@ -49,6 +50,8 @@ public sealed class StartupOptions
     public double TestHotkeysSeconds { get; init; } = AppCliArgs.DefaultTestHotkeysSeconds;
 
     public bool ListDevices { get; init; }
+
+    public bool FreshOnboarding { get; init; }
 
     public string? RepositoryRoot { get; init; }
 
@@ -138,6 +141,8 @@ public sealed class AppHostDependencies
     public HttpMessageHandler? HttpMessageHandler { get; init; }
 
     public ICliProviderDetector? CliProviderDetector { get; init; }
+
+    public IMobalyticsBuildFetcher? MobalyticsBuildFetcher { get; init; }
 }
 
 /// <summary>
@@ -186,6 +191,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private readonly IClipboardWatcher _clipboardWatcher;
     private readonly ClipboardAutoStageController _clipboardAutoStage;
     private readonly IPob2BuildService _pob2BuildService;
+    private readonly OnboardingViewModel _onboarding;
+    private readonly bool _freshOnboarding;
+    private bool _pendingPersonalizeAfterOnboarding;
     private readonly IDisposable? _profileSubscription;
     private readonly bool _ownsLogger;
     private readonly bool _ownsRpcServer;
@@ -232,11 +240,14 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         string? profileOverride = !string.IsNullOrWhiteSpace(options.Profile)
             ? options.Profile
             : cli.Profile;
+        _freshOnboarding = options.FreshOnboarding || cli.FreshOnboarding;
 
         Logger = deps.Logger ?? new RotatingFileLogger(options.LogDirectory ?? AppPaths.LogsDirectory);
         _ownsLogger = deps.Logger is null;
         LoggerDirectory = Logger.LogDirectory;
         _httpMessageHandler = deps.HttpMessageHandler;
+        MobalyticsBuildFetcher = deps.MobalyticsBuildFetcher
+            ?? new MobalyticsBuildFetcher(deps.HttpMessageHandler);
         SecretStore = deps.SecretStore ?? new WindowsCredentialSecretStore();
         _secretStoreForUi = new SecretRegisteringStore(SecretStore, this);
         CodexRuntime = deps.CodexRuntimeManager ?? new CodexRuntimeManager(
@@ -354,6 +365,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             ? AppPaths.SessionWorkdir
             : Path.GetFullPath(options.SessionWorkdir);
         Dispatcher = deps.Dispatcher ?? ResolveDispatcher();
+        ApplyThemeLive(Config.Ui.Theme);
         _toasts = new ToastService(Dispatcher);
 
         if (Config.Memory.Enabled)
@@ -740,6 +752,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             onAutoStageConfigChanged: () => _clipboardAutoStage.NotifyConfigChanged(),
             onPob2PathChanged: HandlePob2PathChanged,
             onTtsEngineChanged: onTtsEngineChanged,
+            onThemeChanged: ApplyThemeLive,
             controllerHotkeys: ControllerHotkeys);
 
         var guideStore = new GuideStore(
@@ -791,18 +804,79 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             ?? new CliProviderDetector(resolveBinary: ResolveCliBinary);
         ProviderDetector = providerDetector;
         ShellViewModel? shellRef = null;
+        OnboardingGameStepViewModel? gameStepSlot = null;
+        var gameStep = new OnboardingGameStepViewModel(
+            discoverClientLog: () => ClientLogDiscovery.DiscoverClientLog(),
+            importGuideFileAsync: (path, ct) => ImportOnboardingGuideFileAsync(gameStepSlot, path, ct),
+            downloadMobalyticsGuideAsync: (url, ct) => DownloadOnboardingMobalyticsGuideAsync(gameStepSlot, url, ct),
+            createCustomGameAsync: CreateOnboardingCustomGameAsync,
+            applySettingsAsync: ApplyOnboardingGameSettingsAsync,
+            openExternalUrl: OpenOnboardingExternalUrl,
+            dispatcher: Dispatcher);
+        gameStepSlot = gameStep;
+        var voiceStep = new OnboardingVoiceStepViewModel(
+            audioDevices: AudioDevices,
+            audioTest: AudioTestService,
+            voicePreview: VoicePreviewService,
+            pocketModels: PocketTtsModelManager,
+            supertonicModels: SupertonicModelManager,
+            applySettingsAsync: ApplyOnboardingVoiceSettingsAsync,
+            dispatcher: Dispatcher);
+        var controlsStep = new OnboardingControlsStepViewModel(
+            controllerHotkeys: ControllerHotkeys,
+            applySettingsAsync: ApplyOnboardingControlsSettingsAsync,
+            dispatcher: Dispatcher);
+        gameStep.LoadFromConfig(Config);
+        voiceStep.LoadFromConfig(Config);
+        controlsStep.LoadFromConfig(Config);
         var onboardingVm = new OnboardingViewModel(
             codexRuntime: CodexRuntime,
             secretStore: _secretStoreForUi,
             testApiKeyAsync: TestOnboardingApiKeyAsync,
             detectClisAsync: DetectOnboardingClisAsync,
-            isReentry: false);
+            isReentry: false,
+            gameStep: gameStep,
+            voiceStep: voiceStep,
+            controlsStep: controlsStep,
+            onFullWizardCompleted: () =>
+            {
+                _pendingPersonalizeAfterOnboarding = false;
+                PersistOnboardingState(static state => state with
+                {
+                    OnboardingCompleted = true,
+                    OnboardingDismissed = false,
+                    OnboardingVersion = 2,
+                });
+            },
+            isAiOnlyReentry: false,
+            onCompleteAndPersonalize: () =>
+            {
+                _pendingPersonalizeAfterOnboarding = true;
+                PersistOnboardingState(static state => state with
+                {
+                    OnboardingCompleted = true,
+                    OnboardingDismissed = false,
+                    OnboardingVersion = 2,
+                });
+            });
+        _onboarding = onboardingVm;
 
         void OpenOnboardingWizard()
         {
-            onboardingVm.IsReentry = true;
-            onboardingVm.ReturnToChoice();
+            onboardingVm.PrepareForAiOnlyReentry();
             shellRef?.ShowOnboarding(onboardingVm);
+        }
+
+        void OpenFullOnboardingWizard()
+        {
+            bool aiConnected = HasSavedApiKey() || HasDetectedCliProvider();
+            onboardingVm.PrepareForFullReentry(
+                Config,
+                aiConnected,
+                FormatOnboardingAiProviderLabel(Config.Llm.Provider),
+                Config.Llm.Model);
+            shellRef?.ShowOnboarding(onboardingVm);
+            _ = RefreshOnboardingVoiceDevicesAsync(onboardingVm.VoiceStep);
         }
 
         if (clientLogTracker is not null)
@@ -836,7 +910,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             initialCompanionWidth: storedWindowState.State.CompanionWidth,
             onCompanionWidthChanged: SaveCompanionWidth,
             createQuickGame: QuickAddGameAsync,
-            resourceLinksStore: ResourceLinksStore);
+            resourceLinksStore: ResourceLinksStore,
+            firstRunHintsDismissed: storedWindowState.State.FirstRunHintsDismissed,
+            onFirstRunHintsDismissed: DismissFirstRunHints);
         var guidesVm = new GuidesViewModel(
             Dispatcher,
             _toasts,
@@ -885,7 +961,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                     providerKey,
                     string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
                     ct),
-            openOnboardingWizard: OpenOnboardingWizard);
+            openOnboardingWizard: OpenOnboardingWizard,
+            openFullOnboarding: OpenFullOnboardingWizard);
         settingsVmRef = settingsVm;
         shellRef = new ShellViewModel(
             Dispatcher,
@@ -909,6 +986,12 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         WireOnboarding(onboardingVm);
         if (ShouldShowOnboarding())
         {
+            if (gameStep.IsPoe2Selected)
+            {
+                gameStep.AutoStageCopiedItems = true;
+                controlsStep.UpdateAutoStageHint(true);
+            }
+
             Shell.ShowOnboarding(onboardingVm);
         }
 
@@ -935,6 +1018,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     public IChatSessionStore SessionStore { get; }
 
+    public IMobalyticsBuildFetcher MobalyticsBuildFetcher { get; }
+
     public ICodexRuntimeManager CodexRuntime { get; }
 
     public ISecretStore SecretStore { get; }
@@ -954,6 +1039,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     public UiEventBus Bus { get; }
 
     public ShellViewModel Shell { get; }
+
+    public OnboardingViewModel Onboarding => _onboarding;
 
     private void RegisterSecretValue(string? secret)
     {
@@ -1236,6 +1323,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     private bool ShouldShowOnboarding()
     {
+        if (_freshOnboarding)
+        {
+            return true;
+        }
+
         UiWindowState state = WindowStateStore.Load().State;
         if (state.OnboardingCompleted || state.OnboardingDismissed)
         {
@@ -1256,14 +1348,40 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             ApplyOnboardingProviderSelection(providerKey, preferredModel);
         onboarding.OnboardingFinished += (_, _) =>
         {
-            PersistOnboardingState(static state => state with { OnboardingCompleted = true });
+            PersistOnboardingState(static state => state with
+            {
+                OnboardingCompleted = true,
+                OnboardingDismissed = false,
+                OnboardingVersion = 2,
+            });
             Shell.HideOnboarding();
+            if (_pendingPersonalizeAfterOnboarding)
+            {
+                _pendingPersonalizeAfterOnboarding = false;
+                Shell.ShowLive();
+                TriggerPostOnboardingPersonalize();
+            }
         };
         onboarding.OnboardingSkipped += (_, _) =>
         {
+            _pendingPersonalizeAfterOnboarding = false;
             PersistOnboardingState(static state => state with { OnboardingDismissed = true });
             Shell.HideOnboarding();
         };
+    }
+
+    private void TriggerPostOnboardingPersonalize()
+    {
+        LiveViewModel live = Shell.Live;
+        if (!live.StartPlayerProfileInterviewCommand.CanExecute(null))
+        {
+            Logger.Warn(
+                "onboarding",
+                $"Skipped auto-starting player profile interview because Live command is unavailable (state={live.State}, supportsMemory={live.SupportsMemory}).");
+            return;
+        }
+
+        _ = live.StartPlayerProfileInterviewCommand.ExecuteAsync();
     }
 
     private void ApplyOnboardingProviderSelection(string providerKey, string? preferredModel)
@@ -1329,6 +1447,456 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             {
                 Logger.Warn("ui", "Could not persist onboarding state");
             }
+        }
+    }
+
+    private void PersistOnboardingActiveProfile(string profileKey)
+    {
+        if (string.IsNullOrWhiteSpace(profileKey))
+        {
+            return;
+        }
+
+        lock (_dismissStateGate)
+        {
+            UiWindowState state = WindowStateStore.Load().State;
+            if (string.Equals(state.ActiveProfile, profileKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!WindowStateStore.Save(state with { ActiveProfile = profileKey }))
+            {
+                Logger.Warn("ui", $"Could not persist active onboarding profile '{profileKey}'");
+            }
+        }
+    }
+
+    private string ResolveOnboardingGuideProfileKey(OnboardingGameStepViewModel? gameStep)
+    {
+        if (gameStep is not null)
+        {
+            if (gameStep.IsPoe2Selected && Config.Profiles.ContainsKey("poe2"))
+            {
+                return "poe2";
+            }
+
+            if (gameStep.IsGeneralSelected && Config.Profiles.ContainsKey("general"))
+            {
+                return "general";
+            }
+
+            if (gameStep.IsAnotherGameSelected)
+            {
+                string name = (gameStep.CustomGameName ?? string.Empty).Trim();
+                if (name.Length > 0)
+                {
+                    foreach (KeyValuePair<string, GameProfile> pair in Config.Profiles)
+                    {
+                        string displayName = (pair.Value?.DisplayName ?? string.Empty).Trim();
+                        if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)
+                            || (displayName.Length > 0
+                                && string.Equals(displayName, name, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            return pair.Key;
+                        }
+                    }
+                }
+            }
+        }
+
+        string active = (Config.ActiveProfileKey ?? string.Empty).Trim();
+        if (active.Length > 0 && Config.Profiles.ContainsKey(active))
+        {
+            return active;
+        }
+
+        foreach (string key in Config.Profiles.Keys)
+        {
+            return key;
+        }
+
+        return "poe2";
+    }
+
+    private async Task<OnboardingGuideImportResult> ImportOnboardingGuideFileAsync(
+        OnboardingGameStepViewModel? gameStep,
+        string filePath,
+        CancellationToken ct)
+    {
+        const string emptyPathMessage = "Choose a guide file to import.";
+        const string readFailedMessage = "Could not read that guide file. Check the path and try again.";
+        const string emptyContentMessage = "That guide file is empty.";
+        const string importFailedMessage = "Could not import that guide file.";
+
+        string trimmed = (filePath ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return new OnboardingGuideImportResult(false, null, 0, emptyPathMessage);
+        }
+
+        string extension = Path.GetExtension(trimmed).ToLowerInvariant();
+        if (extension.Length > 0 && extension is not ".md" and not ".markdown" and not ".txt" and not ".json")
+        {
+            return new OnboardingGuideImportResult(
+                false,
+                null,
+                0,
+                "Unsupported file format. Choose a text, Markdown, or JSON guide file.");
+        }
+
+        string content;
+        try
+        {
+            content = await File.ReadAllTextAsync(trimmed, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (
+            ex is IOException
+                or UnauthorizedAccessException
+                or NotSupportedException
+                or ArgumentException
+                or System.Security.SecurityException)
+        {
+            Logger.Warn("onboarding", $"Could not read onboarding guide file '{trimmed}': {ex.Message}");
+            return new OnboardingGuideImportResult(false, null, 0, readFailedMessage);
+        }
+
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return new OnboardingGuideImportResult(false, null, 0, emptyContentMessage);
+        }
+
+        string profileKey = ResolveOnboardingGuideProfileKey(gameStep);
+        GameProfile profile = Config.Profiles.TryGetValue(profileKey, out GameProfile? resolved)
+            && resolved is not null
+            ? resolved
+            : new GameProfile("poe2", "Path of Exile 2");
+        string markdown;
+        string title;
+        try
+        {
+            GuideImport imported = BuildGuideImporter.Import(content, null, profile);
+            markdown = imported.Markdown ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(markdown))
+            {
+                return new OnboardingGuideImportResult(false, null, 0, importFailedMessage);
+            }
+
+            title = string.IsNullOrWhiteSpace(imported.InferredName)
+                ? Path.GetFileNameWithoutExtension(trimmed)
+                : imported.InferredName.Trim();
+            if (title.Length == 0)
+            {
+                title = "Imported guide";
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("onboarding", $"Could not parse onboarding guide file '{trimmed}': {ex.Message}");
+            return new OnboardingGuideImportResult(false, null, 0, importFailedMessage);
+        }
+
+        int sections = CountOnboardingGuideSections(markdown);
+        try
+        {
+            await Guides.CreateAsync(
+                profileKey,
+                new GuideWritePayload
+                {
+                    Name = title,
+                    Content = markdown,
+                    Source = trimmed,
+                    Activate = true,
+                }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("onboarding", $"Could not save onboarding guide for '{profileKey}': {ex.Message}");
+            return new OnboardingGuideImportResult(false, null, 0, importFailedMessage);
+        }
+
+        return new OnboardingGuideImportResult(true, title, sections, $"Saved and activated {title}.");
+    }
+
+    private async Task<OnboardingGuideImportResult> DownloadOnboardingMobalyticsGuideAsync(
+        OnboardingGameStepViewModel? gameStep,
+        string url,
+        CancellationToken ct)
+    {
+        const string failedMessage =
+            "Could not download that build from Mobalytics. Open the build in your browser and import the saved file instead.";
+        const string emptyMessage =
+            "Mobalytics returned an empty build page. Open the build in your browser and import the saved file instead.";
+        const string saveFailedMessage =
+            "Could not save that Mobalytics build as a guide. Try importing the saved file instead.";
+
+        MobalyticsFetchResult fetched;
+        try
+        {
+            fetched = await MobalyticsBuildFetcher.FetchBuildAsync(url, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("onboarding", $"Mobalytics download failed: {ex.Message}");
+            return new OnboardingGuideImportResult(false, null, 0, failedMessage);
+        }
+
+        if (!fetched.Ok)
+        {
+            return new OnboardingGuideImportResult(
+                false,
+                null,
+                0,
+                fetched.ErrorMessage,
+                fetched.BlockedBySite);
+        }
+
+        string markdown = fetched.Markdown ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return new OnboardingGuideImportResult(false, null, 0, emptyMessage);
+        }
+
+        string title = string.IsNullOrWhiteSpace(fetched.Title)
+            ? "Mobalytics build"
+            : fetched.Title.Trim();
+        int sections = CountOnboardingGuideSections(markdown);
+        string profileKey = ResolveOnboardingGuideProfileKey(gameStep);
+        try
+        {
+            await Guides.CreateAsync(
+                profileKey,
+                new GuideWritePayload
+                {
+                    Name = title,
+                    Content = markdown,
+                    Source = string.IsNullOrWhiteSpace(fetched.SourceUrl) ? url : fetched.SourceUrl,
+                    Activate = true,
+                }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("onboarding", $"Could not save Mobalytics build guide for '{profileKey}': {ex.Message}");
+            return new OnboardingGuideImportResult(false, null, 0, saveFailedMessage);
+        }
+
+        return new OnboardingGuideImportResult(true, title, sections, $"Saved and activated {title}.");
+    }
+
+    private static int CountOnboardingGuideSections(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return 0;
+        }
+
+        int sections = 0;
+        foreach (string line in markdown.Split('\n'))
+        {
+            string trimmed = line.TrimStart();
+            if (trimmed.StartsWith("## ", StringComparison.Ordinal)
+                || trimmed.StartsWith("# ", StringComparison.Ordinal))
+            {
+                sections++;
+            }
+        }
+
+        return sections > 0 ? sections : 1;
+    }
+
+    private async Task<string> CreateOnboardingCustomGameAsync(string gameName, CancellationToken ct)
+    {
+        ProfileRecord record = await QuickAddGameAsync(gameName, ct).ConfigureAwait(false);
+        return record.Key;
+    }
+
+    private async Task ApplyOnboardingGameSettingsAsync(
+        OnboardingGameApplyRequest request,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ct.ThrowIfCancellationRequested();
+        string targetKey = (request.TargetProfileKey ?? string.Empty).Trim();
+        if (targetKey.Length == 0 || !Config.Profiles.ContainsKey(targetKey))
+        {
+            throw new KeyNotFoundException($"Unknown profile: {targetKey}");
+        }
+
+        bool alreadyActive = string.Equals(
+            (Config.ActiveProfileKey ?? string.Empty).Trim(),
+            targetKey,
+            StringComparison.Ordinal);
+        if (!alreadyActive)
+        {
+            try
+            {
+                await Profiles.ActivateProfileAsync(targetKey).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn(
+                    "onboarding",
+                    $"Could not switch active profile through orchestrator to '{targetKey}': {ex.Message}");
+                Config.ActiveProfileKey = targetKey;
+            }
+        }
+
+        PersistOnboardingActiveProfile(targetKey);
+        if (request.Choice == OnboardingGameChoice.Poe2)
+        {
+            string? clientLogPath = string.IsNullOrWhiteSpace(request.ClientLogPath)
+                ? null
+                : request.ClientLogPath!.Trim();
+            await Settings.PatchAsync(new ConfigPatch
+            {
+                Poe2 = new Poe2ConfigPatch
+                {
+                    ClientLogPath = clientLogPath,
+                    AutoStageCopiedItems = request.AutoStageCopiedItems,
+                },
+            }).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ApplyOnboardingVoiceSettingsAsync(
+        OnboardingVoiceApplyRequest request,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ct.ThrowIfCancellationRequested();
+        string engine = TtsEngineCatalog.NormalizeKey(request.TtsEngineId);
+        string language = TtsEngineCatalog.NormalizeSupertonicLanguage(request.SupertonicLanguage);
+        string inputDevice = string.IsNullOrWhiteSpace(request.InputDevice)
+            ? string.Empty
+            : request.InputDevice.Trim();
+        await Settings.PatchAsync(new ConfigPatch
+        {
+            Audio = new AudioConfigPatch
+            {
+                InputDevice = inputDevice,
+                TtsMuted = request.TtsMuted,
+            },
+            Tts = new TtsConfigPatch
+            {
+                Engine = engine,
+                SupertonicLanguage = language,
+            },
+        }).ConfigureAwait(false);
+    }
+
+    private async Task ApplyOnboardingControlsSettingsAsync(
+        OnboardingControlsApplyRequest request,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ct.ThrowIfCancellationRequested();
+        ControllerHotkeysConfigPatch patch = new()
+        {
+            Enabled = request.ControllerEnabled,
+            GlyphStyle = NormalizeOnboardingGlyphStyle(request.GlyphStyle),
+        };
+        if (request.ApplySafePreset
+            && request.ControllerEnabled
+            && AreOnboardingControllerChordsBlank(Config.ControllerHotkeys))
+        {
+            ControllerHotkeysConfig preset = ControllerHotkeysConfig.CreateSafePreset();
+            patch = patch with
+            {
+                Conversation = preset.Conversation,
+                PttVision = preset.PttVision,
+                PttClipboard = preset.PttClipboard,
+                PttVoiceOnly = preset.PttVoiceOnly,
+                StopSpeaking = preset.StopSpeaking,
+                ToggleMute = preset.ToggleMute,
+                SnapVision = preset.SnapVision,
+            };
+        }
+
+        await Settings.PatchAsync(new ConfigPatch
+        {
+            ControllerHotkeys = patch,
+        }).ConfigureAwait(false);
+    }
+
+    private static string NormalizeOnboardingGlyphStyle(string? value)
+    {
+        string normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
+        return normalized is "xbox" or "playstation" or "nintendo" ? normalized : "auto";
+    }
+
+    private static bool AreOnboardingControllerChordsBlank(ControllerHotkeysConfig? cfg)
+    {
+        if (cfg is null)
+        {
+            return true;
+        }
+
+        return string.IsNullOrWhiteSpace(cfg.Conversation)
+            && string.IsNullOrWhiteSpace(cfg.PttVision)
+            && string.IsNullOrWhiteSpace(cfg.PttClipboard)
+            && string.IsNullOrWhiteSpace(cfg.PttVoiceOnly)
+            && string.IsNullOrWhiteSpace(cfg.StopSpeaking)
+            && string.IsNullOrWhiteSpace(cfg.ToggleMute)
+            && string.IsNullOrWhiteSpace(cfg.SnapVision);
+    }
+
+    private void OpenOnboardingExternalUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)
+            || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || (uri.Host != "mobalytics.gg" && uri.Host != "www.mobalytics.gg"))
+        {
+            Logger.Warn("onboarding", $"Blocked non-allowlisted onboarding external URL: {url}");
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("onboarding", $"Could not open onboarding external URL: {ex.Message}");
+        }
+    }
+
+    private static string FormatOnboardingAiProviderLabel(string? providerKey)
+    {
+        string normalized = LlmProviderCatalog.NormalizeKey(providerKey);
+        return normalized switch
+        {
+            LlmProviderCatalog.Codex => "Signed in with ChatGPT",
+            LlmProviderCatalog.Gemini => "Google Gemini",
+            LlmProviderCatalog.OpenAi => "OpenAI",
+            LlmProviderCatalog.OpenRouter => "OpenRouter",
+            _ => normalized,
+        };
+    }
+
+    private async Task RefreshOnboardingVoiceDevicesAsync(OnboardingVoiceStepViewModel voiceStep)
+    {
+        try
+        {
+            await voiceStep.RefreshDevices().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("onboarding", $"Could not refresh onboarding voice devices: {ex.Message}");
         }
     }
 
@@ -1711,7 +2279,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         DisposeQuietly(TextToSpeech, "text-to-speech");
         DisposeQuietly(Hotkeys, "hotkey listener");
         DisposeQuietly(ControllerHotkeys, "controller hotkey service");
+        DisposeQuietly(MobalyticsBuildFetcher, "mobalytics build fetcher");
 
+        await DisposeUiResourceAsync(() => _onboarding.Dispose(), "onboarding").ConfigureAwait(false);
         await DisposeUiResourceAsync(() => Shell.Dispose(), "shell").ConfigureAwait(false);
         await DisposeUiResourceAsync(
             () => DisposeQuietly(HotkeyDiagnostics, "hotkey diagnostics"),
@@ -1825,6 +2395,24 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 Logger.Warn(
                     "ui",
                     $"Could not persist dismissed player profile prompt for '{normalized}'");
+            }
+        }
+    }
+
+    private void DismissFirstRunHints()
+    {
+        lock (_dismissStateGate)
+        {
+            UiWindowState state = WindowStateStore.Load().State;
+            if (state.FirstRunHintsDismissed)
+            {
+                return;
+            }
+
+            UiWindowState updated = state with { FirstRunHintsDismissed = true };
+            if (!WindowStateStore.Save(updated))
+            {
+                Logger.Warn("ui", "Could not persist dismissed first-run hints state");
             }
         }
     }
@@ -2286,6 +2874,32 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         }
 
         return new ImmediateUiDispatcher();
+    }
+
+    private void ApplyThemeLive(string? themeKey)
+    {
+        // Headless hosts and tests inject a non-WPF IUiDispatcher. Never reach across
+        // into Application.Current.Dispatcher from a synthetic dispatcher thread.
+        if (Dispatcher is not WpfUiDispatcher)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                ThemePaletteService.ApplyTheme(themeKey);
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(() => ThemePaletteService.ApplyTheme(themeKey));
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("ui", $"Failed to apply UI theme '{themeKey}': {ex.Message}", ex);
+        }
     }
 
     private void RefreshTtsEngineStatus(SwitchableTextToSpeech switchableTts)

@@ -129,6 +129,7 @@ public sealed class StatelessGeneralAndQuickAddStaTests
             string[] overviewTexts = VisibleTexts(panel);
             Assert.Contains("Stateless", overviewTexts);
             Assert.DoesNotContain("0 files", overviewTexts);
+            Assert.DoesNotContain("No notes yet", overviewTexts);
             Assert.DoesNotContain(overviewTexts, text => text.Contains('\u2014'));
 
             // Drill into Memory sub-view: no Personalize button, no MemoryBrowser, shows StatelessMemoryCard.
@@ -137,7 +138,7 @@ public sealed class StatelessGeneralAndQuickAddStaTests
             {
                 Layout(panel, width, 680);
                 SubViewHeaderControl header = FindNamed<SubViewHeaderControl>(panel, "CompanionSubViewHeader");
-                Button personalize = FindButton(header, "Personalize memory");
+                Button personalize = FindButton(header, "Personalize");
                 Assert.Equal(Visibility.Collapsed, personalize.Visibility);
 
                 Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(panel, "ActiveMemoryPanel").Visibility);
@@ -161,14 +162,14 @@ public sealed class StatelessGeneralAndQuickAddStaTests
             // After switching to Factorio, Companion shows active Memory browser + Personalize.
             companion.ApplySnapshot(NamedGameSnapshot("factorio", "Factorio"));
             Layout(panel, 320, 680);
-            Assert.Contains("1 file", VisibleTexts(panel));
+            Assert.Contains("1 saved note", VisibleTexts(panel));
 
             companion.NavigateTo(CompanionSubView.Memory);
             Layout(panel, 320, 680);
             Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(panel, "ActiveMemoryPanel").Visibility);
             Assert.Equal(Visibility.Collapsed, FindNamed<Border>(panel, "StatelessMemoryCard").Visibility);
             SubViewHeaderControl activeHeader = FindNamed<SubViewHeaderControl>(panel, "CompanionSubViewHeader");
-            Assert.Equal(Visibility.Visible, FindButton(activeHeader, "Personalize memory").Visibility);
+            Assert.Equal(Visibility.Visible, FindButton(activeHeader, "Personalize").Visibility);
         });
     }
 

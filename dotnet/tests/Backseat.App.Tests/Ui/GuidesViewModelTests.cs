@@ -58,7 +58,9 @@ Keep it simple.
         Assert.False(harness.Vm.HasLoadError);
         Assert.Equal("Path of Exile 2", harness.Vm.HeaderMeta);
         Assert.Equal("profiles/poe2.md", harness.Vm.ProfilePath);
-        Assert.Equal("profiles/poe2.md \u00b7 Saved", harness.Vm.EditorStatus);
+        Assert.Equal("Act 1 Starter \u00b7 Saved", harness.Vm.EditorStatus);
+        Assert.Equal("Build guide text for Path of Exile 2", harness.Vm.EditorAutomationName);
+        Assert.DoesNotContain("build.md", GuidesViewModel.BuildGuidePromptText, StringComparison.OrdinalIgnoreCase);
 
         Assert.Equal(2, harness.Vm.Guides.Count);
         Assert.Equal("g1", harness.Vm.ActiveGuideId);
@@ -290,8 +292,9 @@ Keep it simple.
         await harness.Vm.EnsureLoadedAsync();
         Assert.True(harness.Vm.ShowEmptyNoGuides);
         Assert.Equal(
-            "Add a build guide from .md or .build files, or paste Markdown notes for Path of Exile 2.",
+            "Add a build guide from a link, guide file, or pasted build notes for Path of Exile 2.",
             harness.Vm.NoGuidesMessage);
+        Assert.Equal("Path of Exile 2 \u00b7 Saved", harness.Vm.EditorStatus);
 
         harness.Vm.OpenAddGuideCommand.Execute(null);
         Assert.True(harness.Vm.IsAddPanel);
@@ -517,14 +520,14 @@ Keep it simple.
         Assert.True(harness.Vm.IsEditMode);
         Assert.False(harness.Vm.IsDirty);
         Assert.Equal(Poe2Markdown, harness.Vm.Draft);
-        Assert.Equal("profiles/poe2.md \u00b7 Saved", harness.Vm.EditorStatus);
+        Assert.Equal("Act 1 Starter \u00b7 Saved", harness.Vm.EditorStatus);
         Assert.False(harness.Vm.SaveCommand.CanExecute(null));
         Assert.False(harness.Vm.RevertCommand.CanExecute(null));
 
         string updated = Poe2Markdown + "\n## Act 3\n- Extra note";
         harness.Vm.Draft = updated;
         Assert.True(harness.Vm.IsDirty);
-        Assert.Equal("profiles/poe2.md \u00b7 Unsaved changes", harness.Vm.EditorStatus);
+        Assert.Equal("Act 1 Starter \u00b7 Unsaved changes", harness.Vm.EditorStatus);
         Assert.True(harness.Vm.ShowRevertSaveHeader);
         Assert.True(harness.Vm.SaveCommand.CanExecute(null));
         Assert.True(harness.Vm.RevertCommand.CanExecute(null));
@@ -542,7 +545,7 @@ Keep it simple.
         harness.Vm.RevertCommand.Execute(null);
         Assert.False(harness.Vm.IsDirty);
         Assert.Equal(Poe2Markdown, harness.Vm.Draft);
-        Assert.Equal("profiles/poe2.md \u00b7 Saved", harness.Vm.EditorStatus);
+        Assert.Equal("Act 1 Starter \u00b7 Saved", harness.Vm.EditorStatus);
     }
 
     [Fact]

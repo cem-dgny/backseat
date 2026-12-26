@@ -1,82 +1,115 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime"
+                    xmlns:themes="clr-namespace:Backseat.App.Themes">
 
-    <!-- Surfaces (DESIGN.md locked values) -->
-    <Color x:Key="BgSidebar">#111214</Color>
-    <Color x:Key="BgCanvas">#17181c</Color>
-    <Color x:Key="BgPanel">#14151a</Color>
-    <Color x:Key="BgCard">#1f2127</Color>
-    <Color x:Key="BgHover">#272a32</Color>
-    <Color x:Key="BgActive">#2e3139</Color>
-    <Color x:Key="BgInset">#0f1013</Color>
+    <!-- Carbon & Cobalt Surfaces (DESIGN.md locked values) -->
+    <Color x:Key="BgFrame">#0b0b0c</Color>
+    <Color x:Key="BgInset">#0d0d0e</Color>
+    <Color x:Key="BgSidebar">#121213</Color>
+    <Color x:Key="BgPanel">#151516</Color>
+    <Color x:Key="BgCanvas">#181819</Color>
+    <Color x:Key="BgComposer">#1f2022</Color>
+    <Color x:Key="BgCard">#232325</Color>
+    <Color x:Key="BgUserBubble">#232325</Color>
+    <Color x:Key="BgHover">#2b2b2e</Color>
+    <Color x:Key="BgActive">#34353a</Color>
 
-    <SolidColorBrush x:Key="BgSidebarBrush" Color="{StaticResource BgSidebar}" />
-    <SolidColorBrush x:Key="BgCanvasBrush" Color="{StaticResource BgCanvas}" />
-    <SolidColorBrush x:Key="BgPanelBrush" Color="{StaticResource BgPanel}" />
-    <SolidColorBrush x:Key="BgCardBrush" Color="{StaticResource BgCard}" />
-    <SolidColorBrush x:Key="BgHoverBrush" Color="{StaticResource BgHover}" />
-    <SolidColorBrush x:Key="BgActiveBrush" Color="{StaticResource BgActive}" />
-    <SolidColorBrush x:Key="BgInsetBrush" Color="{StaticResource BgInset}" />
+    <SolidColorBrush x:Key="BgFrameBrush" Color="{Binding Path=[BgFrame], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgInsetBrush" Color="{Binding Path=[BgInset], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgSidebarBrush" Color="{Binding Path=[BgSidebar], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgPanelBrush" Color="{Binding Path=[BgPanel], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgCanvasBrush" Color="{Binding Path=[BgCanvas], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgComposerBrush" Color="{Binding Path=[BgComposer], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgCardBrush" Color="{Binding Path=[BgCard], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgUserBubbleBrush" Color="{Binding Path=[BgUserBubble], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgHoverBrush" Color="{Binding Path=[BgHover], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BgActiveBrush" Color="{Binding Path=[BgActive], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
-    <!-- Dividers and subtle fills -->
-    <Color x:Key="Divider">#25272e</Color>
-    <Color x:Key="FillKey">#12FFFFFF</Color>
-    <Color x:Key="FillTrack">#363943</Color>
+    <!-- Dividers, hairline rims, and subtle fills -->
+    <Color x:Key="Divider">#2b2b2e</Color>
+    <Color x:Key="BorderRim">#3f3f44</Color>
+    <Color x:Key="FillKey">#13F4F4F5</Color>
+    <Color x:Key="KeyFg">#b4b6bd</Color>
+    <Color x:Key="FillTrack">#34353a</Color>
     <Color x:Key="Scrim">#80000000</Color>
 
-    <SolidColorBrush x:Key="DividerBrush" Color="{StaticResource Divider}" />
-    <SolidColorBrush x:Key="FillKeyBrush" Color="{StaticResource FillKey}" />
-    <SolidColorBrush x:Key="FillTrackBrush" Color="{StaticResource FillTrack}" />
-    <SolidColorBrush x:Key="ScrimBrush" Color="{StaticResource Scrim}" />
+    <SolidColorBrush x:Key="DividerBrush" Color="{Binding Path=[Divider], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="BorderRimBrush" Color="{Binding Path=[BorderRim], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="FillKeyBrush" Color="{Binding Path=[FillKey], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="KeyFgBrush" Color="{Binding Path=[KeyFg], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="FillTrackBrush" Color="{Binding Path=[FillTrack], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="ScrimBrush" Color="{Binding Path=[Scrim], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
     <!-- Typography colors -->
-    <Color x:Key="TextPrimary">#eceef2</Color>
-    <Color x:Key="TextSecondary">#b6bbc4</Color>
-    <Color x:Key="TextMuted">#8c929d</Color>
+    <Color x:Key="TextPrimary">#f4f4f5</Color>
+    <Color x:Key="TextSecondary">#c8c9cd</Color>
+    <Color x:Key="TextMuted">#97989f</Color>
 
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimary}" />
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondary}" />
-    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMuted}" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{Binding Path=[TextPrimary], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{Binding Path=[TextSecondary], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="{Binding Path=[TextMuted], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
-    <!-- Brand accent -->
-    <Color x:Key="Accent">#5b9cf6</Color>
-    <Color x:Key="AccentHover">#7db1f8</Color>
-    <Color x:Key="AccentFg">#0b1220</Color>
-    <Color x:Key="AccentTint">#245b9cf6</Color>
+    <!-- Studio Cobalt brand accent (calibrated dark-mode CTA fill + luminous ink) -->
+    <Color x:Key="AccentCta">#0e67b5</Color>
+    <Color x:Key="AccentCtaHover">#1474c7</Color>
+    <Color x:Key="AccentCtaPressed">#0b5394</Color>
+    <Color x:Key="AccentCtaFg">#ffffff</Color>
+    <Color x:Key="AccentRim">#2e8ae0</Color>
 
-    <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource Accent}" />
-    <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource AccentHover}" />
-    <SolidColorBrush x:Key="AccentFgBrush" Color="{StaticResource AccentFg}" />
-    <SolidColorBrush x:Key="AccentTintBrush" Color="{StaticResource AccentTint}" />
+    <Color x:Key="Accent">#58aff8</Color>
+    <Color x:Key="AccentInk">#58aff8</Color>
+    <Color x:Key="AccentHover">#7ac1fa</Color>
+    <Color x:Key="AccentFg">#0b1929</Color>
+    <Color x:Key="AccentTint">#291476d2</Color>
+    <Color x:Key="AccentBorder">#4d58aff8</Color>
+
+    <SolidColorBrush x:Key="AccentCtaBrush" Color="{Binding Path=[AccentCta], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentCtaHoverBrush" Color="{Binding Path=[AccentCtaHover], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentCtaPressedBrush" Color="{Binding Path=[AccentCtaPressed], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentCtaFgBrush" Color="{Binding Path=[AccentCtaFg], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentRimBrush" Color="{Binding Path=[AccentRim], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+
+    <SolidColorBrush x:Key="AccentBrush" Color="{Binding Path=[Accent], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentInkBrush" Color="{Binding Path=[AccentInk], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="{Binding Path=[AccentHover], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentFgBrush" Color="{Binding Path=[AccentFg], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentTintBrush" Color="{Binding Path=[AccentTint], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AccentBorderBrush" Color="{Binding Path=[AccentBorder], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
     <!-- Semantic copilot states -->
-    <Color x:Key="StateReady">#48b86e</Color>
-    <Color x:Key="StateListening">#f0704f</Color>
-    <Color x:Key="StateThinking">#e8ad3e</Color>
-    <Color x:Key="StateSpeaking">#5b9cf6</Color>
-    <Color x:Key="StateStarting">#9ba2ad</Color>
-    <Color x:Key="StateError">#f2555d</Color>
-    <Color x:Key="StateErrorBg">#2b1c20</Color>
+    <Color x:Key="StateReady">#4ac487</Color>
+    <Color x:Key="StateListening">#f27468</Color>
+    <Color x:Key="StateThinking">#e8be6c</Color>
+    <Color x:Key="StateSpeaking">#58aff8</Color>
+    <Color x:Key="StateStarting">#9b9da6</Color>
+    <Color x:Key="StateError">#f47179</Color>
+    <Color x:Key="StateErrorBg">#32161a</Color>
+    <Color x:Key="StateErrorHoverBg">#421d23</Color>
+    <Color x:Key="StateErrorPressedBg">#261013</Color>
+    <Color x:Key="StateErrorBorder">#61f47179</Color>
 
-    <SolidColorBrush x:Key="StateReadyBrush" Color="{StaticResource StateReady}" />
-    <SolidColorBrush x:Key="StateListeningBrush" Color="{StaticResource StateListening}" />
-    <SolidColorBrush x:Key="StateThinkingBrush" Color="{StaticResource StateThinking}" />
-    <SolidColorBrush x:Key="StateSpeakingBrush" Color="{StaticResource StateSpeaking}" />
-    <SolidColorBrush x:Key="StateStartingBrush" Color="{StaticResource StateStarting}" />
-    <SolidColorBrush x:Key="StateErrorBrush" Color="{StaticResource StateError}" />
-    <SolidColorBrush x:Key="StateErrorBgBrush" Color="{StaticResource StateErrorBg}" />
+    <SolidColorBrush x:Key="StateReadyBrush" Color="{Binding Path=[StateReady], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateListeningBrush" Color="{Binding Path=[StateListening], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateThinkingBrush" Color="{Binding Path=[StateThinking], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateSpeakingBrush" Color="{Binding Path=[StateSpeaking], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateStartingBrush" Color="{Binding Path=[StateStarting], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateErrorBrush" Color="{Binding Path=[StateError], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateErrorBgBrush" Color="{Binding Path=[StateErrorBg], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateErrorHoverBgBrush" Color="{Binding Path=[StateErrorHoverBg], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateErrorPressedBgBrush" Color="{Binding Path=[StateErrorPressedBg], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="StateErrorBorderBrush" Color="{Binding Path=[StateErrorBorder], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
     <!-- PoE2 rarity tints -->
-    <Color x:Key="RarityNormal">#d9dce2</Color>
-    <Color x:Key="RarityMagic">#8eaaf2</Color>
-    <Color x:Key="RarityRare">#e7cf6f</Color>
-    <Color x:Key="RarityUnique">#de8c4c</Color>
+    <Color x:Key="RarityNormal">#e0e1e6</Color>
+    <Color x:Key="RarityMagic">#85b8ff</Color>
+    <Color x:Key="RarityRare">#ecd379</Color>
+    <Color x:Key="RarityUnique">#ea9a5d</Color>
 
-    <SolidColorBrush x:Key="RarityNormalBrush" Color="{StaticResource RarityNormal}" />
-    <SolidColorBrush x:Key="RarityMagicBrush" Color="{StaticResource RarityMagic}" />
-    <SolidColorBrush x:Key="RarityRareBrush" Color="{StaticResource RarityRare}" />
-    <SolidColorBrush x:Key="RarityUniqueBrush" Color="{StaticResource RarityUnique}" />
+    <SolidColorBrush x:Key="RarityNormalBrush" Color="{Binding Path=[RarityNormal], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="RarityMagicBrush" Color="{Binding Path=[RarityMagic], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="RarityRareBrush" Color="{Binding Path=[RarityRare], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="RarityUniqueBrush" Color="{Binding Path=[RarityUnique], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
     <!-- Native Windows typography -->
     <FontFamily x:Key="FontUi">Segoe UI Variable Text, Segoe UI</FontFamily>
@@ -91,7 +124,7 @@
     <sys:Double x:Key="FsLg">16</sys:Double>
     <sys:Double x:Key="FsXl">20</sys:Double>
 
-    <!-- 4px spacing grid -->
+    <!-- 4px spacing grid and layout measures -->
     <sys:Double x:Key="Sp1">4</sys:Double>
     <sys:Double x:Key="Sp2">8</sys:Double>
     <sys:Double x:Key="Sp3">12</sys:Double>
@@ -99,12 +132,14 @@
     <sys:Double x:Key="Sp5">20</sys:Double>
     <sys:Double x:Key="Sp6">24</sys:Double>
     <sys:Double x:Key="Sp8">32</sys:Double>
+    <sys:Double x:Key="LaneMaxWidth">780</sys:Double>
+    <sys:Double x:Key="PageMaxWidth">1080</sys:Double>
 
     <!-- Repeated thickness presets derived from the spacing grid -->
     <Thickness x:Key="PadCard">16</Thickness>
     <Thickness x:Key="PadView">24</Thickness>
     <Thickness x:Key="PadButton">16,8</Thickness>
-    <Thickness x:Key="PadButtonSm">8,4</Thickness>
+    <Thickness x:Key="PadButtonSm">10,5</Thickness>
     <Thickness x:Key="PadControl">12,8</Thickness>
     <Thickness x:Key="PadControlSm">8,4</Thickness>
     <Thickness x:Key="PadInset">12</Thickness>
@@ -112,6 +147,8 @@
     <Thickness x:Key="PadKeycap">4,0</Thickness>
     <Thickness x:Key="PadPill">12,4</Thickness>
     <Thickness x:Key="PadList">4</Thickness>
+    <Thickness x:Key="PadComposer">13,12,13,10</Thickness>
+    <Thickness x:Key="PadUserBubble">15,10</Thickness>
 
     <!-- Radii -->
     <CornerRadius x:Key="RXs">4</CornerRadius>
@@ -119,6 +156,9 @@
     <CornerRadius x:Key="RMd">8</CornerRadius>
     <CornerRadius x:Key="RLg">10</CornerRadius>
     <CornerRadius x:Key="RXl">14</CornerRadius>
+    <CornerRadius x:Key="R2Xl">16</CornerRadius>
+    <CornerRadius x:Key="RUserBubble">16,16,5,16</CornerRadius>
+    <CornerRadius x:Key="RFull">999</CornerRadius>
 
     <!-- Elevation: popovers, dialogs, and toasts only -->
     <DropShadowEffect x:Key="ShadowPop"

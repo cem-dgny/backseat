@@ -68,8 +68,11 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.False(vm.IsDirty);
         Assert.True(vm.IsDefault);
         Assert.True(vm.HasShippedDefaults);
+        Assert.False(vm.IsEditingRawList);
+        Assert.Equal("Edit raw list", vm.RawListToggleText);
         Assert.Equal(6, vm.ActiveLinkCount);
-        Assert.Equal("6 links", vm.SummaryText);
+        Assert.Equal(6, vm.Sites.Count);
+        Assert.Equal("6 sites", vm.SummaryText);
         Assert.False(vm.CanSave);
         Assert.False(vm.CanResetToDefault);
         Assert.False(vm.CanDiscard);
@@ -87,14 +90,16 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.True(vm.CanResetToDefault);
         Assert.True(vm.CanDiscard);
         Assert.Equal(1, vm.ActiveLinkCount);
-        Assert.Equal("1 link", vm.SummaryText);
+        Assert.Single(vm.Sites);
+        Assert.Equal("1 site", vm.SummaryText);
 
         vm.DiscardChangesCommand.Execute(null);
         Assert.Equal(original, vm.Content);
         Assert.False(vm.IsDirty);
         Assert.False(vm.CanSave);
         Assert.False(vm.CanDiscard);
-        Assert.Equal("6 links", vm.SummaryText);
+        Assert.Equal(6, vm.Sites.Count);
+        Assert.Equal("6 sites", vm.SummaryText);
 
         // Edit and save persists to disk and invokes onSaved.
         string customContent = "# Trusted Resource Links\n- https://my-poe2-notes.example/ - Personal guide\n";
@@ -105,7 +110,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.False(vm.IsDefault);
         Assert.Equal("Saved", vm.StatusText);
         Assert.False(vm.HasError);
-        Assert.Equal("1 link", vm.SummaryText);
+        Assert.Equal("1 site", vm.SummaryText);
         Assert.True(vm.CanResetToDefault);
         Assert.False(vm.CanSave);
         Assert.True(File.Exists(store.GetPath("poe2")));
@@ -118,9 +123,10 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
 
         Assert.False(vm.IsDirty);
         Assert.True(vm.IsDefault);
-        Assert.Equal("Restored default links", vm.StatusText);
+        Assert.Equal("Restored default sites", vm.StatusText);
         Assert.Equal(6, vm.ActiveLinkCount);
-        Assert.Equal("6 links", vm.SummaryText);
+        Assert.Equal(6, vm.Sites.Count);
+        Assert.Equal("6 sites", vm.SummaryText);
         Assert.False(vm.CanResetToDefault);
         Assert.Contains("poe2wiki.net", vm.Content, StringComparison.Ordinal);
         Assert.Equal(2, savedCalls.Count);
@@ -129,7 +135,135 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
     }
 
     [Fact]
-    public async Task Custom_profile_reset_reports_starter_template_and_oversized_save_sets_error()
+    public async Task Poe2_parses_default_sites_losslessly_and_preserves_comments_on_add_and_remove()
+    {
+        var store = new TrustedResourceLinksStore(_tempRoot);
+        var openedUrls = new List<string>();
+        using var vm = new TrustedResourceLinksViewModel(
+            store,
+            openUrl: url => openedUrls.Add(url));
+
+        vm.LoadForProfile("poe2", "Path of Exile 2");
+
+        Assert.Equal(6, vm.Sites.Count);
+        Assert.True(vm.Sites[0].IsFirst);
+        Assert.Equal("poe2wiki.net", vm.Sites[0].Host);
+        Assert.Equal("Path of Exile 2 Community Wiki", vm.Sites[0].DisplayTitle);
+        Assert.Equal("mechanics, uniques, gems, passive tree", vm.Sites[0].Description);
+        Assert.True(vm.Sites[0].ShowHostSubtitle);
+        Assert.Equal(2, vm.Sites[0].SourceLineIndex);
+
+        Assert.False(vm.Sites[1].IsFirst);
+        Assert.Equal("poe.ninja", vm.Sites[1].Host);
+        Assert.Equal("poe.ninja PoE2", vm.Sites[1].DisplayTitle);
+        Assert.Equal("poe.ninja PoE2 Economy", vm.Sites[2].DisplayTitle);
+
+        Assert.Equal("poe2db.tw", vm.Sites[5].Host);
+        Assert.Equal("PoE2DB", vm.Sites[5].DisplayTitle);
+        Assert.Equal("item bases, affixes, uniques, gems", vm.Sites[5].Description);
+
+        // OpenCommand invokes injected URL opener without spawning a browser.
+        vm.Sites[5].OpenCommand.Execute(null);
+        Assert.Equal(["https://poe2db.tw/"], openedUrls);
+
+        // Add site without scheme auto-prepends https:// and saves with note while keeping comments intact.
+        vm.NewSiteUrl = "example.wiki.gg";
+        vm.NewSiteNote = "Community  reference\nnotes";
+        await vm.AddSiteCommand.ExecuteAsync();
+
+        Assert.False(vm.HasAddSiteError);
+        Assert.Equal(string.Empty, vm.NewSiteUrl);
+        Assert.Equal(string.Empty, vm.NewSiteNote);
+        Assert.Equal(7, vm.Sites.Count);
+        Assert.Equal("7 sites", vm.SummaryText);
+        Assert.Equal("Saved", vm.StatusText);
+
+        string afterAdd = File.ReadAllText(store.GetPath("poe2"));
+        Assert.Contains("# Trusted Resource Links (Path of Exile 2)", afterAdd, StringComparison.Ordinal);
+        Assert.Contains("# One link per line.", afterAdd, StringComparison.Ordinal);
+        Assert.Contains("- https://example.wiki.gg/ - Community reference notes", afterAdd, StringComparison.Ordinal);
+
+        TrustedSiteItemViewModel addedWithNote = vm.Sites[6];
+        Assert.Equal("https://example.wiki.gg/", addedWithNote.Url);
+        Assert.Equal("example.wiki.gg", addedWithNote.Host);
+        Assert.Equal("example.wiki.gg", addedWithNote.DisplayTitle);
+        Assert.Equal("Community reference notes", addedWithNote.Description);
+        Assert.False(addedWithNote.ShowHostSubtitle);
+
+        // Add site without note appends bare bullet URL.
+        vm.NewSiteUrl = "https://guides.example.org/poe2";
+        vm.NewSiteNote = "   ";
+        await vm.AddSiteCommand.ExecuteAsync();
+
+        Assert.Equal(8, vm.Sites.Count);
+        string afterBareAdd = File.ReadAllText(store.GetPath("poe2"));
+        Assert.Contains("- https://guides.example.org/poe2\n", afterBareAdd, StringComparison.Ordinal);
+        Assert.DoesNotContain("- https://guides.example.org/poe2 -", afterBareAdd, StringComparison.Ordinal);
+
+        // Remove a middle site and confirm all comments and remaining sites survive losslessly.
+        TrustedSiteItemViewModel ninjaOverview = vm.Sites[1];
+        Assert.Equal("poe.ninja PoE2", ninjaOverview.DisplayTitle);
+        await ninjaOverview.RemoveCommand.ExecuteAsync();
+
+        Assert.Equal(7, vm.Sites.Count);
+        Assert.Equal("7 sites", vm.SummaryText);
+        Assert.Equal("Saved", vm.StatusText);
+
+        string afterRemove = File.ReadAllText(store.GetPath("poe2"));
+        Assert.Contains("# Trusted Resource Links (Path of Exile 2)", afterRemove, StringComparison.Ordinal);
+        Assert.Contains("# One link per line.", afterRemove, StringComparison.Ordinal);
+        Assert.DoesNotContain("- https://poe.ninja/poe2 -", afterRemove, StringComparison.Ordinal);
+        Assert.Contains("https://poe.ninja/poe2/economy/conquerorsofwraeclast/currency", afterRemove, StringComparison.Ordinal);
+        Assert.Contains("https://example.wiki.gg/", afterRemove, StringComparison.Ordinal);
+        Assert.Contains("https://guides.example.org/poe2", afterRemove, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Add_site_validates_https_url_and_reports_friendly_errors()
+    {
+        var store = new TrustedResourceLinksStore(_tempRoot);
+        using var vm = new TrustedResourceLinksViewModel(store);
+        vm.LoadForProfile("poe2", "Path of Exile 2");
+        string original = vm.Content;
+
+        string[] invalidInputs =
+        [
+            "",
+            "   ",
+            "not-a-url",
+            "http://insecure.example.com",
+            "ftp://files.example.com",
+            "javascript:alert(1)",
+            "bad host name.com",
+            "https://bad..example.com",
+        ];
+
+        foreach (string input in invalidInputs)
+        {
+            vm.NewSiteUrl = input;
+            await vm.AddSiteCommand.ExecuteAsync();
+
+            Assert.True(vm.HasAddSiteError, $"Expected validation error for '{input}'.");
+            Assert.NotEmpty(vm.AddSiteErrorText);
+            Assert.Equal(original, vm.Content);
+            Assert.False(File.Exists(store.GetPath("poe2")));
+        }
+
+        // Editing the URL clears the inline error immediately.
+        vm.NewSiteUrl = "poe2db.tw";
+        Assert.False(vm.HasAddSiteError);
+        Assert.Equal(string.Empty, vm.AddSiteErrorText);
+
+        // Auto-prepended https:// succeeds and clears inputs.
+        await vm.AddSiteCommand.ExecuteAsync();
+        Assert.False(vm.HasAddSiteError);
+        Assert.Equal(string.Empty, vm.NewSiteUrl);
+        Assert.Equal(7, vm.Sites.Count);
+        Assert.True(File.Exists(store.GetPath("poe2")));
+    }
+
+    [Fact]
+    public async Task Custom_profile_reset_reports_restored_default_sites_and_oversized_save_sets_error()
     {
         var store = new TrustedResourceLinksStore(_tempRoot);
         using var vm = new TrustedResourceLinksViewModel(
@@ -142,7 +276,9 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.True(vm.IsAvailable);
         Assert.False(vm.HasShippedDefaults);
         Assert.Equal(0, vm.ActiveLinkCount);
-        Assert.Equal("None", vm.SummaryText);
+        Assert.Empty(vm.Sites);
+        Assert.True(vm.ShowEmptySitesState);
+        Assert.Equal("No sites", vm.SummaryText);
 
         // Oversized content surfaces ArgumentException cleanly into ErrorMessage.
         vm.Content = new string('a', TrustedResourceLinksStore.MaxBytes + 32);
@@ -157,13 +293,17 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         Assert.False(vm.HasError);
         Assert.False(vm.IsDirty);
         Assert.Equal("Saved", vm.StatusText);
-        Assert.Equal("1 link", vm.SummaryText);
+        Assert.Equal("1 site", vm.SummaryText);
+        Assert.Single(vm.Sites);
+        Assert.False(vm.ShowEmptySitesState);
 
-        // Reset to default for non-shipped profile sets starter template status.
+        // Reset to default for non-shipped profile restores empty default template.
         await vm.ResetToDefaultCommand.ExecuteAsync();
         Assert.True(vm.IsDefault);
-        Assert.Equal("Reset to starter template", vm.StatusText);
-        Assert.Equal("None", vm.SummaryText);
+        Assert.Equal("Restored default sites", vm.StatusText);
+        Assert.Equal("No sites", vm.SummaryText);
+        Assert.Empty(vm.Sites);
+        Assert.True(vm.ShowEmptySitesState);
     }
 
     [Fact]
@@ -176,7 +316,8 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
         string external = "- https://poe2db.tw/\n";
         store.Save("poe2", external, "Path of Exile 2");
         Assert.Equal(external, vm.Content);
-        Assert.Equal("1 link", vm.SummaryText);
+        Assert.Single(vm.Sites);
+        Assert.Equal("1 site", vm.SummaryText);
         Assert.False(vm.IsDirty);
 
         // Local unsaved edits are not overwritten by external changes.
@@ -194,6 +335,108 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
     }
 
     [Fact]
+    public void Toggle_raw_list_round_trips_between_structured_view_and_raw_editor()
+    {
+        RunWithBindingTrace(() =>
+        {
+            var store = new TrustedResourceLinksStore(_tempRoot);
+            using var vm = new TrustedResourceLinksViewModel(store);
+            vm.LoadForProfile("poe2", "Path of Exile 2");
+
+            var panel = new TrustedResourceLinksPanelControl { DataContext = vm };
+            byte[] listPng = VisualFixture.RenderPng(panel, 320, 760);
+            Assert.NotEmpty(listPng);
+
+            var structuredPanel = Assert.IsType<StackPanel>(panel.FindName("StructuredSitesPanel"));
+            var rawPanel = Assert.IsType<Border>(panel.FindName("RawEditorPanel"));
+            var toggleButton = Assert.IsType<Button>(panel.FindName("ToggleRawListButton"));
+            Assert.Equal(Visibility.Visible, structuredPanel.Visibility);
+            Assert.Equal(Visibility.Collapsed, rawPanel.Visibility);
+            Assert.Equal("Edit raw list", toggleButton.Content);
+
+            // Toggle to raw edit mode.
+            vm.ToggleRawListCommand.Execute(null);
+            byte[] rawPng = VisualFixture.RenderPng(panel, 320, 760);
+            Assert.NotEmpty(rawPng);
+            Assert.True(vm.IsEditingRawList);
+            Assert.Equal(Visibility.Collapsed, structuredPanel.Visibility);
+            Assert.Equal(Visibility.Visible, rawPanel.Visibility);
+            Assert.Equal("Back to list view", toggleButton.Content);
+
+            var editor = Assert.IsType<TextBox>(panel.FindName("LinksEditorBox"));
+            Assert.Contains("poe2wiki.net", editor.Text, StringComparison.Ordinal);
+
+            // Bulk-edit raw text, save, and toggle back to structured view.
+            vm.Content = "# Custom header\n\n- https://custom-a.example/ - Site A (alpha guide)\n- https://custom-b.example/\n";
+            vm.SaveCommand.ExecuteAsync().GetAwaiter().GetResult();
+            vm.ToggleRawListCommand.Execute(null);
+
+            byte[] roundTripPng = VisualFixture.RenderPng(panel, 320, 600);
+            Assert.NotEmpty(roundTripPng);
+            Assert.False(vm.IsEditingRawList);
+            Assert.Equal(Visibility.Visible, structuredPanel.Visibility);
+            Assert.Equal(Visibility.Collapsed, rawPanel.Visibility);
+            Assert.Equal(2, vm.Sites.Count);
+            Assert.Equal("Site A", vm.Sites[0].DisplayTitle);
+            Assert.Equal("alpha guide", vm.Sites[0].Description);
+            Assert.Equal("custom-b.example", vm.Sites[1].DisplayTitle);
+            Assert.Contains("# Custom header\n\n", File.ReadAllText(store.GetPath("poe2")), StringComparison.Ordinal);
+            AssertNoHorizontalOverflow(panel, 320);
+        });
+    }
+
+    [Fact]
+    public void Resting_panel_renders_no_markdown_filenames_and_has_no_overflow_at_320_and_640()
+    {
+        RunWithBindingTrace(() =>
+        {
+            var store = new TrustedResourceLinksStore(_tempRoot);
+            using var vm = new TrustedResourceLinksViewModel(store);
+            vm.LoadForProfile("poe2", "Path of Exile 2");
+
+            var panel = new TrustedResourceLinksPanelControl { DataContext = vm };
+
+            foreach (int width in new[] { 320, 640 })
+            {
+                byte[] png = VisualFixture.RenderPng(panel, width, 900);
+                Assert.NotEmpty(png);
+                AssertNoHorizontalOverflow(panel, width);
+            }
+
+            string[] visibleTexts = VisibleTexts(panel);
+            Assert.DoesNotContain(
+                visibleTexts,
+                text => text.Contains(".md", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("RESOURCES", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(
+                visibleTexts,
+                text => text.Contains("PoE2DB", StringComparison.Ordinal));
+            Assert.Contains(
+                visibleTexts,
+                text => text.Contains("Restore default sites", StringComparison.Ordinal));
+            Assert.Contains(
+                visibleTexts,
+                text => text.Contains("Edit raw list", StringComparison.Ordinal));
+
+            // Empty custom profile renders calm empty state with zero overflow or .md leaks.
+            vm.LoadForProfile("custom-game", "Custom Game");
+            byte[] emptyPng = VisualFixture.RenderPng(panel, 320, 500);
+            Assert.NotEmpty(emptyPng);
+            AssertNoHorizontalOverflow(panel, 320);
+            Assert.Equal(
+                Visibility.Visible,
+                Assert.IsType<TextBlock>(panel.FindName("EmptySitesNotice")).Visibility);
+            string[] emptyTexts = VisibleTexts(panel);
+            Assert.Contains(
+                emptyTexts,
+                text => text.Contains("No trusted sites yet.", StringComparison.Ordinal));
+            Assert.DoesNotContain(
+                emptyTexts,
+                text => text.Contains(".md", StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
+    [Fact]
     public void General_gaming_is_stateless_and_hides_editor_in_panel()
     {
         RunWithBindingTrace(() =>
@@ -208,13 +451,14 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
             Assert.False(vm.CanSave);
             Assert.False(vm.CanResetToDefault);
             Assert.False(vm.CanDiscard);
+            Assert.False(vm.CanAddSite);
 
             var panel = new TrustedResourceLinksPanelControl { DataContext = vm };
             byte[] png = VisualFixture.RenderPng(panel, 320, 400);
             Assert.NotEmpty(png);
 
             var statelessCard = Assert.IsType<Border>(panel.FindName("StatelessNoticeCard"));
-            var editorCard = Assert.IsType<Border>(panel.FindName("EditorCard"));
+            var editorCard = Assert.IsType<StackPanel>(panel.FindName("EditorCard"));
             Assert.Equal(Visibility.Visible, statelessCard.Visibility);
             Assert.Equal(Visibility.Collapsed, editorCard.Visibility);
 
@@ -239,7 +483,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
 
             companion.ApplySnapshot(LiveTestData.Ready());
 
-            Assert.Equal("6 links", companion.TrustedLinksRowValueText);
+            Assert.Equal("6 sites", companion.TrustedLinksRowValueText);
             Assert.True(companion.IsOverview);
             Assert.False(companion.IsTrustedLinksSubView);
 
@@ -249,34 +493,45 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
             AssertNoHorizontalOverflow(panel, 320);
 
             GroupedRowControl row = FindVisualChildren<GroupedRowControl>(panel)
-                .Single(candidate => string.Equals(candidate.Title, "Trusted links", StringComparison.Ordinal));
+                .Single(candidate => string.Equals(candidate.Title, "Trusted Sites", StringComparison.Ordinal));
             Assert.Equal(Visibility.Visible, row.Visibility);
-            Assert.Equal("Trusted links", row.Title);
-            Assert.Equal("6 links", row.ValueText);
+            Assert.Equal("Trusted Sites", row.Title);
+            Assert.Equal("6 sites", row.ValueText);
 
             // Navigate via the row's command + parameter.
             row.Command!.Execute(row.CommandParameter);
             Assert.Equal(CompanionSubView.TrustedLinks, companion.ActiveSubView);
             Assert.True(companion.IsTrustedLinksSubView);
-            Assert.Equal("Trusted links", companion.SubViewTitle);
+            Assert.Equal("Trusted Sites", companion.SubViewTitle);
 
             byte[] subViewPng = VisualFixture.RenderPng(panel, 320, 800);
             Assert.NotEmpty(subViewPng);
             AssertNoHorizontalOverflow(panel, 320);
 
             var header = Assert.IsType<SubViewHeaderControl>(panel.FindName("CompanionSubViewHeader"));
-            Assert.Equal("Trusted links", header.CurrentTitle);
+            Assert.Equal("Trusted Sites", header.CurrentTitle);
 
             var linksPanel = Assert.IsType<TrustedResourceLinksPanelControl>(
                 panel.FindName("CompanionTrustedLinksPanel"));
+            var structuredPanel = Assert.IsType<StackPanel>(linksPanel.FindName("StructuredSitesPanel"));
+            var rawPanel = Assert.IsType<Border>(linksPanel.FindName("RawEditorPanel"));
+            Assert.True(IsEffectivelyVisible(structuredPanel, panel));
+            Assert.Equal(Visibility.Collapsed, rawPanel.Visibility);
+
+            // Narrow 260px structured view wraps cleanly with zero overflow.
+            byte[] narrowListPng = VisualFixture.RenderPng(panel, 260, 800);
+            Assert.NotEmpty(narrowListPng);
+            AssertNoHorizontalOverflow(panel, 260);
+
+            // Toggle into raw edit mode and verify editor + dirty Discard button wrap cleanly at 260px.
+            companion.TrustedLinks.ToggleRawListCommand.Execute(null);
             var editor = Assert.IsType<TextBox>(linksPanel.FindName("LinksEditorBox"));
             Assert.True(IsEffectivelyVisible(editor, panel));
             Assert.Contains("poe2wiki.net", editor.Text, StringComparison.Ordinal);
 
-            // Dirty state at narrow 260px Companion width: Save, Reset, Discard wrap with zero overflow.
             companion.TrustedLinks.Content = "# Custom\n- https://www.poe2wiki.net/\n";
-            byte[] narrowPng = VisualFixture.RenderPng(panel, 260, 800);
-            Assert.NotEmpty(narrowPng);
+            byte[] narrowRawPng = VisualFixture.RenderPng(panel, 260, 800);
+            Assert.NotEmpty(narrowRawPng);
             AssertNoHorizontalOverflow(panel, 260);
             var discardButton = Assert.IsType<Button>(linksPanel.FindName("DiscardLinksButton"));
             Assert.Equal(Visibility.Visible, discardButton.Visibility);
@@ -294,7 +549,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
             Assert.NotEmpty(statelessPng);
             AssertNoHorizontalOverflow(panel, 260);
             Assert.Equal(Visibility.Visible, Assert.IsType<Border>(linksPanel.FindName("StatelessNoticeCard")).Visibility);
-            Assert.Equal(Visibility.Collapsed, Assert.IsType<Border>(linksPanel.FindName("EditorCard")).Visibility);
+            Assert.Equal(Visibility.Collapsed, Assert.IsType<StackPanel>(linksPanel.FindName("EditorCard")).Visibility);
         });
     }
 
@@ -306,7 +561,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
             new FakeProfileDocumentService());
         companion.ApplySnapshot(LiveTestData.Ready());
 
-        Assert.Equal("None", companion.TrustedLinksRowValueText);
+        Assert.Equal("No sites", companion.TrustedLinksRowValueText);
         Assert.False(companion.TrustedLinks.IsAvailable);
     }
 

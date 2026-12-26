@@ -498,6 +498,7 @@ public sealed class SettingsResetDefaultsTests
 
             if (patch.Ui is { } ui)
             {
+                if (ui.Theme is not null) view.Ui.Theme = ui.Theme;
                 if (ui.SpeakTypedReplies is bool speak) view.Ui.SpeakTypedReplies = speak;
                 if (ui.MinimizeToTray is bool min) view.Ui.MinimizeToTray = min;
                 if (ui.CloseToTray is bool close) view.Ui.CloseToTray = close;

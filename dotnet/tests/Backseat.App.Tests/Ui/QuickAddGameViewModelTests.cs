@@ -160,7 +160,7 @@ public sealed class QuickAddGameViewModelTests
         Assert.True(vm.ShowPlayerProfilePrompt);
         Assert.Equal("Personalize Elden Ring", vm.PlayerProfilePromptTitle);
         Assert.False(vm.ShowStatelessQuickAddCard);
-        Assert.Equal("1 file", vm.Companion.MemoryRowValueText);
+        Assert.Equal("1 saved note", vm.Companion.MemoryRowValueText);
         Assert.True(vm.Companion.ShowMemoryBrowser);
         Assert.True(vm.Companion.ShowMemoryPersonalizeButton);
         Assert.False(vm.Companion.ShowStatelessMemoryCard);

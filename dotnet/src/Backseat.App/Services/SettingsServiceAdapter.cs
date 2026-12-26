@@ -1,3 +1,5 @@
+using System.Windows;
+using Backseat.App.Themes;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
 using Backseat.Core.Llm;
@@ -29,6 +31,7 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
     private readonly Action? _onAutoStageConfigChanged;
     private readonly Action<string, string?>? _onPob2PathChanged;
     private readonly Func<string, CancellationToken, Task>? _onTtsEngineChanged;
+    private readonly Action<string>? _onThemeChanged;
     private readonly string _runningSttDevice;
     private readonly string _runningTtsDevice;
     private readonly object _warmupGate = new();
@@ -46,7 +49,8 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         Action? onAutoStageConfigChanged = null,
         Action<string, string?>? onPob2PathChanged = null,
         Func<string, CancellationToken, Task>? onTtsEngineChanged = null,
-        IControllerHotkeyService? controllerHotkeys = null)
+        IControllerHotkeyService? controllerHotkeys = null,
+        Action<string>? onThemeChanged = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         _inner = inner;
@@ -59,6 +63,7 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         _onAutoStageConfigChanged = onAutoStageConfigChanged;
         _onPob2PathChanged = onPob2PathChanged;
         _onTtsEngineChanged = onTtsEngineChanged;
+        _onThemeChanged = onThemeChanged;
         _runningSttDevice = NormalizeComputeDevice(inner.Config.Stt.Device);
         _runningTtsDevice = NormalizeComputeDevice(inner.Config.Tts.Device);
     }
@@ -89,6 +94,7 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         bool previousPoe2Enabled = before.Poe2.Enabled;
         bool previousAutoStage = before.Poe2.AutoStageCopiedItems;
         string previousPob2Path = before.Poe2.Pob2BuildPath ?? string.Empty;
+        string previousTheme = ThemeCatalog.NormalizeTheme(before.Ui.Theme);
         UiSettingsView previousUi = SnapshotBuilder.UiSettingsView(before);
         bool hotkeysPatched = patch.Hotkeys is not null;
         bool controllerHotkeysPatched = patch.ControllerHotkeys is not null;
@@ -132,6 +138,12 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         }
 
         _bus?.SetHotkeys(SnapshotBuilder.HotkeysView(config.Hotkeys));
+        string nextTheme = ThemeCatalog.NormalizeTheme(config.Ui.Theme);
+        if (!string.Equals(previousTheme, nextTheme, StringComparison.Ordinal))
+        {
+            ApplyThemeLive(nextTheme);
+        }
+
         UiSettingsView nextUi = SnapshotBuilder.UiSettingsView(config);
         if (!Equals(previousUi, nextUi))
         {
@@ -441,6 +453,31 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _logger.LogWarning(ex, "Settings {Callback} callback failed after config patch", label);
+        }
+    }
+
+    private void ApplyThemeLive(string themeKey)
+    {
+        try
+        {
+            if (_onThemeChanged is not null)
+            {
+                _onThemeChanged(themeKey);
+                return;
+            }
+
+            Application? app = Application.Current;
+            if (app?.Dispatcher is not null && !app.Dispatcher.CheckAccess())
+            {
+                _ = app.Dispatcher.BeginInvoke(() => ThemePaletteService.ApplyTheme(themeKey));
+                return;
+            }
+
+            ThemePaletteService.ApplyTheme(themeKey);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(ex, "Failed to apply UI theme '{ThemeKey}' after config patch", themeKey);
         }
     }
 

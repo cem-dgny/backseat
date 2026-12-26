@@ -87,10 +87,9 @@ public partial class OnboardingView : UserControl
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && DataContext is OnboardingViewModel vm)
+        if (e.Key == Key.Escape && DataContext is OnboardingViewModel vm && vm.HandleEscape())
         {
             e.Handled = true;
-            vm.HandleEscape();
         }
     }
 

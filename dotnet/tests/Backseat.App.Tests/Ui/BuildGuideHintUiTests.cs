@@ -26,6 +26,7 @@ public sealed class BuildGuideHintUiTests
         Assert.False(vm.BuildGuidePromptCopied);
         Assert.Equal("Copy prompt", vm.CopyBuildGuidePromptLabel);
         Assert.DoesNotContain('\u2014', GuidesViewModel.BuildGuidePromptText);
+        Assert.DoesNotContain("build.md", GuidesViewModel.BuildGuidePromptText, StringComparison.OrdinalIgnoreCase);
 
         vm.OpenAddGuideCommand.Execute(null);
         Assert.True(vm.IsGuidePanelOpen);
@@ -101,20 +102,32 @@ public sealed class BuildGuideHintUiTests
             var card = FindRequired<Border>(view, "BuildMdHintCard");
             Assert.True(IsEffectivelyVisible(toggle));
             Assert.Equal(Visibility.Collapsed, card.Visibility);
-            Assert.True(HasVisibleText(view, "How do I get a build.md?"));
+            Assert.True(HasVisibleText(view, "How do I bring in a guide from a website?"));
+            Assert.DoesNotContain("build.md", CollectVisibleText(view), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("profiles/poe2.md", CollectVisibleText(view), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Edit Markdown", CollectVisibleText(view), StringComparison.OrdinalIgnoreCase);
             AssertNoHorizontalOverflow(view, width);
 
-            // Expanded state: all 3 steps, prompt preview, and Copy prompt button fit cleanly.
+            // Expanded state: plain-English steps, prompt preview, and Copy prompt button fit cleanly.
             toggle.Command!.Execute(toggle.CommandParameter);
             byte[] expandedPng = VisualFixture.RenderPng(view, width, height);
             Assert.NotEmpty(expandedPng);
 
+            string? exportDir = Environment.GetEnvironmentVariable("BACKSEAT_EXPORT_GUIDES_PNGS");
+            if (showHeader && !string.IsNullOrWhiteSpace(exportDir))
+            {
+                System.IO.Directory.CreateDirectory(exportDir);
+                System.IO.File.WriteAllBytes(System.IO.Path.Combine(exportDir, $"guides_hint_expanded_{width}x{height}.png"), expandedPng);
+            }
+
             Assert.True(IsEffectivelyVisible(card));
             var copyButton = FindRequired<Button>(view, "CopyBuildGuidePromptButton");
             Assert.True(IsEffectivelyVisible(copyButton));
-            Assert.True(HasVisibleText(card, "A build.md is just a plain text note with # headings."));
+            Assert.True(HasVisibleText(card, "Bring in any online build guide in a few seconds."));
             Assert.True(HasVisibleText(card, "Copy prompt"));
             Assert.True(HasVisibleText(card, GuidesViewModel.BuildGuidePromptText));
+            Assert.DoesNotContain("build.md", CollectVisibleText(card), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("profiles/poe2.md", CollectVisibleText(card), StringComparison.OrdinalIgnoreCase);
             AssertNoHorizontalOverflow(view, width);
             AssertNoChildClipping(card);
 
@@ -175,6 +188,36 @@ public sealed class BuildGuideHintUiTests
         }
 
         throw new Xunit.Sdk.XunitException($"Could not find {typeof(T).Name} named '{name}'.");
+    }
+
+    private static string CollectVisibleText(DependencyObject root)
+    {
+        var sb = new StringBuilder();
+        foreach (DependencyObject child in Descendants(root))
+        {
+            if (child is TextBlock block && IsEffectivelyVisible(block))
+            {
+                if (!string.IsNullOrEmpty(block.Text))
+                {
+                    sb.AppendLine(block.Text);
+                }
+
+                foreach (System.Windows.Documents.Inline inline in block.Inlines)
+                {
+                    if (inline is System.Windows.Documents.Run run && !string.IsNullOrEmpty(run.Text))
+                    {
+                        sb.Append(run.Text);
+                    }
+                }
+
+                if (block.Inlines.Count > 0)
+                {
+                    sb.AppendLine();
+                }
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static bool HasVisibleText(DependencyObject root, string text)

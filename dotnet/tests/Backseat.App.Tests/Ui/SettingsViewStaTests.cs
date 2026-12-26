@@ -1848,6 +1848,22 @@ public sealed class SettingsViewStaTests
                         SoulEditorPanelControl editor = Assert.Single(FindVisualChildren<SoulEditorPanelControl>(view));
                         Assert.Equal(Visibility.Visible, editor.Visibility);
                         Assert.True(editor.ActualHeight > 0);
+                        Assert.Equal("Soul", vm.ActiveSectionTitle);
+                        Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", vm.SoulSummaryText);
+
+                        // Structured view is shown by default with zero SOUL.md mentions.
+                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(editor.FindName("VisualSoulEditorPanel")).Visibility);
+                        Assert.Equal(Visibility.Collapsed, Assert.IsType<StackPanel>(editor.FindName("RawSoulEditorPanel")).Visibility);
+                        Assert.DoesNotContain(
+                            FindVisualChildren<TextBlock>(editor).Where(t => t.IsVisible),
+                            t => t.Text.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
+
+                        // Switch to raw text editor to test raw save and reset flow.
+                        Button toggleRaw = Assert.IsType<Button>(editor.FindName("ToggleRawSoulButton"));
+                        toggleRaw.Command!.Execute(null);
+                        FlushDispatcher(view);
+                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(editor.FindName("RawSoulEditorPanel")).Visibility);
+
                         TextBox textBox = Assert.IsType<TextBox>(editor.FindName("SoulEditorTextBox"));
                         Button saveButton = Assert.IsType<Button>(editor.FindName("SaveSoulButton"));
                         Button resetButton = Assert.IsType<Button>(editor.FindName("ResetSoulButton"));
@@ -2102,6 +2118,173 @@ public sealed class SettingsViewStaTests
                     texts,
                     text => text.Contains("F8 Talk", StringComparison.Ordinal)
                         && text.Contains("staged items", StringComparison.Ordinal));
+            });
+        });
+    }
+
+    [Fact]
+    public void SettingsView_centers_header_and_content_within_page_and_lane_bounds_on_wide_displays()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(() =>
+            {
+                double pageMaxWidth = (double)Application.Current!.FindResource("PageMaxWidth");
+                double laneMaxWidth = (double)Application.Current!.FindResource("LaneMaxWidth");
+                Assert.Equal(1080, pageMaxWidth);
+                Assert.Equal(780, laneMaxWidth);
+
+                (SettingsViewModel vm, FakeConfigService configService, _, ToastService toasts) = SettingsHarness.CreateLoaded();
+                using (toasts)
+                {
+                    vm.Update(SettingsHarness.CreateSnapshot());
+                    configService.PatchHandler = _ => Task.FromResult(new ConfigPatchResult
+                    {
+                        Config = SettingsHarness.CreateConfig(c => c.Poe2.Enabled = false),
+                        RestartRequired = ["poe2.enabled"],
+                    });
+                    vm.Poe2Enabled = false;
+                    vm.SaveCommand.ExecuteAsync().GetAwaiter().GetResult();
+
+                    var view = new SettingsView { DataContext = vm };
+                    var header = Assert.IsType<Border>(view.FindName("HeaderBorder"));
+                    var status = Assert.IsType<TextBlock>(view.FindName("SaveStatusText"));
+                    var subHeaderHost = Assert.IsType<Grid>(view.FindName("SubPageHeaderHost"));
+                    var subHeader = Assert.IsType<SubViewHeaderControl>(view.FindName("SubPageHeader"));
+                    var pinnedBanners = Assert.IsType<Grid>(view.FindName("PinnedBannerGrid"));
+                    var contentGrid = Assert.IsType<Grid>(view.FindName("ContentMeasureGrid"));
+                    var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+
+                    foreach ((int width, int height) in new[] { (2560, 1440), (1600, 900), (1280, 800), (560, 800) })
+                    {
+                        double expectedHeaderHalf = Math.Min(width, pageMaxWidth) / 2.0;
+                        double expectedHeaderLeft = (width / 2.0) - expectedHeaderHalf;
+                        double expectedHeaderRight = (width / 2.0) + expectedHeaderHalf;
+
+                        // Overview mode
+                        vm.BackToOverviewCommand.Execute(null);
+                        byte[] overviewPng = VisualFixture.RenderPng(view, width, height);
+                        Assert.NotEmpty(overviewPng);
+                        FlushDispatcher(view);
+
+                        Assert.Equal(width, header.ActualWidth, 1.0);
+                        Assert.Equal(52, header.ActualHeight, 1.0);
+
+                        Rect statusBounds = status.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, status.ActualWidth, status.ActualHeight));
+                        Assert.InRange(statusBounds.Right, expectedHeaderLeft, expectedHeaderRight + 1.0);
+                        if (width > pageMaxWidth)
+                        {
+                            Assert.True(
+                                width - statusBounds.Right >= (width - pageMaxWidth) / 2.0 - 1.0,
+                                $"Overview@{width}: SaveStatusText stranded near right edge (right={statusBounds.Right:F1}).");
+                        }
+
+                        Rect bannerBounds = pinnedBanners.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, pinnedBanners.ActualWidth, pinnedBanners.ActualHeight));
+                        Assert.True(bannerBounds.Width <= laneMaxWidth + 1.0, $"Overview@{width}: PinnedBannerGrid width {bannerBounds.Width:F1} > {laneMaxWidth}.");
+                        Assert.True(Math.Abs((bannerBounds.Left + bannerBounds.Width / 2.0) - (width / 2.0)) <= 2.0, $"Overview@{width}: PinnedBannerGrid not centered.");
+
+                        Rect contentBounds = contentGrid.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, contentGrid.ActualWidth, contentGrid.ActualHeight));
+                        Assert.True(contentBounds.Width <= laneMaxWidth + 1.0, $"Overview@{width}: ContentMeasureGrid width {contentBounds.Width:F1} > {laneMaxWidth}.");
+                        Assert.True(Math.Abs((contentBounds.Left + contentBounds.Width / 2.0) - (width / 2.0)) <= 12.0, $"Overview@{width}: ContentMeasureGrid not centered (left={contentBounds.Left:F1}, right={contentBounds.Right:F1}).");
+                        AssertNoHorizontalOverflow(view, width);
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Overview@{width}: horizontal overflow.");
+
+                        // Sub-page mode (Voice & Audio with Reset to defaults footer)
+                        vm.OpenSection(SettingsSection.VoiceAndAudio);
+                        byte[] subPng = VisualFixture.RenderPng(view, width, height);
+                        Assert.NotEmpty(subPng);
+                        FlushDispatcher(view);
+
+                        Assert.Equal(width, subHeaderHost.ActualWidth, 1.0);
+                        Assert.Equal(52, subHeaderHost.ActualHeight, 1.0);
+                        Assert.Equal(52, subHeader.ActualHeight, 1.0);
+
+                        Rect subHeaderBounds = subHeader.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, subHeader.ActualWidth, subHeader.ActualHeight));
+                        Assert.True(subHeaderBounds.Width <= pageMaxWidth + 1.0, $"Voice@{width}: SubPageHeader width {subHeaderBounds.Width:F1} > {pageMaxWidth}.");
+                        Assert.True(Math.Abs((subHeaderBounds.Left + subHeaderBounds.Width / 2.0) - (width / 2.0)) <= 2.0, $"Voice@{width}: SubPageHeader not centered.");
+
+                        var subStatus = FindVisualChildren<TextBlock>(subHeader)
+                            .Single(block => AutomationProperties.GetName(block) == "Sub-page save status");
+                        Rect subStatusBounds = subStatus.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, subStatus.ActualWidth, subStatus.ActualHeight));
+                        Assert.InRange(subStatusBounds.Right, expectedHeaderLeft, expectedHeaderRight + 1.0);
+
+                        var resetButton = Assert.IsType<Button>(view.FindName("ResetVoiceAudioDefaultsButton"));
+                        Rect resetBounds = resetButton.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, resetButton.ActualWidth, resetButton.ActualHeight));
+                        Rect subContentBounds = contentGrid.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, contentGrid.ActualWidth, contentGrid.ActualHeight));
+                        Assert.True(subContentBounds.Width <= laneMaxWidth + 1.0, $"Voice@{width}: ContentMeasureGrid width {subContentBounds.Width:F1} > {laneMaxWidth}.");
+                        Assert.InRange(resetBounds.Right, subContentBounds.Left, subContentBounds.Right + 1.0);
+                        if (width > laneMaxWidth + 48)
+                        {
+                            Assert.True(
+                                width - resetBounds.Right >= (width - laneMaxWidth) / 2.0 - 20.0,
+                                $"Voice@{width}: Reset button stranded near right edge (right={resetBounds.Right:F1}).");
+                        }
+
+                        AssertNoHorizontalOverflow(view, width);
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Voice@{width}: horizontal overflow.");
+
+                        // System & Health (Theme cards)
+                        vm.OpenSection(SettingsSection.SystemAndHealth);
+                        byte[] sysPng = VisualFixture.RenderPng(view, width, height);
+                        Assert.NotEmpty(sysPng);
+                        FlushDispatcher(view);
+
+                        var sysResetButton = Assert.IsType<Button>(view.FindName("ResetSystemHealthDefaultsButton"));
+                        Rect sysResetBounds = sysResetButton.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, sysResetButton.ActualWidth, sysResetButton.ActualHeight));
+                        Rect sysContentBounds = contentGrid.TransformToAncestor(view).TransformBounds(
+                            new Rect(0, 0, contentGrid.ActualWidth, contentGrid.ActualHeight));
+                        Assert.True(sysContentBounds.Width <= laneMaxWidth + 1.0, $"System@{width}: ContentMeasureGrid width {sysContentBounds.Width:F1} > {laneMaxWidth}.");
+                        Assert.InRange(sysResetBounds.Right, sysContentBounds.Left, sysContentBounds.Right + 1.0);
+                        AssertNoHorizontalOverflow(view, width);
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"System@{width}: horizontal overflow.");
+                    }
+                }
+            });
+        });
+    }
+
+    [Fact]
+    public void SettingsView_system_health_shows_full_setup_wizard_button_when_available()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(() =>
+            {
+                bool launched = false;
+                var configService = new FakeConfigService(SettingsHarness.CreateConfig());
+                var deviceService = new FakeAudioDeviceService(SettingsHarness.CreateDevices());
+                using ToastService toasts = SettingsHarness.CreateToasts();
+                var vm = new SettingsViewModel(
+                    new ImmediateUiDispatcher(),
+                    toasts,
+                    configService,
+                    deviceService,
+                    openFullOnboarding: () => launched = true);
+                vm.EnsureLoadedAsync().GetAwaiter().GetResult();
+                vm.Update(SettingsHarness.CreateSnapshot());
+                vm.OpenSection(SettingsSection.SystemAndHealth);
+
+                var view = new SettingsView { DataContext = vm };
+                VisualFixture.RenderPng(view, 1280, 800);
+                FlushDispatcher(view);
+
+                Assert.True(vm.CanRunFullOnboarding);
+                var button = FindVisualChildren<Button>(view)
+                    .Single(b => AutomationProperties.GetAutomationId(b) == "SettingsRunFullSetupWizardButton");
+                Assert.Equal(Visibility.Visible, button.Visibility);
+                Assert.Equal("Run setup wizard", button.Content);
+                Assert.Same(vm.RunFullOnboardingCommand, button.Command);
+
+                button.Command.Execute(null);
+                Assert.True(launched);
             });
         });
     }

@@ -899,6 +899,154 @@ public sealed class UiEventBusTests
         Assert.Equal(8, bus.GetSnapshot().Compaction.AutoAtTurns);
     }
 
+    [Fact]
+    public void EmitContextReloaded_keeps_visible_turns_and_anchors_marker_after_latest_turn()
+    {
+        var bus = new UiEventBus(new UiSnapshot { MaxTurns = 25 });
+        bus.EmitTranscript("t1", "First question", PttMode.Voice, []);
+        bus.EmitTranscript("t2", "Second question", PttMode.Typed, []);
+        bus.EmitContextUsage(new ContextUsageInfo
+        {
+            InputTokens = 800,
+            TotalTokens = 800,
+            Model = "gemini-4-neon-low",
+        });
+        var context = new QueuedSynchronizationContext();
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, context);
+        context.RunAll();
+        events.Clear();
+
+        bus.EmitContextReloaded(CompactionMarker.BuildGuideUpdatedReason);
+        context.RunAll();
+
+        UiSnapshot snapshot = bus.GetSnapshot();
+        Assert.Equal(2, snapshot.Turns.Count);
+        Assert.Equal(["First question", "Second question"], snapshot.Turns.Select(turn => turn.Question));
+        Assert.Equal(0, snapshot.TurnCount);
+        Assert.Equal(25, snapshot.MaxTurns);
+        Assert.Null(snapshot.ContextUsage);
+        CompactionMarker marker = Assert.Single(snapshot.CompactionMarkers);
+        Assert.Equal("t2", marker.AfterTurnId);
+        Assert.Equal(CompactionMarker.ContextReloadKind, marker.Kind);
+        Assert.True(marker.IsContextReload);
+        Assert.Equal(CompactionMarker.BuildGuideUpdatedReason, marker.Reason);
+        Assert.Equal(CompactionMarker.DefaultContextReloadLabel, marker.Label);
+        Assert.True(marker.At > 0.0);
+
+        UiContextReloadedEvent reloaded = Assert.IsType<UiContextReloadedEvent>(Assert.Single(events));
+        Assert.Equal(CompactionMarker.BuildGuideUpdatedReason, reloaded.Reason);
+        Assert.Equal(CompactionMarker.DefaultContextReloadLabel, reloaded.Label);
+        Assert.Equal(0, reloaded.TurnCount);
+        Assert.Equal(25, reloaded.MaxTurns);
+        Assert.NotNull(reloaded.Marker);
+        Assert.NotSame(marker, reloaded.Marker);
+        Assert.Equal(marker, reloaded.Marker);
+    }
+
+    [Fact]
+    public void EmitContextReloaded_preserves_existing_markers_and_resolves_profile_label()
+    {
+        var bus = new UiEventBus();
+        bus.EmitTranscript("t1", "Question", PttMode.Voice, []);
+        bus.EmitCompaction(
+            new CompactionState { Status = "idle", LastOutcome = "done" },
+            marker: new CompactionMarker
+            {
+                AfterTurnId = "t1",
+                At = 10.0,
+                Reason = "manual",
+            });
+
+        bus.EmitContextReloaded("profile_updated", label: null, turnCount: 0, maxTurns: 30);
+
+        UiSnapshot snapshot = bus.GetSnapshot();
+        Assert.Equal(2, snapshot.CompactionMarkers.Count);
+        Assert.Equal(CompactionMarker.CompactionKind, snapshot.CompactionMarkers[0].Kind);
+        Assert.Equal("", snapshot.CompactionMarkers[0].Label);
+        CompactionMarker reload = snapshot.CompactionMarkers[1];
+        Assert.Equal("t1", reload.AfterTurnId);
+        Assert.Equal(CompactionMarker.ContextReloadKind, reload.Kind);
+        Assert.Equal(CompactionMarker.DefaultProfileReloadLabel, reload.Label);
+        Assert.Equal(30, snapshot.MaxTurns);
+    }
+
+    [Fact]
+    public void EmitContextReloaded_without_turns_resets_context_but_adds_no_marker()
+    {
+        var bus = new UiEventBus();
+        bus.EmitContextUsage(new ContextUsageInfo { TotalTokens = 42 });
+        var context = new QueuedSynchronizationContext();
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, context);
+        context.RunAll();
+        events.Clear();
+
+        bus.EmitContextReloaded(CompactionMarker.BuildGuideUpdatedReason);
+        context.RunAll();
+
+        UiSnapshot snapshot = bus.GetSnapshot();
+        Assert.Empty(snapshot.Turns);
+        Assert.Empty(snapshot.CompactionMarkers);
+        Assert.Null(snapshot.ContextUsage);
+        Assert.Equal(0, snapshot.TurnCount);
+        UiContextReloadedEvent reloaded = Assert.IsType<UiContextReloadedEvent>(Assert.Single(events));
+        Assert.Null(reloaded.Marker);
+        Assert.Equal(CompactionMarker.DefaultContextReloadLabel, reloaded.Label);
+    }
+
+    [Fact]
+    public void EmitSessionReset_after_context_reload_still_clears_turns_and_markers()
+    {
+        var bus = new UiEventBus();
+        bus.EmitTranscript("t1", "Question", PttMode.Voice, []);
+        bus.EmitContextReloaded(CompactionMarker.BuildGuideUpdatedReason);
+        Assert.Single(bus.GetSnapshot().Turns);
+        Assert.Single(bus.GetSnapshot().CompactionMarkers);
+
+        bus.EmitSessionReset(0, 20);
+
+        UiSnapshot snapshot = bus.GetSnapshot();
+        Assert.Empty(snapshot.Turns);
+        Assert.Empty(snapshot.CompactionMarkers);
+        Assert.Null(snapshot.ContextUsage);
+        Assert.Equal(0, snapshot.TurnCount);
+        Assert.Equal(20, snapshot.MaxTurns);
+    }
+
+    [Fact]
+    public void EmitSessionRestored_and_snapshot_clone_preserve_context_reload_marker_fields()
+    {
+        var bus = new UiEventBus();
+        TurnRecord[] turns =
+        [
+            new TurnRecord { TurnId = "t1", Question = "Before", Answer = "One", Status = "done" },
+            new TurnRecord { TurnId = "t2", Question = "After", Answer = "Two", Status = "done" },
+        ];
+        var reloadMarker = new CompactionMarker
+        {
+            AfterTurnId = "t1",
+            At = 20.0,
+            Reason = CompactionMarker.ContextReloadKind,
+            Kind = CompactionMarker.ContextReloadKind,
+            Label = CompactionMarker.DefaultContextReloadLabel,
+        };
+
+        bus.EmitSessionRestored("session-1", "Restored", "", turns, [reloadMarker]);
+
+        UiSnapshot snapshot = bus.GetSnapshot();
+        Assert.Equal(2, snapshot.Turns.Count);
+        CompactionMarker restored = Assert.Single(snapshot.CompactionMarkers);
+        Assert.Equal(reloadMarker, restored);
+        Assert.Equal(CompactionMarker.ContextReloadKind, restored.Kind);
+        Assert.Equal(CompactionMarker.DefaultContextReloadLabel, restored.Label);
+
+        UiSnapshot clone = SnapshotBuilder.Clone(snapshot);
+        CompactionMarker cloned = Assert.Single(clone.CompactionMarkers);
+        Assert.NotSame(restored, cloned);
+        Assert.Equal(restored, cloned);
+    }
+
     private sealed class QueuedSynchronizationContext : SynchronizationContext
     {
         private readonly Queue<(SendOrPostCallback Callback, object? State)> _queue = [];

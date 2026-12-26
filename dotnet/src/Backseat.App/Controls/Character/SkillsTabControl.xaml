@@ -5,7 +5,7 @@
              x:Name="Root"
              Focusable="False">
     <ScrollViewer Style="{StaticResource DarkScrollViewerStyle}">
-        <StackPanel MaxWidth="760" HorizontalAlignment="Left">
+        <StackPanel MaxWidth="{StaticResource LaneMaxWidth}" HorizontalAlignment="Stretch">
             <Grid Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -30,7 +30,8 @@
                         Style="{StaticResource QuietButtonStyle}"
                         Padding="{StaticResource PadButtonSm}"
                         MinHeight="32"
-                        AutomationProperties.Name="Add skill">
+                        AutomationProperties.Name="Add skill"
+                        ToolTip="Manually add a skill gem and its supports to your character.">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <common:IconView Icon="IconPlus"
                                          Size="14"
@@ -66,7 +67,8 @@
                             Style="{StaticResource QuietButtonStyle}"
                             HorizontalAlignment="Center"
                             Margin="0,12,0,0"
-                            AutomationProperties.Name="Add skill">
+                            AutomationProperties.Name="Add skill"
+                            ToolTip="Manually add your first skill gem and its supports.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <common:IconView Icon="IconPlus"
                                              Size="14"
@@ -148,10 +150,12 @@
                         <Button Content="Cancel"
                                 Command="{Binding SkillForm.CancelCommand}"
                                 Style="{StaticResource QuietButtonStyle}"
-                                Margin="0,0,8,0" />
+                                Margin="0,0,8,0"
+                                ToolTip="Close this form without saving changes." />
                         <Button Content="{Binding SkillForm.SubmitLabel}"
                                 Command="{Binding SkillForm.SubmitCommand}"
-                                Style="{StaticResource PrimaryButtonStyle}" />
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                ToolTip="Save this skill entry to your character memory." />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -206,7 +210,7 @@
                                     <Button Command="{Binding EditCommand}"
                                             Style="{StaticResource IconButtonStyle}"
                                             AutomationProperties.Name="{Binding EditAutomationName}"
-                                            ToolTip="Edit">
+                                            ToolTip="Edit this skill's name, kind, level, or supports.">
                                         <common:IconView Icon="IconEdit"
                                                          Size="15"
                                                          Foreground="{StaticResource TextSecondaryBrush}" />
@@ -214,7 +218,7 @@
                                     <Button Command="{Binding RemoveCommand}"
                                             Style="{StaticResource IconButtonStyle}"
                                             AutomationProperties.Name="{Binding RemoveAutomationName}"
-                                            ToolTip="Remove">
+                                            ToolTip="Remove this skill from your character memory.">
                                         <common:IconView Icon="IconTrash"
                                                          Size="15"
                                                          Foreground="{StaticResource TextSecondaryBrush}" />

@@ -270,11 +270,18 @@ public sealed class GearDiffCardStaTests
                 Assert.Contains(expandedBlocks, block => block.Text == "Cold Resistance");
 
                 TextBlock upDelta = expandedBlocks.First(block => block.Text == "+20");
-                Assert.Same(app.FindResource("StateReadyBrush"), upDelta.Foreground);
+                // StyleTrigger clones unfrozen theme-bound brushes while keeping their live Color binding.
+                Assert.Equal(
+                    Assert.IsType<SolidColorBrush>(app.FindResource("StateReadyBrush")).Color,
+                    Assert.IsType<SolidColorBrush>(upDelta.Foreground).Color);
                 TextBlock downDelta = expandedBlocks.First(block => block.Text == "-20%");
-                Assert.Same(app.FindResource("StateErrorBrush"), downDelta.Foreground);
+                Assert.Equal(
+                    Assert.IsType<SolidColorBrush>(app.FindResource("StateErrorBrush")).Color,
+                    Assert.IsType<SolidColorBrush>(downDelta.Foreground).Color);
                 TextBlock neutralDelta = expandedBlocks.First(block => block.Text == "0%");
-                Assert.Same(app.FindResource("TextMutedBrush"), neutralDelta.Foreground);
+                Assert.Equal(
+                    Assert.IsType<SolidColorBrush>(app.FindResource("TextMutedBrush")).Color,
+                    Assert.IsType<SolidColorBrush>(neutralDelta.Foreground).Color);
 
                 TextBlock addedMod = expandedBlocks.First(
                     block => CompanionStaUi.InlineText(block) == "Added: +80 to maximum Life");

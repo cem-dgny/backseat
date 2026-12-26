@@ -29,7 +29,7 @@ public sealed class SoulMemoryCardStaTests
                     var soulStore = new SoulStore(Path.Combine(root, "SOUL.md"));
                     soulStore.EnsureSeeded();
                     var memory = new FakeMemoryService();
-                    memory.FileContents["boss-notes.md"] = "# Boss notes\nKeep hints light.";
+                    memory.FileContents["boss-notes.md"] = "# Boss Strategies\n\nKeep hints light and **spoiler-free**.\n\n- Watch the big slam animation\n- Save **sapphire flask** for phase 2\n";
                     memory.FileContents["journal/2026-12.md"] = "- 2026-12-01 Beat Act 1\n";
                     memory.SearchHits =
                     [
@@ -69,16 +69,49 @@ public sealed class SoulMemoryCardStaTests
                     {
                         RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
                         RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
+
+                        // Default resting view is structured Soul preferences with zero SOUL.md mentions.
+                        List<string> restingSoulTexts = CollectVisibleText(soulPanel);
+                        Assert.Contains("Applies to all games. Only you can change Backseat's Soul.", restingSoulTexts);
+                        Assert.Contains("Saved", restingSoulTexts);
+                        Assert.Contains("Tone", restingSoulTexts);
+                        Assert.Contains("Reply length", restingSoulTexts);
+                        Assert.Contains("Spoiler guard", restingSoulTexts);
+                        Assert.Contains("Coaching focus", restingSoulTexts);
+                        Assert.Contains("Custom instructions", restingSoulTexts);
+                        Assert.DoesNotContain(restingSoulTexts, t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualSoulEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "RawSoulEditorPanel").Visibility);
+                        Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(
+                            FindNamed<TextBlock>(soulPanel, "SoulErrorText")));
+
+                        // Structured chips and custom instructions update SoulDraftText losslessly.
+                        FindNamed<Button>(soulPanel, "ToneDryTacticalChip").Command.Execute(
+                            FindNamed<Button>(soulPanel, "ToneDryTacticalChip").CommandParameter);
+                        FindNamed<Button>(soulPanel, "ReplyLengthBalancedChip").Command.Execute(
+                            FindNamed<Button>(soulPanel, "ReplyLengthBalancedChip").CommandParameter);
+                        var customInstructions = FindNamed<TextBox>(soulPanel, "SoulCustomInstructionsTextBox");
+                        customInstructions.Text = "Remind me to cap resistances before maps.";
+                        RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
+                        Assert.Contains("- Tone: Dry & tactical", soul.SoulDraftText, StringComparison.Ordinal);
+                        Assert.Contains("- Reply length: Balanced", soul.SoulDraftText, StringComparison.Ordinal);
+                        Assert.Contains("Remind me to cap resistances before maps.", soul.SoulDraftText, StringComparison.Ordinal);
+                        Assert.True(soul.IsSoulDirty);
+
+                        // Toggle raw text editor exposes monospace editor and re-parses cleanly on toggle back.
+                        Button toggleRawSoul = FindNamed<Button>(soulPanel, "ToggleRawSoulButton");
+                        Assert.Equal("Edit raw text", toggleRawSoul.Content);
+                        toggleRawSoul.Command.Execute(null);
+                        RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
+                        RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
+                        Assert.Equal("Back to visual editor", toggleRawSoul.Content);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "VisualSoulEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "RawSoulEditorPanel").Visibility);
+
                         var soulEditor = FindNamed<TextBox>(soulPanel, "SoulEditorTextBox");
                         Assert.Equal("Cascadia Mono, Consolas", soulEditor.FontFamily.Source);
                         Assert.True(soulEditor.AcceptsReturn);
                         Assert.Equal(TextWrapping.Wrap, soulEditor.TextWrapping);
-                        Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(
-                            FindNamed<TextBlock>(soulPanel, "SoulErrorText")));
-                        Assert.Contains(
-                            "Global across all games. Backseat cannot edit SOUL.md.",
-                            CollectVisibleText(soulPanel));
-                        Assert.Contains("Saved", CollectVisibleText(soulPanel));
 
                         Button saveSoul = FindNamed<Button>(soulPanel, "SaveSoulButton");
                         Assert.Same(soul.SaveSoulCommand, saveSoul.Command);
@@ -91,10 +124,20 @@ public sealed class SoulMemoryCardStaTests
                         Assert.Equal(Visibility.Visible, soulError.Visibility);
                         Assert.Contains("em dashes", soulError.Text, StringComparison.OrdinalIgnoreCase);
 
+                        // Toggle back to visual editor re-parses cleanly.
+                        soul.SoulDraftText = SoulStore.LoadDefaultTemplate()
+                            .Replace("default to light hints without major story or boss spoilers.", "never spoil anything.", StringComparison.Ordinal);
+                        toggleRawSoul.Command.Execute(null);
+                        RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualSoulEditorPanel").Visibility);
+                        Assert.Equal(SoulSpoilerGuard.NoSpoilers, soul.SelectedSoulSpoilerGuard);
+
                         Button resetSoul = FindNamed<Button>(soulPanel, "ResetSoulButton");
                         resetSoul.Command.Execute(null);
                         RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                         Assert.Equal(Visibility.Collapsed, resetSoul.Visibility);
+                        Assert.Contains("Reset Soul to defaults?", CollectVisibleText(soulPanel));
+                        Assert.DoesNotContain(CollectVisibleText(soulPanel), t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
                         FindNamed<Button>(soulPanel, "CancelResetSoulButton").Command.Execute(null);
                         Assert.Equal(Visibility.Visible, resetSoul.Visibility);
                     }
@@ -113,16 +156,18 @@ public sealed class SoulMemoryCardStaTests
                         Assert.Equal(Visibility.Collapsed, FindNamed<ComboBox>(browser, "CompactPicker").Visibility);
 
                         Button personalize = FindNamed<Button>(browser, "PersonalizeMemoryButton");
-                        Assert.Equal("Personalize memory", personalize.Content);
+                        Assert.Equal("Personalize coach", personalize.Content);
                         Assert.Same(soul.StartInterviewCommand, personalize.Command);
                         List<string> memoryTexts = CollectVisibleText(browser);
-                        Assert.Contains("Memory", memoryTexts);
-                        Assert.Contains("3 files", memoryTexts);
-                        Assert.Contains("MEMORY.md", memoryTexts);
-                        Assert.Contains("boss-notes.md", memoryTexts);
-                        Assert.Contains("journal/2026-12", memoryTexts);
-                        Assert.Contains("Durable facts", memoryTexts);
+                        Assert.Contains("Saved Notes", memoryTexts);
+                        Assert.Contains("3 saved notes", memoryTexts);
+                        Assert.Contains("Key Facts", memoryTexts);
+                        Assert.Contains("Boss Notes", memoryTexts);
+                        Assert.Contains("Session Log (Dec 2026)", memoryTexts);
+                        Assert.Contains("Key facts", memoryTexts);
                         Assert.Contains("Prefers spoiler-free hints.", memoryTexts);
+                        Assert.DoesNotContain(memoryTexts, t => t.Contains(".md", StringComparison.OrdinalIgnoreCase));
+                        Assert.DoesNotContain(memoryTexts, t => t.Contains("6144 B", StringComparison.Ordinal));
 
                         RenderAndAssert(browser, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                         Assert.True(browser.IsCompactLayout);
@@ -137,14 +182,37 @@ public sealed class SoulMemoryCardStaTests
                         soul.SelectedFile = soul.Files.Single(file => file.RelativePath == "boss-notes.md");
                         RenderAndAssert(browser, VisualFixture.WideWidth, VisualFixture.WideHeight);
                         RenderAndAssert(browser, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
+                        Assert.Equal(Visibility.Visible, FindNamed<Border>(browser, "TopicReadSurface").Visibility);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<TextBox>(browser, "TopicEditor").Visibility);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<TextBox>(browser, "TopicRawEditor").Visibility);
+
+                        List<string> readTexts = CollectVisibleText(browser);
+                        Assert.Contains("Boss Strategies", readTexts);
+                        Assert.DoesNotContain(readTexts, t => t.StartsWith("# ", StringComparison.Ordinal));
+                        Assert.DoesNotContain(readTexts, t => t.Contains("**", StringComparison.Ordinal));
+
+                        Button editBtn = FindNamed<Button>(browser, "EditTopicButton");
+                        editBtn.Command.Execute(null);
+                        RenderAndAssert(browser, VisualFixture.WideWidth, VisualFixture.WideHeight);
+                        RenderAndAssert(browser, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                         var topicEditor = FindNamed<TextBox>(browser, "TopicEditor");
-                        Assert.Equal("Cascadia Mono, Consolas", topicEditor.FontFamily.Source);
+                        Assert.Equal(Visibility.Visible, topicEditor.Visibility);
+                        Assert.Equal("Segoe UI Variable Text, Segoe UI", topicEditor.FontFamily.Source);
                         Assert.True(topicEditor.AcceptsReturn);
+
+                        Button toggleRaw = FindNamed<Button>(browser, "ToggleRawTopicButton");
+                        toggleRaw.Command.Execute(null);
+                        RenderAndAssert(browser, VisualFixture.WideWidth, VisualFixture.WideHeight);
+                        var topicRawEditor = FindNamed<TextBox>(browser, "TopicRawEditor");
+                        Assert.Equal(Visibility.Visible, topicRawEditor.Visibility);
+                        Assert.Equal("Cascadia Mono, Consolas", topicRawEditor.FontFamily.Source);
+                        Assert.True(topicRawEditor.AcceptsReturn);
 
                         soul.SearchQuery = "light";
                         RenderAndAssert(browser, VisualFixture.WideWidth, VisualFixture.WideHeight);
                         Assert.Single(soul.SearchResults);
                         Assert.Contains("Keep hints light.", CollectVisibleText(browser));
+                        Assert.DoesNotContain(CollectVisibleText(browser), t => t.Contains("boss-notes.md", StringComparison.OrdinalIgnoreCase));
                         soul.SearchResults[0].OpenCommand.Execute(null);
                         Assert.Equal("boss-notes.md", soul.SelectedFile!.RelativePath);
                     }

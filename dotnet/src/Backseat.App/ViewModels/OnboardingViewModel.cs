@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -19,6 +20,16 @@ public enum OnboardingStep
     ApiKey,
     DetectExisting,
     Connected,
+}
+
+/// <summary>Top-level stage shown in the 5-step onboarding wizard.</summary>
+public enum OnboardingWizardStage
+{
+    Ai = 1,
+    Game = 2,
+    Voice = 3,
+    Controls = 4,
+    Personalize = 5,
 }
 
 /// <summary>Discrete state within Path 1 (Sign in with ChatGPT).</summary>
@@ -81,9 +92,27 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     private readonly Action<string> _openUrl;
     private readonly Action<string> _copyText;
     private readonly SynchronizationContext? _uiContext;
+    private readonly OnboardingGameStepViewModel _gameStep;
+    private readonly OnboardingVoiceStepViewModel _voiceStep;
+    private readonly OnboardingControlsStepViewModel _controlsStep;
+    private readonly Action? _onFullWizardCompleted;
+    private readonly Action? _onCompleteAndPersonalize;
 
     private CancellationTokenSource? _activeOperationCts;
     private bool _disposed;
+    private bool _isAiOnlyReentry;
+    private OnboardingWizardStage _currentStage = OnboardingWizardStage.Ai;
+    private OnboardingWizardStage _furthestStage = OnboardingWizardStage.Ai;
+    private bool _aiStageCompleted;
+    private bool _aiStageSkipped;
+    private bool _aiAlreadyConnected;
+    private bool _gameStageCompleted;
+    private bool _voiceStageCompleted;
+    private bool _controlsStageCompleted;
+    private bool _personalizeStageCompleted;
+    private bool _wizardCompleted;
+    private string _aiProviderLabel = string.Empty;
+    private string _aiModelLabel = string.Empty;
 
     private OnboardingStep _currentStep = OnboardingStep.Choice;
     private ChatGptSetupPhase _chatGptPhase = ChatGptSetupPhase.Idle;
@@ -134,7 +163,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         Func<CancellationToken, Task<IReadOnlyList<DetectedCliProvider>>>? detectClisAsync = null,
         Action<string>? openUrl = null,
         Action<string>? copyText = null,
-        bool isReentry = false)
+        bool isReentry = false,
+        OnboardingGameStepViewModel? gameStep = null,
+        OnboardingVoiceStepViewModel? voiceStep = null,
+        OnboardingControlsStepViewModel? controlsStep = null,
+        Action? onFullWizardCompleted = null,
+        bool isAiOnlyReentry = false,
+        Action? onCompleteAndPersonalize = null)
     {
         _codexRuntime = codexRuntime;
         _secretStore = secretStore;
@@ -144,6 +179,15 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         _copyText = copyText ?? DefaultCopyText;
         _uiContext = SynchronizationContext.Current;
         _isReentry = isReentry;
+        _gameStep = gameStep ?? new OnboardingGameStepViewModel();
+        _voiceStep = voiceStep ?? new OnboardingVoiceStepViewModel();
+        _controlsStep = controlsStep ?? new OnboardingControlsStepViewModel();
+        _onFullWizardCompleted = onFullWizardCompleted;
+        _onCompleteAndPersonalize = onCompleteAndPersonalize;
+        _isAiOnlyReentry = isAiOnlyReentry;
+        _gameStep.PropertyChanged += OnStepPropertyChanged;
+        _voiceStep.PropertyChanged += OnStepPropertyChanged;
+        _controlsStep.PropertyChanged += OnStepPropertyChanged;
 
         ApiKeyProviders =
         [
@@ -180,7 +224,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         OpenApiKeyPathCommand = new RelayCommand(() => OpenApiKeyPath());
         OpenDetectPathCommand = new RelayCommand(OpenDetectPath);
         BackToChoiceCommand = new RelayCommand(ReturnToChoice);
-        SkipCommand = new RelayCommand(Skip);
+        SkipWizardCommand = new AsyncRelayCommand(SkipWizardAsync);
+        SkipCommand = SkipWizardCommand;
         FinishCommand = new RelayCommand(Finish);
         StartChatGptSetupCommand = new AsyncRelayCommand(StartChatGptSetupAsync, () => !IsChatGptBusy);
         CancelChatGptCommand = new RelayCommand(CancelActiveOperation);
@@ -192,6 +237,21 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         OpenSelectedProviderKeyUrlCommand = new RelayCommand(() => SafeOpenUrl(SelectedApiProvider.GetKeyUrl));
         DetectAssistantsCommand = new AsyncRelayCommand(DetectAssistantsAsync, () => !IsDetectingClis);
         SelectDetectedProviderCommand = new RelayCommand<DetectedCliProvider>(SelectDetectedProvider);
+        GoToStageCommand = new RelayCommand<object>(GoToStageFromParameter, CanGoToStageParameter);
+        ContinueFromAiCommand = new AsyncRelayCommand(ContinueFromAiAsync, () => IsAiStage);
+        ContinueFromGameCommand = new AsyncRelayCommand(ContinueFromGameAsync, () => IsGameStage);
+        SkipGameStepCommand = new AsyncRelayCommand(SkipGameStepAsync, () => IsGameStage);
+        ContinueFromVoiceCommand = new AsyncRelayCommand(ContinueFromVoiceAsync, () => IsVoiceStage);
+        SkipVoiceStepCommand = new AsyncRelayCommand(SkipVoiceStepAsync, () => IsVoiceStage);
+        ContinueFromControlsCommand = new AsyncRelayCommand(ContinueFromControlsAsync, () => IsControlsStage);
+        SkipControlsStepCommand = new AsyncRelayCommand(SkipControlsStepAsync, () => IsControlsStage);
+        BackStageCommand = new AsyncRelayCommand(BackStageAsync);
+        CompleteWizardCommand = new AsyncRelayCommand(
+            CompleteWizardAsync,
+            () => IsPersonalizeStage && !_wizardCompleted);
+        CompleteAndPersonalizeCommand = new AsyncRelayCommand(
+            CompleteAndPersonalizeAsync,
+            () => IsPersonalizeStage && !_wizardCompleted);
     }
 
     public event EventHandler? OnboardingFinished;
@@ -217,6 +277,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public ICommand SkipCommand { get; }
 
+    public AsyncRelayCommand SkipWizardCommand { get; }
+
     public ICommand FinishCommand { get; }
 
     public AsyncRelayCommand StartChatGptSetupCommand { get; }
@@ -239,6 +301,34 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public ICommand SelectDetectedProviderCommand { get; }
 
+    public OnboardingGameStepViewModel GameStep => _gameStep;
+
+    public OnboardingVoiceStepViewModel VoiceStep => _voiceStep;
+
+    public OnboardingControlsStepViewModel ControlsStep => _controlsStep;
+
+    public RelayCommand<object> GoToStageCommand { get; }
+
+    public AsyncRelayCommand ContinueFromAiCommand { get; }
+
+    public AsyncRelayCommand ContinueFromGameCommand { get; }
+
+    public AsyncRelayCommand SkipGameStepCommand { get; }
+
+    public AsyncRelayCommand ContinueFromVoiceCommand { get; }
+
+    public AsyncRelayCommand SkipVoiceStepCommand { get; }
+
+    public AsyncRelayCommand ContinueFromControlsCommand { get; }
+
+    public AsyncRelayCommand SkipControlsStepCommand { get; }
+
+    public AsyncRelayCommand BackStageCommand { get; }
+
+    public AsyncRelayCommand CompleteWizardCommand { get; }
+
+    public AsyncRelayCommand CompleteAndPersonalizeCommand { get; }
+
     public bool IsReentry
     {
         get => _isReentry;
@@ -251,6 +341,110 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(ChoiceTitle));
                 OnPropertyChanged(nameof(BackParentLabel));
             }
+        }
+    }
+
+    public bool IsAiOnlyReentry
+    {
+        get => _isAiOnlyReentry;
+        set
+        {
+            if (SetProperty(ref _isAiOnlyReentry, value))
+            {
+                OnPropertyChanged(nameof(ShowStepper));
+            }
+        }
+    }
+
+    public bool ShowStepper => !IsAiOnlyReentry;
+
+    public OnboardingWizardStage CurrentStage
+    {
+        get => _currentStage;
+        private set
+        {
+            if (SetProperty(ref _currentStage, value))
+            {
+                OnPropertyChanged(nameof(IsAiStage));
+                OnPropertyChanged(nameof(IsGameStage));
+                OnPropertyChanged(nameof(IsVoiceStage));
+                OnPropertyChanged(nameof(IsControlsStage));
+                OnPropertyChanged(nameof(IsPersonalizeStage));
+                OnPropertyChanged(nameof(LaunchSummaryText));
+                NotifyStageCommands();
+            }
+        }
+    }
+
+    public bool IsAiStage => CurrentStage == OnboardingWizardStage.Ai;
+
+    public bool IsGameStage => CurrentStage == OnboardingWizardStage.Game;
+
+    public bool IsVoiceStage => CurrentStage == OnboardingWizardStage.Voice;
+
+    public bool IsControlsStage => CurrentStage == OnboardingWizardStage.Controls;
+
+    public bool IsPersonalizeStage => CurrentStage == OnboardingWizardStage.Personalize;
+
+    public bool IsAiStageCompleted => _aiStageCompleted || _aiAlreadyConnected || _aiStageSkipped || IsConnectedStep;
+
+    public bool IsGameStageCompleted => _gameStageCompleted;
+
+    public bool IsVoiceStageCompleted => _voiceStageCompleted;
+
+    public bool IsControlsStageCompleted => _controlsStageCompleted;
+
+    public bool IsPersonalizeStageCompleted => _personalizeStageCompleted;
+
+    public bool IsWizardCompleted => _wizardCompleted;
+
+    public bool CanPersonalizeSelectedGame => !_gameStep.IsGeneralSelected;
+
+    public string PersonalizeGameName =>
+        string.IsNullOrWhiteSpace(_gameStep.SummaryLabel)
+            ? "your game"
+            : _gameStep.SummaryLabel.Trim();
+
+    public string PersonalizeHeading =>
+        CanPersonalizeSelectedGame ? $"Personalize {PersonalizeGameName}" : "Ready to start";
+
+    public string PersonalizeDescription => CanPersonalizeSelectedGame
+        ? "Answer 3 to 4 quick questions by voice or chat so Backseat matches your experience, playstyle, and build goals. It is also the fastest way to confirm your mic and coach voice live."
+        : "General Gaming is ready for quick spoken or typed questions with no saved memory between sessions. You can add a dedicated game profile anytime for saved goals, gear tracking, and tailored coaching.";
+
+    public string PersonalizePrimaryButtonText =>
+        CanPersonalizeSelectedGame ? $"Personalize {PersonalizeGameName}" : "Start using Backseat";
+
+    public string LaunchSummaryText
+    {
+        get
+        {
+            var parts = new List<string>(4);
+            string ai = FormatAiSummary();
+            if (ai.Length > 0)
+            {
+                parts.Add(ai);
+            }
+
+            string game = (_gameStep.SummaryLabel ?? string.Empty).Trim();
+            if (game.Length > 0)
+            {
+                parts.Add(game);
+            }
+
+            string voice = (_voiceStep.SummaryLabel ?? string.Empty).Trim();
+            if (voice.Length > 0)
+            {
+                parts.Add(voice);
+            }
+
+            string controls = (_controlsStep.SummaryLabel ?? string.Empty).Trim();
+            if (controls.Length > 0)
+            {
+                parts.Add(controls);
+            }
+
+            return string.Join(" \u00B7 ", parts);
         }
     }
 
@@ -294,6 +488,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(ShowChoiceHeader));
                 OnPropertyChanged(nameof(ShowSubViewHeader));
                 OnPropertyChanged(nameof(CurrentStepTitle));
+                OnPropertyChanged(nameof(IsAiStageCompleted));
             }
         }
     }
@@ -816,35 +1011,425 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         CurrentStep = OnboardingStep.Choice;
     }
 
-    public void HandleEscape()
+    public bool HandleEscape()
     {
-        if (CurrentStep == OnboardingStep.Choice)
+        if (IsAiStage)
         {
-            Skip();
-            return;
+            if (CurrentStep != OnboardingStep.Choice)
+            {
+                ReturnToChoice();
+                return true;
+            }
+
+            SkipWizard();
+            return true;
         }
 
-        if (CurrentStep == OnboardingStep.Connected)
-        {
-            Finish();
-            return;
-        }
-
-        ReturnToChoice();
+        BackStage();
+        return true;
     }
 
     public void Skip()
     {
+        SkipWizard();
+    }
+
+    public void SkipWizard()
+    {
         CancelActiveOperationInternal(setNotice: false);
+        _voiceStep.StopActiveTests();
         ClearApiKeyRequested?.Invoke(this, EventArgs.Empty);
         OnboardingSkipped?.Invoke(this, EventArgs.Empty);
+    }
+
+    public Task SkipWizardAsync()
+    {
+        SkipWizard();
+        return Task.CompletedTask;
     }
 
     public void Finish()
     {
         CancelActiveOperationInternal(setNotice: false);
+        _voiceStep.StopActiveTests();
         ClearApiKeyRequested?.Invoke(this, EventArgs.Empty);
         OnboardingFinished?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool CanNavigateToStage(OnboardingWizardStage stage)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (stage == OnboardingWizardStage.Ai || stage == CurrentStage)
+        {
+            return true;
+        }
+
+        if ((int)stage <= (int)_furthestStage)
+        {
+            return true;
+        }
+
+        if (IsStageCompleted(stage))
+        {
+            return true;
+        }
+
+        return IsAiStageCompleted;
+    }
+
+    public bool IsStageCompleted(OnboardingWizardStage stage) => stage switch
+    {
+        OnboardingWizardStage.Ai => IsAiStageCompleted,
+        OnboardingWizardStage.Game => IsGameStageCompleted,
+        OnboardingWizardStage.Voice => IsVoiceStageCompleted,
+        OnboardingWizardStage.Controls => IsControlsStageCompleted,
+        OnboardingWizardStage.Personalize => IsPersonalizeStageCompleted,
+        _ => false,
+    };
+
+    public void GoToStage(OnboardingWizardStage stage)
+    {
+        if (_disposed || !CanNavigateToStage(stage) || stage == CurrentStage)
+        {
+            return;
+        }
+
+        if (CurrentStage == OnboardingWizardStage.Voice)
+        {
+            _voiceStep.StopActiveTests();
+        }
+
+        if (stage == OnboardingWizardStage.Voice)
+        {
+            _voiceStep.RefreshEngineStatuses();
+        }
+
+        AdvanceToStageCore(stage);
+    }
+
+    public async Task ContinueFromAiAsync()
+    {
+        if (_disposed || !IsAiStage)
+        {
+            return;
+        }
+
+        CancelActiveOperationInternal(setNotice: false);
+        if (IsAiOnlyReentry)
+        {
+            Finish();
+            return;
+        }
+
+        _aiStageCompleted = true;
+        if (!IsConnectedStep && !_aiAlreadyConnected)
+        {
+            _aiStageSkipped = true;
+        }
+
+        RefreshStageState();
+        AdvanceToStageCore(OnboardingWizardStage.Game);
+        await Task.CompletedTask.ConfigureAwait(true);
+    }
+
+    public async Task ContinueFromGameAsync()
+    {
+        if (_disposed || !IsGameStage)
+        {
+            return;
+        }
+
+        bool applied;
+        try
+        {
+            applied = await _gameStep.ApplyAsync().ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!applied)
+        {
+            return;
+        }
+
+        _controlsStep.UpdateAutoStageHint(_gameStep.AutoStageCopiedItems);
+        _gameStageCompleted = true;
+        RefreshStageState();
+        AdvanceToStageCore(OnboardingWizardStage.Voice);
+        await RefreshVoiceStageAsync().ConfigureAwait(true);
+    }
+
+    public void SkipGameStep()
+    {
+        if (_disposed || !IsGameStage)
+        {
+            return;
+        }
+
+        _gameStageCompleted = true;
+        RefreshStageState();
+        AdvanceToStageCore(OnboardingWizardStage.Voice);
+        _voiceStep.RefreshEngineStatuses();
+        _ = RefreshVoiceStageAsync();
+    }
+
+    public Task SkipGameStepAsync()
+    {
+        SkipGameStep();
+        return Task.CompletedTask;
+    }
+
+    public async Task ContinueFromVoiceAsync()
+    {
+        if (_disposed || !IsVoiceStage)
+        {
+            return;
+        }
+
+        _voiceStep.StopActiveTests();
+        bool applied;
+        try
+        {
+            applied = await _voiceStep.ApplyAsync().ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!applied)
+        {
+            return;
+        }
+
+        _controlsStep.UpdateAutoStageHint(_gameStep.AutoStageCopiedItems);
+        _voiceStageCompleted = true;
+        RefreshStageState();
+        AdvanceToStageCore(OnboardingWizardStage.Controls);
+        OnPropertyChanged(nameof(LaunchSummaryText));
+    }
+
+    public void SkipVoiceStep()
+    {
+        if (_disposed || !IsVoiceStage)
+        {
+            return;
+        }
+
+        _voiceStep.StopActiveTests();
+        _voiceStageCompleted = true;
+        RefreshStageState();
+        AdvanceToStageCore(OnboardingWizardStage.Controls);
+    }
+
+    public Task SkipVoiceStepAsync()
+    {
+        SkipVoiceStep();
+        return Task.CompletedTask;
+    }
+
+    public async Task ContinueFromControlsAsync()
+    {
+        if (_disposed || !IsControlsStage)
+        {
+            return;
+        }
+
+        _voiceStep.StopActiveTests();
+        bool applied;
+        try
+        {
+            applied = await _controlsStep.ApplyAsync().ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!applied)
+        {
+            return;
+        }
+
+        _controlsStageCompleted = true;
+        RefreshStageState();
+        AdvanceToStageCore(OnboardingWizardStage.Personalize);
+    }
+
+    public void SkipControlsStep()
+    {
+        if (_disposed || !IsControlsStage)
+        {
+            return;
+        }
+
+        _voiceStep.StopActiveTests();
+        _controlsStageCompleted = true;
+        RefreshStageState();
+        AdvanceToStageCore(OnboardingWizardStage.Personalize);
+    }
+
+    public Task SkipControlsStepAsync()
+    {
+        SkipControlsStep();
+        return Task.CompletedTask;
+    }
+
+    public void BackStage()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        switch (CurrentStage)
+        {
+            case OnboardingWizardStage.Personalize:
+                AdvanceToStageCore(OnboardingWizardStage.Controls);
+                break;
+
+            case OnboardingWizardStage.Controls:
+                AdvanceToStageCore(OnboardingWizardStage.Voice);
+                _voiceStep.RefreshEngineStatuses();
+                break;
+
+            case OnboardingWizardStage.Voice:
+                _voiceStep.StopActiveTests();
+                AdvanceToStageCore(OnboardingWizardStage.Game);
+                break;
+
+            case OnboardingWizardStage.Game:
+                AdvanceToStageCore(OnboardingWizardStage.Ai);
+                break;
+
+            case OnboardingWizardStage.Ai:
+                if (CurrentStep != OnboardingStep.Choice)
+                {
+                    ReturnToChoice();
+                }
+
+                break;
+        }
+    }
+
+    public Task BackStageAsync()
+    {
+        BackStage();
+        return Task.CompletedTask;
+    }
+
+    public Task CompleteWizardAsync()
+    {
+        if (_disposed || _wizardCompleted || !IsPersonalizeStage)
+        {
+            return Task.CompletedTask;
+        }
+
+        FinishFullWizard(startPersonalize: false);
+        return Task.CompletedTask;
+    }
+
+    public Task CompleteAndPersonalizeAsync()
+    {
+        if (_disposed || _wizardCompleted || !IsPersonalizeStage)
+        {
+            return Task.CompletedTask;
+        }
+
+        FinishFullWizard(startPersonalize: CanPersonalizeSelectedGame);
+        return Task.CompletedTask;
+    }
+
+    private void FinishFullWizard(bool startPersonalize)
+    {
+        _voiceStep.StopActiveTests();
+        _personalizeStageCompleted = true;
+        _wizardCompleted = true;
+        RefreshStageState();
+        OnPropertyChanged(nameof(LaunchSummaryText));
+        if (startPersonalize && _onCompleteAndPersonalize is not null)
+        {
+            _onCompleteAndPersonalize();
+        }
+        else
+        {
+            _onFullWizardCompleted?.Invoke();
+        }
+
+        CancelActiveOperationInternal(setNotice: false);
+        ClearApiKeyRequested?.Invoke(this, EventArgs.Empty);
+        OnboardingFinished?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void PrepareForFullReentry(
+        AppConfig config,
+        bool aiAlreadyConnected,
+        string? providerLabel,
+        string? modelLabel)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        CancelActiveOperationInternal(setNotice: false);
+        _voiceStep.StopActiveTests();
+        ClearChatGptError();
+        ApiKeyErrorMessage = string.Empty;
+        ApiKeyErrorHint = string.Empty;
+        ApiKeyStatusMessage = string.Empty;
+        DetectErrorMessage = string.Empty;
+        DeviceVerificationUrl = string.Empty;
+        DeviceCode = string.Empty;
+        DeviceCodeCopied = false;
+        ChatGptPhase = ChatGptSetupPhase.Idle;
+        QuietNotice = string.Empty;
+        _isAiOnlyReentry = false;
+        IsReentry = true;
+        _aiAlreadyConnected = aiAlreadyConnected;
+        _aiStageSkipped = false;
+        _aiStageCompleted = aiAlreadyConnected;
+        _gameStageCompleted = false;
+        _voiceStageCompleted = false;
+        _controlsStageCompleted = false;
+        _personalizeStageCompleted = false;
+        _wizardCompleted = false;
+        _aiProviderLabel = aiAlreadyConnected
+            ? FormatAiProviderLabel(providerLabel, config)
+            : string.Empty;
+        _aiModelLabel = aiAlreadyConnected
+            ? (modelLabel ?? config.Llm?.Model ?? string.Empty).Trim()
+            : string.Empty;
+        CurrentStep = OnboardingStep.Choice;
+        _furthestStage = OnboardingWizardStage.Ai;
+        CurrentStage = OnboardingWizardStage.Ai;
+        _gameStep.LoadFromConfig(config);
+        _voiceStep.LoadFromConfig(config);
+        _controlsStep.LoadFromConfig(config);
+        _controlsStep.UpdateAutoStageHint(_gameStep.AutoStageCopiedItems);
+        RefreshStageState();
+    }
+
+    public void PrepareForAiOnlyReentry()
+    {
+        CancelActiveOperationInternal(setNotice: false);
+        _voiceStep.StopActiveTests();
+        _isAiOnlyReentry = true;
+        IsReentry = true;
+        _aiAlreadyConnected = false;
+        _aiStageSkipped = false;
+        _aiStageCompleted = false;
+        _gameStageCompleted = false;
+        _voiceStageCompleted = false;
+        _controlsStageCompleted = false;
+        _personalizeStageCompleted = false;
+        _wizardCompleted = false;
+        ReturnToChoice();
+        _furthestStage = OnboardingWizardStage.Ai;
+        CurrentStage = OnboardingWizardStage.Ai;
+        RefreshStageState();
     }
 
     public void CancelActiveOperation()
@@ -1063,6 +1648,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             ApiKeyStatusMessage = $"{provider.ShortName} key verified and saved.";
             ClearApiKeyRequested?.Invoke(this, EventArgs.Empty);
 
+            RecordAiSelection(provider.Key, preferredModel, provider.DisplayName);
             ProviderSelected?.Invoke(provider.Key, preferredModel);
             ShowConnected(
                 $"Connected to {provider.ShortName}",
@@ -1134,6 +1720,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
         SelectedProviderKey = provider.ProviderKey;
         SelectedModel = provider.DefaultModel;
+        RecordAiSelection(provider.ProviderKey, provider.DefaultModel, provider.DisplayName);
         ProviderSelected?.Invoke(provider.ProviderKey, provider.DefaultModel);
         ShowConnected(
             $"Connected to {provider.DisplayName}",
@@ -1176,6 +1763,240 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         CancelActiveOperationInternal(setNotice: false);
+        _gameStep.PropertyChanged -= OnStepPropertyChanged;
+        _voiceStep.PropertyChanged -= OnStepPropertyChanged;
+        _controlsStep.PropertyChanged -= OnStepPropertyChanged;
+        try
+        {
+            _voiceStep.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Disposing onboarding voice step failed: {ex.Message}");
+        }
+
+        try
+        {
+            _controlsStep.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Disposing onboarding controls step failed: {ex.Message}");
+        }
+    }
+
+    private void OnStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(LaunchSummaryText));
+        if (ReferenceEquals(sender, _gameStep))
+        {
+            OnPropertyChanged(nameof(CanPersonalizeSelectedGame));
+            OnPropertyChanged(nameof(PersonalizeGameName));
+            OnPropertyChanged(nameof(PersonalizeHeading));
+            OnPropertyChanged(nameof(PersonalizeDescription));
+            OnPropertyChanged(nameof(PersonalizePrimaryButtonText));
+        }
+    }
+
+    private void RecordAiSelection(string providerKey, string? model, string? displayLabel)
+    {
+        _aiProviderLabel = FormatAiProviderLabel(displayLabel ?? providerKey);
+        _aiModelLabel = (model ?? string.Empty).Trim();
+        RefreshStageState();
+    }
+
+    private string FormatAiSummary()
+    {
+        string label = _aiProviderLabel.Trim();
+        if (label.Length == 0)
+        {
+            return IsConnectedStep || _aiAlreadyConnected ? "AI connected" : string.Empty;
+        }
+
+        if (label.StartsWith("Signed in", StringComparison.OrdinalIgnoreCase))
+        {
+            return label;
+        }
+
+        string model = _aiModelLabel.Trim();
+        return model.Length > 0 ? $"{label} ({model})" : label;
+    }
+
+    private static string FormatAiProviderLabel(string? providerKeyOrLabel, AppConfig? config = null)
+    {
+        string raw = (providerKeyOrLabel ?? string.Empty).Trim();
+        if (raw.Length == 0 && config is not null)
+        {
+            raw = (config.Llm?.Provider ?? string.Empty).Trim();
+        }
+
+        if (raw.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (raw.StartsWith("Signed in", StringComparison.OrdinalIgnoreCase))
+        {
+            return raw;
+        }
+
+        if (raw.StartsWith("Google Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Google Gemini";
+        }
+
+        if (raw.StartsWith("OpenRouter", StringComparison.OrdinalIgnoreCase))
+        {
+            return "OpenRouter";
+        }
+
+        if (raw.StartsWith("OpenAI", StringComparison.OrdinalIgnoreCase))
+        {
+            return "OpenAI";
+        }
+
+        string normalized = raw.ToLowerInvariant();
+        return normalized switch
+        {
+            "codex" or "chatgpt" or "openai codex" or "codex cli" => "Signed in with ChatGPT",
+            "gemini" or "google gemini" => "Google Gemini",
+            "openai" => "OpenAI",
+            "openrouter" => "OpenRouter",
+            _ => raw,
+        };
+    }
+
+    private void AdvanceToStageCore(OnboardingWizardStage stage)
+    {
+        if ((int)stage > (int)_furthestStage)
+        {
+            _furthestStage = stage;
+        }
+
+        CurrentStage = stage;
+        RefreshStageState();
+    }
+
+    private void RefreshStageState()
+    {
+        OnPropertyChanged(nameof(IsAiStage));
+        OnPropertyChanged(nameof(IsGameStage));
+        OnPropertyChanged(nameof(IsVoiceStage));
+        OnPropertyChanged(nameof(IsControlsStage));
+        OnPropertyChanged(nameof(IsPersonalizeStage));
+        OnPropertyChanged(nameof(IsAiStageCompleted));
+        OnPropertyChanged(nameof(IsGameStageCompleted));
+        OnPropertyChanged(nameof(IsVoiceStageCompleted));
+        OnPropertyChanged(nameof(IsControlsStageCompleted));
+        OnPropertyChanged(nameof(IsPersonalizeStageCompleted));
+        OnPropertyChanged(nameof(IsWizardCompleted));
+        OnPropertyChanged(nameof(CanPersonalizeSelectedGame));
+        OnPropertyChanged(nameof(PersonalizeGameName));
+        OnPropertyChanged(nameof(PersonalizeHeading));
+        OnPropertyChanged(nameof(PersonalizeDescription));
+        OnPropertyChanged(nameof(PersonalizePrimaryButtonText));
+        OnPropertyChanged(nameof(IsAiOnlyReentry));
+        OnPropertyChanged(nameof(ShowStepper));
+        OnPropertyChanged(nameof(LaunchSummaryText));
+        NotifyStageCommands();
+    }
+
+    private void NotifyStageCommands()
+    {
+        GoToStageCommand?.NotifyCanExecuteChanged();
+        ContinueFromAiCommand?.NotifyCanExecuteChanged();
+        ContinueFromGameCommand?.NotifyCanExecuteChanged();
+        SkipGameStepCommand?.NotifyCanExecuteChanged();
+        ContinueFromVoiceCommand?.NotifyCanExecuteChanged();
+        SkipVoiceStepCommand?.NotifyCanExecuteChanged();
+        ContinueFromControlsCommand?.NotifyCanExecuteChanged();
+        SkipControlsStepCommand?.NotifyCanExecuteChanged();
+        CompleteWizardCommand?.NotifyCanExecuteChanged();
+        CompleteAndPersonalizeCommand?.NotifyCanExecuteChanged();
+    }
+
+    private async Task RefreshVoiceStageAsync()
+    {
+        try
+        {
+            await _voiceStep.RefreshDevices().ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Refreshing onboarding voice devices failed: {ex.Message}");
+        }
+
+        _voiceStep.RefreshEngineStatuses();
+        OnPropertyChanged(nameof(LaunchSummaryText));
+    }
+
+    private void GoToStageFromParameter(object? parameter)
+    {
+        if (TryParseStage(parameter, out OnboardingWizardStage stage))
+        {
+            GoToStage(stage);
+        }
+    }
+
+    private bool CanGoToStageParameter(object? parameter)
+    {
+        return TryParseStage(parameter, out OnboardingWizardStage stage)
+            && CanNavigateToStage(stage);
+    }
+
+    private static bool TryParseStage(object? parameter, out OnboardingWizardStage stage)
+    {
+        if (parameter is OnboardingWizardStage direct)
+        {
+            stage = direct;
+            return true;
+        }
+
+        if (parameter is int number
+            && Enum.IsDefined(typeof(OnboardingWizardStage), number))
+        {
+            stage = (OnboardingWizardStage)number;
+            return true;
+        }
+
+        if (parameter is string text)
+        {
+            switch (text.Trim().ToLowerInvariant())
+            {
+                case "ai":
+                case "1":
+                case "connect":
+                    stage = OnboardingWizardStage.Ai;
+                    return true;
+                case "game":
+                case "2":
+                    stage = OnboardingWizardStage.Game;
+                    return true;
+                case "voice":
+                case "3":
+                    stage = OnboardingWizardStage.Voice;
+                    return true;
+                case "controls":
+                case "4":
+                    stage = OnboardingWizardStage.Controls;
+                    return true;
+                case "personalize":
+                case "5":
+                    stage = OnboardingWizardStage.Personalize;
+                    return true;
+            }
+        }
+
+        stage = OnboardingWizardStage.Ai;
+        return false;
     }
 
     internal static (string? Url, string? Code) ParseDeviceCodeLine(string line)
@@ -1289,6 +2110,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             SelectedProviderKey = LlmProviderCatalog.Codex;
             SelectedModel = LlmProviderCatalog.CodexDefaultModel;
             ChatGptPhase = ChatGptSetupPhase.Connected;
+            RecordAiSelection(LlmProviderCatalog.Codex, LlmProviderCatalog.CodexDefaultModel, "ChatGPT");
             ProviderSelected?.Invoke(LlmProviderCatalog.Codex, LlmProviderCatalog.CodexDefaultModel);
             ShowConnected(
                 "Connected to ChatGPT",

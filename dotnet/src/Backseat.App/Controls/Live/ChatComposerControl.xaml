@@ -7,26 +7,33 @@
              AutomationProperties.AutomationId="ChatComposer"
              AutomationProperties.Name="Chat composer">
     <UserControl.Resources>
-        <Style x:Key="SpeakToggleButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource QuietButtonStyle}">
+        <Style x:Key="ComposerCardStyle" TargetType="{x:Type Border}" BasedOn="{StaticResource FloatingComposerBorderStyle}">
+            <Style.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentInkBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="SpeakToggleButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource ComposerToolButtonStyle}">
             <Style.Triggers>
                 <DataTrigger Binding="{Binding SpeakTypedReplies}" Value="True">
                     <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
                     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
     </UserControl.Resources>
-    <StackPanel>
-        <Border Background="{StaticResource BgInsetBrush}"
-                CornerRadius="{StaticResource RMd}"
-                Padding="8,2"
-                SnapsToDevicePixels="True">
+    <Border x:Name="ComposerCardBorder"
+            Style="{StaticResource ComposerCardStyle}">
+        <StackPanel>
             <Grid>
                 <TextBox x:Name="ComposerBox"
                          Style="{StaticResource DarkTextBoxStyle}"
                          Background="Transparent"
                          BorderThickness="0"
-                         Padding="0"
+                         FocusVisualStyle="{x:Null}"
+                         Padding="2,2,2,0"
                          MinHeight="44"
                          MaxHeight="96"
                          TextWrapping="Wrap"
@@ -41,6 +48,7 @@
                          AutomationProperties.Name="Message composer"
                          ToolTip="Enter sends, Shift+Enter adds a line" />
                 <TextBlock Text="Type a message..."
+                           Margin="4,2,0,0"
                            IsHitTestVisible="False"
                            FontFamily="{StaticResource FontUi}"
                            FontSize="{StaticResource FsBase}"
@@ -48,115 +56,115 @@
                            VerticalAlignment="Top"
                            Visibility="{Binding ComposerText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
             </Grid>
-        </Border>
-        <Grid Margin="0,4,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <Button Grid.Column="0"
-                    x:Name="AttachScreenButton"
-                    Style="{StaticResource QuietButtonStyle}"
-                    Command="{Binding AttachScreenCommand}"
-                    AutomationProperties.Name="Attach screen"
-                    ToolTip="Stage a screenshot for your next message"
-                    Padding="8,2"
-                    MinHeight="26">
-                <StackPanel Orientation="Horizontal">
-                    <common:IconView Icon="IconScreen"
+            <Grid Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0"
+                        x:Name="AttachScreenButton"
+                        Style="{StaticResource ComposerToolButtonStyle}"
+                        Command="{Binding AttachScreenCommand}"
+                        AutomationProperties.Name="Attach screen"
+                        ToolTip="Stage a screenshot for your next message"
+                        Padding="10,4"
+                        MinHeight="28">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconScreen"
+                                        Size="13"
+                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="+ Screen"
+                                   Margin="5,0,0,0"
+                                   FontSize="{StaticResource FsXs}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="1"
+                        x:Name="AttachClipboardButton"
+                        Style="{StaticResource ComposerToolButtonStyle}"
+                        Command="{Binding AttachClipboardCommand}"
+                        AutomationProperties.Name="Attach clipboard"
+                        ToolTip="Stage the current clipboard item or image"
+                        Margin="6,0,0,0"
+                        Padding="10,4"
+                        MinHeight="28">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconClipboard"
+                                        Size="13"
+                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="+ Clipboard"
+                                   Margin="5,0,0,0"
+                                   FontSize="{StaticResource FsXs}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="2"
+                        x:Name="SpeakTypedButton"
+                        Style="{StaticResource SpeakToggleButtonStyle}"
+                        Tag="{Binding SpeakTypedReplies}"
+                        Command="{Binding ToggleSpeakTypedRepliesCommand}"
+                        AutomationProperties.Name="Speak typed replies"
+                        ToolTip="Speak typed replies"
+                        HorizontalAlignment="Left"
+                        Margin="6,0,0,0"
+                        Width="28"
+                        Height="28"
+                        Padding="0"
+                        MinHeight="28">
+                    <common:IconView Icon="{Binding SpeakTypedRepliesIcon}"
                                     Size="13"
                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
                                     VerticalAlignment="Center" />
-                    <TextBlock Text="+ Screen"
-                               Margin="5,0,0,0"
-                               FontSize="{StaticResource FsXs}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <Button Grid.Column="1"
-                    x:Name="AttachClipboardButton"
-                    Style="{StaticResource QuietButtonStyle}"
-                    Command="{Binding AttachClipboardCommand}"
-                    AutomationProperties.Name="Attach clipboard"
-                    ToolTip="Stage the current clipboard item or image"
-                    Margin="4,0,0,0"
-                    Padding="8,2"
-                    MinHeight="26">
-                <StackPanel Orientation="Horizontal">
-                    <common:IconView Icon="IconClipboard"
-                                    Size="13"
-                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                    VerticalAlignment="Center" />
-                    <TextBlock Text="+ Clipboard"
-                               Margin="5,0,0,0"
-                               FontSize="{StaticResource FsXs}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <Button Grid.Column="2"
-                    x:Name="SpeakTypedButton"
-                    Style="{StaticResource SpeakToggleButtonStyle}"
-                    Tag="{Binding SpeakTypedReplies}"
-                    Command="{Binding ToggleSpeakTypedRepliesCommand}"
-                    AutomationProperties.Name="Speak typed replies"
-                    ToolTip="Speak typed replies"
-                    HorizontalAlignment="Left"
-                    Margin="6,0,0,0"
-                    Width="26"
-                    Height="26"
-                    Padding="0"
-                    MinHeight="26">
-                <common:IconView Icon="{Binding SpeakTypedRepliesIcon}"
-                                Size="13"
-                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                VerticalAlignment="Center" />
-            </Button>
-            <Button Grid.Column="3"
-                    x:Name="SendButton"
-                    Style="{StaticResource PrimaryButtonStyle}"
-                    Command="{Binding SendComposerCommand}"
-                    IsEnabled="{Binding CanSendComposer}"
-                    Visibility="{Binding ShowComposerSendButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                    AutomationProperties.AutomationId="SendMessageButton"
-                    AutomationProperties.Name="Send message"
-                    ToolTip="Send (Enter)"
-                    Padding="10,2"
-                    MinHeight="26">
-                <StackPanel Orientation="Horizontal">
-                    <common:IconView Icon="IconSend"
-                                    Size="13"
-                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                    VerticalAlignment="Center" />
-                    <TextBlock Text="Send"
-                               Margin="5,0,0,0"
-                               FontSize="{StaticResource FsXs}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <Button Grid.Column="3"
-                    x:Name="CancelButton"
-                    Style="{StaticResource DangerButtonStyle}"
-                    Command="{Binding CancelTurnCommand}"
-                    IsEnabled="{Binding CanCancelTurn}"
-                    Visibility="{Binding ShowComposerCancelButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                    AutomationProperties.AutomationId="CancelMessageButton"
-                    AutomationProperties.Name="{Binding ComposerCancelLabel}"
-                    ToolTip="{Binding ComposerCancelTooltip}"
-                    Padding="10,2"
-                    MinHeight="26">
-                <StackPanel Orientation="Horizontal">
-                    <common:IconView Icon="IconStop"
-                                    Size="13"
-                                    Foreground="{StaticResource StateErrorBrush}"
-                                    VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding ComposerCancelLabel}"
-                               Margin="5,0,0,0"
-                               FontSize="{StaticResource FsXs}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-        </Grid>
-    </StackPanel>
+                </Button>
+                <Button Grid.Column="3"
+                        x:Name="SendButton"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        Command="{Binding SendComposerCommand}"
+                        IsEnabled="{Binding CanSendComposer}"
+                        Visibility="{Binding ShowComposerSendButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                        AutomationProperties.AutomationId="SendMessageButton"
+                        AutomationProperties.Name="Send message"
+                        ToolTip="Send (Enter)"
+                        Padding="14,4"
+                        MinHeight="28">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconSend"
+                                        Size="13"
+                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="Send"
+                                   Margin="5,0,0,0"
+                                   FontSize="{StaticResource FsXs}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="3"
+                        x:Name="CancelButton"
+                        Style="{StaticResource DangerButtonStyle}"
+                        Command="{Binding CancelTurnCommand}"
+                        IsEnabled="{Binding CanCancelTurn}"
+                        Visibility="{Binding ShowComposerCancelButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                        AutomationProperties.AutomationId="CancelMessageButton"
+                        AutomationProperties.Name="{Binding ComposerCancelLabel}"
+                        ToolTip="{Binding ComposerCancelTooltip}"
+                        Padding="14,4"
+                        MinHeight="28">
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconStop"
+                                        Size="13"
+                                        Foreground="{StaticResource StateErrorBrush}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ComposerCancelLabel}"
+                                   Margin="5,0,0,0"
+                                   FontSize="{StaticResource FsXs}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </StackPanel>
+    </Border>
 </UserControl>

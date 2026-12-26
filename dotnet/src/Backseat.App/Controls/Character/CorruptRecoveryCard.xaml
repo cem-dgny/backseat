@@ -8,6 +8,8 @@
     <Border Background="{StaticResource StateErrorBgBrush}"
             CornerRadius="{StaticResource RMd}"
             Padding="{StaticResource PadControl}"
+            MaxWidth="{StaticResource PageMaxWidth}"
+            HorizontalAlignment="Stretch"
             SnapsToDevicePixels="True">
         <Grid>
             <Grid.ColumnDefinitions>
@@ -52,6 +54,8 @@
                     VerticalAlignment="Center"
                     Margin="12,0,0,0"
                     AutomationProperties.Name="{Binding ActionText, ElementName=Root}"
+                    AutomationProperties.HelpText="Restores the last valid saved version of character memory."
+                    ToolTip="Restore the most recent readable snapshot of your character memory."
                     Visibility="{Binding ActionText, ElementName=Root, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
         </Grid>
     </Border>

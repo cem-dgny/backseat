@@ -86,7 +86,7 @@ memory_schema = "generic"
 
             SoulMemoryViewModel soul = host.Shell.Live.Companion.SoulMemory;
             Assert.Equal(2, soul.Facts.Count);
-            Assert.Equal("1 file", soul.MemoryFileCountText);
+            Assert.Equal("1 saved note", soul.MemoryFileCountText);
             Assert.False(host.Shell.Live.ShowPlayerProfilePrompt);
         }
         finally
@@ -227,7 +227,7 @@ memory_schema = "generic"
             IMemoryService memory = host.Memory!;
             SoulMemoryViewModel soul = host.Shell.Live.Companion.SoulMemory;
 
-            Assert.Equal("0 files", soul.MemoryFileCountText);
+            Assert.Equal("No saved notes yet", soul.MemoryFileCountText);
             Assert.Empty(soul.Facts);
             Assert.True(host.Shell.Live.ShowPlayerProfilePrompt);
 
@@ -238,13 +238,13 @@ memory_schema = "generic"
             await WaitUntilAsync(() =>
                 soul.Facts.Count == 1
                 && string.Equals(soul.Facts[0].Text, factText, StringComparison.Ordinal)
-                && string.Equals(soul.MemoryFileCountText, "1 file", StringComparison.Ordinal));
+                && string.Equals(soul.MemoryFileCountText, "1 saved note", StringComparison.Ordinal));
             await WaitUntilAsync(() => !host.Shell.Live.ShowPlayerProfilePrompt);
 
             ApplyResult forgotten = memory.ForgetMemoryFact("poe2", factText, MemoryOrigin.Ui);
             Assert.False(forgotten.NoOp);
             await WaitUntilAsync(() => soul.Facts.Count == 0 && soul.Files.Count == 1);
-            Assert.Equal("1 file", soul.MemoryFileCountText);
+            Assert.Equal("1 saved note", soul.MemoryFileCountText);
 
             ApplyResult undoForget = memory.Undo("poe2");
             Assert.True(undoForget.Rev > forgotten.Rev);
@@ -260,7 +260,7 @@ memory_schema = "generic"
                 change => change.Kind == ChangeKind.MemoryTopic && change.Undoable);
             await WaitUntilAsync(() =>
                 soul.Files.Any(file => file.IsTopic && file.DisplayName == "boss-notes")
-                && string.Equals(soul.MemoryFileCountText, "2 files", StringComparison.Ordinal));
+                && string.Equals(soul.MemoryFileCountText, "2 saved notes", StringComparison.Ordinal));
 
             string baseUrl = host.RpcServer!.BaseUrl;
             Assert.False(string.IsNullOrWhiteSpace(baseUrl));
@@ -309,7 +309,7 @@ memory_schema = "generic"
             Assert.True(undoTopic.Rev > topicWritten.Rev);
             await WaitUntilAsync(() =>
                 !soul.Files.Any(file => file.IsTopic)
-                && string.Equals(soul.MemoryFileCountText, "1 file", StringComparison.Ordinal));
+                && string.Equals(soul.MemoryFileCountText, "1 saved note", StringComparison.Ordinal));
             Assert.DoesNotContain(
                 memory.ListMemoryFiles("poe2"),
                 file => string.Equals(file.RelativePath, "boss-notes.md", StringComparison.Ordinal));
@@ -357,7 +357,7 @@ memory_schema = "generic"
                     StringComparison.Ordinal)
                 && string.Equals(
                     host.Shell.Live.Companion.SoulMemory.MemoryFileCountText,
-                    "1 file",
+                    "1 saved note",
                     StringComparison.Ordinal));
             Assert.Equal("general", host.Config.ActiveProfileKey);
             await WaitUntilAsync(() => !host.Shell.Live.ShowPlayerProfilePrompt);

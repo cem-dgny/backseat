@@ -826,6 +826,26 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
                 }
 
                 return;
+            case UiContextReloadedEvent contextReloaded:
+                _live.ApplyContextReloaded(contextReloaded);
+                _snapshot = _events is not null
+                    ? _events.Snapshot
+                    : _snapshot with
+                    {
+                        TurnCount = Math.Max(0, contextReloaded.TurnCount),
+                        MaxTurns = contextReloaded.MaxTurns > 0
+                            ? contextReloaded.MaxTurns
+                            : _snapshot.MaxTurns,
+                        ContextUsage = null,
+                        CompactionMarkers = [.. _live.Markers],
+                    };
+                if (_snapshot.State == UiState.Ready)
+                {
+                    OnPropertyChanged(nameof(CanStopSpeaking));
+                    OnPropertyChanged(nameof(TrayToolTip));
+                }
+
+                return;
             case UiSessionRestoredEvent:
             case UiSessionResetEvent:
                 RefreshSnapshot();

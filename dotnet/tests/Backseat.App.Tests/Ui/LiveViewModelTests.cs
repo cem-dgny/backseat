@@ -384,7 +384,9 @@ internal sealed class LiveHarness : IDisposable
         IConfigService? configService = null,
         ICliProviderDetector? providerDetector = null,
         Func<string, bool>? isPlayerProfilePromptDismissed = null,
-        Action<string>? onDismissPlayerProfilePrompt = null)
+        Action<string>? onDismissPlayerProfilePrompt = null,
+        bool firstRunHintsDismissed = false,
+        Action? onFirstRunHintsDismissed = null)
     {
         Toasts = new ToastService(_dispatcher, timerFactory: (_, _) => new NoopDisposable());
         ViewModel = new LiveViewModel(
@@ -401,7 +403,9 @@ internal sealed class LiveHarness : IDisposable
             configService,
             providerDetector: providerDetector,
             isPlayerProfilePromptDismissed: isPlayerProfilePromptDismissed,
-            onDismissPlayerProfilePrompt: onDismissPlayerProfilePrompt);
+            onDismissPlayerProfilePrompt: onDismissPlayerProfilePrompt,
+            firstRunHintsDismissed: firstRunHintsDismissed,
+            onFirstRunHintsDismissed: onFirstRunHintsDismissed);
     }
 
     public ToastService Toasts { get; }
@@ -2956,5 +2960,169 @@ public sealed class LiveComposerViewModelTests
 
         vm.ApplySnapshot(ready with { State = UiState.Ready, Detail = string.Empty });
         Assert.Equal("F8 Talk \u00B7 Hold F9 + Screenshot", vm.StatusDetail);
+    }
+
+    [Fact]
+    public void Starter_prompts_tailor_to_poe2_general_and_custom_game_profiles_and_update_on_switch()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        var changedProps = new List<string?>();
+        vm.PropertyChanged += (_, args) => changedProps.Add(args.PropertyName);
+
+        // PoE2 profile (exact casing and uppercase)
+        vm.ApplySnapshot(LiveTestData.Ready());
+        Assert.Equal(
+            [
+                "Review my current build goals",
+                "How do I check an item with Ctrl+C?",
+                "What should I prioritize early in the campaign?",
+            ],
+            vm.StarterPrompts);
+        Assert.All(vm.StarterPrompts, p => Assert.DoesNotContain('\u2014', p));
+
+        changedProps.Clear();
+        vm.ApplySnapshot(LiveTestData.Ready() with { ActiveProfile = "POE2" });
+        Assert.Equal(3, vm.StarterPrompts.Count);
+        Assert.Equal("Review my current build goals", vm.StarterPrompts[0]);
+
+        // General profile
+        changedProps.Clear();
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            ActiveProfile = "general",
+            Profiles = [new ProfileSummary { Key = "general", DisplayName = "General Gaming" }],
+        });
+        Assert.Contains(nameof(LiveViewModel.StarterPrompts), changedProps);
+        Assert.Equal(
+            [
+                "How do voice and screenshot hotkeys work?",
+                "Give me a quick tip on using Backseat while playing",
+                "How do I set up a profile for my favorite game?",
+            ],
+            vm.StarterPrompts);
+        Assert.All(vm.StarterPrompts, p => Assert.DoesNotContain('\u2014', p));
+
+        // Custom game profile
+        changedProps.Clear();
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            ActiveProfile = "elden-ring",
+            Profiles = [new ProfileSummary { Key = "elden-ring", DisplayName = "Elden Ring" }],
+        });
+        Assert.Contains(nameof(LiveViewModel.StarterPrompts), changedProps);
+        Assert.Equal(
+            [
+                "What can you help me with in Elden Ring?",
+                "How do I ask about what is on my screen?",
+                "Save a starter goal for my Elden Ring run",
+            ],
+            vm.StarterPrompts);
+        Assert.All(vm.StarterPrompts, p => Assert.DoesNotContain('\u2014', p));
+
+        // Custom game with blank display name falls back cleanly to profile key
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            ActiveProfile = "factorio",
+            Profiles = [new ProfileSummary { Key = "factorio", DisplayName = "   " }],
+        });
+        Assert.Equal("What can you help me with in factorio?", vm.StarterPrompts[0]);
+        Assert.Equal("Save a starter goal for my factorio run", vm.StarterPrompts[2]);
+    }
+
+    [Fact]
+    public async Task Starter_prompt_click_submits_text_dismisses_hints_and_invokes_callback_once()
+    {
+        int dismissedCount = 0;
+        using var harness = new LiveHarness(
+            firstRunHintsDismissed: false,
+            onFirstRunHintsDismissed: () => dismissedCount++);
+        LiveViewModel vm = harness.ViewModel;
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            Ui = new UiSettingsView { SpeakTypedReplies = true },
+        });
+        vm.ComposerText = "existing draft";
+
+        Assert.True(vm.ShowPlayerProfilePrompt);
+        Assert.False(vm.ShowStarterPrompts);
+        Assert.False(vm.IsFirstRunHintsDismissed);
+
+        vm.SkipPlayerProfilePromptCommand.Execute(null);
+        Assert.False(vm.ShowPlayerProfilePrompt);
+        Assert.True(vm.ShowStarterPrompts);
+        Assert.False(vm.IsFirstRunHintsDismissed);
+
+        string prompt = vm.StarterPrompts[1];
+        Assert.True(vm.UseStarterPromptCommand.CanExecute(prompt));
+        await vm.UseStarterPromptCommand.ExecuteAsync(prompt);
+
+        Assert.True(vm.IsFirstRunHintsDismissed);
+        Assert.False(vm.ShowStarterPrompts);
+        Assert.Equal(1, dismissedCount);
+        Assert.Equal((prompt, true), Assert.Single(harness.Orchestrator.SubmitTextCalls));
+        Assert.Equal("existing draft", vm.ComposerText);
+
+        // Subsequent turn does not invoke callback a second time
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            TurnCount = 1,
+            Turns = [LiveTestData.Turn("t1")],
+        });
+        Assert.Equal(1, dismissedCount);
+        Assert.False(vm.ShowStarterPrompts);
+    }
+
+    [Fact]
+    public async Task Starter_prompts_auto_hide_on_first_turn_active_conversation_or_initial_dismissed_flag()
+    {
+        // Initially dismissed via persisted UiWindowState
+        int dismissedAlreadyCount = 0;
+        using var alreadyDismissed = new LiveHarness(
+            firstRunHintsDismissed: true,
+            onFirstRunHintsDismissed: () => dismissedAlreadyCount++);
+        alreadyDismissed.ViewModel.ApplySnapshot(LiveTestData.Ready());
+        Assert.True(alreadyDismissed.ViewModel.IsFirstRunHintsDismissed);
+        Assert.False(alreadyDismissed.ViewModel.ShowStarterPrompts);
+        Assert.Equal(0, dismissedAlreadyCount);
+
+        // Active conversation hides chips temporarily without permanently dismissing
+        int dismissedCount = 0;
+        using var harness = new LiveHarness(
+            firstRunHintsDismissed: false,
+            onFirstRunHintsDismissed: () => dismissedCount++,
+            isPlayerProfilePromptDismissed: _ => true);
+        LiveViewModel vm = harness.ViewModel;
+        vm.ApplySnapshot(LiveTestData.Ready());
+        Assert.False(vm.ShowPlayerProfilePrompt);
+        Assert.True(vm.ShowStarterPrompts);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with { ConversationActive = true });
+        Assert.False(vm.ShowStarterPrompts);
+        Assert.False(vm.IsFirstRunHintsDismissed);
+        Assert.Equal(0, dismissedCount);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with { ConversationActive = false });
+        Assert.True(vm.ShowStarterPrompts);
+
+        // Starting state disables starter prompt command
+        vm.ApplySnapshot(LiveTestData.Ready() with { State = UiState.Starting });
+        Assert.False(vm.UseStarterPromptCommand.CanExecute(vm.StarterPrompts[0]));
+
+        // First turn arriving permanently dismisses starter hints even after reset
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            TurnCount = 1,
+            Turns = [LiveTestData.Turn("t1")],
+        });
+        Assert.True(vm.IsFirstRunHintsDismissed);
+        Assert.False(vm.ShowStarterPrompts);
+        Assert.Equal(1, dismissedCount);
+
+        await ((AsyncRelayCommand)vm.ResetSessionCommand).ExecuteAsync();
+        Assert.Empty(vm.Turns);
+        Assert.True(vm.IsFirstRunHintsDismissed);
+        Assert.False(vm.ShowStarterPrompts);
+        Assert.Equal(1, dismissedCount);
     }
 }

@@ -309,20 +309,20 @@ public sealed class InfrastructureTests
         StaTestApplication.RunOnSta(() =>
         {
             var stateConverter = new UiStateToBrushConverter();
-            AssertBrushColor(stateConverter, UiState.Ready, "#48b86e");
-            AssertBrushColor(stateConverter, UiState.Listening, "#f0704f");
-            AssertBrushColor(stateConverter, UiState.Thinking, "#e8ad3e");
-            AssertBrushColor(stateConverter, UiState.Speaking, "#5b9cf6");
-            AssertBrushColor(stateConverter, UiState.Starting, "#9ba2ad");
-            AssertBrushColor(stateConverter, UiState.Error, "#f2555d");
-            AssertBrushColor(stateConverter, null, "#8c929d");
+            AssertBrushColor(stateConverter, UiState.Ready, "#4ac487");
+            AssertBrushColor(stateConverter, UiState.Listening, "#f27468");
+            AssertBrushColor(stateConverter, UiState.Thinking, "#e8be6c");
+            AssertBrushColor(stateConverter, UiState.Speaking, "#58aff8");
+            AssertBrushColor(stateConverter, UiState.Starting, "#9b9da6");
+            AssertBrushColor(stateConverter, UiState.Error, "#f47179");
+            AssertBrushColor(stateConverter, null, "#97989f");
 
             var rarityConverter = new RarityToBrushConverter();
-            AssertRarityColor(rarityConverter, "Normal", "#d9dce2");
-            AssertRarityColor(rarityConverter, "Magic", "#8eaaf2");
-            AssertRarityColor(rarityConverter, "RARE", "#e7cf6f");
-            AssertRarityColor(rarityConverter, "unique", "#de8c4c");
-            AssertRarityColor(rarityConverter, "unknown", "#d9dce2");
+            AssertRarityColor(rarityConverter, "Normal", "#e0e1e6");
+            AssertRarityColor(rarityConverter, "Magic", "#85b8ff");
+            AssertRarityColor(rarityConverter, "RARE", "#ecd379");
+            AssertRarityColor(rarityConverter, "unique", "#ea9a5d");
+            AssertRarityColor(rarityConverter, "unknown", "#e0e1e6");
         });
     }
 

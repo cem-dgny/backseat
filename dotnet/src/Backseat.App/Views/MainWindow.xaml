@@ -48,13 +48,23 @@
                         <StackPanel Orientation="Horizontal"
                                     VerticalAlignment="Center"
                                     Margin="12,0">
-                            <common:IconView Icon="IconMark"
-                                             Size="20"
-                                             Foreground="{StaticResource AccentBrush}"
-                                             VerticalAlignment="Center" />
+                            <Border Width="24"
+                                    Height="24"
+                                    Background="{StaticResource AccentCtaBrush}"
+                                    BorderBrush="{StaticResource AccentRimBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    CornerRadius="{StaticResource RSm}"
+                                    VerticalAlignment="Center"
+                                    SnapsToDevicePixels="True">
+                                <common:IconView Icon="IconMark"
+                                                 Size="14"
+                                                 Foreground="{StaticResource AccentCtaFgBrush}"
+                                                 HorizontalAlignment="Center"
+                                                 VerticalAlignment="Center" />
+                            </Border>
                             <TextBlock x:Name="BrandText"
                                        Text="Backseat"
-                                       Margin="8,0,0,0"
+                                       Margin="9,0,0,0"
                                        FontFamily="{StaticResource FontDisplay}"
                                        FontSize="{StaticResource FsLg}"
                                        FontWeight="SemiBold"
@@ -74,13 +84,16 @@
                             AutomationProperties.AutomationId="ProfileSwitcher"
                             AutomationProperties.Name="{Binding ActiveProfileDisplayName}">
                         <Button.Style>
-                            <Style TargetType="{x:Type Button}" BasedOn="{StaticResource QuietButtonStyle}">
+                            <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
                                 <Setter Property="ToolTip" Value="{Binding ActiveProfileDisplayName}" />
                                 <Setter Property="ToolTipService.IsEnabled" Value="True" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsProfileMenuOpen}" Value="True">
                                         <Setter Property="ToolTip" Value="{x:Null}" />
                                         <Setter Property="ToolTipService.IsEnabled" Value="False" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -132,6 +145,8 @@
                            DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
                            Closed="OnProfilePopupClosed">
                         <Border Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderRimBrush}"
+                                BorderThickness="1"
                                 CornerRadius="{StaticResource RMd}"
                                 Padding="{StaticResource PadList}"
                                 MinWidth="248"

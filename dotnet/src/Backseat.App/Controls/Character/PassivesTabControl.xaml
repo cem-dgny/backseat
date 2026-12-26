@@ -25,7 +25,7 @@
                             MinHeight="22"
                             Margin="4,0,0,0"
                             AutomationProperties.Name="{Binding RemoveAutomationName}"
-                            ToolTip="Remove">
+                            ToolTip="Remove this passive node from your character summary.">
                         <common:IconView Icon="IconClose"
                                          Size="12"
                                          Foreground="{StaticResource TextMutedBrush}" />
@@ -40,7 +40,7 @@
     </UserControl.Resources>
 
     <ScrollViewer Style="{StaticResource DarkScrollViewerStyle}">
-        <StackPanel MaxWidth="760" HorizontalAlignment="Left">
+        <StackPanel MaxWidth="{StaticResource LaneMaxWidth}" HorizontalAlignment="Stretch">
             <Border Style="{StaticResource CardBorderStyle}"
                     Margin="0,0,0,12"
                     Visibility="{Binding ShowPassivesIntro, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -144,7 +144,8 @@
                             Content="Add"
                             Command="{Binding KeystoneForm.AddCommand}"
                             Style="{StaticResource QuietButtonStyle}"
-                            Margin="8,0,0,0" />
+                            Margin="8,0,0,0"
+                            ToolTip="Add this keystone node to your passive tree summary." />
                 </Grid>
             </StackPanel>
 
@@ -206,7 +207,8 @@
                               SelectedIndex="{Binding NotableForm.SelectedWeaponSetIndex, Mode=TwoWay}"
                               Width="140"
                               Margin="0,0,8,0"
-                              AutomationProperties.Name="Notable group" />
+                              AutomationProperties.Name="Notable group"
+                              ToolTip="Choose whether this notable applies to all sets, Weapon Set 1, or Weapon Set 2." />
                     <Grid Grid.Column="1">
                         <TextBox x:Name="NotableNameBox"
                                  Text="{Binding NotableForm.Name, UpdateSourceTrigger=PropertyChanged}"
@@ -230,7 +232,8 @@
                             Content="Add"
                             Command="{Binding NotableForm.AddCommand}"
                             Style="{StaticResource QuietButtonStyle}"
-                            Margin="8,0,0,0" />
+                            Margin="8,0,0,0"
+                            ToolTip="Add this notable node to the selected weapon set group." />
                 </Grid>
             </StackPanel>
 
@@ -287,7 +290,8 @@
                             Content="Add"
                             Command="{Binding AscendancyForm.AddCommand}"
                             Style="{StaticResource QuietButtonStyle}"
-                            Margin="8,0,0,0" />
+                            Margin="8,0,0,0"
+                            ToolTip="Add this ascendancy node to your character summary." />
                 </Grid>
             </StackPanel>
         </StackPanel>

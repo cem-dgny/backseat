@@ -1,0 +1,372 @@
+<UserControl x:Class="Backseat.App.Controls.Onboarding.OnboardingControlsStepControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             x:Name="Root"
+             Focusable="False"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <UserControl.Resources>
+        <Style x:Key="KeycapBorderStyle" TargetType="{x:Type Border}">
+            <Setter Property="Background" Value="{StaticResource FillKeyBrush}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RXs}" />
+            <Setter Property="Padding" Value="7,3" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+        </Style>
+
+        <Style x:Key="KeycapTextStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource KeyFgBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel>
+        <!-- Step Title -->
+        <TextBlock Text="Your controls"
+                   FontFamily="{StaticResource FontDisplay}"
+                   FontSize="{StaticResource FsXl}"
+                   FontWeight="SemiBold"
+                   Foreground="{StaticResource TextPrimaryBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,4" />
+        <TextBlock Text="Four shortcuts cover everything in-game. You can rebind any key later in Settings."
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsBase}"
+                   Foreground="{StaticResource TextSecondaryBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,14" />
+
+        <!-- Core Controls Card -->
+        <TextBlock Text="Keyboard controls"
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsSm}"
+                   FontWeight="Medium"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   Margin="4,0,0,8" />
+
+        <Border Style="{StaticResource ElevatedCardBorderStyle}"
+                Padding="0">
+            <ItemsControl x:Name="KeyboardRowsItems"
+                          ItemsSource="{Binding ControlsStep.KeyboardRows}"
+                          AlternationCount="100"
+                          Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <Border x:Name="RowTopDivider"
+                                    Height="1"
+                                    Margin="16,0"
+                                    Background="{StaticResource DividerBrush}" />
+                            <DockPanel Margin="16,10" LastChildFill="True">
+                                <StackPanel DockPanel.Dock="Right"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Margin="12,0,0,0">
+                                    <Border Style="{StaticResource KeycapBorderStyle}">
+                                        <TextBlock Text="{Binding PrimaryKeyLabel}"
+                                                   Style="{StaticResource KeycapTextStyle}" />
+                                    </Border>
+                                    <TextBlock Text="{Binding SecondaryKeyLabel}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0"
+                                               Visibility="{Binding SecondaryKeyLabel, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                </StackPanel>
+
+                                <StackPanel MinWidth="0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ActionTitle}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsBase}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Description}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </StackPanel>
+                        <DataTemplate.Triggers>
+                            <Trigger Property="ItemsControl.AlternationIndex" Value="0">
+                                <Setter TargetName="RowTopDivider" Property="Visibility" Value="Collapsed" />
+                            </Trigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+
+        <TextBlock Text="{Binding ControlsStep.StopSpeakingHint}"
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsXs}"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   TextWrapping="Wrap"
+                   Margin="4,6,4,10" />
+
+        <!-- Playing with a Controller Card -->
+        <TextBlock Text="Playing with a controller?"
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsSm}"
+                   FontWeight="Medium"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   Margin="4,0,0,8" />
+
+        <Border Style="{StaticResource ElevatedCardBorderStyle}"
+                Padding="0">
+            <StackPanel>
+                <DockPanel Margin="16,10" LastChildFill="True">
+                    <CheckBox x:Name="ControllerEnabledToggle"
+                              DockPanel.Dock="Right"
+                              Style="{StaticResource DarkToggleSwitchStyle}"
+                              IsChecked="{Binding ControlsStep.ControllerEnabled, Mode=TwoWay}"
+                              VerticalAlignment="Center"
+                              Margin="12,0,0,0"
+                              AutomationProperties.AutomationId="OnboardingControllerToggle"
+                              AutomationProperties.Name="Enable controller chords" />
+
+                    <Grid MinWidth="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="34"
+                                Height="34"
+                                CornerRadius="{StaticResource RMd}"
+                                VerticalAlignment="Top"
+                                Margin="0,1,12,0">
+                            <Border.Style>
+                                <Style TargetType="{x:Type Border}">
+                                    <Setter Property="Background" Value="{StaticResource FillKeyBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ControlsStep.ControllerEnabled}" Value="True">
+                                            <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <common:IconView Icon="IconGamepad"
+                                             Size="17"
+                                             HorizontalAlignment="Center"
+                                             VerticalAlignment="Center">
+                                <common:IconView.Style>
+                                    <Style TargetType="{x:Type common:IconView}">
+                                        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ControlsStep.ControllerEnabled}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </common:IconView.Style>
+                            </common:IconView>
+                        </Border>
+
+                        <StackPanel Grid.Column="1" MinWidth="0" VerticalAlignment="Center">
+                            <TextBlock Text="Enable controller chords"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsBase}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                <Ellipse Width="7"
+                                         Height="7"
+                                         VerticalAlignment="Center"
+                                         Margin="0,0,6,0">
+                                    <Ellipse.Style>
+                                        <Style TargetType="{x:Type Ellipse}">
+                                            <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ControlsStep.IsControllerConnected}" Value="True">
+                                                    <Setter Property="Fill" Value="{StaticResource StateReadyBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding ControlsStep.ControllerStatusText}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ControlsStep.IsControllerConnected}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource StateReadyBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </DockPanel>
+
+                <!-- Expanded controller section -->
+                <StackPanel x:Name="ControllerDetailsPanel"
+                            Visibility="{Binding ControlsStep.ControllerEnabled, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <Border Height="1" Margin="16,0" Background="{StaticResource DividerBrush}" />
+
+                    <StackPanel Margin="16,10,16,10">
+                        <!-- Glyph style segmented selector -->
+                        <WrapPanel Orientation="Horizontal"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,0,8">
+                            <TextBlock Text="Button icons"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       FontWeight="Medium"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,12,4" />
+                            <Border Style="{StaticResource SegmentedTabContainerStyle}" Margin="0,0,0,4">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource SegmentedTabRadioButtonStyle}"
+                                                 GroupName="OnboardingGlyphStyle"
+                                                 Content="Auto"
+                                                 IsChecked="{Binding ControlsStep.GlyphStyle, Converter={StaticResource StringEqualsConverter}, ConverterParameter=auto, Mode=OneWay}"
+                                                 Command="{Binding ControlsStep.SelectGlyphStyleCommand}"
+                                                 CommandParameter="auto" />
+                                    <RadioButton Style="{StaticResource SegmentedTabRadioButtonStyle}"
+                                                 GroupName="OnboardingGlyphStyle"
+                                                 Content="Xbox"
+                                                 IsChecked="{Binding ControlsStep.GlyphStyle, Converter={StaticResource StringEqualsConverter}, ConverterParameter=xbox, Mode=OneWay}"
+                                                 Command="{Binding ControlsStep.SelectGlyphStyleCommand}"
+                                                 CommandParameter="xbox" />
+                                    <RadioButton Style="{StaticResource SegmentedTabRadioButtonStyle}"
+                                                 GroupName="OnboardingGlyphStyle"
+                                                 Content="PlayStation"
+                                                 IsChecked="{Binding ControlsStep.GlyphStyle, Converter={StaticResource StringEqualsConverter}, ConverterParameter=playstation, Mode=OneWay}"
+                                                 Command="{Binding ControlsStep.SelectGlyphStyleCommand}"
+                                                 CommandParameter="playstation" />
+                                    <RadioButton Style="{StaticResource SegmentedTabRadioButtonStyle}"
+                                                 GroupName="OnboardingGlyphStyle"
+                                                 Content="Nintendo"
+                                                 IsChecked="{Binding ControlsStep.GlyphStyle, Converter={StaticResource StringEqualsConverter}, ConverterParameter=nintendo, Mode=OneWay}"
+                                                 Command="{Binding ControlsStep.SelectGlyphStyleCommand}"
+                                                 CommandParameter="nintendo" />
+                                </StackPanel>
+                            </Border>
+                        </WrapPanel>
+
+                        <!-- 2x2 chord grid (collapses to 1 column when compact) -->
+                        <ItemsControl x:Name="ControllerChordsItems"
+                                      ItemsSource="{Binding ControlsStep.ControllerChordRows}"
+                                      Margin="-4,0,-4,0"
+                                      Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid>
+                                        <UniformGrid.Style>
+                                            <Style TargetType="{x:Type UniformGrid}">
+                                                <Setter Property="Columns" Value="2" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding DataContext.IsCompact, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" Value="True">
+                                                        <Setter Property="Columns" Value="1" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </UniformGrid.Style>
+                                    </UniformGrid>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource BgInsetBrush}"
+                                            BorderBrush="{StaticResource DividerBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource RMd}"
+                                            Padding="10,8"
+                                            Margin="4,0,4,8">
+                                        <DockPanel LastChildFill="True">
+                                            <Border DockPanel.Dock="Right"
+                                                    Style="{StaticResource KeycapBorderStyle}"
+                                                    Margin="6,0,0,0">
+                                                <TextBlock Text="{Binding FormattedChord}"
+                                                           Style="{StaticResource KeycapTextStyle}" />
+                                            </Border>
+                                            <TextBlock Text="{Binding ActionTitle}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       FontWeight="Medium"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="Read-only passive gamepad polling. Zero game input interference."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,0" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Action Bar -->
+        <Border BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0"
+                Margin="0,16,0,0"
+                Padding="0,14,0,0">
+            <DockPanel LastChildFill="False">
+                <Button x:Name="ControlsBackButton"
+                        DockPanel.Dock="Left"
+                        Style="{StaticResource QuietButtonStyle}"
+                        Command="{Binding BackStageCommand}"
+                        AutomationProperties.AutomationId="OnboardingControlsBack"
+                        AutomationProperties.Name="Back">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <common:IconView Icon="IconChevronLeft"
+                                         Size="14"
+                                         Foreground="{StaticResource TextSecondaryBrush}"
+                                         VerticalAlignment="Center"
+                                         Margin="0,0,6,0" />
+                        <TextBlock Text="Back" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ControlsSkipButton"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Content="Skip this step"
+                            Command="{Binding SkipControlsStepCommand}"
+                            Margin="0,0,8,0"
+                            AutomationProperties.AutomationId="OnboardingControlsSkip" />
+                    <Button x:Name="ControlsContinueButton"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Command="{Binding ContinueFromControlsCommand}"
+                            AutomationProperties.AutomationId="OnboardingControlsContinue"
+                            AutomationProperties.Name="Continue">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Continue" VerticalAlignment="Center" />
+                            <common:IconView Icon="IconChevronRight"
+                                             Size="14"
+                                             Foreground="{StaticResource AccentCtaFgBrush}"
+                                             VerticalAlignment="Center"
+                                             Margin="6,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

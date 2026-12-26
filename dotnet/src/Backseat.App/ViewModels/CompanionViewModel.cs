@@ -322,7 +322,16 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     public TrustedResourceLinksViewModel TrustedLinks => _trustedLinks;
 
     public string TrustedLinksRowValueText =>
-        _resourceLinksStore is null ? "None" : _trustedLinks.SummaryText;
+        _resourceLinksStore is null
+            ? "No sites"
+            : _trustedLinks.IsStateless
+                ? "Stateless"
+                : _trustedLinks.ActiveLinkCount switch
+                {
+                    <= 0 => "No sites",
+                    1 => "1 site",
+                    _ => string.Create(CultureInfo.InvariantCulture, $"{_trustedLinks.ActiveLinkCount} sites"),
+                };
 
     public QuickAddGameViewModel QuickAddGame { get; }
 
@@ -333,7 +342,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     public const string StatelessMemoryTitle = "Stateless mode";
 
     public const string StatelessMemoryCopy =
-        "General Gaming does not save memory. Add a game below to get per-game Memory and personalized coaching.";
+        "General Gaming does not save notes between sessions. Add a game below to save progress and notes.";
 
     public ICommand UndoLastMemoryCommand => _undoLastMemoryCommand;
 
@@ -441,9 +450,9 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         CompanionSubView.GameStatus => "Path of Exile 2",
         CompanionSubView.BuildGuide => "Build Guide",
         CompanionSubView.EquippedGear => "Equipped Gear",
-        CompanionSubView.Memory => "Memory",
+        CompanionSubView.Memory => "Saved Notes",
         CompanionSubView.Handoff => "Session Handoff",
-        CompanionSubView.TrustedLinks => "Trusted links",
+        CompanionSubView.TrustedLinks => "Trusted Sites",
         _ => string.Empty,
     };
 
@@ -831,17 +840,22 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     public string MemoryRowValueText => IsStateless
         ? "Stateless"
-        : (_memoryFileCount == 1 ? "1 file" : $"{_memoryFileCount} files");
+        : _memoryFileCount switch
+        {
+            <= 0 => "No notes yet",
+            1 => "1 saved note",
+            _ => string.Create(CultureInfo.InvariantCulture, $"{_memoryFileCount} saved notes"),
+        };
 
     public bool HasMemoryFacts => MemoryFacts.Count > 0;
 
     public bool HasMemoryFiles => MemoryFiles.Count > 0;
 
     public string MemorySummaryText => MemoryFacts.Count == 0
-        ? "No durable facts saved yet."
+        ? "No saved notes yet."
         : MemoryFacts.Count == 1
-            ? "1 durable fact"
-            : $"{MemoryFacts.Count} durable facts";
+            ? "1 key fact"
+            : $"{MemoryFacts.Count} key facts";
 
     public string HandoffRowValueText
     {
@@ -1679,6 +1693,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private void OnTrustedLinksPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (string.IsNullOrEmpty(e.PropertyName)
+            || string.Equals(e.PropertyName, nameof(TrustedResourceLinksViewModel.ActiveLinkCount), StringComparison.Ordinal)
             || string.Equals(e.PropertyName, nameof(TrustedResourceLinksViewModel.SummaryText), StringComparison.Ordinal)
             || string.Equals(e.PropertyName, nameof(TrustedResourceLinksViewModel.IsStateless), StringComparison.Ordinal))
         {

@@ -158,12 +158,12 @@ public enum GuidesViewMode
 public sealed class GuidesViewModel : ObservableObject
 {
     public const string BuildGuidePromptText =
-        "Turn the build guide below into a clean build.md for my gaming copilot using # and ## headings.\n"
+        "Turn the build guide below into a clean build guide summary for my gaming copilot using # and ## headings.\n"
         + "Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and Leveling Notes (use ## Act 1, ## Act 2, ## Endgame headings if it has stages).\n"
         + "Keep exact skill names, important stats, and short bullet points with no fluff.";
 
     private const string FilePickerFilter =
-        "MD/TXT/Build/JSON (*.md;*.txt;*.build;*.json)|*.md;*.txt;*.build;*.json|All files (*.*)|*.*";
+        "Guide files (*.md;*.txt;*.build;*.json)|*.md;*.txt;*.build;*.json|All files (*.*)|*.*";
 
     private readonly IUiDispatcher _dispatcher;
     private readonly ToastService _toasts;
@@ -341,7 +341,7 @@ public sealed class GuidesViewModel : ObservableObject
         && Stages.Count > 0
         && ((_guidesSupported && ActiveGuide is not null) || !_guidesSupported);
 
-    public string NoGuidesMessage => $"Add a build guide from .md or .build files, or paste Markdown notes for {HeaderMeta}.";
+    public string NoGuidesMessage => $"Add a build guide from a link, guide file, or pasted build notes for {HeaderMeta}.";
 
     public bool IsGuidePanelOpen => _panelMode != GuidesPanelMode.None;
 
@@ -494,9 +494,18 @@ public sealed class GuidesViewModel : ObservableObject
 
     public string ProfilePath => ResolveProfilePath();
 
-    public string EditorStatus => $"{ProfilePath} \u00b7 {(IsDirty ? "Unsaved changes" : "Saved")}";
+    public string EditorStatus
+    {
+        get
+        {
+            string name = !string.IsNullOrWhiteSpace(ActiveGuideName)
+                ? ActiveGuideName
+                : HeaderMeta;
+            return $"{name} \u00b7 {(IsDirty ? "Unsaved changes" : "Saved")}";
+        }
+    }
 
-    public string EditorAutomationName => $"Markdown for {HeaderMeta}";
+    public string EditorAutomationName => $"Build guide text for {HeaderMeta}";
 
     public string EditorError => _editorError;
 

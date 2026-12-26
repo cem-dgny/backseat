@@ -70,7 +70,8 @@
                             Style="{StaticResource IconButtonStyle}"
                             Command="{Binding CloseCommand}"
                             AutomationProperties.Name="Close history"
-                            ToolTip="Close">
+                            AutomationProperties.HelpText="Closes the revision history drawer."
+                            ToolTip="Close the revision history drawer.">
                         <common:IconView Icon="IconClose"
                                          Size="16"
                                          Foreground="{StaticResource TextSecondaryBrush}" />
@@ -128,7 +129,9 @@
                                 Command="{Binding RetryCommand}"
                                 Style="{StaticResource QuietButtonStyle}"
                                 HorizontalAlignment="Left"
-                                Margin="0,8,0,0" />
+                                Margin="0,8,0,0"
+                                AutomationProperties.Name="Retry loading history"
+                                ToolTip="Try loading revision history again." />
                     </StackPanel>
                 </Border>
 

@@ -90,8 +90,9 @@ memory_schema = "generic"
 
             CompanionViewModel companion = host.Shell.Live.Companion;
             Assert.True(companion.TrustedLinks.IsAvailable);
-            Assert.Equal("6 links", companion.TrustedLinks.SummaryText);
-            Assert.Equal("6 links", companion.TrustedLinksRowValueText);
+            Assert.Equal("6 sites", companion.TrustedLinks.SummaryText);
+            Assert.Equal(6, companion.TrustedLinks.Sites.Count);
+            Assert.Equal("6 sites", companion.TrustedLinksRowValueText);
             Assert.Contains("poe2wiki.net", companion.TrustedLinks.Content, StringComparison.Ordinal);
             Assert.Contains("poe.ninja/poe2", companion.TrustedLinks.Content, StringComparison.Ordinal);
             Assert.Contains("mobalytics.gg/poe-2", companion.TrustedLinks.Content, StringComparison.Ordinal);
@@ -190,7 +191,8 @@ memory_schema = "generic"
 
             Assert.Equal(defaultContent, links.Content);
             Assert.True(links.IsDefault);
-            Assert.Equal("Restored default links", links.StatusText);
+            Assert.Equal("Restored default sites", links.StatusText);
+            Assert.Equal(6, links.Sites.Count);
             Assert.Equal(defaultContent, File.ReadAllText(host.ResourceLinksStore.GetPath("poe2")));
             Assert.Equal(defaultContent, host.ResourceLinksStore.Read("poe2").Content);
             Assert.Contains("https://www.poe2wiki.net/wiki/Path_of_Exile_2_Wiki", links.Content, StringComparison.Ordinal);
@@ -204,6 +206,29 @@ memory_schema = "generic"
                 orchestrator.PendingContextUpdates,
                 update => update.Contains("[TRUSTED RESOURCE LINKS UPDATED]", StringComparison.Ordinal)
                     && update.Contains("mobalytics.gg/poe-2", StringComparison.Ordinal));
+
+            // Structured add and remove persist losslessly and hot-reload orchestrator.
+            links.NewSiteUrl = "poe2tracker.example";
+            links.NewSiteNote = "League tracker";
+            await links.AddSiteCommand.ExecuteAsync();
+
+            Assert.Equal(7, links.Sites.Count);
+            Assert.Equal("7 sites", companion.TrustedLinksRowValueText);
+            string afterStructuredAdd = File.ReadAllText(host.ResourceLinksStore.GetPath("poe2"));
+            Assert.Contains("# Trusted Resource Links (Path of Exile 2)", afterStructuredAdd, StringComparison.Ordinal);
+            Assert.Contains("- https://poe2tracker.example/ - League tracker", afterStructuredAdd, StringComparison.Ordinal);
+            Assert.Contains(
+                orchestrator.PendingContextUpdates,
+                update => update.Contains("[TRUSTED RESOURCE LINKS UPDATED]", StringComparison.Ordinal)
+                    && update.Contains("poe2tracker.example", StringComparison.Ordinal));
+
+            TrustedSiteItemViewModel added = links.Sites[^1];
+            await added.RemoveCommand.ExecuteAsync();
+            Assert.Equal(6, links.Sites.Count);
+            Assert.Equal("6 sites", companion.TrustedLinksRowValueText);
+            string afterStructuredRemove = File.ReadAllText(host.ResourceLinksStore.GetPath("poe2"));
+            Assert.Contains("# Trusted Resource Links (Path of Exile 2)", afterStructuredRemove, StringComparison.Ordinal);
+            Assert.DoesNotContain("poe2tracker.example", afterStructuredRemove, StringComparison.Ordinal);
         }
         finally
         {

@@ -84,8 +84,8 @@ public sealed class CharacterViewStaTests
                 ScrollViewer? skillsScroll = FindVisualChild<ScrollViewer>(skillsControl!);
                 Assert.NotNull(skillsScroll);
                 var skillsStack = Assert.IsType<StackPanel>(skillsScroll!.Content);
-                Assert.Equal(760, skillsStack.MaxWidth);
-                Assert.Equal(HorizontalAlignment.Left, skillsStack.HorizontalAlignment);
+                Assert.Equal(780, skillsStack.MaxWidth);
+                Assert.Equal(HorizontalAlignment.Stretch, skillsStack.HorizontalAlignment);
 
                 RenderAndAssert(view, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                 List<string> skillTexts = CollectText(view);
@@ -100,8 +100,8 @@ public sealed class CharacterViewStaTests
                 ScrollViewer? passivesScroll = FindVisualChild<ScrollViewer>(passivesControl!);
                 Assert.NotNull(passivesScroll);
                 var passivesStack = Assert.IsType<StackPanel>(passivesScroll!.Content);
-                Assert.Equal(760, passivesStack.MaxWidth);
-                Assert.Equal(HorizontalAlignment.Left, passivesStack.HorizontalAlignment);
+                Assert.Equal(780, passivesStack.MaxWidth);
+                Assert.Equal(HorizontalAlignment.Stretch, passivesStack.HorizontalAlignment);
 
                 RenderAndAssert(view, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                 List<string> passiveTexts = CollectText(view);
@@ -155,7 +155,15 @@ public sealed class CharacterViewStaTests
                 RenderAndAssert(poe2View, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                 List<string> texts = CollectText(poe2View);
                 Assert.Contains("No gear saved yet", texts);
-                Assert.Contains("Hover equipped item in PoE2", texts);
+                string joined = string.Join("\n", texts);
+                Assert.DoesNotContain("Ctrl+Shift+G", joined, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("Option A: Quick clipboard save", joined);
+                Assert.Contains("Option B: Update via Backseat chat", joined);
+                Assert.Contains("Save from clipboard", joined);
+                Assert.Contains("Auto-equip on Ctrl+C", joined);
+                Assert.Contains("Update my gear with this copied item.", joined);
+                Assert.Contains(GearViewModel.ToolbarHelperText, texts);
+                Assert.DoesNotContain('\u2014', joined);
 
                 Assert.True(poe2.Vm.SelectTab("skills"));
                 RenderAndAssert(poe2View, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
@@ -330,7 +338,8 @@ public sealed class CharacterViewStaTests
                 Assert.Contains("History", drawerTexts);
                 Assert.Contains("Last 3 changes", drawerTexts);
                 Assert.Contains("Updated Weapon -> Brimstone Weaver", drawerTexts);
-                Assert.Contains("Backseat in chat · rev 15", drawerTexts);
+                Assert.Contains("Backseat in chat", drawerTexts);
+                Assert.DoesNotContain(drawerTexts, text => text.Contains("rev 15", StringComparison.OrdinalIgnoreCase));
                 Assert.Contains("Undone", drawerTexts);
 
                 RenderAndAssert(view, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
@@ -358,6 +367,266 @@ public sealed class CharacterViewStaTests
                 view.DataContext = null;
             }
         });
+    }
+
+    [Fact]
+    public void Gear_and_character_controls_have_descriptive_tooltips_and_omit_ctrl_shift_g()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new CharacterHarness(TestData.Snapshot(
+                memory: PopulatedMemory(),
+                handoff: TestData.Handoff(),
+                gearSlots: TestData.GearSlots()));
+            var view = new CharacterView { DataContext = harness.Vm };
+            try
+            {
+                RenderAndAssert(view, VisualFixture.WideWidth, VisualFixture.WideHeight);
+
+                Button? historyButton = view.FindName("HistoryButton") as Button;
+                Assert.NotNull(historyButton);
+                AssertDescriptiveToolTip(historyButton!);
+
+                GearTabControl? gearControl = FindVisualChild<GearTabControl>(view);
+                Assert.NotNull(gearControl);
+
+                foreach (string name in new[]
+                         {
+                             "AutoCaptureToggle",
+                             "SaveFromClipboardButton",
+                             "ClearAllButton",
+                             "AskAboutItemButton",
+                             "CopyRawButton",
+                             "DeleteSlotButton",
+                             "ToggleRawButton",
+                         })
+                {
+                    FrameworkElement? control = gearControl!.FindName(name) as FrameworkElement;
+                    Assert.NotNull(control);
+                    AssertDescriptiveToolTip(control!);
+                }
+
+                // Switch to an empty slot to verify onboarding omits Ctrl+Shift+G and explains both options.
+                Assert.True(harness.Vm.SelectGearSlot("Weapon"));
+                RenderAndAssert(view, VisualFixture.WideWidth, VisualFixture.WideHeight);
+                RenderAndAssert(view, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
+                string onboardingText = string.Join("\n", CollectVisibleText(gearControl!));
+                Assert.DoesNotContain("Ctrl+Shift+G", onboardingText, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("Option A: Quick clipboard save", onboardingText);
+                Assert.Contains("Option B: Update via Backseat chat", onboardingText);
+                Assert.Contains("Save from clipboard", onboardingText);
+                Assert.Contains("Auto-equip on Ctrl+C", onboardingText);
+                Assert.Contains("Update my gear with this copied item.", onboardingText);
+                Assert.Contains(GearViewModel.ToolbarHelperText, onboardingText);
+                Assert.DoesNotContain('\u2014', onboardingText);
+
+                // Verify KeycapBadges inside the onboarding panel do not contain Ctrl+Shift+G.
+                Assert.DoesNotContain(
+                    FindVisualChildren<Backseat.App.Controls.Common.KeycapBadge>(gearControl),
+                    badge => string.Equals(badge.Text, "Ctrl+Shift+G", StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                view.DataContext = null;
+            }
+        });
+    }
+
+    [Fact]
+    public void CharacterView_centers_header_tabs_and_content_within_page_and_lane_bounds_on_wide_displays()
+    {
+        RunWithBindingTrace(() =>
+        {
+            double pageMaxWidth = (double)Application.Current!.FindResource("PageMaxWidth");
+            double laneMaxWidth = (double)Application.Current!.FindResource("LaneMaxWidth");
+            Assert.Equal(1080, pageMaxWidth);
+            Assert.Equal(780, laneMaxWidth);
+
+            using var harness = new CharacterHarness(TestData.Snapshot(
+                memory: PopulatedMemory(),
+                handoff: TestData.Handoff(),
+                gearSlots: TestData.GearSlots()));
+            var view = new CharacterView { DataContext = harness.Vm };
+            try
+            {
+                foreach ((int width, int height) in new[] { (2560, 1440), (1600, 900), (1280, 800), (560, 800) })
+                {
+                    Assert.True(harness.Vm.SelectTab("gear"));
+                    RenderAndAssert(view, width, height);
+
+                    var headerBorder = Assert.IsType<Border>(view.FindName("HeaderBorder"));
+                    var headerContent = Assert.IsType<Border>(view.FindName("HeaderContent"));
+                    var bodyGrid = Assert.IsType<Grid>(view.FindName("BodyGrid"));
+                    var historyButton = Assert.IsType<Button>(view.FindName("HistoryButton"));
+                    var gearControl = FindVisualChild<GearTabControl>(view);
+                    Assert.NotNull(gearControl);
+
+                    Assert.Equal(width, headerBorder.ActualWidth, 1.0);
+                    Assert.Equal(52, headerBorder.ActualHeight, 1.0);
+
+                    Rect headerContentBounds = GetBounds(headerContent, view);
+                    Rect bodyBounds = GetBounds(bodyGrid, view);
+                    Rect historyBounds = GetBounds(historyButton, view);
+
+                    Assert.True(headerContentBounds.Width <= pageMaxWidth + 1.0, $"Gear@{width}: HeaderContent width {headerContentBounds.Width:F1} > {pageMaxWidth}.");
+                    Assert.True(bodyBounds.Width <= pageMaxWidth + 1.0, $"Gear@{width}: BodyGrid width {bodyBounds.Width:F1} > {pageMaxWidth}.");
+                    AssertCentered(headerContentBounds, width, 2.0, $"Gear@{width}: HeaderContent");
+                    AssertCentered(bodyBounds, width, 2.0, $"Gear@{width}: BodyGrid");
+                    Assert.InRange(historyBounds.Right, headerContentBounds.Left, headerContentBounds.Right + 1.0);
+
+                    if (width > pageMaxWidth)
+                    {
+                        double expectedSideMargin = (width - pageMaxWidth) / 2.0;
+                        Assert.True(
+                            width - historyBounds.Right >= expectedSideMargin - 1.0,
+                            $"Gear@{width}: HistoryButton stranded near right edge (right={historyBounds.Right:F1}).");
+                    }
+
+                    var autoCapture = Assert.IsType<CheckBox>(gearControl!.FindName("AutoCaptureToggle"));
+                    var saveClipboard = Assert.IsType<Button>(gearControl.FindName("SaveFromClipboardButton"));
+                    var clearAll = Assert.IsType<Button>(gearControl.FindName("ClearAllButton"));
+                    foreach (FrameworkElement button in new FrameworkElement[] { autoCapture, saveClipboard, clearAll })
+                    {
+                        Rect buttonBounds = GetBounds(button, view);
+                        Assert.InRange(buttonBounds.Left, bodyBounds.Left - 0.5, bodyBounds.Right + 0.5);
+                        Assert.InRange(buttonBounds.Right, bodyBounds.Left - 0.5, bodyBounds.Right + 0.5);
+                        if (width > pageMaxWidth)
+                        {
+                            Assert.True(
+                                width - buttonBounds.Right >= (width - pageMaxWidth) / 2.0 - 1.0,
+                                $"Gear@{width}: {button.Name} stranded near right edge (right={buttonBounds.Right:F1}).");
+                        }
+                    }
+
+                    Rect clearAllBounds = GetBounds(clearAll, view);
+                    if (!gearControl.IsCompactLayout)
+                    {
+                        Assert.True(
+                            Math.Abs(historyBounds.Right - clearAllBounds.Right) <= 4.0,
+                            $"Gear@{width}: History right ({historyBounds.Right:F1}) did not align with ClearAll right ({clearAllBounds.Right:F1}).");
+                    }
+
+                    // Tab strip left edge aligns with BodyGrid + 24px margin.
+                    var tabList = Assert.IsType<ListBox>(view.FindName("TabList"));
+                    Rect tabBounds = GetBounds(tabList, view);
+                    Assert.InRange(tabBounds.Left, bodyBounds.Left, bodyBounds.Left + 26.0);
+
+                    // Skills tab centered at LaneMaxWidth (780).
+                    Assert.True(harness.Vm.SelectTab("skills"));
+                    RenderAndAssert(view, width, height);
+                    SkillsTabControl? skillsControl = FindVisualChild<SkillsTabControl>(view);
+                    Assert.NotNull(skillsControl);
+                    var skillsScroll = FindVisualChild<ScrollViewer>(skillsControl!);
+                    Assert.NotNull(skillsScroll);
+                    var skillsStack = Assert.IsType<StackPanel>(skillsScroll!.Content);
+                    Rect skillsBounds = GetBounds(skillsStack, view);
+                    Assert.True(skillsBounds.Width <= laneMaxWidth + 1.0, $"Skills@{width}: width {skillsBounds.Width:F1} > {laneMaxWidth}.");
+                    AssertCentered(skillsBounds, width, 12.0, $"Skills@{width}: StackPanel");
+
+                    // Passives tab centered at LaneMaxWidth (780).
+                    Assert.True(harness.Vm.SelectTab("passives"));
+                    RenderAndAssert(view, width, height);
+                    PassivesTabControl? passivesControl = FindVisualChild<PassivesTabControl>(view);
+                    Assert.NotNull(passivesControl);
+                    var passivesScroll = FindVisualChild<ScrollViewer>(passivesControl!);
+                    Assert.NotNull(passivesScroll);
+                    var passivesStack = Assert.IsType<StackPanel>(passivesScroll!.Content);
+                    Rect passivesBounds = GetBounds(passivesStack, view);
+                    Assert.True(passivesBounds.Width <= laneMaxWidth + 1.0, $"Passives@{width}: width {passivesBounds.Width:F1} > {laneMaxWidth}.");
+                    AssertCentered(passivesBounds, width, 12.0, $"Passives@{width}: StackPanel");
+
+                    // Embedded Build Guide tab centered lane & aligned header actions.
+                    Assert.True(harness.Vm.SelectTab("guides"));
+                    RenderAndAssert(view, width, height);
+                    var embeddedGuides = Assert.IsType<GuidesView>(view.FindName("EmbeddedGuidesView"));
+                    var embeddedLane = Assert.IsType<Grid>(embeddedGuides.FindName("PreviewLaneHost"));
+                    Rect embeddedLaneBounds = GetBounds(embeddedLane, view);
+                    Assert.True(embeddedLaneBounds.Width <= laneMaxWidth + 1.0, $"GuidesTab@{width}: PreviewLaneHost width {embeddedLaneBounds.Width:F1} > {laneMaxWidth}.");
+                    AssertCentered(embeddedLaneBounds, width, 12.0, $"GuidesTab@{width}: PreviewLaneHost");
+                    var embeddedActions = Assert.IsType<StackPanel>(embeddedGuides.FindName("HeaderActionsPanel"));
+                    if (embeddedActions.ActualWidth > 0)
+                    {
+                        Rect actionsBounds = GetBounds(embeddedActions, view);
+                        Assert.InRange(actionsBounds.Right, bodyBounds.Left, bodyBounds.Right + 1.0);
+                        Assert.True(
+                            Math.Abs(historyBounds.Right - actionsBounds.Right) <= 4.0,
+                            $"GuidesTab@{width}: History right ({historyBounds.Right:F1}) did not align with Guides actions right ({actionsBounds.Right:F1}).");
+                    }
+                }
+            }
+            finally
+            {
+                view.DataContext = null;
+            }
+
+            // Verify Loadout tab and Pob2BuildCard width bounds on non-PoE2 profile.
+            MemoryView generic = TestData.GenericMemory() with
+            {
+                Loadout = [new LoadoutEntryView { Label = "Bow", Value = "Glass Longbow" }],
+            };
+            var pob2Vm = new Pob2BuildViewModel(profileKey: "general");
+            using var general = new CharacterHarness(
+                TestData.Snapshot(memory: generic, activeProfile: "general", gearSlots: []),
+                pob2Build: pob2Vm);
+            var generalView = new CharacterView { DataContext = general.Vm };
+            try
+            {
+                foreach ((int width, int height) in new[] { (2560, 1440), (1600, 900), (1280, 800), (560, 800) })
+                {
+                    RenderAndAssert(generalView, width, height);
+                    var bodyGrid = Assert.IsType<Grid>(generalView.FindName("BodyGrid"));
+                    Rect bodyBounds = GetBounds(bodyGrid, generalView);
+                    Assert.True(bodyBounds.Width <= pageMaxWidth + 1.0, $"General@{width}: BodyGrid width {bodyBounds.Width:F1} > {pageMaxWidth}.");
+
+                    var pob2Host = Assert.IsType<Grid>(generalView.FindName("Pob2BuildHost"));
+                    if (IsEffectivelyVisible(pob2Host))
+                    {
+                        Rect pob2Bounds = GetBounds(pob2Host, generalView);
+                        Assert.True(pob2Bounds.Width <= pageMaxWidth + 1.0, $"General@{width}: Pob2BuildHost width {pob2Bounds.Width:F1} > {pageMaxWidth}.");
+                        AssertCentered(pob2Bounds, width, 2.0, $"General@{width}: Pob2BuildHost");
+                    }
+
+                    LoadoutTabControl? loadoutControl = FindVisualChild<LoadoutTabControl>(generalView);
+                    if (loadoutControl is not null && IsEffectivelyVisible(loadoutControl))
+                    {
+                        var loadoutScroll = FindVisualChild<ScrollViewer>(loadoutControl);
+                        Assert.NotNull(loadoutScroll);
+                        var loadoutStack = Assert.IsType<StackPanel>(loadoutScroll!.Content);
+                        Rect loadoutBounds = GetBounds(loadoutStack, generalView);
+                        Assert.True(loadoutBounds.Width <= laneMaxWidth + 1.0, $"Loadout@{width}: width {loadoutBounds.Width:F1} > {laneMaxWidth}.");
+                        AssertCentered(loadoutBounds, width, 12.0, $"Loadout@{width}: StackPanel");
+                    }
+                }
+            }
+            finally
+            {
+                generalView.DataContext = null;
+            }
+        });
+    }
+
+    private static Rect GetBounds(FrameworkElement element, Visual root)
+    {
+        return element.TransformToAncestor(root)
+            .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+    }
+
+    private static void AssertCentered(Rect bounds, double containerWidth, double tolerance, string label)
+    {
+        double center = bounds.Left + (bounds.Width / 2.0);
+        double expectedCenter = containerWidth / 2.0;
+        Assert.True(
+            Math.Abs(center - expectedCenter) <= tolerance,
+            $"{label} not centered (left={bounds.Left:F1}, right={bounds.Right:F1}, center={center:F1}, expected={expectedCenter:F1}).");
+    }
+
+    private static void AssertDescriptiveToolTip(FrameworkElement element)
+    {
+        var tip = element.ToolTip as string;
+        Assert.False(string.IsNullOrWhiteSpace(tip), $"{element.Name} should have a non-empty ToolTip.");
+        Assert.True(tip!.Length >= 20, $"{element.Name} ToolTip is too terse: '{tip}'");
+        Assert.DoesNotContain("Ctrl+Shift+G", tip, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain('\u2014', tip);
     }
 
     private static MemoryView PopulatedMemory()

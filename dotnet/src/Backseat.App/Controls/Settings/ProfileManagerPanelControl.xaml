@@ -139,14 +139,14 @@
                                   AutomationProperties.Name="Memory schema" />
                     </StackPanel>
 
-                    <TextBlock Text="Prompt (Markdown)"
+                    <TextBlock Text="Game coaching notes"
                                FontFamily="{StaticResource FontUi}"
                                FontSize="{StaticResource FsXs}"
                                Foreground="{StaticResource TextMutedBrush}"
                                Margin="0,12,0,4" />
                     <TextBox x:Name="NewPromptBox"
                              Style="{StaticResource DarkMultilineTextBoxStyle}"
-                             FontFamily="{StaticResource FontMono}"
+                             FontFamily="{StaticResource FontUi}"
                              FontSize="{StaticResource FsSm}"
                              Text="{Binding NewPromptContent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              MinHeight="160"
@@ -347,13 +347,13 @@
                                              Margin="0,4,0,0"
                                              AutomationProperties.Name="Edit profile display name" />
 
-                                    <TextBlock Text="Prompt (Markdown)"
+                                    <TextBlock Text="Game coaching notes"
                                                FontFamily="{StaticResource FontUi}"
                                                FontSize="{StaticResource FsXs}"
                                                Foreground="{StaticResource TextMutedBrush}"
                                                Margin="0,12,0,4" />
                                     <TextBox Style="{StaticResource DarkMultilineTextBoxStyle}"
-                                             FontFamily="{StaticResource FontMono}"
+                                             FontFamily="{StaticResource FontUi}"
                                              FontSize="{StaticResource FsSm}"
                                              Text="{Binding DataContext.EditPromptContent, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                              MinHeight="160"

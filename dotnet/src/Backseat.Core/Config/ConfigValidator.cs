@@ -144,6 +144,7 @@ public static class ConfigValidator
 
         ValidateHotkeysConfig(cfg.Hotkeys);
         ValidateControllerHotkeysConfig(cfg.ControllerHotkeys);
+        ValidateUiTheme(cfg.Ui);
 
         if (cfg.Profiles.Count == 0)
         {
@@ -316,6 +317,25 @@ public static class ConfigValidator
         {
             throw new ConfigValidationException(ex.Message, ex);
         }
+    }
+
+    private static void ValidateUiTheme(UiConfig ui)
+    {
+        string raw = ui.Theme ?? string.Empty;
+        string normalized = raw.Trim().ToLowerInvariant();
+        if (normalized.Length == 0)
+        {
+            ui.Theme = ThemeCatalog.DefaultTheme;
+            return;
+        }
+
+        if (!ThemeCatalog.IsKnownTheme(normalized))
+        {
+            throw Error(
+                $"ui.theme must be '{ThemeCatalog.CarbonCobalt}' or '{ThemeCatalog.ObsidianAzure}', got '{raw.Trim()}'");
+        }
+
+        ui.Theme = normalized;
     }
 
     public static void ValidateControllerHotkeysConfig(ControllerHotkeysConfig controllerHotkeys)

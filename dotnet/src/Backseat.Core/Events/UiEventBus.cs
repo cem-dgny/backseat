@@ -1084,6 +1084,77 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         StartSubscribers(starts);
     }
 
+    public void EmitContextReloaded(
+        string reason,
+        string? label = null,
+        int? turnCount = null,
+        int? maxTurns = null)
+    {
+        string normalizedReason = string.IsNullOrWhiteSpace(reason)
+            ? CompactionMarker.ContextReloadKind
+            : reason.Trim();
+        string normalizedLabel = string.IsNullOrWhiteSpace(label)
+            ? DefaultContextReloadLabel(normalizedReason)
+            : label.Trim();
+        int nextTurnCount = Math.Max(0, turnCount ?? 0);
+        int nextMaxTurns = maxTurns ?? _snapshot.MaxTurns;
+
+        List<Subscriber> starts = [];
+        lock (_lock)
+        {
+            UiSnapshot next = _snapshot with
+            {
+                TurnCount = nextTurnCount,
+                MaxTurns = nextMaxTurns,
+                ContextUsage = null,
+            };
+
+            CompactionMarker? storedMarker = null;
+            if (_snapshot.Turns.Count > 0)
+            {
+                string? afterTurnId = _snapshot.Turns[^1].TurnId;
+                storedMarker = new CompactionMarker
+                {
+                    AfterTurnId = string.IsNullOrEmpty(afterTurnId) ? null : afterTurnId,
+                    At = _clock.UnixSeconds,
+                    Reason = normalizedReason,
+                    Kind = CompactionMarker.ContextReloadKind,
+                    Label = normalizedLabel,
+                };
+                var markers = new List<CompactionMarker>(next.CompactionMarkers)
+                {
+                    storedMarker,
+                };
+                if (markers.Count > MarkerHistoryLimit)
+                {
+                    markers.RemoveRange(0, markers.Count - MarkerHistoryLimit);
+                }
+
+                next = next with { CompactionMarkers = markers };
+            }
+
+            _snapshot = next;
+            CompactionMarker? payloadMarker = storedMarker is null
+                ? null
+                : SnapshotBuilder.CloneMarker(storedMarker);
+            BroadcastLocked(
+                new UiContextReloadedEvent(
+                    normalizedReason,
+                    normalizedLabel,
+                    nextTurnCount,
+                    nextMaxTurns,
+                    payloadMarker),
+                starts);
+        }
+
+        StartSubscribers(starts);
+    }
+
+    private static string DefaultContextReloadLabel(string reason) =>
+        reason.Contains("profile", StringComparison.OrdinalIgnoreCase)
+            ? CompactionMarker.DefaultProfileReloadLabel
+            : CompactionMarker.DefaultContextReloadLabel;
+
     private sealed class Subscription : IDisposable
     {
         private readonly UiEventBus _bus;

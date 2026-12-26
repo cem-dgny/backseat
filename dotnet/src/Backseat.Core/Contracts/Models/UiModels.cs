@@ -184,11 +184,33 @@ public sealed record CompactionState
 
 public sealed record CompactionMarker
 {
+    public const string CompactionKind = "compaction";
+
+    public const string ContextReloadKind = "context_reload";
+
+    public const string BuildGuideUpdatedReason = "build_guide_updated";
+
+    public const string DefaultContextReloadLabel = "Build guide updated \u00b7 fresh model context";
+
+    public const string DefaultProfileReloadLabel = "Profile updated \u00b7 fresh model context";
+
     public string? AfterTurnId { get; init; }
 
     public double At { get; init; }
 
     public string Reason { get; init; } = "";
+
+    /// <summary>
+    /// Divider kind: <see cref="CompactionKind"/> for compaction markers or
+    /// <see cref="ContextReloadKind"/> for fresh-context reload markers.
+    /// </summary>
+    public string Kind { get; init; } = CompactionKind;
+
+    /// <summary>Optional human-readable divider label for non-compaction markers.</summary>
+    public string Label { get; init; } = "";
+
+    public bool IsContextReload =>
+        string.Equals(Kind, ContextReloadKind, StringComparison.Ordinal);
 }
 
 public sealed record UiSessionRestoredInfo
@@ -362,6 +384,13 @@ public sealed record UiCompactionEvent(
     HandoffInfo? Handoff,
     int? TurnCount,
     int? MaxTurns,
+    CompactionMarker? Marker) : UiEvent;
+
+public sealed record UiContextReloadedEvent(
+    string Reason,
+    string Label,
+    int TurnCount,
+    int MaxTurns,
     CompactionMarker? Marker) : UiEvent;
 
 public sealed record UiContextUsageEvent(ContextUsageInfo? Usage) : UiEvent;

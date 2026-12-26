@@ -110,7 +110,13 @@ public sealed class ProfileManagerPanelStaTests
                 Assert.All(
                     templateCombo.Items.Cast<ProfileTemplate>(),
                     template => Assert.Equal(template.Label, template.ToString()));
-                Assert.Equal("Cascadia Mono, Consolas", promptBox.FontFamily.Source);
+                Assert.Equal("Segoe UI Variable Text, Segoe UI", promptBox.FontFamily.Source);
+                Assert.Contains(
+                    FindVisualChildren<TextBlock>(panel),
+                    block => IsEffectivelyVisible(block, panel) && block.Text == "Game coaching notes");
+                Assert.DoesNotContain(
+                    FindVisualChildren<TextBlock>(panel),
+                    block => IsEffectivelyVisible(block, panel) && block.Text == "Prompt (Markdown)");
                 Assert.Equal(
                     ((SolidColorBrush)Application.Current!.FindResource("BgInsetBrush")).Color,
                     ((SolidColorBrush)promptBox.Background).Color);
@@ -172,7 +178,13 @@ public sealed class ProfileManagerPanelStaTests
                 TextBox editDisplay = FindVisibleByAutomationName<TextBox>(panel, "Edit profile display name");
                 TextBox editPrompt = FindVisibleByAutomationName<TextBox>(panel, "Edit profile prompt");
                 Assert.Equal("Path of Exile 2", editDisplay.Text);
-                Assert.Equal("Cascadia Mono, Consolas", editPrompt.FontFamily.Source);
+                Assert.Equal("Segoe UI Variable Text, Segoe UI", editPrompt.FontFamily.Source);
+                Assert.Contains(
+                    FindVisualChildren<TextBlock>(panel),
+                    block => IsEffectivelyVisible(block, panel) && block.Text == "Game coaching notes");
+                Assert.DoesNotContain(
+                    FindVisualChildren<TextBlock>(panel),
+                    block => IsEffectivelyVisible(block, panel) && block.Text == "Prompt (Markdown)");
                 Assert.Equal(
                     ((SolidColorBrush)Application.Current!.FindResource("BgInsetBrush")).Color,
                     ((SolidColorBrush)editPrompt.Background).Color);

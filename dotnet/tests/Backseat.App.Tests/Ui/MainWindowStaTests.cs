@@ -495,10 +495,15 @@ public sealed class MainWindowStaTests
         {
             var launcher = new HotkeyDiagnosticsLauncher();
             HotkeyDiagnosticsWindow? window = null;
+            HashSet<HotkeyDiagnosticsWindow> existing = Application.Current!.Windows
+                .OfType<HotkeyDiagnosticsWindow>()
+                .ToHashSet();
             try
             {
                 launcher.Show();
-                window = Application.Current!.Windows.OfType<HotkeyDiagnosticsWindow>().Single();
+                window = Application.Current.Windows
+                    .OfType<HotkeyDiagnosticsWindow>()
+                    .Single(candidate => !existing.Contains(candidate));
                 Assert.True(window.IsVisible);
 
                 Task disposeTask = Task.Run(launcher.Dispose);

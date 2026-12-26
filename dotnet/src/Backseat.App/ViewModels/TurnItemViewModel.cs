@@ -924,12 +924,22 @@ public sealed class CompactionDividerItem
     {
         ArgumentNullException.ThrowIfNull(marker);
         Marker = marker;
-        ViewHandoffCommand = viewHandoffCommand;
+        ViewHandoffCommand = marker.IsContextReload ? null : viewHandoffCommand;
     }
 
     public CompactionMarker Marker { get; }
 
-    public string Message => "Chat compacted. Handoff saved.";
+    public bool IsContextReload => Marker.IsContextReload;
+
+    public bool ShowViewHandoff => !IsContextReload;
+
+    public string IconKey => IsContextReload ? "IconRefresh" : "IconCompact";
+
+    public string Message => IsContextReload
+        ? (string.IsNullOrWhiteSpace(Marker.Label)
+            ? CompactionMarker.DefaultContextReloadLabel
+            : Marker.Label)
+        : "Chat compacted. Handoff saved.";
 
     public string? AfterTurnId => Marker.AfterTurnId;
 

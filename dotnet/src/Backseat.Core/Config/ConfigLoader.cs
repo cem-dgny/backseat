@@ -825,6 +825,9 @@ public sealed class ConfigLoader : IConfigLoader
             object? value = pair.Value;
             switch (key)
             {
+                case "theme":
+                    cfg.Theme = ThemeCatalog.NormalizeTheme(ConfigValidator.CoerceString("ui", key, value));
+                    break;
                 case "speak_typed_replies":
                     cfg.SpeakTypedReplies = ConfigValidator.CoerceBool("ui", key, value);
                     break;

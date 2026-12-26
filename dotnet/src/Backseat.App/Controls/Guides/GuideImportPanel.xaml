@@ -14,7 +14,7 @@
         <Style x:Key="GuideNotesTextBoxStyle"
                TargetType="{x:Type TextBox}"
                BasedOn="{StaticResource DarkMultilineTextBoxStyle}">
-            <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
             <Setter Property="FontSize" Value="{StaticResource FsSm}" />
             <Setter Property="Background" Value="{StaticResource BgInsetBrush}" />
             <Setter Property="Padding" Value="{StaticResource PadInset}" />
@@ -26,7 +26,7 @@
     </UserControl.Resources>
 
     <Border Style="{StaticResource CardBorderStyle}"
-            MaxWidth="720"
+            MaxWidth="{StaticResource LaneMaxWidth}"
             HorizontalAlignment="Stretch"
             SnapsToDevicePixels="True">
         <StackPanel>
@@ -71,7 +71,7 @@
             </StackPanel>
 
             <StackPanel Margin="0,0,0,16">
-                <TextBlock Text="Upload .md / .build files"
+                <TextBlock Text="Upload a guide file"
                            FontFamily="{StaticResource FontUi}"
                            FontSize="{StaticResource FsSm}"
                            FontWeight="SemiBold"
@@ -84,15 +84,15 @@
                             Padding="{StaticResource PadControlSm}"
                             MinHeight="32"
                             Margin="0,0,8,8"
-                            AutomationProperties.Name="Choose .md / .build files"
-                            ToolTip="Choose .md, .txt, .build, or .json files">
+                            AutomationProperties.Name="Choose guide file"
+                            ToolTip="Select a local guide file to attach (text, Markdown, or JSON).">
                         <StackPanel Orientation="Horizontal">
                             <common:IconView Icon="IconUpload"
                                              Size="14"
                                              Foreground="{StaticResource TextSecondaryBrush}"
                                              VerticalAlignment="Center"
                                              Margin="0,0,4,0" />
-                            <TextBlock Text="Choose .md / .build files"
+                            <TextBlock Text="Choose guide file"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -134,7 +134,7 @@
                                             MinHeight="20"
                                             Margin="4,0,0,0"
                                             AutomationProperties.Name="{Binding RemoveAutomationName}"
-                                            ToolTip="Remove file">
+                                            ToolTip="Remove this attached file from the import list.">
                                         <common:IconView Icon="IconClose"
                                                          Size="12"
                                                          Foreground="{StaticResource TextMutedBrush}" />
@@ -160,8 +160,9 @@
                         Padding="6,4"
                         MinHeight="28"
                         Margin="-6,8,0,0"
-                        AutomationProperties.Name="How do I get a build.md?"
-                        AutomationProperties.HelpText="Show quick steps for creating or converting a build.md file">
+                        AutomationProperties.Name="How do I bring in a guide from a website?"
+                        AutomationProperties.HelpText="Show quick steps for bringing in a guide from a website"
+                        ToolTip="Show or hide quick instructions for bringing in a build guide from a website.">
                     <StackPanel Orientation="Horizontal">
                         <common:IconView Size="14"
                                          Foreground="{StaticResource TextMutedBrush}"
@@ -178,7 +179,7 @@
                                 </Style>
                             </common:IconView.Style>
                         </common:IconView>
-                        <TextBlock Text="How do I get a build.md?"
+                        <TextBlock Text="How do I bring in a guide from a website?"
                                    VerticalAlignment="Center"
                                    TextWrapping="Wrap" />
                     </StackPanel>
@@ -194,7 +195,7 @@
                         Visibility="{Binding IsBuildGuideHintExpanded, Converter={StaticResource BoolToVisibilityConverter}}"
                         SnapsToDevicePixels="True">
                     <StackPanel>
-                        <TextBlock Text="A build.md is just a plain text note with # headings."
+                        <TextBlock Text="Bring in any online build guide in a few seconds."
                                    FontFamily="{StaticResource FontUi}"
                                    FontSize="{StaticResource FsSm}"
                                    FontWeight="SemiBold"
@@ -210,18 +211,7 @@
                                    LineStackingStrategy="BlockLineHeight"
                                    Margin="0,0,0,6">
                             <Run Text="1. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
-                            <Run Text="Copy a guide from Mobalytics, Maxroll, or poe.ninja (main skill, links, gear, notes). Click Copy prompt and paste both into ChatGPT, Claude, Gemini, or Backseat." />
-                        </TextBlock>
-
-                        <TextBlock TextWrapping="Wrap"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsXs}"
-                                   Foreground="{StaticResource TextSecondaryBrush}"
-                                   LineHeight="18"
-                                   LineStackingStrategy="BlockLineHeight"
-                                   Margin="0,0,0,6">
-                            <Run Text="2. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
-                            <Run Text="Save the reply as build.md (or rename a .txt file to .md) and upload it above, or paste it straight into the box below." />
+                            <Run Text="Copy a guide from Mobalytics, Maxroll, or poe.ninja, click Copy prompt, paste both into ChatGPT, Claude, Gemini, or Backseat, then paste the result below or save it as a text file to upload." />
                         </TextBlock>
 
                         <TextBlock TextWrapping="Wrap"
@@ -231,8 +221,8 @@
                                    LineHeight="18"
                                    LineStackingStrategy="BlockLineHeight"
                                    Margin="0,0,0,10">
-                            <Run Text="3. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
-                            <Run Text="Want an example? Open profiles/poe2.md in any text editor and swap in your own class, skills, and gear priorities." />
+                            <Run Text="2. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
+                            <Run Text="Upload the saved text file above, or paste the formatted guide straight into the box below." />
                         </TextBlock>
 
                         <Border Background="{StaticResource BgCardBrush}"
@@ -257,7 +247,7 @@
                                     Padding="{StaticResource PadControlSm}"
                                     MinHeight="28"
                                     AutomationProperties.Name="Copy prompt"
-                                    ToolTip="Copy a 3-line prompt to convert any guide into build.md">
+                                    ToolTip="Copy a short prompt to format any online build guide.">
                                 <StackPanel Orientation="Horizontal">
                                     <common:IconView Size="14"
                                                      VerticalAlignment="Center"
@@ -285,7 +275,7 @@
             </StackPanel>
 
             <StackPanel Margin="0,0,0,16">
-                <TextBlock Text="Or paste Markdown / build notes"
+                <TextBlock Text="Or paste your build notes"
                            FontFamily="{StaticResource FontUi}"
                            FontSize="{StaticResource FsSm}"
                            FontWeight="SemiBold"
@@ -295,9 +285,9 @@
                     <TextBox Style="{StaticResource GuideNotesTextBoxStyle}"
                              Text="{Binding GuidePanelNotes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              SpellCheck.IsEnabled="False"
-                             AutomationProperties.Name="Or paste Markdown / build notes" />
-                    <TextBlock Text="Paste your build guide markdown here..."
-                               FontFamily="{StaticResource FontMono}"
+                             AutomationProperties.Name="Or paste your build notes" />
+                    <TextBlock Text="Paste skills, gear priorities, or leveling tips here..."
+                               FontFamily="{StaticResource FontUi}"
                                FontSize="{StaticResource FsSm}"
                                Foreground="{StaticResource TextMutedBrush}"
                                Margin="12,12,12,12"
@@ -317,12 +307,14 @@
                         Command="{Binding SubmitGuideCommand}"
                         Style="{StaticResource PrimaryButtonStyle}"
                         Margin="0,0,8,8"
-                        AutomationProperties.Name="Save guide" />
+                        AutomationProperties.Name="Save guide"
+                        ToolTip="Save this build guide and set it as active for this profile." />
                 <Button Content="Cancel"
                         Command="{Binding CancelGuidePanelCommand}"
                         Style="{StaticResource QuietButtonStyle}"
                         Margin="0,0,0,8"
-                        AutomationProperties.Name="Cancel" />
+                        AutomationProperties.Name="Cancel"
+                        ToolTip="Close the import panel without saving." />
             </WrapPanel>
         </StackPanel>
     </Border>

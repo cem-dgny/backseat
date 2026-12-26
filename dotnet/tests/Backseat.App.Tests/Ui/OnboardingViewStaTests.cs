@@ -6,7 +6,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Backseat.App.Controls.Onboarding;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Themes;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.Core.Contracts;
@@ -444,6 +446,354 @@ public sealed class OnboardingViewStaTests
     }
 
     [Fact]
+    public void OnboardingView_centers_header_skip_and_card_within_page_bounds_on_wide_displays()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                await Task.CompletedTask;
+                double pageMaxWidth = (double)Application.Current!.FindResource("PageMaxWidth");
+                Assert.Equal(1080, pageMaxWidth);
+
+                using var vm = new OnboardingViewModel(codexRuntime: new FakeCodexRuntimeManager())
+                {
+                    BackgroundStatusText = "Preparing voice models in the background...",
+                };
+                var view = new OnboardingView { DataContext = vm };
+
+                var choiceHeader = Assert.IsType<Border>(view.FindName("ChoiceHeaderBorder"));
+                var headerSkip = Assert.IsType<Button>(view.FindName("HeaderSkipButton"));
+                var subHeaderHost = Assert.IsType<Grid>(view.FindName("SubStepHeaderHost"));
+                var subHeader = Assert.IsType<Backseat.App.Controls.Common.SubViewHeaderControl>(view.FindName("SubStepHeader"));
+                var choicePanel = Assert.IsType<StackPanel>(view.FindName("ChoicePanel"));
+                var footer = Assert.IsType<Border>(view.FindName("FooterBorder"));
+                var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+
+                foreach ((int width, int height) in new[] { (2560, 1440), (1600, 900), (1280, 800), (560, 800) })
+                {
+                    double expectedHeaderHalf = Math.Min(width, pageMaxWidth) / 2.0;
+                    double expectedHeaderLeft = (width / 2.0) - expectedHeaderHalf;
+                    double expectedHeaderRight = (width / 2.0) + expectedHeaderHalf;
+
+                    // Choice step
+                    vm.BackToChoiceCommand.Execute(null);
+                    byte[] choicePng = VisualFixture.RenderPng(view, width, height);
+                    Assert.NotEmpty(choicePng);
+                    FlushDispatcher(view);
+
+                    Assert.Equal(width, choiceHeader.ActualWidth, 1.0);
+                    Assert.Equal(52, choiceHeader.ActualHeight, 1.0);
+                    Assert.Equal(width, footer.ActualWidth, 1.0);
+
+                    Rect skipBounds = headerSkip.TransformToAncestor(view).TransformBounds(
+                        new Rect(0, 0, headerSkip.ActualWidth, headerSkip.ActualHeight));
+                    Assert.InRange(skipBounds.Right, expectedHeaderLeft, expectedHeaderRight + 1.0);
+                    if (width > pageMaxWidth)
+                    {
+                        Assert.True(
+                            width - skipBounds.Right >= (width - pageMaxWidth) / 2.0 - 1.0,
+                            $"Choice@{width}: Skip button stranded near right edge (right={skipBounds.Right:F1}).");
+                    }
+
+                    TextBlock footerText = EnumerateVisualTree(footer).OfType<TextBlock>().First();
+                    Rect footerTextBounds = footerText.TransformToAncestor(view).TransformBounds(
+                        new Rect(0, 0, footerText.ActualWidth, footerText.ActualHeight));
+                    Assert.InRange(footerTextBounds.Left, expectedHeaderLeft - 1.0, expectedHeaderRight);
+
+                    Rect choiceBounds = choicePanel.TransformToAncestor(view).TransformBounds(
+                        new Rect(0, 0, choicePanel.ActualWidth, choicePanel.ActualHeight));
+                    Assert.True(choiceBounds.Width <= 560 + 1.0, $"Choice@{width}: card width {choiceBounds.Width:F1} > 560.");
+                    Assert.True(Math.Abs((choiceBounds.Left + choiceBounds.Width / 2.0) - (width / 2.0)) <= 12.0, $"Choice@{width}: card not centered.");
+
+                    AssertNoVisibleClippingOrOverflow(view, width, $"Choice@{width}");
+                    Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Choice@{width}: horizontal overflow.");
+
+                    // Sub-step (ChatGPT path)
+                    vm.OpenChatGptPath();
+                    byte[] subPng = VisualFixture.RenderPng(view, width, height);
+                    Assert.NotEmpty(subPng);
+                    FlushDispatcher(view);
+
+                    Assert.Equal(width, subHeaderHost.ActualWidth, 1.0);
+                    Assert.Equal(52, subHeaderHost.ActualHeight, 1.0);
+                    Assert.Equal(52, subHeader.ActualHeight, 1.0);
+
+                    Rect subHeaderBounds = subHeader.TransformToAncestor(view).TransformBounds(
+                        new Rect(0, 0, subHeader.ActualWidth, subHeader.ActualHeight));
+                    Assert.True(subHeaderBounds.Width <= pageMaxWidth + 1.0, $"SubStep@{width}: SubStepHeader width {subHeaderBounds.Width:F1} > {pageMaxWidth}.");
+                    Assert.True(Math.Abs((subHeaderBounds.Left + subHeaderBounds.Width / 2.0) - (width / 2.0)) <= 2.0, $"SubStep@{width}: SubStepHeader not centered.");
+
+                    Button subSkip = EnumerateVisualTree(subHeader)
+                        .OfType<Button>()
+                        .Single(button => ReferenceEquals(button.Command, vm.SkipCommand));
+                    Rect subSkipBounds = subSkip.TransformToAncestor(view).TransformBounds(
+                        new Rect(0, 0, subSkip.ActualWidth, subSkip.ActualHeight));
+                    Assert.InRange(subSkipBounds.Right, expectedHeaderLeft, expectedHeaderRight + 1.0);
+                    if (width > pageMaxWidth)
+                    {
+                        Assert.True(
+                            width - subSkipBounds.Right >= (width - pageMaxWidth) / 2.0 - 1.0,
+                            $"SubStep@{width}: Skip button stranded near right edge (right={subSkipBounds.Right:F1}).");
+                    }
+
+                    AssertNoVisibleClippingOrOverflow(view, width, $"SubStep@{width}");
+                    Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"SubStep@{width}: horizontal overflow.");
+                }
+            });
+        });
+    }
+
+    [Fact]
+    public void OnboardingView_renders_all_four_stages_at_2560_1280_and_560_with_mobalytics_tip_controller_and_both_themes()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                string? exportDir = Environment.GetEnvironmentVariable("BACKSEAT_EXPORT_ONBOARDING_PNGS");
+                bool exportPngs = !string.IsNullOrWhiteSpace(exportDir);
+                if (exportPngs)
+                {
+                    Directory.CreateDirectory(exportDir!);
+                }
+
+                void MaybeExport(FrameworkElement element, int width, int height, string filename)
+                {
+                    byte[] png = VisualFixture.RenderPng(element, width, height);
+                    Assert.True(png.Length > 200, $"{filename}: rendered PNG was unexpectedly tiny.");
+                    if (exportPngs)
+                    {
+                        File.WriteAllBytes(Path.Combine(exportDir!, filename), png);
+                    }
+                }
+
+                var config = new AppConfig
+                {
+                    ActiveProfileKey = "poe2",
+                    Hotkeys = new HotkeysConfig
+                    {
+                        Conversation = "F8",
+                        PttVision = "F9",
+                        SnapClipboard = "ctrl+f10",
+                        StopSpeaking = "F10",
+                    },
+                    Poe2 = new Poe2Config
+                    {
+                        ClientLogPath = @"C:\Games\Path of Exile 2\logs\Client.txt",
+                        AutoStageCopiedItems = false,
+                    },
+                    ControllerHotkeys = new ControllerHotkeysConfig
+                    {
+                        Enabled = false,
+                        GlyphStyle = "xbox",
+                    },
+                };
+
+                var gameStep = new OnboardingGameStepViewModel(
+                    discoverClientLog: () => @"C:\Games\Path of Exile 2\logs\Client.txt",
+                    importGuideFileAsync: (_, _) => Task.FromResult(
+                        new OnboardingGuideImportResult(true, "Lightning Arrow Deadeye", 6, "Imported")),
+                    downloadMobalyticsGuideAsync: (_, _) => Task.FromResult(
+                        new OnboardingGuideImportResult(true, "Mobalytics Spark Stormweaver", 5, "Imported")),
+                    openExternalUrl: _ => { });
+                gameStep.LoadFromConfig(config);
+
+                using var voiceStep = new OnboardingVoiceStepViewModel();
+                voiceStep.LoadFromConfig(config);
+
+                using var controlsStep = new OnboardingControlsStepViewModel();
+                controlsStep.LoadFromConfig(config);
+
+                var fakeCodex = new FakeCodexRuntimeManager();
+                using var vm = new OnboardingViewModel(
+                    codexRuntime: fakeCodex,
+                    secretStore: new InMemorySecretStore(),
+                    testApiKeyAsync: (_, _, _) => Task.FromResult(
+                        new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"])),
+                    gameStep: gameStep,
+                    voiceStep: voiceStep,
+                    controlsStep: controlsStep);
+
+                var view = new OnboardingView { DataContext = vm };
+                var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+                var finishBtn = Assert.IsType<Button>(view.FindName("StartUsingBackseatButton"));
+                var gameView = Assert.IsType<OnboardingGameStepControl>(view.FindName("GameStepView"));
+
+                string? previousTheme = ThemePaletteService.CurrentThemeKey;
+                try
+                {
+                    ThemePaletteService.ApplyTheme(ThemeCatalog.CarbonCobalt, Application.Current!.Resources);
+
+                    // Stage 1: AI (provider-neutral choice + connected CTA switches between full and AI-only mode)
+                    Assert.True(vm.ShowStepper);
+                    foreach ((int w, int h) in new[] { (2560, 1440), (1280, 800), (560, 800) })
+                    {
+                        MaybeExport(view, w, h, $"step1_ai_{w}.png");
+                        FlushDispatcher(view);
+                        AssertNoVisibleClippingOrOverflow(view, w, $"Step1@{w}");
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Step1@{w}: horizontal overflow.");
+                    }
+                    string step1Text = CollectVisibleText(view);
+                    Assert.DoesNotContain("Recommended", step1Text, StringComparison.Ordinal);
+                    Assert.Contains("Sign in with ChatGPT", step1Text, StringComparison.Ordinal);
+                    Assert.Contains("Use Gemini (Antigravity), Claude Code, or Codex", step1Text, StringComparison.Ordinal);
+
+                    // Connected card CTA text in full 4-step mode
+                    vm.OpenApiKeyPath("gemini");
+                    Assert.True(await vm.TestAndConnectApiKeyAsync("AIzaTestKey1234567890"));
+                    FlushDispatcher(view);
+                    Assert.Equal("Continue to Game", finishBtn.Content);
+
+                    // AI-only reentry hides stepper and keeps Start using Backseat
+                    vm.IsAiOnlyReentry = true;
+                    FlushDispatcher(view);
+                    Assert.False(vm.ShowStepper);
+                    Assert.Equal("Start using Backseat", finishBtn.Content);
+                    vm.IsAiOnlyReentry = false;
+                    FlushDispatcher(view);
+
+                    // Advance to Stage 2: Game (PoE2)
+                    await vm.ContinueFromAiAsync();
+                    Assert.Equal(OnboardingWizardStage.Game, vm.CurrentStage);
+
+                    // Verify Mobalytics controls & collapsed-by-default help tip
+                    var mobUrlBox = Assert.IsType<TextBox>(gameView.FindName("MobalyticsUrlTextBox"));
+                    var mobDownloadBtn = Assert.IsType<Button>(gameView.FindName("DownloadMobalyticsButton"));
+                    var uploadBtn = Assert.IsType<Button>(gameView.FindName("UploadBuildFileButton"));
+                    var hintToggle = Assert.IsType<Button>(gameView.FindName("BuildFileHintToggleButton"));
+                    var hintCard = Assert.IsType<Border>(gameView.FindName("BuildFileHintCard"));
+                    var copyPromptBtn = Assert.IsType<Button>(gameView.FindName("CopyBuildPromptButton"));
+                    Assert.NotNull(mobUrlBox);
+                    Assert.NotNull(mobDownloadBtn);
+                    Assert.NotNull(uploadBtn);
+                    Assert.NotNull(hintToggle);
+                    Assert.Equal(Visibility.Collapsed, hintCard.Visibility);
+                    Assert.False(gameView.IsBuildFileHintExpanded);
+                    Assert.NotNull(gameView.FindName("AutoStageRecommendedBadge"));
+
+                    foreach ((int w, int h) in new[] { (2560, 1440), (1280, 800), (560, 800) })
+                    {
+                        MaybeExport(view, w, h, $"step2_game_poe2_{w}.png");
+                        FlushDispatcher(view);
+                        AssertNoVisibleClippingOrOverflow(view, w, $"Step2@{w}");
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Step2@{w}: horizontal overflow.");
+                    }
+
+                    // Expand help tip, verify Copy prompt copies GuidesViewModel.BuildGuidePromptText
+                    string? copiedPrompt = null;
+                    gameView.CopyTextAction = text => copiedPrompt = text;
+                    gameView.SetBuildFileHintExpanded(true);
+                    FlushDispatcher(view);
+                    Assert.Equal(Visibility.Visible, hintCard.Visibility);
+                    string step2TipText = CollectVisibleText(gameView);
+                    Assert.Contains("Upload guide file", step2TipText, StringComparison.Ordinal);
+                    Assert.Contains("format a clean build guide", step2TipText, StringComparison.Ordinal);
+                    Assert.DoesNotContain("build.md", step2TipText, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("profiles/poe2.md", step2TipText, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("Edit Markdown", step2TipText, StringComparison.OrdinalIgnoreCase);
+                    copyPromptBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    FlushDispatcher(view);
+                    Assert.Equal(GuidesViewModel.BuildGuidePromptText, copiedPrompt);
+                    var copyLabel = Assert.IsType<TextBlock>(gameView.FindName("CopyBuildPromptLabel"));
+                    Assert.Equal("Copied", copyLabel.Text);
+
+                    MaybeExport(view, 1280, 800, "step2_game_poe2_tip_1280.png");
+                    MaybeExport(view, 560, 800, "step2_game_poe2_tip_560.png");
+                    AssertNoVisibleClippingOrOverflow(view, 560, "Step2Tip@560");
+                    Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, "Step2Tip@560: horizontal overflow.");
+
+                    // Another game choice also renders cleanly
+                    vm.GameStep.SelectedChoice = OnboardingGameChoice.AnotherGame;
+                    FlushDispatcher(view);
+                    AssertNoVisibleClippingOrOverflow(view, 560, "Step2Another@560");
+                    vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
+
+                    // Advance to Stage 3: Voice (capture Kokoro top-row highlight first, then Supertonic so language picker shows too)
+                    await vm.ContinueFromGameAsync();
+                    Assert.Equal(OnboardingWizardStage.Voice, vm.CurrentStage);
+                    vm.VoiceStep.SelectedEngineId = TtsEngineCatalog.Kokoro;
+                    FlushDispatcher(view);
+                    MaybeExport(view, 1280, 800, "step3_voice_kokoro_1280.png");
+                    MaybeExport(view, 560, 800, "step3_voice_kokoro_560.png");
+                    vm.VoiceStep.SelectedEngineId = TtsEngineCatalog.Supertonic;
+                    FlushDispatcher(view);
+                    var voiceView = Assert.IsType<OnboardingVoiceStepControl>(view.FindName("VoiceStepView"));
+                    var inputCombo = Assert.IsType<ComboBox>(voiceView.FindName("InputDeviceComboBox"));
+                    foreach ((int w, int h) in new[] { (2560, 1440), (1280, 800), (560, 800) })
+                    {
+                        MaybeExport(view, w, h, $"step3_voice_{w}.png");
+                        FlushDispatcher(view);
+                        Assert.Equal(OnboardingVoiceStepViewModel.WindowsDefaultDeviceLabel, inputCombo.SelectedItem);
+                        Assert.Equal(OnboardingVoiceStepViewModel.WindowsDefaultDeviceLabel, inputCombo.SelectionBoxItem?.ToString());
+                        AssertNoVisibleClippingOrOverflow(view, w, $"Step3@{w}");
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Step3@{w}: horizontal overflow.");
+                    }
+
+                    // Advance to Stage 4: Controls
+                    await vm.ContinueFromVoiceAsync();
+                    Assert.Equal(OnboardingWizardStage.Controls, vm.CurrentStage);
+                    vm.ControlsStep.ControllerEnabled = true;
+                    FlushDispatcher(view);
+
+                    string step4Text = CollectVisibleText(view);
+                    Assert.Contains("Ctrl+F9", step4Text, StringComparison.Ordinal);
+                    Assert.Contains("Ctrl+F10", step4Text, StringComparison.Ordinal);
+                    Assert.Contains("Screenshot only", step4Text, StringComparison.Ordinal);
+                    Assert.Contains("Read-only passive gamepad polling", step4Text, StringComparison.Ordinal);
+
+                    foreach ((int w, int h) in new[] { (2560, 1440), (1280, 800), (560, 800) })
+                    {
+                        MaybeExport(view, w, h, $"step4_controls_{w}.png");
+                        FlushDispatcher(view);
+                        AssertNoVisibleClippingOrOverflow(view, w, $"Step4@{w}");
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Step4@{w}: horizontal overflow.");
+                    }
+
+                    // Advance to Stage 5: Personalize
+                    await vm.ContinueFromControlsCommand.ExecuteAsync();
+                    Assert.Equal(OnboardingWizardStage.Personalize, vm.CurrentStage);
+                    FlushDispatcher(view);
+
+                    string step5Text = CollectVisibleText(view);
+                    Assert.Contains("Personalize Path of Exile 2", step5Text, StringComparison.Ordinal);
+                    Assert.Contains("Recommended", step5Text, StringComparison.Ordinal);
+                    Assert.Contains("Ready to launch", step5Text, StringComparison.Ordinal);
+                    Assert.Contains("Skip to Live", step5Text, StringComparison.Ordinal);
+
+                    foreach ((int w, int h) in new[] { (2560, 1440), (1280, 800), (560, 800) })
+                    {
+                        MaybeExport(view, w, h, $"step5_personalize_{w}.png");
+                        FlushDispatcher(view);
+                        AssertNoVisibleClippingOrOverflow(view, w, $"Step5@{w}");
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"Step5@{w}: horizontal overflow.");
+                    }
+
+                    // Live theme switch check: Obsidian Azure across Step 5, Step 4 and Step 2
+                    ThemePaletteService.ApplyTheme(ThemeCatalog.ObsidianAzure, Application.Current!.Resources);
+                    FlushDispatcher(view);
+                    MaybeExport(view, 1280, 800, "step5_personalize_obsidian_1280.png");
+                    AssertNoVisibleClippingOrOverflow(view, 1280, "Step5Obsidian@1280");
+
+                    vm.GoToStage(OnboardingWizardStage.Controls);
+                    FlushDispatcher(view);
+                    MaybeExport(view, 1280, 800, "step4_controls_obsidian_1280.png");
+                    AssertNoVisibleClippingOrOverflow(view, 1280, "Step4Obsidian@1280");
+
+                    vm.GoToStage(OnboardingWizardStage.Game);
+                    FlushDispatcher(view);
+                    MaybeExport(view, 1280, 800, "step2_game_obsidian_1280.png");
+                    AssertNoVisibleClippingOrOverflow(view, 1280, "Step2Obsidian@1280");
+                }
+                finally
+                {
+                    ThemePaletteService.ApplyTheme(previousTheme, Application.Current!.Resources);
+                }
+            });
+        });
+    }
+
+    [Fact]
     public void Source_files_contain_no_em_dashes_or_personal_paths()
     {
         string repoRoot = LocateRepoRoot();
@@ -452,6 +802,16 @@ public sealed class OnboardingViewStaTests
             Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "ViewModels", "OnboardingViewModel.cs"),
             Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "OnboardingView.xaml"),
             Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "OnboardingView.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingStepperControl.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingStepperControl.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingGameStepControl.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingGameStepControl.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingVoiceStepControl.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingVoiceStepControl.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingControlsStepControl.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingControlsStepControl.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingPersonalizeStepControl.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Onboarding", "OnboardingPersonalizeStepControl.xaml.cs"),
             Path.Combine(repoRoot, "dotnet", "tests", "Backseat.App.Tests", "Ui", "OnboardingViewStaTests.cs"),
         ];
 
@@ -530,9 +890,24 @@ public sealed class OnboardingViewStaTests
                 continue;
             }
 
-            if (element is TextBlock tb && !string.IsNullOrWhiteSpace(tb.Text))
+            if (element is TextBlock tb)
             {
-                sb.AppendLine(tb.Text);
+                if (!string.IsNullOrWhiteSpace(tb.Text))
+                {
+                    sb.AppendLine(tb.Text);
+                }
+                else if (tb.Inlines.Count > 0)
+                {
+                    foreach (System.Windows.Documents.Inline inline in tb.Inlines)
+                    {
+                        if (inline is System.Windows.Documents.Run run && !string.IsNullOrEmpty(run.Text))
+                        {
+                            sb.Append(run.Text);
+                        }
+                    }
+
+                    sb.AppendLine();
+                }
             }
             else if (element is Button btn && btn.Content is string content && !string.IsNullOrWhiteSpace(content))
             {

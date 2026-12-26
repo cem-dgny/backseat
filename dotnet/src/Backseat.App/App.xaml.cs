@@ -141,6 +141,7 @@ public partial class App : Application
             TestHotkeys = cli.TestHotkeys,
             TestHotkeysSeconds = cli.TestHotkeysSeconds,
             ListDevices = cli.ListDevices,
+            FreshOnboarding = cli.FreshOnboarding,
             LogDirectory = AppPaths.LogsDirectory,
         };
 

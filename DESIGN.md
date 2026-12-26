@@ -1,151 +1,179 @@
 # Backseat UI Design Contract (`DESIGN.md`)
 
-> Status: **Locked (v2 Native Windows Companion)**. Approved mockup: `docs/mockups/backseat-ui-v2.html`. Design brief: `docs/mockups/UI_DESIGN_BRIEF.md`.
+> Status: **Locked (v3 Carbon & Cobalt Native Pure WPF)**. Source of truth: `dotnet/src/Backseat.App/Themes/Tokens.xaml` and `dotnet/src/Backseat.App/Themes/Controls.xaml`.
 
 ## 1. Visual Identity & Product Archetype
 
-- **Archetype**: Native Windows 11 / Discord / Spotify / Claude Desktop companion utility for a second monitor.
+- **Archetype**: Native Windows 11 / Orca-grade matte dark companion utility for a second monitor, built in 100% Pure WPF (.NET 10).
 - **Primary Context**: Sits on a second monitor next to a fullscreen game in a dimly lit room. Must be calm, legible, and immediately scannable at a glance without fighting the game for attention.
-- **Structure**: Separate regions with three calm neutral dark surface layers and generous spacing (`16px` to `24px`), NOT hairline border boxes around every label or badge.
+- **Palette Philosophy (Carbon & Cobalt)**: True neutral matte charcoal surfaces (zero purple, green, or brown tint) layered in crisp graphite steps, paired with a two-role Studio Cobalt blue accent: rich Studio Cobalt (`#0e67b5`) with pure white ink (`#ffffff`) for primary CTAs and toggles, and luminous Cobalt-Cerulean (`#58aff8`) for active navigation labels, links, icons, and focus borders on dark surfaces.
+- **Structure**: Separate regions with calm stepped neutral surfaces, generous spacing (`16px` to `24px`), and restrained `1px` hairline dividers (`DividerBrush` / `BorderRimBrush`) rather than noisy nested boxes or heavy blur shadows.
 
 ## 2. Anti-Slop Bans (Hard Rules)
 
 Every agent (`agy`, `claude`, `omp`) MUST obey these rules:
 
-1. **No purple/indigo/cyan gradient fills** on backgrounds, buttons, headers, or borders.
-2. **No glowing neon box-shadows** or ambient radial blur blobs behind cards.
-3. **No glassmorphism blur soup** (`backdrop-filter: blur(...)`) stacked over busy surfaces.
-4. **No stacked chrome overload**: One `52px` header per view. The native OS window owns minimize, maximize, and close buttons. Live status belongs in the bottom-left Discord-style dock (or bottom bar on narrow widths), never a stacked top telemetry rack.
-5. **No border/box soup**: Timings and model names are plain muted text; keycaps are soft fills (`--fill-key`) with no borders; 1px dividers (`--divider`) appear only in structural seams (under header, beside companion panel, between master list and detail pane).
+1. **No gradient fills** (`LinearGradientBrush`, `RadialGradientBrush`) on backgrounds, buttons, headers, or borders.
+2. **No glowing neon box-shadows**, `BlurEffect`, or ambient radial blur blobs behind cards or large scroll containers. `DropShadowEffect` is restricted to `ShadowPop` on popovers, menus, tooltips, and dialogs only.
+3. **No glassmorphism blur soup** stacked over busy surfaces.
+4. **No stacked chrome overload**: One `52px` header per view. The native OS window owns minimize, maximize, and close buttons. Live status belongs in the bottom-left status dock (or bottom bar on narrow widths), never a stacked top telemetry rack.
+5. **No border/box soup**: Timings and model names are plain muted text; keycaps are soft fills (`FillKeyBrush`) with no borders; `1px` dividers (`DividerBrush`) appear on structural seams and refined card edges only.
 6. **No try-hard themed typography**: No serifs, no ALL-CAPS tracked-out micro-telemetry headers everywhere, no segmented 24-LED VU bars. Use native Windows `Segoe UI Variable` in normal sentence case and a single thin level bar for live audio.
-7. **No emojis as UI icons**. Use crisp inline SVG icons with uniform stroke width (`1.6px` to `1.75px`).
+7. **No emojis as UI icons**. Use crisp vector path icons (`Themes/Icons.xaml`) with uniform stroke width (`1.6px` to `1.75px`).
 8. **No decorative pulsing dots or idle animations**. Motion only reflects real live audio or active processing.
-9. **No ad-hoc styles**. Every color, surface, divider, radius, spacing step, and font size MUST come from the CSS custom properties below.
+9. **No ad-hoc styles or color literals**. Every color, surface, divider, radius, spacing step, and font size MUST come from `Themes/Tokens.xaml` and `Themes/Controls.xaml`.
+10. **No em dashes (`U+2014`)** in user-facing copy, docs, or UI strings.
 
-## 3. Locked Design Tokens (`ui/src/styles/tokens.css`)
+## 3. Carbon & Cobalt Design Tokens (`dotnet/src/Backseat.App/Themes/Tokens.xaml`)
 
-```css
-:root {
-  /* Three calm neutral dark surfaces (Discord / Windows 11 DNA) */
-  --bg-sidebar: #111214; /* left nav rail and bottom-left dock */
-  --bg-canvas:  #17181c; /* main workspace */
-  --bg-panel:   #14151a; /* right companion panel (Live view) */
-  --bg-card:    #1f2127; /* cards, chat bubbles, grouped settings rows */
-  --bg-hover:   #272a32; /* hover states and neutral control fills */
-  --bg-active:  #2e3139; /* pressed or active row fills */
-  --bg-inset:   #0f1013; /* raw item text, Markdown editor well */
+### 3.1 Surface Elevation Hierarchy
 
-  /* Structural dividers and subtle fills */
-  --divider:    #25272e; /* used sparingly on main seams only */
-  --fill-key:   rgba(255, 255, 255, 0.07); /* soft borderless keycap fill */
-  --fill-track: #363943; /* sliders and thin audio level tracks */
+Surfaces step smoothly from deepest recessed wells to elevated floating cards while staying strictly neutral matte charcoal (`OKLCH chroma <= 0.004`).
 
-  /* Typography colors (verified >= 4.6:1 muted, >= 7.4:1 secondary, >= 12.3:1 primary) */
-  --text-primary:   #eceef2;
-  --text-secondary: #b6bbc4;
-  --text-muted:     #8c929d;
+| Token (`Color` / `SolidColorBrush`) | Hex | Role |
+| --- | --- | --- |
+| `BgFrame` / `BgFrameBrush` | `#0b0b0c` | Deepest outer frame and lightbox backing |
+| `BgInset` / `BgInsetBrush` | `#0d0d0e` | Recessed text inputs, raw item text, code and Markdown wells |
+| `BgSidebar` / `BgSidebarBrush` | `#121213` | Left navigation rail and compact bottom dock |
+| `BgPanel` / `BgPanelBrush` | `#151516` | Right companion panel, composer tool buttons, secondary wells |
+| `BgCanvas` / `BgCanvasBrush` | `#181819` | Main workspace background |
+| `BgComposer` / `BgComposerBrush` | `#1f2022` | Unified floating chat composer surface |
+| `BgCard` / `BgCardBrush` | `#232325` | Elevated cards, grouped settings blocks, popovers, tooltips |
+| `BgUserBubble` / `BgUserBubbleBrush` | `#232325` | Compact right-aligned user message bubble surface |
+| `BgHover` / `BgHoverBrush` | `#2b2b2e` | Hover fill for rows, ghost buttons, and neutral controls |
+| `BgActive` / `BgActiveBrush` | `#34353a` | Pressed state and active neutral control fills |
 
-  /* Single intentional brand accent (Cool blue, distinct from green Ready) */
-  --accent:       #5b9cf6;
-  --accent-hover: #7db1f8;
-  --accent-fg:    #0b1220;
-  --accent-tint:  rgba(91, 156, 246, 0.14);
+### 3.2 Dividers, Hairline Rims & Subtle Fills
 
-  /* Semantic Copilot States */
-  --state-ready:     #48b86e;
-  --state-listening: #f0704f;
-  --state-thinking:  #e8ad3e;
-  --state-speaking:  var(--accent);
-  --state-starting:  #9ba2ad;
-  --state-error:     #f2555d;
-  --state-error-bg:  #2b1c20;
+| Token (`Color` / `SolidColorBrush`) | Hex | Role |
+| --- | --- | --- |
+| `Divider` / `DividerBrush` | `#2b2b2e` | `1px` structural seam dividers and subtle card hairlines |
+| `BorderRim` / `BorderRimBrush` | `#3f3f44` | `1px` crisp interactive borders, floating composer/popup rims, hover emphasis |
+| `FillKey` / `FillKeyBrush` | `#13F4F4F5` | Soft borderless keycap fill (`rgba(244, 244, 245, 0.075)`) |
+| `KeyFg` / `KeyFgBrush` | `#b4b6bd` | Keycap label ink (`>= 8.7:1` on sidebar/canvas) |
+| `FillTrack` / `FillTrackBrush` | `#34353a` | Slider tracks, thin audio level tracks, scrollbar thumbs |
+| `Scrim` / `ScrimBrush` | `#80000000` | Compact overlay drawer and modal backdrop scrim |
 
-  /* Restrained PoE2 Rarity Tints (item names only, never solid card fills) */
-  --rarity-normal: #d9dce2;
-  --rarity-magic:  #8eaaf2;
-  --rarity-rare:   #e7cf6f;
-  --rarity-unique: #de8c4c;
+### 3.3 Typography Colors (Verified WCAG AA/AAA Contrast)
 
-  /* Native Windows Typography (zero network font dependencies) */
-  --font-ui:      "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono:    "Cascadia Mono", Consolas, ui-monospace, monospace;
+| Token (`Color` / `SolidColorBrush`) | Hex | Contrast on `BgCanvas` (`#181819`) | Contrast on `BgCard` (`#232325`) |
+| --- | --- | --- | --- |
+| `TextPrimary` / `TextPrimaryBrush` | `#f4f4f5` | `16.14:1` | `14.27:1` |
+| `TextSecondary` / `TextSecondaryBrush` | `#c8c9cd` | `10.72:1` | `9.48:1` |
+| `TextMuted` / `TextMutedBrush` | `#97989f` | `6.17:1` | `5.46:1` |
 
-  /* 6-Step Type Scale (Windows 11 / Discord ergonomics) */
-  --fs-xs:   12px; /* timestamps, metadata, keycaps */
-  --fs-sm:   13px; /* secondary descriptions, sidebar items */
-  --fs-base: 14px; /* body controls, user messages, settings labels */
-  --fs-md:   15px; /* assistant answers for across-the-desk legibility */
-  --fs-lg:   16px; /* view titles, section headings */
-  --fs-xl:   20px; /* empty state titles, inspected item titles */
+### 3.4 Studio Cobalt Brand Accent (Two Calibrated Roles)
 
-  /* Spacing (4px base grid) */
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 20px;
-  --sp-6: 24px;
-  --sp-8: 32px;
+Solid primary controls use deep Studio Cobalt with pure white text; text, links, active nav states, icons, and keyboard focus rings on dark surfaces use luminous Cobalt-Cerulean.
 
-  /* Radii */
-  --r-xs: 4px;  /* keycaps */
-  --r-sm: 6px;  /* inputs, small buttons */
-  --r-md: 8px;  /* nav items, list rows */
-  --r-lg: 10px; /* cards, grouped settings blocks */
-  --r-xl: 14px; /* chat bubbles, composer dock */
+| Token (`Color` / `SolidColorBrush`) | Hex | Role & Contrast |
+| --- | --- | --- |
+| `AccentCta` / `AccentCtaBrush` | `#0e67b5` | Primary CTA fill, active toggle track, slider filled track (`5.79:1` with `#ffffff`) |
+| `AccentCtaHover` / `AccentCtaHoverBrush` | `#1474c7` | Primary CTA hover fill (`4.82:1` with `#ffffff`) |
+| `AccentCtaPressed` / `AccentCtaPressedBrush` | `#0b5394` | Primary CTA pressed fill (`7.84:1` with `#ffffff`) |
+| `AccentCtaFg` / `AccentCtaFgBrush` | `#ffffff` | Pure white ink on Studio Cobalt CTAs and active toggle thumbs |
+| `AccentRim` / `AccentRimBrush` | `#2e8ae0` | `1px` top-edge specular rim on Studio Cobalt buttons and active badges |
+| `Accent` / `AccentBrush` | `#58aff8` | Active ink, links, icons, and audio level emphasis (`7.52:1` on canvas, `6.65:1` on card) |
+| `AccentInk` / `AccentInkBrush` | `#58aff8` | Explicit semantic alias for luminous Cobalt ink and focus borders |
+| `AccentHover` / `AccentHoverBrush` | `#7ac1fa` | Lighter Cobalt hover state for luminous accent elements |
+| `AccentFg` / `AccentFgBrush` | `#0b1929` | Deep navy ink for legacy fills paired with `AccentBrush` (`7.51:1`) |
+| `AccentTint` / `AccentTintBrush` | `#291476d2` | Soft Cobalt background tint (`rgba(20, 118, 210, 0.16)`) for active nav and selected rows |
+| `AccentBorder` / `AccentBorderBrush` | `#4d58aff8` | Soft Cobalt border tint (`rgba(88, 175, 248, 0.30)`) for active nav, toggles, and pills |
 
-  /* Elevation (popovers and toasts only) */
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
-}
-```
+### 3.5 Semantic Copilot States & PoE2 Rarity Tints
 
-## 4. Responsive Shell Geometry
+Every semantic state token exceeds `4.5:1` WCAG AA contrast against both `BgCanvas` (`#181819`) and `BgCard` (`#232325`).
 
-- **Wide (>= 1100px)**: 224px left sidebar + fluid center workspace + 288px right companion panel (Live view only, toggleable).
+| Token (`Color` / `SolidColorBrush`) | Hex | Role & Contrast |
+| --- | --- | --- |
+| `StateReady` / `StateReadyBrush` | `#4ac487` | Emerald ready (`8.06:1` on canvas, `7.12:1` on card) |
+| `StateListening` / `StateListeningBrush` | `#f27468` | Coral listening (`6.31:1` on canvas, `5.58:1` on card) |
+| `StateThinking` / `StateThinkingBrush` | `#e8be6c` | Warm amber thinking (`10.15:1` on canvas, `8.97:1` on card) |
+| `StateSpeaking` / `StateSpeakingBrush` | `#58aff8` | Cobalt speaking (`7.52:1` on canvas) |
+| `StateStarting` / `StateStartingBrush` | `#9b9da6` | Neutral graphite startup (`6.56:1` on canvas, `5.80:1` on card) |
+| `StateError` / `StateErrorBrush` | `#f47179` | Rose crimson error (`6.32:1` on canvas, `5.92:1` on `StateErrorBg`) |
+| `StateErrorBg` / `StateErrorBgBrush` | `#32161a` | Deep crimson error banner and danger/cancel button fill |
+| `StateErrorHoverBg` / `StateErrorHoverBgBrush` | `#421d23` | Danger/cancel button hover fill (`5.23:1` with `StateError`) |
+| `StateErrorPressedBg` / `StateErrorPressedBgBrush` | `#261013` | Danger/cancel button pressed fill (`6.42:1` with `StateError`) |
+| `StateErrorBorder` / `StateErrorBorderBrush` | `#61f47179` | Crimson danger/cancel border (`rgba(244, 113, 121, 0.38)`) |
+| `RarityNormal` / `RarityNormalBrush` | `#e0e1e6` | PoE2 Normal item text (`12.01:1` on card) |
+| `RarityMagic` / `RarityMagicBrush` | `#85b8ff` | PoE2 Magic item text (`7.69:1` on card) |
+| `RarityRare` / `RarityRareBrush` | `#ecd379` | PoE2 Rare item text (`10.58:1` on card) |
+| `RarityUnique` / `RarityUniqueBrush` | `#ea9a5d` | PoE2 Unique item text (`6.93:1` on card) |
+
+### 3.6 Typography, Spacing, Radii & Elevation
+
+- **Fonts**: `FontUi` (`Segoe UI Variable Text, Segoe UI`), `FontDisplay` (`Segoe UI Variable Display, Segoe UI`), `FontMono` (`Cascadia Mono, Consolas`). Zero network font dependencies.
+- **6-Step Type Scale**: `FsXs` (`12`), `FsSm` (`13`), `FsBase` (`14`), `FsMd` (`15`), `FsLg` (`16`), `FsXl` (`20`).
+- **4px Spacing Grid**: `Sp1` (`4`), `Sp2` (`8`), `Sp3` (`12`), `Sp4` (`16`), `Sp5` (`20`), `Sp6` (`24`), `Sp8` (`32`), plus `PageMaxWidth` (`1080`) for centered non-Live page chrome and `LaneMaxWidth` (`780`) for centered single-column reading and form lanes.
+- **Radii**: `RXs` (`4`, keycaps), `RSm` (`6`, compact items), `RMd` (`8`, buttons, inputs, nav items, dropdowns), `RLg` (`10`, cards, grouped settings blocks), `RXl` (`14`, pills and badges), `R2Xl` (`16`, floating composer), `RUserBubble` (`16,16,5,16`, compact right-aligned user chat bubble), `RFull` (`999`, full capsule pills).
+- **Elevation**: `ShadowPop` (`#000000`, `Opacity=0.5`, `BlurRadius=32`, `ShadowDepth=12`, `Direction=270`, `RenderingBias=Performance`) used strictly on popovers, tooltips, context menus, and compact drawers.
+
+## 4. Shared Pure WPF Control Finish (`Themes/Controls.xaml`)
+
+- **Primary CTA (`PrimaryButtonStyle`)**: Studio Cobalt fill (`AccentCtaBrush` `#0e67b5`), pure white ink (`AccentCtaFgBrush` `#ffffff`), `1px` top specular rim (`AccentRimBrush` `#2e8ae0`), `RMd` (`8px`) corners, crisp hover (`AccentCtaHoverBrush`) and pressed (`AccentCtaPressedBrush`) states.
+- **Secondary & Ghost Actions**: `SecondaryButtonStyle` (`BgPanelBrush` with `1px` `BorderRimBrush`, `AccentBorderBrush` on hover), `QuietButtonStyle` (transparent ghost with `BgHoverBrush`/`BgActiveBrush`), `IconButtonStyle` (`32x32`, `RMd`), `PillButtonStyle` (`RXl` capsule with `DividerBrush` hairline), and `ComposerToolButtonStyle` (compact `BgPanelBrush` tool toggles with `Tag="Active"` cobalt tint).
+- **Danger & Cancel (`DangerButtonStyle`)**: `StateErrorBgBrush` fill, `StateErrorBrush` text, `1px` `StateErrorBorderBrush`, dedicated `StateErrorHoverBgBrush` / `StateErrorPressedBgBrush` transitions.
+- **Navigation & Segmented Tabs**: `NavButtonStyle` (`Tag="Active"` uses `AccentTintBrush` + `AccentBorderBrush` + `AccentInkBrush` SemiBold); `SegmentedTabContainerStyle` + `SegmentedTabRadioButtonStyle` for compact mode switches.
+- **Inputs & Pickers**: `DarkTextBoxStyle`, `DarkMultilineTextBoxStyle`, and `DarkComboBoxStyle` use `BgInsetBrush` (`#0d0d0e`), `1px` `DividerBrush` resting border, `BorderRimBrush` on hover, and `AccentInkBrush` (`#58aff8`) on focus or open dropdown.
+- **Toggles, Sliders & Scrollbars**: `DarkToggleSwitchStyle` activates with `AccentCtaBrush` track and white `AccentCtaFgBrush` thumb; `DarkSliderStyle` pairs `AccentCtaBrush` track fill with `AccentInkBrush` thumb; `DarkScrollBarStyle` uses slim `10px` tracks with responsive hover and drag states.
+- **Surface Containers**: `CardBorderStyle` (`BgCardBrush` + `1px` `DividerBrush` + `RLg`), `ElevatedCardBorderStyle` (`BorderRimBrush`), `InsetWellStyle` (`BgInsetBrush` + `1px` `DividerBrush` + `RMd`), `FloatingComposerBorderStyle` (`BgComposerBrush` + `1px` `BorderRimBrush` + `R2Xl`), and `UserBubbleBorderStyle` (`BgUserBubbleBrush` + `1px` `DividerBrush` + `RUserBubble`).
+
+## 5. Live Workspace Layout Principles (Wave 2 Contract)
+
+- **Centered `780px` reading lane (`LaneMaxWidth`)**: Both the conversation stream and the floating composer align inside a fluid column capped at `780px` max width (`HorizontalAlignment="Stretch"`, `MaxWidth="{StaticResource LaneMaxWidth}"`) so long answers stay comfortable to scan on wide second monitors while gracefully filling narrow widths.
+- **Compact right-aligned user bubbles**: Spoken and typed user turns render right-aligned at content width (`BgUserBubbleBrush`, `RUserBubble` `16,16,5,16`, capped at ~76% lane width) with any attached screen/clipboard chip stacked cleanly above.
+- **Unboxed assistant responses**: Backseat replies sit directly on `BgCanvasBrush` without heavy card chrome so markdown lists, rarity callouts, and memory chips read cleanly at a glance.
+- **Unified floating composer**: Single `FloatingComposerBorderStyle` (`BgComposerBrush` `#1f2022`, `1px` `BorderRimBrush`, `16px` radius) housing the prompt input, compact left tool toggles (`+ Screen`, `+ Clipboard`, speak toggle), and right-aligned Studio Cobalt Send CTA (or crimson Cancel Turn button while a turn is active), with quiet hotkey hints directly below.
+
+## 6. Responsive Shell Geometry & Width System
+
+- **Page width cap (`PageMaxWidth = 1080`)**: Centered for non-Live page chrome (header inner content, tabs, toolbars, master-detail layouts, and onboarding chrome). Each `1px` header bottom divider seam stays full-width across the window so pages remain visually seamless while header actions and footers never strand far to the right on ultrawide or 4K displays.
+- **Reading and form lane (`LaneMaxWidth = 780`)**: Centered single-column reading and form content inside pages (Live chat stream and composer, Settings form cards, and reading tabs).
+- **Wide (>= 1100px)**: 224px left sidebar + fluid center workspace + resizable right companion panel (Live view only, toggleable).
 - **Medium (880px to 1099px)**: Narrower columns, sidebar shortcut hints hidden.
-- **Narrow (700px to 879px)**: Sidebar collapses to icon rail, dock moves to a full-width bottom player bar (Spotify style).
-- **Compact (< 700px, including 560px side column)**: Companion panel hides automatically; zero horizontal overflow.
+- **Narrow (700px to 879px)**: Sidebar collapses to icon rail, dock moves to a full-width bottom player bar.
+- **Compact (< 700px, including 560px side column)**: Companion panel switches to an overlay drawer; zero horizontal overflow.
 - **Zero layout shift**: Header, stream container, composer dock, and status dock keep fixed geometry across all 7 states.
 
-## 5. Required States for Every UI View
+## 7. Required States for Every UI View
 
 Every screen MUST explicitly support and verify:
 1. **Ready** (idle, waiting for `F8` Talk or `F9` Talk + Screenshot)
 2. **Listening** (PTT held, live thin level line, pending bubble)
-3. **Thinking** (STT complete, model/search running)
+3. **Thinking** (STT complete, model/search running, Cancel turn enabled)
 4. **Speaking** (TTS streaming, Stop speaking enabled)
 5. **Starting** (startup warmup checklist, hold controls disabled)
 6. **Empty** (no turns yet / no saved gear yet, actionable next steps)
 7. **Error** (actionable banner/card with recovery action, never blank)
 
-## 6. Batch K Grouped UI Primitives & Companion Layout
+## 8. Grouped UI Primitives & Companion Layout
 
-Batch K keeps all locked tokens from Section 3 verbatim and introduces four reusable layout patterns (`Backseat.App.Controls.Common`) for calm, scannable settings and companion surfaces.
+The reusable layout primitives (`Backseat.App.Controls.Common`) consume the locked Carbon & Cobalt tokens verbatim for calm, scannable settings and companion surfaces.
 
-### 6.1 Grouped Row Card (`GroupedSectionControl` + `GroupedRowControl`)
+### 8.1 Grouped Row Card (`GroupedSectionControl` + `GroupedRowControl`)
 
-- **External section header**: Placed above the card (`Margin="4,0,0,8"`), not inside it. Uses `FsSm` (`13px`), `FontWeight="Medium"`, `TextMutedBrush` (`#8c929d`), sentence case. Collapsed when empty and no header action is set.
-- **Card container**: Single rounded `BgCardBrush` (`#1f2127`) surface with `CornerRadius="{StaticResource RLg}"` (`10px`), `Padding="0"`, no outer border, and rounded geometry clipping so row hover fills never bleed past the corners.
+- **External section header**: Placed above the card (`Margin="4,0,0,8"`), not inside it. Uses `FsSm` (`13px`), `FontWeight="Medium"`, `TextMutedBrush` (`#97989f`), sentence case. Collapsed when empty and no header action is set.
+- **Card container**: Single rounded `BgCardBrush` (`#232325`) surface with `CornerRadius="{StaticResource RLg}"` (`10px`), `Padding="0"`, and rounded geometry clipping so row hover fills never bleed past the corners.
 - **Row anatomy**: `MinHeight="46"` for single-line rows and `MinHeight="56"` when a 1-line subtitle is present; `Padding="14,10"`. Left slot holds an optional `16px` `IconView` (`TextSecondaryBrush`, stroke `1.65px`) plus `12px` gap, title (`FsBase`, `FontWeight="Medium"`, `TextPrimaryBrush`), and optional trimmed subtitle (`FsXs`, `TextMutedBrush`). Right slot holds a muted value summary (`FsSm`, `TextMutedBrush`, trimmed) and/or an inline control, plus an optional `14px` `IconChevronRight` (`TextMutedBrush`).
-- **Inset hairline dividers**: `1px` `DividerBrush` (`#25272e`) on top of adjacent rows (never above the first row or below the last), inset `42px` on the left when an icon is shown (aligned with the title text), `14px` when no icon is shown, and `14px` on the right.
+- **Inset hairline dividers**: `1px` `DividerBrush` (`#2b2b2e`) on top of adjacent rows (never above the first row or below the last), inset `42px` on the left when an icon is shown (aligned with the title text), `14px` when no icon is shown, and `14px` on the right.
 - **Interaction modes**: Clickable drill-in rows wrap content in a keyboard-focusable button (`BgHoverBrush` hover, `BgActiveBrush` pressed, inset `2px` `AccentBrush` focus ring). Non-clickable rows render without a button wrapper so hosted toggles, dropdowns, and inputs own focus directly.
 - **Compact stacking**: In narrow layouts (`< 640px`), `IsCompactStacked="True"` moves right-side values and controls cleanly onto a second row below the title and subtitle with zero horizontal clipping.
 
-### 6.2 Sub-View Breadcrumb Header (`SubViewHeaderControl`)
+### 8.2 Sub-View Breadcrumb Header (`SubViewHeaderControl`)
 
 - Renders `< Parent / Current` in a single bottom-divided header bar with optional right-aligned action content (`RightContent`).
 - Uses `52px` height on full views (Settings sub-pages) and `44px` height in compact side panels (`IsCompact="True"` on Companion sub-views).
 - Pressing `Escape` (when no inner recorder or confirmation is open) returns to the parent overview.
 
-### 6.3 Resizable Companion Splitter
+### 8.3 Resizable Companion Splitter
 
 - Sits on the `1px` `DividerBrush` seam between the Live stream and the Companion panel with a `6px` transparent drag hit target (`SizeWE`).
 - Bounds: `260px` minimum, `320px` default, `520px` maximum, further capped so the Live chat stream keeps at least `420px` width.
 - Double-clicking or pressing `Home` resets to `320px`; `Left`/`Right` arrows resize by `16px` (`Shift+Arrow` by `4px`).
 - Width persists in `.backseat-ui-state.json` under `companion_width` and is clamped to `[260, 520]` on load and save.
 
-### 6.4 Compact Overlay Drawer
+### 8.4 Compact Overlay Drawer
 
 - Below `880px` workspace width, the Companion panel switches from an inline split pane to a right-aligned overlay drawer (`min(340px, workspace - 36px)`) backed by a clickable dark scrim and `ShadowPop` elevation.
 - Clicking the scrim or pressing `Escape` closes the drawer, keeping Memory and Session Handoff reachable at `560x800`.

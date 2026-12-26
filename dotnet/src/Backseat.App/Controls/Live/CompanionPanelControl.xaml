@@ -12,7 +12,7 @@
              AutomationProperties.Name="Companion panel">
     <UserControl.Resources>
         <Style x:Key="LinkButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource QuietButtonStyle}">
-            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
             <Setter Property="FontSize" Value="{StaticResource FsXs}" />
             <Setter Property="MinHeight" Value="24" />
             <Setter Property="Padding" Value="{StaticResource PadControlSm}" />
@@ -115,7 +115,9 @@
                                                   IsClickable="True"
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.Session}"
-                                                  AutomationProperties.Name="Session" />
+                                                  ToolTip="Your active chat with Backseat and which AI model is answering."
+                                                  AutomationProperties.Name="Session"
+                                                  AutomationProperties.HelpText="Your active chat with Backseat and which AI model is answering." />
                         <common:GroupedRowControl IconKey="IconPin"
                                                   Title="Path of Exile 2"
                                                   Subtitle="{Binding ClientRowSubtitle}"
@@ -125,7 +127,9 @@
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.GameStatus}"
                                                   Visibility="{Binding ShowClientLog, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                  AutomationProperties.Name="Path of Exile 2">
+                                                  ToolTip="Tracks your current zone, act, and game log automatically. Read-only."
+                                                  AutomationProperties.Name="Path of Exile 2"
+                                                  AutomationProperties.HelpText="Tracks your current zone, act, and game log automatically. Read-only.">
                             <common:GroupedRowControl.ValueBadgeContent>
                                 <Ellipse Style="{StaticResource StatusDotStyle}" />
                             </common:GroupedRowControl.ValueBadgeContent>
@@ -138,7 +142,9 @@
                                                   IsClickable="True"
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.BuildGuide}"
-                                                  AutomationProperties.Name="Build Guide" />
+                                                  ToolTip="Your active leveling or endgame guide that Backseat checks before giving build advice."
+                                                  AutomationProperties.Name="Build Guide"
+                                                  AutomationProperties.HelpText="Your active leveling or endgame guide that Backseat checks before giving build advice." />
                         <common:GroupedRowControl IconKey="IconShield"
                                                   Title="Equipped Gear"
                                                   Subtitle="{Binding GearRowValueText}"
@@ -148,21 +154,25 @@
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.EquippedGear}"
                                                   Visibility="{Binding ShowClientLog, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                  AutomationProperties.Name="Equipped Gear" />
+                                                  ToolTip="Items you have saved so Backseat can compare drops against what you wear."
+                                                  AutomationProperties.Name="Equipped Gear"
+                                                  AutomationProperties.HelpText="Items you have saved so Backseat can compare drops against what you wear." />
                     </StackPanel>
                 </common:GroupedSectionControl>
 
-                <common:GroupedSectionControl Title="Memory &amp; continuity"
+                <common:GroupedSectionControl Title="Notes &amp; continuity"
                                               Margin="0,20,0,0">
                     <StackPanel>
                         <common:GroupedRowControl IconKey="IconBrain"
-                                                  Title="Memory"
+                                                  Title="Saved Notes"
                                                   ValueText="{Binding MemoryRowValueText}"
                                                   ShowChevron="True"
                                                   IsClickable="True"
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.Memory}"
-                                                  AutomationProperties.Name="Memory" />
+                                                  ToolTip="Long-term notes Backseat saves between play sessions (goals, playstyle, and build decisions)."
+                                                  AutomationProperties.Name="Saved Notes"
+                                                  AutomationProperties.HelpText="Long-term notes Backseat saves between play sessions (goals, playstyle, and build decisions)." />
                         <common:GroupedRowControl IconKey="IconLayers"
                                                   Title="Session Handoff"
                                                   Subtitle="{Binding HandoffRowValueText}"
@@ -171,16 +181,20 @@
                                                   IsClickable="True"
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.Handoff}"
-                                                  AutomationProperties.Name="Session Handoff" />
+                                                  ToolTip="A short summary Backseat writes when a long chat gets trimmed so it remembers what you were doing."
+                                                  AutomationProperties.Name="Session Handoff"
+                                                  AutomationProperties.HelpText="A short summary Backseat writes when a long chat gets trimmed so it remembers what you were doing." />
                         <common:GroupedRowControl IconKey="IconBook"
-                                                  Title="Trusted links"
+                                                  Title="Trusted Sites"
                                                   ValueText="{Binding TrustedLinksRowValueText}"
                                                   ShowTopDivider="True"
                                                   ShowChevron="True"
                                                   IsClickable="True"
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.TrustedLinks}"
-                                                  AutomationProperties.Name="Trusted links" />
+                                                  ToolTip="Official wikis and community sites Backseat can check for up-to-date game info."
+                                                  AutomationProperties.Name="Trusted Sites"
+                                                  AutomationProperties.HelpText="Official wikis and community sites Backseat can check for up-to-date game info." />
                     </StackPanel>
                 </common:GroupedSectionControl>
             </StackPanel>
@@ -221,7 +235,7 @@
                                 MinHeight="24"
                                 FontSize="{StaticResource FsXs}"
                                 Visibility="{Binding ShowMemoryPersonalizeButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                                AutomationProperties.Name="Personalize memory"
+                                AutomationProperties.Name="Personalize"
                                 ToolTip="Start a short player profile interview in Live chat" />
                     </Grid>
                 </common:SubViewHeaderControl.RightContent>
@@ -237,6 +251,10 @@
                     <!-- 1. Session Sub-View -->
                     <StackPanel x:Name="SessionSubView"
                                 Visibility="{Binding IsSessionSubView, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock x:Name="SessionIntroText"
+                                   Text="Your active chat with Backseat. After 20 turns (or when you click Compact), Backseat summarizes older messages so replies stay fast."
+                                   Style="{StaticResource MutedTextStyle}"
+                                   Margin="0,0,0,12" />
                         <common:GroupedSectionControl Title="Context">
                             <StackPanel>
                                 <common:GroupedRowControl Title="Turns"
@@ -317,6 +335,10 @@
                     <!-- 2. Path of Exile 2 Status Sub-View -->
                     <StackPanel x:Name="GameStatusSubView"
                                 Visibility="{Binding IsGameStatusSubView, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock x:Name="GameStatusIntroText"
+                                   Text="Reads your game log automatically to track your current zone and act. Read-only, never touches game memory."
+                                   Style="{StaticResource MutedTextStyle}"
+                                   Margin="0,0,0,12" />
                         <common:GroupedSectionControl Title="Live status">
                             <StackPanel>
                                 <common:GroupedRowControl Title="Status"
@@ -354,6 +376,10 @@
                     <!-- 3. Build Guide Sub-View -->
                     <StackPanel x:Name="BuildGuideSubView"
                                 Visibility="{Binding IsBuildGuideSubView, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock x:Name="BuildGuideIntroText"
+                                   Text="Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions."
+                                   Style="{StaticResource MutedTextStyle}"
+                                   Margin="0,0,0,12" />
                         <TextBlock Text="{Binding BuildLoadingText}"
                                    Style="{StaticResource BodyTextStyle}"
                                    Visibility="{Binding IsBuildLoading, Converter={StaticResource BoolToVisibilityConverter}}" />
@@ -370,25 +396,36 @@
                         </StackPanel>
 
                         <Border Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource DividerBrush}"
+                                BorderThickness="1"
                                 CornerRadius="{StaticResource RLg}"
                                 Padding="14,12"
-                                Visibility="{Binding ShowNoSnapshotText, Converter={StaticResource BoolToVisibilityConverter}}">
+                                Visibility="{Binding ShowNoSnapshotText, Converter={StaticResource BoolToVisibilityConverter}}"
+                                SnapsToDevicePixels="True">
                             <TextBlock Text="{Binding BuildNoSnapshotText}" Style="{StaticResource BodyTextStyle}" />
                         </Border>
 
                         <Border Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource DividerBrush}"
+                                BorderThickness="1"
                                 CornerRadius="{StaticResource RLg}"
                                 Padding="14,12"
-                                Visibility="{Binding ShowNoBuildHighlights, Converter={StaticResource BoolToVisibilityConverter}}">
+                                Visibility="{Binding ShowNoBuildHighlights, Converter={StaticResource BoolToVisibilityConverter}}"
+                                SnapsToDevicePixels="True">
                             <TextBlock Text="{Binding BuildEmptyText}" Style="{StaticResource BodyTextStyle}" />
                         </Border>
 
                         <StackPanel Visibility="{Binding HasActiveBuildStage, Converter={StaticResource BoolToVisibilityConverter}}">
                             <Border Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource DividerBrush}"
+                                    BorderThickness="1"
                                     CornerRadius="{StaticResource RLg}"
-                                    Padding="14,12">
+                                    Padding="14,12"
+                                    SnapsToDevicePixels="True">
                                 <StackPanel>
                                     <Border Background="{StaticResource AccentTintBrush}"
+                                            BorderBrush="{StaticResource AccentBorderBrush}"
+                                            BorderThickness="1"
                                             CornerRadius="{StaticResource RXl}"
                                             Padding="{StaticResource PadPill}"
                                             HorizontalAlignment="Left"
@@ -397,7 +434,7 @@
                                                    FontFamily="{StaticResource FontUi}"
                                                    FontSize="{StaticResource FsXs}"
                                                    FontWeight="SemiBold"
-                                                   Foreground="{StaticResource AccentBrush}" />
+                                                   Foreground="{StaticResource AccentInkBrush}" />
                                     </Border>
                                     <TextBlock Text="{Binding ActiveStageMatchReason}"
                                                ToolTip="{Binding ActiveStageMatchReason}"
@@ -448,9 +485,12 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Background="{StaticResource BgCardBrush}"
+                                            BorderBrush="{StaticResource DividerBrush}"
+                                            BorderThickness="1"
                                             CornerRadius="{StaticResource RLg}"
                                             Padding="14,12"
-                                            Margin="0,0,0,12">
+                                            Margin="0,0,0,12"
+                                            SnapsToDevicePixels="True">
                                         <StackPanel>
                                             <TextBlock Text="{Binding Heading}"
                                                        Style="{StaticResource CardSectionHeadingStyle}" />
@@ -493,14 +533,21 @@
                     <!-- 4. Equipped Gear Sub-View -->
                     <StackPanel x:Name="EquippedGearSubView"
                                 Visibility="{Binding IsEquippedGearSubView, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock x:Name="EquippedGearIntroText"
+                                   Text="Your saved items so Backseat can compare drops against what you wear. Copy an item in-game to update."
+                                   Style="{StaticResource MutedTextStyle}"
+                                   Margin="0,0,0,12" />
                         <TextBlock Text="{Binding GearSummaryText}"
                                    Style="{StaticResource MutedTextStyle}"
                                    Margin="4,0,0,8" />
 
                         <Border Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource DividerBrush}"
+                                BorderThickness="1"
                                 CornerRadius="{StaticResource RLg}"
                                 Padding="14,12"
-                                Visibility="{Binding IsGearEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
+                                Visibility="{Binding IsGearEmpty, Converter={StaticResource BoolToVisibilityConverter}}"
+                                SnapsToDevicePixels="True">
                             <Button x:Name="EmptyGearLink"
                                     Style="{StaticResource LinkButtonStyle}"
                                     Content="No gear saved yet"
@@ -562,6 +609,10 @@
                     <!-- 5. Memory Sub-View (Full MemoryBrowserPanelControl or stateless Quick Add card) -->
                     <StackPanel x:Name="MemorySubView"
                                 Visibility="{Binding IsMemorySubView, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock x:Name="MemoryIntroText"
+                                   Text="Long-term notes Backseat saves between play sessions (your goals, playstyle, and decisions). You can edit or delete anything here."
+                                   Style="{StaticResource MutedTextStyle}"
+                                   Margin="0,0,0,12" />
                         <StackPanel x:Name="ActiveMemoryPanel"
                                     Visibility="{Binding ShowMemoryBrowser, Converter={StaticResource BoolToVisibilityConverter}}">
                             <DockPanel Margin="0,0,0,8"
@@ -598,6 +649,8 @@
 
                         <Border x:Name="StatelessMemoryCard"
                                 Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource DividerBrush}"
+                                BorderThickness="1"
                                 CornerRadius="{StaticResource RLg}"
                                 Padding="14,12"
                                 Visibility="{Binding ShowStatelessMemoryCard, Converter={StaticResource BoolToVisibilityConverter}}"
@@ -616,7 +669,7 @@
                                                Foreground="{StaticResource TextPrimaryBrush}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
-                                <TextBlock Text="General Gaming does not save memory. Add a game below to get per-game Memory and personalized coaching."
+                                <TextBlock Text="General Gaming does not save notes between sessions. Add a game below to save progress and notes."
                                            Margin="0,6,0,0"
                                            Style="{StaticResource BodyTextStyle}" />
                                 <StackPanel DataContext="{Binding QuickAddGame}" Margin="0,12,0,0">
@@ -669,6 +722,10 @@
                     <!-- 6. Session Handoff Sub-View (Full 4-section view + inline two-step Clear handoff) -->
                     <StackPanel x:Name="HandoffSubView"
                                 Visibility="{Binding IsHandoffSubView, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock x:Name="HandoffIntroText"
+                                   Text="A short summary Backseat writes when a long chat gets trimmed, so it remembers what you were doing next time."
+                                   Style="{StaticResource MutedTextStyle}"
+                                   Margin="0,0,0,12" />
                         <Border Background="{StaticResource BgCardBrush}"
                                 CornerRadius="{StaticResource RLg}"
                                 Padding="14,12"

@@ -50,6 +50,12 @@ public sealed record UiWindowState
     [JsonPropertyName("last_selected_onboarding_path")]
     public string? LastSelectedOnboardingPath { get; init; }
 
+    [JsonPropertyName("onboarding_version")]
+    public int OnboardingVersion { get; init; }
+
+    [JsonPropertyName("first_run_hints_dismissed")]
+    public bool FirstRunHintsDismissed { get; init; }
+
     public static int ClampCompanionWidth(int width) =>
         Math.Clamp(width, CompanionWidthMin, CompanionWidthMax);
 }

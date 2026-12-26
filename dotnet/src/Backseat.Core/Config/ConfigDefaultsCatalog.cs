@@ -296,6 +296,7 @@ public static class ConfigDefaultsCatalog
         {
             Ui = new UiConfigPatch
             {
+                Theme = defaults.Theme,
                 MinimizeToTray = defaults.MinimizeToTray,
                 CloseToTray = defaults.CloseToTray,
             },
@@ -306,7 +307,8 @@ public static class ConfigDefaultsCatalog
     {
         ArgumentNullException.ThrowIfNull(view);
         ConfigView defaults = DefaultView;
-        return view.Ui.MinimizeToTray == defaults.Ui.MinimizeToTray
+        return SameText(view.Ui.Theme, defaults.Ui.Theme)
+            && view.Ui.MinimizeToTray == defaults.Ui.MinimizeToTray
             && view.Ui.CloseToTray == defaults.Ui.CloseToTray;
     }
 

@@ -87,6 +87,8 @@ public sealed class AudioConfig
 
 public sealed class UiConfig
 {
+    public string Theme { get; set; } = ThemeCatalog.DefaultTheme;
+
     public bool SpeakTypedReplies { get; set; }
 
     public bool MinimizeToTray { get; set; }

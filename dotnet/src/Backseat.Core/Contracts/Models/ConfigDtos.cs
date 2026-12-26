@@ -91,6 +91,8 @@ public sealed record AudioConfigView
 
 public sealed record UiConfigView
 {
+    public string Theme { get; set; } = ThemeCatalog.DefaultTheme;
+
     public bool SpeakTypedReplies { get; set; }
 
     public bool MinimizeToTray { get; set; }
@@ -320,6 +322,8 @@ public sealed record AudioConfigPatch
 
 public sealed record UiConfigPatch
 {
+    public string? Theme { get; init; }
+
     public bool? SpeakTypedReplies { get; init; }
 
     public bool? MinimizeToTray { get; init; }

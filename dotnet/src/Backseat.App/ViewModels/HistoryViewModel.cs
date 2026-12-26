@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Windows.Input;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
@@ -16,7 +17,7 @@ public sealed class HistoryEntryViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(owner);
         _owner = owner;
         Rev = source.Rev;
-        Summary = source.Summary;
+        Summary = HumanizeSummary(source.Summary);
         Kinds = source.Kinds;
         Ts = source.Ts;
         Undone = source.Undone;
@@ -25,6 +26,9 @@ public sealed class HistoryEntryViewModel : ObservableObject
         OriginLabel = OriginLabelFor(source.Origin);
         RelativeTime = RelativeTimeFormatter.FormatRelative(source.Ts, useYesterday: true);
         MetaText = BuildMeta();
+        RevisionTooltip = MetaText.Length > 0
+            ? $"{MetaText} · Revision {Rev}"
+            : $"Revision {Rev}";
         _undoCommand = new AsyncRelayCommand(
             () => _owner.UndoRevisionAsync(Rev),
             () => CanUndo,
@@ -51,6 +55,8 @@ public sealed class HistoryEntryViewModel : ObservableObject
 
     public string MetaText { get; }
 
+    public string RevisionTooltip { get; }
+
     public bool CanUndo => !Undone && Undoable && !_owner.IsUndoing;
 
     public bool ShowUndoButton => CanUndo;
@@ -70,7 +76,7 @@ public sealed class HistoryEntryViewModel : ObservableObject
 
     private string BuildMeta()
     {
-        var parts = new List<string>(3);
+        var parts = new List<string>(2);
         if (OriginLabel.Length > 0)
         {
             parts.Add(OriginLabel);
@@ -81,8 +87,84 @@ public sealed class HistoryEntryViewModel : ObservableObject
             parts.Add(RelativeTime);
         }
 
-        parts.Add($"rev {Rev}");
         return string.Join(" · ", parts);
+    }
+
+    public static string HumanizeSummary(string? summary)
+    {
+        if (string.IsNullOrWhiteSpace(summary))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = summary.Trim();
+        if (trimmed.StartsWith("Saved topic -> ", StringComparison.OrdinalIgnoreCase))
+        {
+            string slug = trimmed["Saved topic -> ".Length..].Trim();
+            return $"Saved note: {FormatTopicTitle(slug)}";
+        }
+
+        if (trimmed.StartsWith("Removed topic -> ", StringComparison.OrdinalIgnoreCase))
+        {
+            string slug = trimmed["Removed topic -> ".Length..].Trim();
+            return $"Removed note: {FormatTopicTitle(slug)}";
+        }
+
+        if (trimmed.StartsWith("Saved memory -> ", StringComparison.OrdinalIgnoreCase))
+        {
+            string detail = trimmed["Saved memory -> ".Length..].Trim();
+            return detail.Length > 0 ? $"Saved note: {detail}" : "Saved note";
+        }
+
+        if (trimmed.StartsWith("Updated memory -> ", StringComparison.OrdinalIgnoreCase))
+        {
+            string detail = trimmed["Updated memory -> ".Length..].Trim();
+            return detail.Length > 0 ? $"Updated note: {detail}" : "Updated note";
+        }
+
+        if (trimmed.StartsWith("Logged milestone -> ", StringComparison.OrdinalIgnoreCase))
+        {
+            string detail = trimmed["Logged milestone -> ".Length..].Trim();
+            return detail.Length > 0 ? $"Logged milestone: {detail}" : "Logged milestone";
+        }
+
+        return trimmed switch
+        {
+            "Saved memory" => "Saved note",
+            "Updated memory" => "Updated note",
+            "Forgot memory" => "Removed note",
+            _ => summary,
+        };
+    }
+
+    private static string FormatTopicTitle(string slug)
+    {
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            return "Untitled";
+        }
+
+        string[] words = slug
+            .Split(['-', '_', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (words.Length == 0)
+        {
+            return slug;
+        }
+
+        for (int i = 0; i < words.Length; i++)
+        {
+            string word = words[i];
+            if (word.Length == 1)
+            {
+                words[i] = word.ToUpper(CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                words[i] = char.ToUpper(word[0], CultureInfo.InvariantCulture) + word[1..];
+            }
+        }
+
+        return string.Join(' ', words);
     }
 
     public static string KindIconFor(IReadOnlyList<ChangeKind>? kinds)
@@ -117,7 +199,7 @@ public sealed class HistoryEntryViewModel : ObservableObject
             MemoryOrigin.Agent => "Backseat in chat",
             MemoryOrigin.Ui => "You, Character view",
             MemoryOrigin.Hotkey => "Ctrl+Shift+G",
-            MemoryOrigin.Cli => "CLI",
+            MemoryOrigin.Cli => "Command line",
             MemoryOrigin.Undo => "Undo",
             MemoryOrigin.Compaction => "Compaction",
             MemoryOrigin.Reset => "New chat",

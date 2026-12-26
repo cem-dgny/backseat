@@ -64,62 +64,71 @@
 
         <Border x:Name="HeaderBorder"
                 Grid.Row="0"
-                Style="{StaticResource ViewHeaderBorderStyle}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+                Style="{StaticResource ViewHeaderBorderStyle}"
+                Padding="0">
+            <Border x:Name="HeaderContent"
+                    MaxWidth="{StaticResource PageMaxWidth}"
+                    HorizontalAlignment="Stretch"
+                    Padding="24,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <common:IconView Grid.Column="0"
-                                 Icon="IconUser"
-                                 Size="18"
-                                 Foreground="{StaticResource TextSecondaryBrush}"
-                                 VerticalAlignment="Center"
-                                 Margin="0,0,12,0" />
-                <TextBlock Grid.Column="1"
-                           Text="Character"
-                           FontFamily="{StaticResource FontDisplay}"
-                           FontSize="{StaticResource FsLg}"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource TextPrimaryBrush}"
-                           VerticalAlignment="Center" />
-                <TextBlock Grid.Column="2"
-                           Text="{Binding HeaderSummary}"
-                           FontFamily="{StaticResource FontUi}"
-                           FontSize="{StaticResource FsSm}"
-                           Foreground="{StaticResource TextMutedBrush}"
-                           TextTrimming="CharacterEllipsis"
-                           TextWrapping="NoWrap"
-                           VerticalAlignment="Center"
-                           Margin="12,0,16,0" />
-                <Button x:Name="HistoryButton"
-                        Grid.Column="3"
-                        Command="{Binding ToggleHistoryCommand}"
-                        Style="{StaticResource HistoryToggleButtonStyle}"
-                        AutomationProperties.Name="History"
-                        ToolTip="Revision history"
-                        VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <common:IconView Icon="IconHistory"
-                                         Size="16"
-                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                         VerticalAlignment="Center" />
-                        <TextBlock Text="History"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsSm}"
-                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                   VerticalAlignment="Center"
-                                   Margin="8,0,0,0" />
-                    </StackPanel>
-                </Button>
-            </Grid>
+                    <common:IconView Grid.Column="0"
+                                     Icon="IconUser"
+                                     Size="18"
+                                     Foreground="{StaticResource TextSecondaryBrush}"
+                                     VerticalAlignment="Center"
+                                     Margin="0,0,12,0" />
+                    <TextBlock Grid.Column="1"
+                               Text="Character"
+                               FontFamily="{StaticResource FontDisplay}"
+                               FontSize="{StaticResource FsLg}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2"
+                               Text="{Binding HeaderSummary}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap"
+                               VerticalAlignment="Center"
+                               Margin="12,0,16,0" />
+                    <Button x:Name="HistoryButton"
+                            Grid.Column="3"
+                            Command="{Binding ToggleHistoryCommand}"
+                            Style="{StaticResource HistoryToggleButtonStyle}"
+                            AutomationProperties.Name="History"
+                            AutomationProperties.HelpText="Toggles the revision history drawer for this character."
+                            ToolTip="Open the change history drawer to inspect or undo past edits."
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <common:IconView Icon="IconHistory"
+                                             Size="16"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                             VerticalAlignment="Center" />
+                            <TextBlock Text="History"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
         </Border>
 
         <Grid Grid.Row="1">
-            <Grid x:Name="BodyGrid">
+            <Grid x:Name="BodyGrid"
+                  MaxWidth="{StaticResource PageMaxWidth}"
+                  HorizontalAlignment="Stretch">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />

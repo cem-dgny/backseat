@@ -543,6 +543,8 @@ public static class SnapshotBuilder
         AfterTurnId = marker.AfterTurnId,
         At = marker.At,
         Reason = marker.Reason,
+        Kind = marker.Kind,
+        Label = marker.Label,
     };
 
     public static IReadOnlyList<CompactionMarker> CloneMarkers(

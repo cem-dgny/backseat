@@ -7,7 +7,7 @@
         <Style x:Key="GuideEditorTextBoxStyle"
                TargetType="{x:Type TextBox}"
                BasedOn="{StaticResource DarkMultilineTextBoxStyle}">
-            <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
             <Setter Property="FontSize" Value="{StaticResource FsSm}" />
             <Setter Property="Background" Value="{StaticResource BgInsetBrush}" />
             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
@@ -36,6 +36,7 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0"
                        Text="{Binding EditorStatus}"
+                       ToolTip="{Binding ProfilePath}"
                        FontFamily="{StaticResource FontUi}"
                        FontSize="{StaticResource FsXs}"
                        Foreground="{StaticResource TextMutedBrush}"

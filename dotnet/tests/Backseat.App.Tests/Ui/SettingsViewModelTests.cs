@@ -4136,7 +4136,7 @@ public sealed class SettingsViewModelTests
             Assert.Equal("cuda", vm.SttDevice);
             Assert.Equal("cuda", vm.TtsDevice);
             Assert.Equal(
-                [new SettingOption("cuda", "CUDA (GPU)"), new SettingOption("cpu", "CPU")],
+                [new SettingOption("cuda", "NVIDIA CUDA (GPU)"), new SettingOption("cpu", "CPU")],
                 vm.ComputeDeviceOptions);
             Assert.Equal("Whisper STT \u00B7 CUDA", vm.EngineSttDescription);
             Assert.Equal("Kokoro TTS \u00B7 CUDA", vm.EngineTtsDescription);
@@ -4178,9 +4178,11 @@ public sealed class SettingsViewModelTests
         {
             nullStoreVm.OpenSection(SettingsSection.Soul);
             Assert.Equal(SettingsSection.Soul, nullStoreVm.ActiveSection);
+            Assert.Equal("Soul", nullStoreVm.ActiveSectionTitle);
             Assert.False(string.IsNullOrWhiteSpace(nullStoreVm.SoulEditor.SoulDraftText));
             Assert.False(nullStoreVm.SoulEditor.SaveSoulCommand.CanExecute(null));
-            Assert.Equal("SOUL.md \u00B7 Global", nullStoreVm.SoulSummaryText);
+            Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", nullStoreVm.SoulSummaryText);
+            Assert.DoesNotContain("SOUL.md", nullStoreVm.SoulSummaryText, StringComparison.OrdinalIgnoreCase);
             nullStoreVm.SoulEditor.BackCommand.Execute(null);
             Assert.Equal(SettingsSection.Overview, nullStoreVm.ActiveSection);
         }
@@ -4198,12 +4200,22 @@ public sealed class SettingsViewModelTests
             {
                 vm.OpenSection(SettingsSection.Soul);
                 Assert.True(vm.SoulEditor.SaveSoulCommand.CanExecute(null));
-                vm.SoulEditor.SoulDraftText = "# Custom Coach Soul\nKeep answers crisp.\n";
-                Assert.Equal("SOUL.md \u00B7 Unsaved", vm.SoulSummaryText);
+                Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", vm.SoulSummaryText);
+                vm.SoulEditor.SelectSoulToneCommand.Execute(SoulTone.HypeFriendly);
+                Assert.Equal("Unsaved changes", vm.SoulSummaryText);
 
                 vm.SoulEditor.SaveSoulCommand.Execute(null);
                 Assert.Equal("Saved", vm.SoulEditor.SoulStatusText);
-                Assert.Equal("SOUL.md \u00B7 Global", vm.SoulSummaryText);
+                Assert.Equal("Hype & friendly \u00B7 Light hints \u00B7 Global", vm.SoulSummaryText);
+                Assert.Contains("- Tone: Hype & friendly", File.ReadAllText(soulPath), StringComparison.Ordinal);
+
+                vm.SoulEditor.SoulDraftText = "# Custom Coach Soul\nKeep answers crisp.\n";
+                Assert.Equal("Unsaved changes", vm.SoulSummaryText);
+
+                vm.SoulEditor.SaveSoulCommand.Execute(null);
+                Assert.Equal("Saved", vm.SoulEditor.SoulStatusText);
+                Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", vm.SoulSummaryText);
+                Assert.DoesNotContain("SOUL.md", vm.SoulSummaryText, StringComparison.OrdinalIgnoreCase);
                 Assert.Equal("# Custom Coach Soul\nKeep answers crisp.\n", File.ReadAllText(soulPath));
 
                 vm.SoulEditor.RequestResetSoulCommand.Execute(null);
@@ -4216,6 +4228,7 @@ public sealed class SettingsViewModelTests
                 vm.SoulEditor.ConfirmResetSoulCommand.Execute(null);
                 Assert.False(vm.SoulEditor.IsConfirmingResetSoul);
                 Assert.Equal(SoulStore.LoadDefaultTemplate(), File.ReadAllText(soulPath));
+                Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", vm.SoulSummaryText);
             }
         }
         finally

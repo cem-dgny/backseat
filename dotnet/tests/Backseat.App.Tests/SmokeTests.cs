@@ -25,7 +25,7 @@ public sealed class SmokeTests
             Assert.Equal(560, window.MinWidth);
             Assert.Equal(560, window.MinHeight);
             var background = Assert.IsType<SolidColorBrush>(window.Background);
-            Assert.Equal(Color.FromRgb(0x17, 0x18, 0x1C), background.Color);
+            Assert.Equal(Color.FromRgb(0x18, 0x18, 0x19), background.Color);
         });
     }
 
@@ -64,7 +64,7 @@ public sealed class SmokeTests
         {
             var element = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(0x17, 0x18, 0x1C)),
+                Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x19)),
                 Child = new TextBlock { Text = "Backseat" },
             };
 

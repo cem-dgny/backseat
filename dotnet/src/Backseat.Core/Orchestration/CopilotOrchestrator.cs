@@ -100,6 +100,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
     private string? _activeSessionId;
     private string? _activeSessionProfileKey;
     private bool _activeSessionHasTurns;
+    private bool _sessionHasVisibleTurns;
     private int _turnsSinceCompaction;
     private Task? _activeTask;
     private CancellationTokenSource? _activeTurnCts;
@@ -1656,8 +1657,49 @@ public sealed class CopilotOrchestrator : IOrchestrator
                 return;
             }
 
-            await ArchiveActiveSessionAsync(key).ConfigureAwait(false);
-            EmitSessionReset();
+            if (IsClosedNow())
+            {
+                return;
+            }
+
+            bool hasVisibleTurns;
+            bool hasPersistedTurns;
+            string? activeSessionId;
+            lock (_sessionStateGate)
+            {
+                hasVisibleTurns = _sessionHasVisibleTurns || _activeSessionHasTurns;
+                hasPersistedTurns = _activeSessionHasTurns && !string.IsNullOrEmpty(_activeSessionId);
+                activeSessionId = _activeSessionId;
+                _turnsSinceCompaction = 0;
+            }
+
+            if (!hasVisibleTurns)
+            {
+                await ArchiveActiveSessionAsync(key).ConfigureAwait(false);
+                EmitSessionReset();
+                return;
+            }
+
+            string label = CompactionMarker.DefaultContextReloadLabel;
+            if (hasPersistedTurns && activeSessionId is not null)
+            {
+                var divider = new ChatSessionCompactionRecord
+                {
+                    Id = "cmp-" + Guid.NewGuid().ToString("N")[..10],
+                    Kind = CompactionMarker.ContextReloadKind,
+                    Label = label,
+                    Summary = label,
+                    CreatedAt = ChatSessionPath.FormatTimestamp(_clock.UtcNow),
+                    TurnsCompacted = 0,
+                };
+                EnqueueSessionWrite(store => store.AppendCompaction(key, activeSessionId, divider));
+            }
+
+            EmitContextReloaded(
+                CompactionMarker.BuildGuideUpdatedReason,
+                label,
+                0,
+                _cfg.Llm.MaxTurns);
         }
         finally
         {
@@ -2021,11 +2063,25 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     continue;
                 }
 
+                ChatSessionCompactionRecord rec = compactionEntry.Compaction;
+                string kind = string.IsNullOrWhiteSpace(rec.Kind)
+                    ? CompactionMarker.CompactionKind
+                    : rec.Kind;
+                bool isContextReload = string.Equals(
+                    kind,
+                    CompactionMarker.ContextReloadKind,
+                    StringComparison.Ordinal);
                 restoredMarkers.Add(new CompactionMarker
                 {
                     AfterTurnId = lastRetainedTurnId,
-                    At = ToUnixSeconds(compactionEntry.Compaction.CreatedAt),
-                    Reason = "compaction",
+                    At = ToUnixSeconds(rec.CreatedAt),
+                    Reason = isContextReload ? CompactionMarker.ContextReloadKind : "compaction",
+                    Kind = isContextReload ? CompactionMarker.ContextReloadKind : CompactionMarker.CompactionKind,
+                    Label = isContextReload
+                        ? (string.IsNullOrWhiteSpace(rec.Label)
+                            ? CompactionMarker.DefaultContextReloadLabel
+                            : rec.Label)
+                        : "",
                 });
             }
         }
@@ -2036,6 +2092,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
             _activeSessionId = record.Meta.Id;
             _activeSessionProfileKey = profileKey;
             _activeSessionHasTurns = true;
+            _sessionHasVisibleTurns = true;
             _turnsSinceCompaction = turnsSinceCompaction;
         }
 
@@ -2080,6 +2137,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
             sessionId = _activeSessionId!;
             _activeSessionHasTurns = true;
+            _sessionHasVisibleTurns = true;
             _turnsSinceCompaction++;
         }
 
@@ -2126,6 +2184,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
             _activeSessionId = ChatSessionPath.NewSessionId(_clock.UtcNow);
             _activeSessionProfileKey = profileKey;
             _activeSessionHasTurns = false;
+            _sessionHasVisibleTurns = false;
             _turnsSinceCompaction = 0;
         }
 
@@ -2426,6 +2485,11 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
     private void EmitSessionReset()
     {
+        lock (_sessionStateGate)
+        {
+            _sessionHasVisibleTurns = false;
+        }
+
         lock (_stateGate)
         {
             if (_uiState == UiState.Error)
@@ -2434,6 +2498,23 @@ public sealed class CopilotOrchestrator : IOrchestrator
             }
 
             EmitToSink(sink => sink.EmitSessionReset(0, _cfg.Llm.MaxTurns));
+        }
+    }
+
+    private void EmitContextReloaded(
+        string reason,
+        string label,
+        int turnCount,
+        int maxTurns)
+    {
+        lock (_stateGate)
+        {
+            if (_uiState == UiState.Error)
+            {
+                _uiState = UiState.Ready;
+            }
+
+            EmitToSink(sink => sink.EmitContextReloaded(reason, label, turnCount, maxTurns));
         }
     }
 
@@ -2461,6 +2542,11 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
     private void EmitProfileChanged(GameProfile profile)
     {
+        lock (_sessionStateGate)
+        {
+            _sessionHasVisibleTurns = false;
+        }
+
         EmitToSink(sink => sink.EmitProfileChanged(
             profile.Key,
             SnapshotBuilder.ProfileSummaries(_cfg),
@@ -3773,6 +3859,10 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     transcript,
                     mode,
                     turnAttachments));
+                lock (_sessionStateGate)
+                {
+                    _sessionHasVisibleTurns = true;
+                }
             }
 
             transcriptEmitted = true;

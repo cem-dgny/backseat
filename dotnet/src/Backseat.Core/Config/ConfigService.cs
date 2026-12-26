@@ -102,6 +102,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         "ui.speak_typed_replies",
         "ui.minimize_to_tray",
         "ui.close_to_tray",
+        "ui.theme",
     };
 
     private readonly string _configPath;
@@ -258,6 +259,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             },
             Ui = new UiConfigView
             {
+                Theme = cfg.Ui.Theme,
                 SpeakTypedReplies = cfg.Ui.SpeakTypedReplies,
                 MinimizeToTray = cfg.Ui.MinimizeToTray,
                 CloseToTray = cfg.Ui.CloseToTray,
@@ -892,6 +894,23 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         {
             var section = new PatchSection("ui");
             UiConfigPatch p = patch.Ui;
+            AddIfNotNull(section, "theme", p.Theme, static (key, value) =>
+            {
+                string raw = ConfigValidator.RequirePatchString("ui", key, value);
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    return ThemeCatalog.DefaultTheme;
+                }
+
+                string normalized = raw.Trim().ToLowerInvariant();
+                if (!ThemeCatalog.IsKnownTheme(normalized))
+                {
+                    throw new ConfigValidationException(
+                        $"ui.theme must be '{ThemeCatalog.CarbonCobalt}' or '{ThemeCatalog.ObsidianAzure}', got '{raw.Trim()}'");
+                }
+
+                return normalized;
+            });
             AddIfNotNull(section, "speak_typed_replies", p.SpeakTypedReplies, static (key, value) => ConfigValidator.RequirePatchBool("ui", key, value));
             AddIfNotNull(section, "minimize_to_tray", p.MinimizeToTray, static (key, value) => ConfigValidator.RequirePatchBool("ui", key, value));
             AddIfNotNull(section, "close_to_tray", p.CloseToTray, static (key, value) => ConfigValidator.RequirePatchBool("ui", key, value));
@@ -1397,6 +1416,9 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             case "ui":
                 switch (key)
                 {
+                    case "theme":
+                        cfg.Ui.Theme = (string)value!;
+                        break;
                     case "speak_typed_replies":
                         cfg.Ui.SpeakTypedReplies = (bool)value!;
                         break;

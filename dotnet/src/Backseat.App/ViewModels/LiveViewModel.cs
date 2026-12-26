@@ -37,6 +37,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private readonly Func<bool>? _supportsCompaction;
     private readonly Func<string, bool>? _isPlayerProfilePromptDismissed;
     private readonly Action<string>? _onDismissPlayerProfilePrompt;
+    private readonly Action? _onFirstRunHintsDismissed;
     private readonly Action<int>? _onCompanionWidthChanged;
     private readonly object _companionWidthLock = new();
     private readonly SystemClock _clock = new();
@@ -109,6 +110,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private string? _replayingTurnId;
     private UiSessionRestoredInfo? _sessionRestored;
     private int _restoreScrollRevision;
+    private bool _firstRunHintsDismissed;
+    private IReadOnlyList<string> _starterPrompts = [];
 
     public LiveViewModel(
         IUiDispatcher dispatcher,
@@ -133,7 +136,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         Action<int>? onCompanionWidthChanged = null,
         IProfileManager? profileManager = null,
         Func<string, CancellationToken, Task<ProfileRecord>>? createQuickGame = null,
-        TrustedResourceLinksStore? resourceLinksStore = null)
+        TrustedResourceLinksStore? resourceLinksStore = null,
+        bool firstRunHintsDismissed = false,
+        Action? onFirstRunHintsDismissed = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -151,6 +156,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _supportsCompaction = supportsCompaction;
         _isPlayerProfilePromptDismissed = isPlayerProfilePromptDismissed;
         _onDismissPlayerProfilePrompt = onDismissPlayerProfilePrompt;
+        _firstRunHintsDismissed = firstRunHintsDismissed;
+        _onFirstRunHintsDismissed = onFirstRunHintsDismissed;
+        _starterPrompts = BuildStarterPrompts(_activeProfileKey, _activeProfileDisplayName);
         _onCompanionWidthChanged = onCompanionWidthChanged;
         _configService = configService;
         _companionWidth = initialCompanionWidth.HasValue
@@ -228,6 +236,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             });
         ClearStagingCommand = new RelayCommand(ClearStaging, () => Staging.HasItems);
         SendComposerCommand = new AsyncRelayCommand(() => SendComposerAsync(), () => CanSendComposer);
+        UseStarterPromptCommand = new AsyncRelayCommand<string>(
+            UseStarterPromptAsync,
+            prompt => CanSubmitPrompt && !string.IsNullOrWhiteSpace(prompt));
         ToggleSpeakTypedRepliesCommand = new RelayCommand(() => SpeakTypedReplies = !SpeakTypedReplies);
         AttachScreenCommand = new AsyncRelayCommand(AttachScreenAsync, () => State != UiState.Starting);
         AttachClipboardCommand = new AsyncRelayCommand(AttachClipboardAsync, () => State != UiState.Starting);
@@ -322,6 +333,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     public ICommand ClearStagingCommand { get; }
 
     public ICommand SendComposerCommand { get; }
+
+    public AsyncRelayCommand<string> UseStarterPromptCommand { get; }
 
     public ICommand ToggleSpeakTypedRepliesCommand { get; }
 
@@ -697,9 +710,21 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool CanSendComposer => !_isSending
+    public bool IsFirstRunHintsDismissed => _firstRunHintsDismissed;
+
+    public IReadOnlyList<string> StarterPrompts => _starterPrompts;
+
+    public bool ShowStarterPrompts =>
+        Turns.Count == 0
+        && !ShowPlayerProfilePrompt
+        && !_firstRunHintsDismissed
+        && !IsConversationActive;
+
+    private bool CanSubmitPrompt => !_isSending
         && State is not (UiState.Starting or UiState.Listening or UiState.Thinking)
-        && !IsCompacting
+        && !IsCompacting;
+
+    public bool CanSendComposer => CanSubmitPrompt
         && !string.IsNullOrWhiteSpace(ComposerText);
 
     public bool IsCancelling
@@ -1101,6 +1126,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         ActiveProfileDisplayName = displayName;
         _profileSubtitleName = string.IsNullOrWhiteSpace(profile?.DisplayName) ? string.Empty : profile.DisplayName;
         ProfileIcon = ProfileIconFor(activeKey);
+        UpdateStarterPrompts(activeKey, displayName);
 
         HotkeysConfigView keys = snapshot.Hotkeys ?? new HotkeysConfigView();
         VisionKey = string.IsNullOrWhiteSpace(keys.PttVision) ? "F9" : keys.PttVision;
@@ -1426,6 +1452,91 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    public void ApplyContextReloaded(UiContextReloadedEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => ApplyContextReloaded(evt));
+            return;
+        }
+
+        int nextTurnCount = Math.Max(0, evt.TurnCount);
+        int nextMaxTurns = evt.MaxTurns > 0 ? evt.MaxTurns : MaxTurns;
+        TurnCount = nextTurnCount;
+        MaxTurns = nextMaxTurns;
+        _contextUsage = null;
+
+        if (State == UiState.Error)
+        {
+            State = UiState.Ready;
+            _errorCard = null;
+        }
+
+        List<CompactionMarker> updatedMarkers = [.. _markers];
+        if (evt.Marker is CompactionMarker marker)
+        {
+            bool alreadyPresent = updatedMarkers.Any(existing => Equals(existing, marker));
+            if (!alreadyPresent)
+            {
+                updatedMarkers.Add(marker);
+            }
+        }
+        else if (Turns.Count > 0)
+        {
+            string normalizedReason = string.IsNullOrWhiteSpace(evt.Reason)
+                ? CompactionMarker.ContextReloadKind
+                : evt.Reason.Trim();
+            string normalizedLabel = string.IsNullOrWhiteSpace(evt.Label)
+                ? (normalizedReason.Contains("profile", StringComparison.OrdinalIgnoreCase)
+                    ? CompactionMarker.DefaultProfileReloadLabel
+                    : CompactionMarker.DefaultContextReloadLabel)
+                : evt.Label.Trim();
+            string? afterTurnId = Turns[^1].TurnId;
+            var fallbackMarker = new CompactionMarker
+            {
+                AfterTurnId = string.IsNullOrEmpty(afterTurnId) ? null : afterTurnId,
+                At = _clock.UnixSeconds,
+                Reason = normalizedReason,
+                Kind = CompactionMarker.ContextReloadKind,
+                Label = normalizedLabel,
+            };
+            bool duplicateLatest = updatedMarkers.Count > 0
+                && updatedMarkers[^1].IsContextReload
+                && string.Equals(updatedMarkers[^1].AfterTurnId, fallbackMarker.AfterTurnId, StringComparison.Ordinal)
+                && string.Equals(updatedMarkers[^1].Label, fallbackMarker.Label, StringComparison.Ordinal);
+            if (!duplicateLatest)
+            {
+                updatedMarkers.Add(fallbackMarker);
+            }
+        }
+
+        _markers = updatedMarkers;
+
+        UiSnapshot next = (_lastSnapshot ?? new UiSnapshot
+        {
+            State = State,
+            Mode = Mode,
+            Detail = Detail,
+        }) with
+        {
+            State = State,
+            Error = State == UiState.Error ? _lastSnapshot?.Error : null,
+            TurnCount = nextTurnCount,
+            MaxTurns = nextMaxTurns,
+            ContextUsage = null,
+            CompactionMarkers = _markers,
+        };
+        _lastSnapshot = next;
+
+        UpdateTurnCounterProperties();
+        RecomputeCompactionDerived();
+        RebuildStream(next);
+        Companion.UpdateSession(TurnCount, MaxTurns);
+        Companion.ApplySnapshot(next);
+        NotifySnapshotDerived();
+    }
+
     private static bool SameErrorCard(ErrorCardViewModel left, ErrorCardViewModel right)
     {
         return string.Equals(left.Title, right.Title, StringComparison.Ordinal)
@@ -1587,13 +1698,36 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
 
         string previous = ComposerText;
+        await SubmitPromptTextAsync(text, clearComposerIfEquals: previous);
+    }
+
+    private async Task UseStarterPromptAsync(string? prompt)
+    {
+        string text = (prompt ?? string.Empty).Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        DismissFirstRunHints();
+        await SubmitPromptTextAsync(text, clearComposerIfEquals: null);
+    }
+
+    private async Task SubmitPromptTextAsync(string text, string? clearComposerIfEquals)
+    {
+        if (!CanSubmitPrompt || text.Length == 0)
+        {
+            return;
+        }
+
         IsSending = true;
         try
         {
             bool accepted = await _orchestrator.SubmitTextTurnAsync(text, SpeakTypedReplies);
             if (accepted)
             {
-                if (string.Equals(ComposerText, previous, StringComparison.Ordinal))
+                if (clearComposerIfEquals is not null
+                    && string.Equals(ComposerText, clearComposerIfEquals, StringComparison.Ordinal))
                 {
                     ComposerText = string.Empty;
                 }
@@ -2083,6 +2217,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         if (_dismissedPlayerProfilePrompts.Add(profileKey))
         {
             OnPropertyChanged(nameof(ShowPlayerProfilePrompt));
+            OnPropertyChanged(nameof(ShowStarterPrompts));
         }
     }
 
@@ -2498,6 +2633,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     private void ApplyTurns(UiSnapshot snapshot)
     {
+        bool hadTurns = Turns.Count > 0;
         IReadOnlyList<TurnRecord> records = snapshot.Turns ?? [];
         var existingById = new Dictionary<string, TurnItemViewModel>(StringComparer.Ordinal);
         foreach (TurnItemViewModel item in Turns)
@@ -2553,6 +2689,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             }
 
             item.Apply(record, snapshot, index == records.Count - 1, isPending: false, _pendingUndos);
+        }
+
+        if (!hadTurns && Turns.Count > 0)
+        {
+            DismissFirstRunHints();
         }
     }
 
@@ -2917,6 +3058,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             send.NotifyCanExecuteChanged();
         }
 
+        if (UseStarterPromptCommand is { } starter)
+        {
+            starter.NotifyCanExecuteChanged();
+        }
+
         if (AttachScreenCommand is AsyncRelayCommand attachScreen)
         {
             attachScreen.NotifyCanExecuteChanged();
@@ -3009,6 +3155,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             nameof(ShowStarting),
             nameof(ShowWelcome),
             nameof(ShowStream),
+            nameof(IsFirstRunHintsDismissed),
+            nameof(ShowStarterPrompts),
             nameof(IsStateless),
             nameof(SupportsMemory),
             nameof(ShowStatelessQuickAddCard),
@@ -3140,6 +3288,67 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
         MarkPlayerProfilePromptDismissed(key);
         _onDismissPlayerProfilePrompt?.Invoke(key);
+    }
+
+    private void DismissFirstRunHints()
+    {
+        if (_firstRunHintsDismissed)
+        {
+            return;
+        }
+
+        _firstRunHintsDismissed = true;
+        OnPropertyChanged(nameof(IsFirstRunHintsDismissed));
+        OnPropertyChanged(nameof(ShowStarterPrompts));
+        _onFirstRunHintsDismissed?.Invoke();
+    }
+
+    private void UpdateStarterPrompts(string profileKey, string displayName)
+    {
+        IReadOnlyList<string> next = BuildStarterPrompts(profileKey, displayName);
+        if (_starterPrompts.SequenceEqual(next, StringComparer.Ordinal))
+        {
+            return;
+        }
+
+        _starterPrompts = next;
+        OnPropertyChanged(nameof(StarterPrompts));
+    }
+
+    private static IReadOnlyList<string> BuildStarterPrompts(string? profileKey, string? displayName)
+    {
+        if (string.Equals(profileKey, "poe2", StringComparison.OrdinalIgnoreCase))
+        {
+            return
+            [
+                "Review my current build goals",
+                "How do I check an item with Ctrl+C?",
+                "What should I prioritize early in the campaign?",
+            ];
+        }
+
+        if (string.Equals(profileKey, "general", StringComparison.OrdinalIgnoreCase))
+        {
+            return
+            [
+                "How do voice and screenshot hotkeys work?",
+                "Give me a quick tip on using Backseat while playing",
+                "How do I set up a profile for my favorite game?",
+            ];
+        }
+
+        string gameName = !string.IsNullOrWhiteSpace(displayName)
+            ? displayName.Trim()
+            : !string.IsNullOrWhiteSpace(profileKey)
+                ? profileKey.Trim()
+                : "this game";
+
+        return
+        [
+            $"What can you help me with in {gameName}?",
+            "How do I ask about what is on my screen?",
+            $"Save a starter goal for my {gameName} run",
+        ];
     }
 
     private void UpdateTurnCounterProperties()

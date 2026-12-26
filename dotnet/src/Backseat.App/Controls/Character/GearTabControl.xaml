@@ -165,14 +165,17 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid>
+    <Grid x:Name="GearRootGrid"
+          MaxWidth="{StaticResource PageMaxWidth}"
+          HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid x:Name="ToolbarGrid" Grid.Row="0" Margin="0,0,0,8">
+        <Grid x:Name="ToolbarGrid" Grid.Row="0" Margin="0,0,0,4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="ToolbarMetaColumn" Width="*" />
                 <ColumnDefinition x:Name="ToolbarActionsColumn" Width="Auto" />
@@ -203,15 +206,18 @@
                           Margin="0,2,8,2"
                           VerticalAlignment="Center"
                           AutomationProperties.Name="Auto-equip on Ctrl+C"
-                          ToolTip="Automatically update matching gear slots when you press Ctrl+C on items in PoE2" />
-                <Button Command="{Binding SaveFromClipboardCommand}"
+                          AutomationProperties.HelpText="Toggle live Ctrl+C capture to save equipped PoE2 items automatically as you copy them."
+                          ToolTip="Watch your clipboard and automatically save each equipped PoE2 item you copy with Ctrl+C." />
+                <Button x:Name="SaveFromClipboardButton"
+                        Command="{Binding SaveFromClipboardCommand}"
                         Style="{StaticResource PrimaryButtonStyle}"
                         Padding="{StaticResource PadButtonSm}"
                         MinHeight="32"
                         Margin="0,2,8,2"
                         VerticalAlignment="Center"
                         AutomationProperties.Name="Save from clipboard"
-                        ToolTip="Save the copied PoE2 item to the Gear Locker">
+                        AutomationProperties.HelpText="Reads the current clipboard text and saves the copied PoE2 item to your Gear Locker."
+                        ToolTip="Save the PoE2 item currently on your clipboard to the selected slot (or its matching slot).">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <common:IconView Icon="IconClipboard"
                                          Size="16"
@@ -226,35 +232,56 @@
                                    Margin="6,0,0,0" />
                     </StackPanel>
                 </Button>
-                <Button Content="Clear all"
+                <Button x:Name="ClearAllButton"
+                        Content="Clear all"
                         Command="{Binding ClearAllCommand}"
                         Style="{StaticResource DangerButtonStyle}"
                         Padding="{StaticResource PadButtonSm}"
                         MinHeight="32"
-                        Margin="0,2,8,2"
+                        Margin="0,2,0,2"
                         VerticalAlignment="Center"
+                        AutomationProperties.Name="Clear all"
+                        AutomationProperties.HelpText="Starts confirmation to remove all saved items from your Gear Locker."
+                        ToolTip="Remove all saved items from your Gear Locker (asks for confirmation first)."
                         Visibility="{Binding ShowClearAllButton, Converter={StaticResource BoolToVisibilityConverter}}" />
                 <StackPanel Orientation="Horizontal"
                             VerticalAlignment="Center"
                             Margin="0,2,0,2"
                             Visibility="{Binding ShowClearConfirm, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <Button Content="Confirm clear all"
+                    <Button x:Name="ConfirmClearAllButton"
+                            Content="Confirm clear all"
                             Command="{Binding ConfirmClearAllCommand}"
                             Style="{StaticResource DangerButtonStyle}"
                             Padding="{StaticResource PadButtonSm}"
                             MinHeight="32"
-                            Margin="0,0,8,0" />
-                    <Button Content="Cancel"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="Confirm clear all"
+                            AutomationProperties.HelpText="Confirms clearing all saved gear slots."
+                            ToolTip="Clear every saved gear slot. You can still undo this in History." />
+                    <Button x:Name="CancelClearAllButton"
+                            Content="Cancel"
                             Command="{Binding CancelClearAllCommand}"
                             Style="{StaticResource QuietButtonStyle}"
                             Padding="{StaticResource PadButtonSm}"
-                            MinHeight="32" />
+                            MinHeight="32"
+                            AutomationProperties.Name="Cancel clear all"
+                            AutomationProperties.HelpText="Cancels clearing all saved gear."
+                            ToolTip="Keep your saved gear and cancel clearing." />
                 </StackPanel>
             </WrapPanel>
         </Grid>
 
+        <TextBlock x:Name="ToolbarHelperCaption"
+                   Grid.Row="1"
+                   Text="Toggle Auto-equip to save items as you Ctrl+C in PoE2, or copy once and click Save from clipboard."
+                   FontFamily="{StaticResource FontUi}"
+                   FontSize="{StaticResource FsXs}"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,10" />
+
         <Border x:Name="AutoCaptureBanner"
-                Grid.Row="1"
+                Grid.Row="2"
                 Background="{StaticResource BgCardBrush}"
                 CornerRadius="{StaticResource RMd}"
                 Padding="12,8"
@@ -362,7 +389,8 @@
                                 VerticalAlignment="Center"
                                 Visibility="{Binding CanUndoAutoCapture, Converter={StaticResource BoolToVisibilityConverter}}"
                                 AutomationProperties.Name="Undo last gear update"
-                                ToolTip="Revert the last auto-equipped item">
+                                AutomationProperties.HelpText="Undoes the most recent automatic gear slot update."
+                                ToolTip="Revert the last item saved by Auto-equip and restore the previous slot.">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <common:IconView Icon="IconUndo"
                                                  Size="14"
@@ -391,7 +419,8 @@
                         Margin="6,0,0,0"
                         Visibility="{Binding ShowAutoCaptureDismiss, Converter={StaticResource BoolToVisibilityConverter}}"
                         AutomationProperties.Name="Dismiss gear update message"
-                        ToolTip="Dismiss">
+                        AutomationProperties.HelpText="Dismisses the gear update status banner."
+                        ToolTip="Hide this gear update message.">
                     <common:IconView Icon="IconClose"
                                      Size="14"
                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
@@ -399,7 +428,7 @@
             </Grid>
         </Border>
 
-        <Grid x:Name="LayoutGrid" Grid.Row="2">
+        <Grid x:Name="LayoutGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="ListColumn" Width="240" />
                 <ColumnDefinition x:Name="DetailColumn" Width="*" />
@@ -459,6 +488,7 @@
                                Foreground="{StaticResource TextMutedBrush}"
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center"
+                               Margin="0,12"
                                Visibility="{Binding HasSlots, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
                 </Grid>
             </Border>
@@ -478,7 +508,10 @@
                           Style="{StaticResource DarkScrollViewerStyle}"
                           Padding="16,0,0,0">
                 <Grid>
-                    <StackPanel Visibility="{Binding ShowOnboarding, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel x:Name="OnboardingPanel"
+                                MaxWidth="620"
+                                HorizontalAlignment="Left"
+                                Visibility="{Binding ShowOnboarding, Converter={StaticResource BoolToVisibilityConverter}}">
                         <Border Background="{StaticResource FillKeyBrush}"
                                 CornerRadius="{StaticResource RXl}"
                                 Padding="8,2"
@@ -504,12 +537,25 @@
                                    LineHeight="19.5"
                                    LineStackingStrategy="BlockLineHeight"
                                    Margin="0,8,0,0" />
-                        <StackPanel Margin="0,16,0,0">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <Border Width="24"
+
+                        <TextBlock Text="Option A: Quick clipboard save"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   Margin="0,18,0,10" />
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="24"
                                         Height="24"
                                         Background="{StaticResource FillKeyBrush}"
-                                        CornerRadius="12">
+                                        CornerRadius="12"
+                                        VerticalAlignment="Top">
                                     <TextBlock Text="1"
                                                FontFamily="{StaticResource FontUi}"
                                                FontSize="{StaticResource FsXs}"
@@ -517,18 +563,30 @@
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center" />
                                 </Border>
-                                <TextBlock Text="Hover equipped item in PoE2"
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsSm}"
-                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                <WrapPanel Grid.Column="1"
+                                           Orientation="Horizontal"
                                            VerticalAlignment="Center"
-                                           Margin="12,0,0,0" />
-                            </StackPanel>
-                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <Border Width="24"
+                                           Margin="12,2,0,0">
+                                    <TextBlock Text="Hover an equipped item in PoE2 and press "
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsSm}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                    <common:KeycapBadge Text="Ctrl+C" VerticalAlignment="Center" />
+                                </WrapPanel>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="24"
                                         Height="24"
                                         Background="{StaticResource FillKeyBrush}"
-                                        CornerRadius="12">
+                                        CornerRadius="12"
+                                        VerticalAlignment="Top">
                                     <TextBlock Text="2"
                                                FontFamily="{StaticResource FontUi}"
                                                FontSize="{StaticResource FsXs}"
@@ -536,35 +594,67 @@
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center" />
                                 </Border>
-                                <TextBlock Text="Press"
+                                <TextBlock Grid.Column="1"
                                            FontFamily="{StaticResource FontUi}"
                                            FontSize="{StaticResource FsSm}"
                                            Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           LineHeight="19.5"
+                                           LineStackingStrategy="BlockLineHeight"
                                            VerticalAlignment="Center"
-                                           Margin="12,0,6,0" />
-                                <common:KeycapBadge Text="Ctrl+C" VerticalAlignment="Center" />
-                            </WrapPanel>
-                            <WrapPanel Orientation="Horizontal">
-                                <Border Width="24"
-                                        Height="24"
-                                        Background="{StaticResource FillKeyBrush}"
-                                        CornerRadius="12">
-                                    <TextBlock Text="3"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsXs}"
-                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
-                                </Border>
-                                <TextBlock Text="Press"
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsSm}"
-                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center"
-                                           Margin="12,0,6,0" />
-                                <common:KeycapBadge Text="Ctrl+Shift+G" VerticalAlignment="Center" />
-                            </WrapPanel>
+                                           Margin="12,2,0,0">
+                                    <Run Text="Click " />
+                                    <Run Text="Save from clipboard" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <Run Text=" above, or turn on " />
+                                    <Run Text="Auto-equip on Ctrl+C" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <Run Text=" to save automatically as you hover and copy multiple slots." />
+                                </TextBlock>
+                            </Grid>
                         </StackPanel>
+
+                        <Border Height="1"
+                                Background="{StaticResource DividerBrush}"
+                                Margin="0,18,0,16" />
+
+                        <TextBlock Text="Option B: Update via Backseat chat"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   Margin="0,0,0,8" />
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Copy an item ("
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <common:KeycapBadge Text="Ctrl+C" VerticalAlignment="Center" />
+                            <TextBlock Text=") or take a screenshot ("
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <common:KeycapBadge Text="F9" VerticalAlignment="Center" />
+                            <TextBlock Text=" / "
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center" />
+                            <common:KeycapBadge Text="F10" VerticalAlignment="Center" />
+                            <TextBlock Text=") and ask Backseat in chat:"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center" />
+                        </WrapPanel>
+                        <TextBlock Text="&quot;Update my gear with this copied item.&quot;"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   FontStyle="Italic"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,6,0,0" />
                     </StackPanel>
 
                     <StackPanel Visibility="{Binding IsSelectedOccupied, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -594,12 +684,15 @@
                                    Visibility="{Binding HasDetailMeta, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                         <WrapPanel Orientation="Horizontal" Margin="0,16,0,0">
-                            <Button Command="{Binding AskAboutItemCommand}"
+                            <Button x:Name="AskAboutItemButton"
+                                    Command="{Binding AskAboutItemCommand}"
                                     Style="{StaticResource PrimaryButtonStyle}"
                                     Padding="{StaticResource PadButtonSm}"
                                     MinHeight="32"
                                     Margin="0,0,8,8"
-                                    AutomationProperties.Name="Ask about this item">
+                                    AutomationProperties.Name="Ask about this item"
+                                    AutomationProperties.HelpText="Stages the selected gear item into Live chat for your next question."
+                                    ToolTip="Stage this saved item in Live chat so you can ask Backseat about it.">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <common:IconView Icon="IconMic"
                                                      Size="16"
@@ -614,12 +707,15 @@
                                                Margin="6,0,0,0" />
                                 </StackPanel>
                             </Button>
-                            <Button Command="{Binding CopyRawCommand}"
+                            <Button x:Name="CopyRawButton"
+                                    Command="{Binding CopyRawCommand}"
                                     Style="{StaticResource QuietButtonStyle}"
                                     Padding="{StaticResource PadButtonSm}"
                                     MinHeight="32"
                                     Margin="0,0,8,8"
-                                    AutomationProperties.Name="Copy raw item text">
+                                    AutomationProperties.Name="Copy raw item text"
+                                    AutomationProperties.HelpText="Copies the saved raw PoE2 item text to the clipboard."
+                                    ToolTip="Copy this item's full PoE2 text back to your clipboard.">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <common:IconView Icon="IconCopy"
                                                      Size="16"
@@ -633,13 +729,15 @@
                                                Margin="6,0,0,0" />
                                 </StackPanel>
                             </Button>
-                            <Button Command="{Binding DeleteSlotCommand}"
+                            <Button x:Name="DeleteSlotButton"
+                                    Command="{Binding DeleteSlotCommand}"
                                     Style="{StaticResource DangerButtonStyle}"
                                     Padding="{StaticResource PadButtonSm}"
                                     MinHeight="32"
                                     Margin="0,0,8,8"
                                     AutomationProperties.Name="Delete slot"
-                                    ToolTip="Delete slot">
+                                    AutomationProperties.HelpText="Deletes the saved item from the selected gear slot."
+                                    ToolTip="Remove the saved item from this slot (can be undone in History).">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <common:IconView Icon="IconTrash"
                                                      Size="16"
@@ -689,13 +787,16 @@
                             </Grid>
                         </Border>
 
-                        <Button Command="{Binding ToggleRawCommand}"
+                        <Button x:Name="ToggleRawButton"
+                                Command="{Binding ToggleRawCommand}"
                                 Style="{StaticResource QuietButtonStyle}"
                                 HorizontalAlignment="Left"
                                 Padding="{StaticResource PadButtonSm}"
                                 Margin="0,12,0,0"
                                 Visibility="{Binding HasRawText, Converter={StaticResource BoolToVisibilityConverter}}"
-                                AutomationProperties.Name="Raw item text">
+                                AutomationProperties.Name="Raw item text"
+                                AutomationProperties.HelpText="Expands or collapses the raw copied item text."
+                                ToolTip="Show or hide the original copied PoE2 item text.">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <common:IconView Icon="{Binding RawChevronIcon}"
                                                  Size="14"

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -97,11 +98,11 @@ public sealed class CompanionPanelStaTests
 
             string[] overviewTexts = VisibleTexts(panel);
             Assert.Contains("Live context", overviewTexts);
-            Assert.Contains("Memory & continuity", overviewTexts);
+            Assert.Contains("Notes & continuity", overviewTexts);
             Assert.Contains("4/20 \u00b7 Gemini Neon (Low)", overviewTexts);
             Assert.Contains("Clearfell \u00b7 Area 15 \u00b7 Mirelle Lv 14", overviewTexts);
             Assert.Contains("1 of 2 saved", overviewTexts);
-            Assert.Contains("1 file", overviewTexts);
+            Assert.Contains("1 saved note", overviewTexts);
             Assert.Contains("Fresh \u00b7 13 turns", overviewTexts);
 
             // Drill into every sub-view and step back via SubViewHeaderControl back button.
@@ -111,7 +112,7 @@ public sealed class CompanionPanelStaTests
                 (CompanionSubView.GameStatus, "Path of Exile 2", "C:/Games/PoE2/Client.txt"),
                 (CompanionSubView.BuildGuide, "Build Guide", "Open full guide"),
                 (CompanionSubView.EquippedGear, "Equipped Gear", "Brimstone Crown"),
-                (CompanionSubView.Memory, "Memory", "Solo self-found"),
+                (CompanionSubView.Memory, "Saved Notes", "Solo self-found"),
                 (CompanionSubView.Handoff, "Session Handoff", "Kill Act 2 boss"),
             ];
 
@@ -151,6 +152,50 @@ public sealed class CompanionPanelStaTests
 
             Assert.Equal(1, guideCalls);
             Assert.Equal([string.Empty], gearCalls);
+        });
+    }
+
+    [Fact]
+    public void CompanionPanel_overview_empty_notes_and_trusted_sites_render_cleanly_at_320px()
+    {
+        RunWithBindingTrace(() =>
+        {
+            var companion = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                compactCommand: new RelayCommand(() => { }));
+            companion.ApplySnapshot(LiveTestData.Ready() with
+            {
+                TurnCount = 0,
+                MaxTurns = 20,
+                ClientLog = new ClientLogState { Connected = false },
+                Memory = new MemoryView { Profile = "poe2" },
+            });
+
+            var panel = new CompanionPanelControl { ViewModel = companion };
+            Layout(panel, 320, 680);
+
+            ScrollViewer overviewScroll = FindNamed<ScrollViewer>(panel, "OverviewScroll");
+            Assert.Equal(0, overviewScroll.ScrollableHeight, 0.5);
+            Assert.True(panel.DesiredSize.Width <= 320.5);
+
+            string[] texts = VisibleTexts(panel);
+            Assert.Contains("Notes & continuity", texts);
+            Assert.Contains("Saved Notes", texts);
+            Assert.Contains("No notes yet", texts);
+            Assert.Contains("Trusted Sites", texts);
+            Assert.Contains("No sites", texts);
+            Assert.DoesNotContain(texts, t => t.Contains("0 files", StringComparison.Ordinal));
+            Assert.DoesNotContain(texts, t => t.Contains('\u2014'));
+
+            foreach (GroupedRowControl row in FindVisualChildren<GroupedRowControl>(panel)
+                         .Where(r => IsEffectivelyVisible(r, panel)))
+            {
+                Rect bounds = row.TransformToAncestor(panel).TransformBounds(
+                    new Rect(0, 0, row.ActualWidth, row.ActualHeight));
+                Assert.True(bounds.Left >= -0.5, $"Row '{row.Title}' clipped left.");
+                Assert.True(bounds.Right <= 320.5, $"Row '{row.Title}' clipped right ({bounds.Right}).");
+            }
         });
     }
 
@@ -202,7 +247,7 @@ public sealed class CompanionPanelStaTests
             // Narrow (< 440px): compact ComboBox picker, hidden duplicate header, visible Personalize & Undo last.
             Layout(panel, 320, 680);
             SubViewHeaderControl header = FindNamed<SubViewHeaderControl>(panel, "CompanionSubViewHeader");
-            Button personalize = FindButton(header, "Personalize memory");
+            Button personalize = FindButton(header, "Personalize");
             Assert.Equal(Visibility.Visible, personalize.Visibility);
             Assert.Equal("Personalize", personalize.Content);
             personalize.Command!.Execute(null);
@@ -335,6 +380,222 @@ public sealed class CompanionPanelStaTests
             Assert.False(vm.IsCompanionOpen);
             Assert.Equal(Visibility.Collapsed, drawer.Visibility);
             Assert.Equal(Visibility.Collapsed, scrim.Visibility);
+        });
+    }
+
+    [Fact]
+    public void CompanionPanel_all_rows_expose_tooltips_and_help_text_and_subviews_render_plain_english_intros()
+    {
+        RunWithBindingTrace(() =>
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), $"backseat-companion-qa-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                var store = new TrustedResourceLinksStore(tempRoot);
+                var profiles = new FakeProfileDocumentService
+                {
+                    OnGet = key => Task.FromResult(new ProfileDocument
+                    {
+                        Key = key,
+                        DisplayName = "Path of Exile 2",
+                        Content = "## Act 1\n- **Spell**: Spark",
+                    }),
+                };
+                using var companion = new CompanionViewModel(
+                    new ImmediateUiDispatcher(),
+                    profiles,
+                    compactCommand: new RelayCommand(() => { }),
+                    resourceLinksStore: store);
+                companion.ApplySnapshot(LiveTestData.Ready() with
+                {
+                    TurnCount = 4,
+                    MaxTurns = 20,
+                    ContextUsage = new ContextUsageInfo { TotalTokens = 20_000, ContextWindowTokens = 100_000 },
+                    ClientLog = new ClientLogState
+                    {
+                        Connected = true,
+                        Zone = "Clearfell",
+                        AreaLevel = 15,
+                        Character = "Mirelle",
+                        Level = 14,
+                        Path = "C:/Games/PoE2/Client.txt",
+                    },
+                    GearSlots =
+                    [
+                        new GearSlotInfo { Slot = "Helmet", Occupied = true, Name = "Brimstone Crown", Rarity = "rare" },
+                        new GearSlotInfo { Slot = "Ring 1", Occupied = false },
+                    ],
+                    Memory = new MemoryView
+                    {
+                        Profile = "poe2",
+                        MemoryFiles =
+                        [
+                            new MemoryFileEntry { RelativePath = "MEMORY.md", DisplayName = "MEMORY.md", Kind = "index" },
+                        ],
+                        MemoryFacts =
+                        [
+                            new MemoryFactLine { Date = "2026-12-19", Text = "Solo self-found" },
+                        ],
+                    },
+                    Handoff = new HandoffInfo
+                    {
+                        CreatedAt = "2026-12-17T10:05:00Z",
+                        TurnsSummarized = 13,
+                        Reason = CompactionReason.Manual,
+                        CurrentGoal = ["Kill Act 2 boss"],
+                        RecentDecisions = ["Upgraded staff"],
+                        OpenQuestions = ["Check mana regen"],
+                        ActiveWarnings = ["Cold res uncapped"],
+                        Stale = false,
+                    },
+                });
+
+                var panel = new CompanionPanelControl { ViewModel = companion };
+                Layout(panel, 320, 680);
+
+                // Verify all 7 top-level rows expose plain-English ToolTip and AutomationProperties.HelpText.
+                string[] expectedRows =
+                [
+                    "Session",
+                    "Path of Exile 2",
+                    "Build Guide",
+                    "Equipped Gear",
+                    "Saved Notes",
+                    "Session Handoff",
+                    "Trusted Sites",
+                ];
+
+                List<GroupedRowControl> rows = FindVisualChildren<GroupedRowControl>(panel)
+                    .Where(row => IsEffectivelyVisible(row, panel))
+                    .ToList();
+                Assert.Equal(expectedRows.Length, rows.Count);
+
+                foreach (string rowTitle in expectedRows)
+                {
+                    GroupedRowControl row = rows.Single(r => string.Equals(r.Title, rowTitle, StringComparison.Ordinal));
+                    string tooltip = Assert.IsType<string>(row.ToolTip);
+                    string helpText = AutomationProperties.GetHelpText(row);
+                    Assert.False(string.IsNullOrWhiteSpace(tooltip), $"Row '{rowTitle}' missing ToolTip.");
+                    Assert.False(string.IsNullOrWhiteSpace(helpText), $"Row '{rowTitle}' missing HelpText.");
+                    Assert.Equal(tooltip, helpText);
+                    Assert.DoesNotContain('\u2014', tooltip);
+                }
+
+                // Overview stays compact with zero vertical scroll at docked height.
+                ScrollViewer overviewScroll = FindNamed<ScrollViewer>(panel, "OverviewScroll");
+                Assert.Equal(0, overviewScroll.ScrollableHeight, 0.5);
+
+                Application app = Application.Current
+                    ?? throw new InvalidOperationException("Application not initialized.");
+                Color expectedMuted = Assert.IsType<SolidColorBrush>(app.FindResource("TextMutedBrush")).Color;
+                double expectedFontSize = (double)app.FindResource("FsXs");
+
+                (CompanionSubView View, string IntroName, string ExpectedPhrase)[] subViewIntros =
+                [
+                    (CompanionSubView.Session, "SessionIntroText", "Your active chat with Backseat."),
+                    (CompanionSubView.GameStatus, "GameStatusIntroText", "Reads your game log automatically"),
+                    (CompanionSubView.BuildGuide, "BuildGuideIntroText", "Your active leveling or endgame guide."),
+                    (CompanionSubView.EquippedGear, "EquippedGearIntroText", "Your saved items so Backseat can compare drops"),
+                    (CompanionSubView.Memory, "MemoryIntroText", "Long-term notes Backseat saves between play sessions"),
+                    (CompanionSubView.Handoff, "HandoffIntroText", "A short summary Backseat writes when a long chat gets trimmed"),
+                    (CompanionSubView.TrustedLinks, "DescriptionText", "Preferred wikis and build guide sites"),
+                ];
+
+                foreach (int width in new[] { 320, 340 })
+                {
+                    foreach ((CompanionSubView view, string introName, string phrase) in subViewIntros)
+                    {
+                        companion.NavigateTo(view);
+                        Layout(panel, width, 680);
+
+                        Assert.True(panel.DesiredSize.Width <= width + 0.5, $"Overflow on {view} at {width}px.");
+
+                        FrameworkElement searchRoot = view == CompanionSubView.TrustedLinks
+                            ? FindNamed<TrustedResourceLinksPanelControl>(panel, "CompanionTrustedLinksPanel")
+                            : panel;
+                        TextBlock intro = FindNamed<TextBlock>(searchRoot, introName);
+                        Assert.True(IsEffectivelyVisible(intro, panel), $"Intro '{introName}' not visible for {view}.");
+                        Assert.Contains(phrase, intro.Text, StringComparison.Ordinal);
+                        Assert.DoesNotContain('\u2014', intro.Text);
+                        Assert.Equal(TextWrapping.Wrap, intro.TextWrapping);
+                        Assert.Equal(expectedFontSize, intro.FontSize);
+                        Assert.Equal(expectedMuted, Assert.IsType<SolidColorBrush>(intro.Foreground).Color);
+
+                        Rect bounds = intro.TransformToAncestor(panel).TransformBounds(
+                            new Rect(0, 0, intro.ActualWidth, intro.ActualHeight));
+                        Assert.True(bounds.Height > 0, $"Intro '{introName}' clipped vertically on {view}.");
+                        Assert.True(bounds.Left >= -0.5, $"Intro '{introName}' clipped left on {view}.");
+                        Assert.True(
+                            bounds.Right <= width + 0.5,
+                            $"Intro '{introName}' right {bounds.Right} exceeded width {width} on {view}.");
+                    }
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void LiveView_companion_drawer_renders_intros_at_1280_and_560_without_overflow_or_binding_errors()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new LiveHarness();
+            LiveViewModel vm = harness.ViewModel;
+            vm.ApplySnapshot(LiveTestData.Ready() with
+            {
+                ClientLog = new ClientLogState
+                {
+                    Connected = true,
+                    Zone = "Clearfell",
+                    AreaLevel = 15,
+                    Character = "Mirelle",
+                    Level = 14,
+                    Path = "C:/Games/PoE2/Client.txt",
+                },
+            });
+            var view = new LiveView { DataContext = vm };
+
+            // 1280x800 docked right pane (~320px).
+            Layout(view, 1280, 800);
+            Assert.Equal(320, vm.CompanionWidth);
+            foreach (CompanionSubView subView in new[]
+                     {
+                         CompanionSubView.Session,
+                         CompanionSubView.GameStatus,
+                         CompanionSubView.BuildGuide,
+                         CompanionSubView.EquippedGear,
+                         CompanionSubView.Memory,
+                         CompanionSubView.Handoff,
+                         CompanionSubView.TrustedLinks,
+                     })
+            {
+                vm.Companion.NavigateTo(subView);
+                Layout(view, 1280, 800);
+                Assert.True(view.DesiredSize.Width <= 1280.5, $"LiveView overflowed at 1280 on {subView}.");
+            }
+
+            // 560x800 compact overlay drawer (~340px).
+            vm.IsCompanionOpen = true;
+            foreach (CompanionSubView subView in new[]
+                     {
+                         CompanionSubView.Session,
+                         CompanionSubView.Memory,
+                         CompanionSubView.Handoff,
+                         CompanionSubView.TrustedLinks,
+                     })
+            {
+                vm.Companion.NavigateTo(subView);
+                Layout(view, 560, 800);
+                Assert.True(view.DesiredSize.Width <= 560.5, $"LiveView overlay overflowed at 560 on {subView}.");
+            }
         });
     }
 

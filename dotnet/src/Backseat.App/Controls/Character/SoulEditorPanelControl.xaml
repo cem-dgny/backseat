@@ -2,10 +2,178 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             xmlns:mem="clr-namespace:Backseat.Core.Memory;assembly=Backseat.Core"
              x:Name="Root"
              Focusable="False"
              SnapsToDevicePixels="True">
-    <StackPanel>
+    <UserControl.Resources>
+        <Style x:Key="SoulRowLabelStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsBase}" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="SoulRowHintStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="SoulChipButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource BaseButtonStyle}">
+            <Setter Property="Background" Value="{StaticResource FillKeyBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsSm}" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{StaticResource RXl}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="False"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgActiveBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                            </Trigger>
+                            <Trigger Property="Tag" Value="Active">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="Tag" Value="Active" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentInkBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SoulQuietLinkButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource QuietButtonStyle}">
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Padding" Value="6,3" />
+            <Setter Property="MinHeight" Value="26" />
+        </Style>
+
+        <Style x:Key="SoulSaveButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource BaseButtonStyle}">
+            <Setter Property="Background" Value="{StaticResource FillKeyBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="{StaticResource FsSm}" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{StaticResource RMd}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="True"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsSoulDirty}" Value="False" />
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsSoulDirty}" Value="False" />
+                                    <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgActiveBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                            </MultiDataTrigger>
+                            <DataTrigger Binding="{Binding IsSoulDirty}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource AccentCtaBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentCtaFgBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource AccentRimBrush}" />
+                                <Setter Property="BorderThickness" Value="0,1,0,0" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsSoulDirty}" Value="True" />
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentCtaHoverBrush}" />
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsSoulDirty}" Value="True" />
+                                    <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentCtaPressedBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentCtaPressedBrush}" />
+                            </MultiDataTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SoulInlineDividerStyle" TargetType="{x:Type Border}">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{StaticResource DividerBrush}" />
+            <Setter Property="Margin" Value="14,0" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel MaxWidth="{StaticResource LaneMaxWidth}"
+                HorizontalAlignment="Stretch">
         <Grid x:Name="HeaderGrid">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -18,6 +186,7 @@
                     Padding="{StaticResource PadButtonSm}"
                     Command="{Binding BackCommand}"
                     AutomationProperties.Name="Back to soul and memory"
+                    ToolTip="Return to the Soul and Memory overview."
                     VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <common:IconView Icon="IconChevronLeft"
@@ -43,27 +212,325 @@
         </Grid>
 
         <TextBlock x:Name="SubtitleText"
-                   Text="Global across all games. Backseat cannot edit SOUL.md."
+                   Text="Applies to all games. Only you can change Backseat's Soul."
                    FontFamily="{StaticResource FontUi}"
                    FontSize="{StaticResource FsXs}"
                    Foreground="{StaticResource TextMutedBrush}"
                    TextWrapping="Wrap"
                    Margin="0,6,0,0" />
 
-        <TextBox x:Name="SoulEditorTextBox"
-                 Text="{Binding SoulDraftText, UpdateSourceTrigger=PropertyChanged}"
-                 Style="{StaticResource DarkMultilineTextBoxStyle}"
-                 FontFamily="{StaticResource FontMono}"
-                 FontSize="{StaticResource FsSm}"
-                 Background="{StaticResource BgInsetBrush}"
-                 Padding="{StaticResource PadInset}"
-                 MinHeight="280"
-                 MaxHeight="420"
-                 VerticalScrollBarVisibility="Auto"
-                 AcceptsReturn="True"
-                 TextWrapping="Wrap"
-                 AutomationProperties.Name="Soul editor"
-                 Margin="0,12,0,0" />
+        <!-- Visual structured Soul editor (default) -->
+        <StackPanel x:Name="VisualSoulEditorPanel"
+                    Margin="0,14,0,0"
+                    Visibility="{Binding IsVisualSoulEditorVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Border Background="{StaticResource BgPanelBrush}"
+                    BorderBrush="{StaticResource DividerBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource RLg}"
+                    SnapsToDevicePixels="True">
+                <StackPanel>
+                    <!-- Tone -->
+                    <StackPanel Margin="14,14,14,6">
+                        <WrapPanel Margin="0,0,0,8">
+                            <TextBlock Text="Tone" Style="{StaticResource SoulRowLabelStyle}" Margin="0,0,10,0" />
+                            <TextBlock x:Name="ToneCustomHint"
+                                       Text="Custom (edited in raw text)"
+                                       Style="{StaticResource SoulRowHintStyle}"
+                                       Visibility="{Binding IsSoulToneCustom, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        </WrapPanel>
+                        <WrapPanel>
+                            <Button x:Name="ToneCalmDirectChip"
+                                    Content="Calm &amp; Direct"
+                                    Command="{Binding SelectSoulToneCommand}"
+                                    CommandParameter="{x:Static mem:SoulTone.CalmDirect}"
+                                    AutomationProperties.Name="Tone: Calm and Direct"
+                                    ToolTip="Steady, clear coaching replies.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulToneCalmDirect}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button x:Name="ToneHypeFriendlyChip"
+                                    Content="Hype &amp; Friendly"
+                                    Command="{Binding SelectSoulToneCommand}"
+                                    CommandParameter="{x:Static mem:SoulTone.HypeFriendly}"
+                                    AutomationProperties.Name="Tone: Hype and Friendly"
+                                    ToolTip="Upbeat, encouraging coaching replies.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulToneHypeFriendly}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button x:Name="ToneDryTacticalChip"
+                                    Content="Dry &amp; Tactical"
+                                    Command="{Binding SelectSoulToneCommand}"
+                                    CommandParameter="{x:Static mem:SoulTone.DryTactical}"
+                                    AutomationProperties.Name="Tone: Dry and Tactical"
+                                    ToolTip="Direct, analytical, no-fluff replies.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulToneDryTactical}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <Border Style="{StaticResource SoulInlineDividerStyle}" />
+
+                    <!-- Reply length -->
+                    <StackPanel Margin="14,14,14,6">
+                        <WrapPanel Margin="0,0,0,8">
+                            <TextBlock Text="Reply length" Style="{StaticResource SoulRowLabelStyle}" Margin="0,0,10,0" />
+                            <TextBlock x:Name="ReplyLengthCustomHint"
+                                       Text="Custom (edited in raw text)"
+                                       Style="{StaticResource SoulRowHintStyle}"
+                                       Visibility="{Binding IsSoulReplyLengthCustom, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        </WrapPanel>
+                        <WrapPanel>
+                            <Button x:Name="ReplyLengthShortChip"
+                                    Content="Short voice"
+                                    Command="{Binding SelectSoulReplyLengthCommand}"
+                                    CommandParameter="{x:Static mem:SoulReplyLength.ShortVoice}"
+                                    AutomationProperties.Name="Reply length: Short voice"
+                                    ToolTip="Crisp 1 to 3 spoken sentences.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulReplyLengthShortVoice}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button x:Name="ReplyLengthBalancedChip"
+                                    Content="Balanced"
+                                    Command="{Binding SelectSoulReplyLengthCommand}"
+                                    CommandParameter="{x:Static mem:SoulReplyLength.Balanced}"
+                                    AutomationProperties.Name="Reply length: Balanced"
+                                    ToolTip="A few sentences with light context.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulReplyLengthBalanced}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button x:Name="ReplyLengthDetailedChip"
+                                    Content="Detailed"
+                                    Command="{Binding SelectSoulReplyLengthCommand}"
+                                    CommandParameter="{x:Static mem:SoulReplyLength.Detailed}"
+                                    AutomationProperties.Name="Reply length: Detailed"
+                                    ToolTip="Thorough explanations and tradeoffs.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulReplyLengthDetailed}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <Border Style="{StaticResource SoulInlineDividerStyle}" />
+
+                    <!-- Spoiler guard -->
+                    <StackPanel Margin="14,14,14,6">
+                        <WrapPanel Margin="0,0,0,8">
+                            <TextBlock Text="Spoiler guard" Style="{StaticResource SoulRowLabelStyle}" Margin="0,0,10,0" />
+                            <TextBlock x:Name="SpoilerGuardCustomHint"
+                                       Text="Custom (edited in raw text)"
+                                       Style="{StaticResource SoulRowHintStyle}"
+                                       Visibility="{Binding IsSoulSpoilerGuardCustom, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        </WrapPanel>
+                        <WrapPanel>
+                            <Button x:Name="SpoilerNoSpoilersChip"
+                                    Content="No spoilers"
+                                    Command="{Binding SelectSoulSpoilerGuardCommand}"
+                                    CommandParameter="{x:Static mem:SoulSpoilerGuard.NoSpoilers}"
+                                    AutomationProperties.Name="Spoiler guard: No spoilers"
+                                    ToolTip="Avoid story and boss spoilers completely.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulSpoilerGuardNoSpoilers}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button x:Name="SpoilerLightHintsChip"
+                                    Content="Light hints"
+                                    Command="{Binding SelectSoulSpoilerGuardCommand}"
+                                    CommandParameter="{x:Static mem:SoulSpoilerGuard.LightHints}"
+                                    AutomationProperties.Name="Spoiler guard: Light hints"
+                                    ToolTip="Gentle nudges without revealing major twists or boss phases.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulSpoilerGuardLightHints}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button x:Name="SpoilerFullInfoChip"
+                                    Content="Full info"
+                                    Command="{Binding SelectSoulSpoilerGuardCommand}"
+                                    CommandParameter="{x:Static mem:SoulSpoilerGuard.FullInfo}"
+                                    AutomationProperties.Name="Spoiler guard: Full info"
+                                    ToolTip="Share full mechanics, drops, and story details openly.">
+                                <Button.Style>
+                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSoulSpoilerGuardFullInfo}" Value="True">
+                                                <Setter Property="Tag" Value="Active" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <Border Style="{StaticResource SoulInlineDividerStyle}" />
+
+                    <!-- Coaching focus -->
+                    <StackPanel Margin="14,14,14,6">
+                        <WrapPanel Margin="0,0,0,8">
+                            <TextBlock Text="Coaching focus" Style="{StaticResource SoulRowLabelStyle}" Margin="0,0,10,0" />
+                            <TextBlock Text="Optional areas to emphasize" Style="{StaticResource SoulRowHintStyle}" />
+                        </WrapPanel>
+                        <ItemsControl x:Name="SoulFocusItemsControl"
+                                      ItemsSource="{Binding SoulFocusOptions}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Command="{Binding ToggleCommand}"
+                                            AutomationProperties.Name="{Binding AutomationName}"
+                                            ToolTip="Toggle this coaching focus area.">
+                                        <Button.Style>
+                                            <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SoulChipButtonStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter Property="Tag" Value="Active" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <common:IconView Icon="IconCheck"
+                                                             Size="13"
+                                                             Foreground="{StaticResource AccentInkBrush}"
+                                                             Margin="0,0,5,0"
+                                                             VerticalAlignment="Center"
+                                                             Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            <TextBlock Text="{Binding Label}"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Custom instructions -->
+            <TextBlock Text="Custom instructions"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsSm}"
+                       FontWeight="Medium"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       Margin="4,16,0,6" />
+            <Grid>
+                <TextBox x:Name="SoulCustomInstructionsTextBox"
+                         Text="{Binding SoulCustomInstructions, UpdateSourceTrigger=PropertyChanged}"
+                         Style="{StaticResource DarkMultilineTextBoxStyle}"
+                         FontFamily="{StaticResource FontUi}"
+                         FontSize="{StaticResource FsSm}"
+                         Background="{StaticResource BgInsetBrush}"
+                         Padding="{StaticResource PadInset}"
+                         MinHeight="92"
+                         MaxHeight="180"
+                         VerticalScrollBarVisibility="Auto"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         AutomationProperties.Name="Custom instructions" />
+                <TextBlock x:Name="CustomInstructionsPlaceholder"
+                           Text="e.g. Always remind me to cap chaos resistance before red maps..."
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           Margin="13,12,13,12"
+                           TextWrapping="Wrap"
+                           IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="{x:Type TextBlock}">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasSoulCustomInstructions}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+        </StackPanel>
+
+        <!-- Raw text editor (power users, collapsed by default) -->
+        <StackPanel x:Name="RawSoulEditorPanel"
+                    Margin="0,14,0,0"
+                    Visibility="{Binding IsEditingRawSoul, Converter={StaticResource BoolToVisibilityConverter}}">
+            <TextBlock Text="Changes re-parse into visual preferences when you switch back."
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsXs}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,8" />
+            <TextBox x:Name="SoulEditorTextBox"
+                     Text="{Binding SoulDraftText, UpdateSourceTrigger=PropertyChanged}"
+                     Style="{StaticResource DarkMultilineTextBoxStyle}"
+                     FontFamily="{StaticResource FontMono}"
+                     FontSize="{StaticResource FsSm}"
+                     Background="{StaticResource BgInsetBrush}"
+                     Padding="{StaticResource PadInset}"
+                     MinHeight="280"
+                     MaxHeight="420"
+                     VerticalScrollBarVisibility="Auto"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     AutomationProperties.Name="Soul raw text editor" />
+        </StackPanel>
 
         <TextBlock x:Name="SoulErrorText"
                    Text="{Binding SoulError}"
@@ -75,12 +542,19 @@
                    Visibility="{Binding HasSoulError, Converter={StaticResource BoolToVisibilityConverter}}"
                    AutomationProperties.LiveSetting="Polite" />
 
-        <Grid Margin="0,12,0,0">
+        <!-- Calm footer -->
+        <Border Height="1"
+                Background="{StaticResource DividerBrush}"
+                Margin="0,16,0,12"
+                SnapsToDevicePixels="True" />
+
+        <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0"
+            <TextBlock x:Name="SoulStatusTextBlock"
+                       Grid.Column="0"
                        Text="{Binding SoulStatusText}"
                        FontFamily="{StaticResource FontUi}"
                        FontSize="{StaticResource FsXs}"
@@ -88,17 +562,23 @@
                        VerticalAlignment="Center"
                        TextWrapping="Wrap"
                        Margin="0,0,8,0" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <WrapPanel Grid.Column="1"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Center">
                 <Button x:Name="ResetSoulButton"
-                        Content="Reset to default"
+                        Content="Reset Soul"
                         Style="{StaticResource QuietButtonStyle}"
+                        FontSize="{StaticResource FsXs}"
+                        Padding="10,5"
+                        MinHeight="30"
                         Command="{Binding RequestResetSoulCommand}"
                         Visibility="{Binding ShowResetSoulButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                        AutomationProperties.Name="Reset soul to default" />
+                        AutomationProperties.Name="Reset Soul to defaults"
+                        ToolTip="Restore Backseat's Soul to its default preferences (asks first)." />
                 <StackPanel Orientation="Horizontal"
                             VerticalAlignment="Center"
                             Visibility="{Binding IsConfirmingResetSoul, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <TextBlock Text="Reset SOUL.md?"
+                    <TextBlock Text="Reset Soul to defaults?"
                                FontFamily="{StaticResource FontUi}"
                                FontSize="{StaticResource FsXs}"
                                Foreground="{StaticResource TextMutedBrush}"
@@ -107,22 +587,49 @@
                     <Button x:Name="ConfirmResetSoulButton"
                             Content="Confirm reset"
                             Style="{StaticResource DangerButtonStyle}"
+                            FontSize="{StaticResource FsXs}"
+                            Padding="10,5"
+                            MinHeight="30"
                             Command="{Binding ConfirmResetSoulCommand}"
-                            AutomationProperties.Name="Confirm reset soul to default" />
+                            AutomationProperties.Name="Confirm reset Soul to defaults"
+                            ToolTip="Restore Backseat's Soul to the default template." />
                     <Button x:Name="CancelResetSoulButton"
                             Content="Cancel"
                             Style="{StaticResource QuietButtonStyle}"
+                            FontSize="{StaticResource FsXs}"
+                            Padding="10,5"
+                            MinHeight="30"
                             Command="{Binding CancelResetSoulCommand}"
                             Margin="4,0,0,0"
-                            AutomationProperties.Name="Cancel soul reset" />
+                            AutomationProperties.Name="Cancel Soul reset"
+                            ToolTip="Keep your current Soul changes." />
                 </StackPanel>
                 <Button x:Name="SaveSoulButton"
                         Content="Save"
-                        Style="{StaticResource PillButtonStyle}"
+                        Style="{StaticResource SoulSaveButtonStyle}"
                         Command="{Binding SaveSoulCommand}"
                         Margin="8,0,0,0"
-                        AutomationProperties.Name="Save soul" />
-            </StackPanel>
+                        AutomationProperties.Name="Save Soul"
+                        ToolTip="Save changes to Backseat's Soul for all game profiles." />
+            </WrapPanel>
         </Grid>
+
+        <WrapPanel Margin="0,8,0,0" VerticalAlignment="Center">
+            <Button x:Name="ToggleRawSoulButton"
+                    Content="{Binding RawSoulToggleLabel}"
+                    Style="{StaticResource SoulQuietLinkButtonStyle}"
+                    Command="{Binding ToggleRawSoulEditorCommand}"
+                    Margin="0"
+                    AutomationProperties.Name="Toggle raw Soul text editor"
+                    ToolTip="Switch between visual preferences and raw Soul text." />
+            <Button x:Name="OpenSoulFileButton"
+                    Content="Open file"
+                    Style="{StaticResource SoulQuietLinkButtonStyle}"
+                    Command="{Binding OpenSoulFileCommand}"
+                    Visibility="{Binding HasOpenSoulFile, Converter={StaticResource BoolToVisibilityConverter}}"
+                    Margin="8,0,0,0"
+                    AutomationProperties.Name="Open Soul file"
+                    ToolTip="Open the Soul file location in File Explorer." />
+        </WrapPanel>
     </StackPanel>
 </UserControl>

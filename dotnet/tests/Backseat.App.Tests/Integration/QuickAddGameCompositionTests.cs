@@ -87,7 +87,7 @@ memory_schema = "generic"
             Assert.False(host.Shell.Live.ShowStatelessQuickAddCard);
             Assert.True(host.Shell.Live.ShowPlayerProfilePrompt);
             Assert.Equal("Personalize Elden Ring", host.Shell.Live.PlayerProfilePromptTitle);
-            Assert.Equal("1 file", host.Shell.Live.Companion.MemoryRowValueText);
+            Assert.Equal("1 saved note", host.Shell.Live.Companion.MemoryRowValueText);
             Assert.False(host.Shell.ShowCharacterNav);
             Assert.Contains(
                 host.Shell.ProfileMenuItems,

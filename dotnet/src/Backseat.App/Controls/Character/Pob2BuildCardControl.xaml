@@ -10,6 +10,8 @@
     <Border Background="{StaticResource BgCardBrush}"
             CornerRadius="{StaticResource RLg}"
             Padding="{StaticResource PadCard}"
+            MaxWidth="{StaticResource PageMaxWidth}"
+            HorizontalAlignment="Stretch"
             SnapsToDevicePixels="True"
             AutomationProperties.Name="Path of Building 2">
         <StackPanel>
@@ -51,14 +53,16 @@
                             Style="{StaticResource PillButtonStyle}"
                             Margin="0,0,8,0"
                             AutomationProperties.Name="Import XML"
-                            ToolTip="Import a local Path of Building 2 XML export" />
+                            AutomationProperties.HelpText="Imports a local Path of Building 2 XML export file."
+                            ToolTip="Import a local Path of Building 2 XML export file." />
                     <Button Content="Paste code"
                             Command="{Binding TogglePasteCodeCommand}"
                             Style="{StaticResource QuietButtonStyle}"
                             Padding="{StaticResource PadButtonSm}"
                             MinHeight="24"
                             AutomationProperties.Name="Paste code"
-                            ToolTip="Paste a PoB2 export code" />
+                            AutomationProperties.HelpText="Opens the box to paste a PoB2 export code."
+                            ToolTip="Paste a Base64 Path of Building 2 export code to import offline." />
                 </WrapPanel>
             </Grid>
 
@@ -103,14 +107,16 @@
                                 MinHeight="24"
                                 Margin="0,0,8,0"
                                 AutomationProperties.Name="Sync now"
-                                ToolTip="Re-read the configured PoB2 XML file"
+                                AutomationProperties.HelpText="Re-reads the configured PoB2 XML file to refresh stats."
+                                ToolTip="Re-read the linked PoB2 XML file to refresh your build snapshot."
                                 Visibility="{Binding HasSourcePath, Converter={StaticResource BoolToVisibilityConverter}}" />
                         <Button Content="Import XML..."
                                 Command="{Binding ImportXmlCommand}"
                                 Style="{StaticResource PillButtonStyle}"
                                 Margin="0,0,8,0"
                                 AutomationProperties.Name="Import XML"
-                                ToolTip="Import a local Path of Building 2 XML export" />
+                                AutomationProperties.HelpText="Replaces the current build snapshot with a local PoB2 XML file."
+                                ToolTip="Replace the current build snapshot with a local PoB2 XML export file." />
                         <Button Content="Paste code"
                                 Command="{Binding TogglePasteCodeCommand}"
                                 Style="{StaticResource QuietButtonStyle}"
@@ -118,14 +124,16 @@
                                 MinHeight="24"
                                 Margin="0,0,8,0"
                                 AutomationProperties.Name="Paste code"
-                                ToolTip="Paste a PoB2 export code" />
+                                AutomationProperties.HelpText="Opens the box to paste a PoB2 export code."
+                                ToolTip="Replace or update your build snapshot from a PoB2 export code." />
                         <Button Content="Clear"
                                 Command="{Binding RequestClearCommand}"
                                 Style="{StaticResource QuietButtonStyle}"
                                 Padding="{StaticResource PadButtonSm}"
                                 MinHeight="24"
                                 AutomationProperties.Name="Clear build"
-                                ToolTip="Remove the synced build snapshot"
+                                AutomationProperties.HelpText="Starts confirmation to remove the synced build snapshot."
+                                ToolTip="Remove the synced Path of Building 2 build snapshot."
                                 Visibility="{Binding IsConfirmingClear, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
                     </WrapPanel>
                 </Grid>
@@ -181,13 +189,15 @@
                             Padding="{StaticResource PadButtonSm}"
                             MinHeight="32"
                             Margin="0,0,8,0"
-                            AutomationProperties.Name="Cancel clear" />
+                            AutomationProperties.Name="Cancel clear"
+                            ToolTip="Keep the current build snapshot." />
                     <Button Content="Confirm clear"
                             Command="{Binding ConfirmClearCommand}"
                             Style="{StaticResource DangerButtonStyle}"
                             Padding="{StaticResource PadButtonSm}"
                             MinHeight="32"
-                            AutomationProperties.Name="Confirm clear" />
+                            AutomationProperties.Name="Confirm clear"
+                            ToolTip="Remove the synced build snapshot now." />
                 </WrapPanel>
             </Border>
 
@@ -227,13 +237,15 @@
                                 Padding="{StaticResource PadButtonSm}"
                                 MinHeight="32"
                                 Margin="0,0,8,0"
-                                AutomationProperties.Name="Import share code" />
+                                AutomationProperties.Name="Import share code"
+                                ToolTip="Decode and save the pasted PoB2 export code." />
                         <Button Content="Cancel"
                                 Command="{Binding CancelPasteCodeCommand}"
                                 Style="{StaticResource QuietButtonStyle}"
                                 Padding="{StaticResource PadButtonSm}"
                                 MinHeight="32"
-                                AutomationProperties.Name="Cancel paste code" />
+                                AutomationProperties.Name="Cancel paste code"
+                                ToolTip="Close the export code box without importing." />
                     </WrapPanel>
                 </StackPanel>
             </Border>

@@ -74,105 +74,133 @@
         <Border x:Name="HeaderBorder"
                 Grid.Row="0"
                 Style="{StaticResource ViewHeaderBorderStyle}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+            <Border x:Name="HeaderContent"
+                    MaxWidth="{StaticResource PageMaxWidth}"
+                    HorizontalAlignment="Stretch">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <common:IconView x:Name="HeaderIcon"
-                                 Grid.Column="0"
-                                 Icon="IconBook"
-                                 Size="18"
-                                 Foreground="{StaticResource TextSecondaryBrush}"
-                                 VerticalAlignment="Center"
-                                 Margin="0,0,8,0" />
+                    <common:IconView x:Name="HeaderIcon"
+                                     Grid.Column="0"
+                                     Icon="IconBook"
+                                     Size="18"
+                                     Foreground="{StaticResource TextSecondaryBrush}"
+                                     VerticalAlignment="Center"
+                                     Margin="0,0,8,0" />
 
-                <TextBlock x:Name="HeaderTitle"
-                           Grid.Column="1"
-                           Text="Build Guide"
-                           FontFamily="{StaticResource FontDisplay}"
-                           FontSize="{StaticResource FsLg}"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource TextPrimaryBrush}"
-                           VerticalAlignment="Center"
-                           TextWrapping="NoWrap" />
+                    <TextBlock x:Name="HeaderTitle"
+                               Grid.Column="1"
+                               Text="Build Guide"
+                               FontFamily="{StaticResource FontDisplay}"
+                               FontSize="{StaticResource FsLg}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"
+                               TextWrapping="NoWrap" />
 
-                <TextBlock x:Name="HeaderMetaText"
-                           Grid.Column="2"
-                           Text="{Binding HeaderMeta}"
-                           FontFamily="{StaticResource FontUi}"
-                           FontSize="{StaticResource FsSm}"
-                           Foreground="{StaticResource TextMutedBrush}"
-                           VerticalAlignment="Center"
-                           Margin="8,0,0,0"
-                           TextTrimming="CharacterEllipsis"
-                           TextWrapping="NoWrap">
-                    <TextBlock.Style>
-                        <Style TargetType="{x:Type TextBlock}">
-                            <Setter Property="Visibility" Value="Visible" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ShowHeader, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" Value="False">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
+                    <TextBlock x:Name="HeaderMetaText"
+                               Grid.Column="2"
+                               Text="{Binding HeaderMeta}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap">
+                        <TextBlock.Style>
+                            <Style TargetType="{x:Type TextBlock}">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowHeader, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" Value="False">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
 
-                <StackPanel Grid.Column="3"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center"
-                            Margin="8,0,0,0">
-                    <Button Content="Add guide"
-                            Style="{StaticResource HeaderAddGuideButtonStyle}"
-                            Command="{Binding OpenAddGuideCommand}"
-                            Visibility="{Binding ShowAddGuideHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Add guide" />
-                    <Button Content="Replace"
-                            Style="{StaticResource HeaderQuietButtonStyle}"
-                            Command="{Binding OpenReplaceGuideCommand}"
-                            Visibility="{Binding ShowReplaceHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Replace" />
-                    <Button Content="Remove"
-                            Style="{StaticResource HeaderDangerButtonStyle}"
-                            Command="{Binding RequestRemoveCommand}"
-                            Visibility="{Binding ShowRemoveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Remove" />
-                    <Button Content="Confirm remove"
-                            Style="{StaticResource HeaderDangerButtonStyle}"
-                            Command="{Binding ConfirmRemoveCommand}"
-                            Visibility="{Binding ShowConfirmRemoveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Confirm remove" />
-                    <Button Content="Cancel"
-                            Style="{StaticResource HeaderQuietButtonStyle}"
-                            Command="{Binding CancelRemoveCommand}"
-                            Visibility="{Binding ShowCancelRemoveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Cancel remove" />
-                    <Button Content="Edit Markdown"
-                            Style="{StaticResource HeaderQuietButtonStyle}"
-                            Command="{Binding ToggleModeCommand}"
-                            Visibility="{Binding ShowEditMarkdownHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Edit Markdown" />
-                    <Button Content="Preview"
-                            Style="{StaticResource HeaderQuietButtonStyle}"
-                            Command="{Binding ToggleModeCommand}"
-                            Visibility="{Binding ShowPreviewHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Preview" />
-                    <Button Content="Revert"
-                            Style="{StaticResource HeaderQuietButtonStyle}"
-                            Command="{Binding RevertCommand}"
-                            Visibility="{Binding ShowRevertSaveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Revert" />
-                    <Button Content="Save"
-                            Style="{StaticResource HeaderPrimaryButtonStyle}"
-                            Command="{Binding SaveCommand}"
-                            Visibility="{Binding ShowRevertSaveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
-                            AutomationProperties.Name="Save" />
-                </StackPanel>
-            </Grid>
+                    <StackPanel x:Name="HeaderActionsPanel"
+                                Grid.Column="3"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="8,0,0,0">
+                        <Button x:Name="AddGuideHeaderButton"
+                                Content="Add guide"
+                                Style="{StaticResource HeaderAddGuideButtonStyle}"
+                                Command="{Binding OpenAddGuideCommand}"
+                                Visibility="{Binding ShowAddGuideHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Add guide"
+                                AutomationProperties.HelpText="Opens the import panel to add a new build guide."
+                                ToolTip="Add a build guide from a link, file, or pasted notes." />
+                        <Button x:Name="ReplaceGuideHeaderButton"
+                                Content="Replace"
+                                Style="{StaticResource HeaderQuietButtonStyle}"
+                                Command="{Binding OpenReplaceGuideCommand}"
+                                Visibility="{Binding ShowReplaceHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Replace"
+                                AutomationProperties.HelpText="Opens the import panel to replace the active build guide."
+                                ToolTip="Replace the active build guide with new files or pasted notes." />
+                        <Button x:Name="RemoveGuideHeaderButton"
+                                Content="Remove"
+                                Style="{StaticResource HeaderDangerButtonStyle}"
+                                Command="{Binding RequestRemoveCommand}"
+                                Visibility="{Binding ShowRemoveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Remove"
+                                AutomationProperties.HelpText="Starts confirmation to delete the active build guide."
+                                ToolTip="Remove the active build guide (asks for confirmation first)." />
+                        <Button x:Name="ConfirmRemoveGuideHeaderButton"
+                                Content="Confirm remove"
+                                Style="{StaticResource HeaderDangerButtonStyle}"
+                                Command="{Binding ConfirmRemoveCommand}"
+                                Visibility="{Binding ShowConfirmRemoveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Confirm remove"
+                                ToolTip="Permanently delete the active build guide." />
+                        <Button x:Name="CancelRemoveGuideHeaderButton"
+                                Content="Cancel"
+                                Style="{StaticResource HeaderQuietButtonStyle}"
+                                Command="{Binding CancelRemoveCommand}"
+                                Visibility="{Binding ShowCancelRemoveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Cancel remove"
+                                ToolTip="Keep the active build guide." />
+                        <Button x:Name="EditMarkdownHeaderButton"
+                                Content="Edit text"
+                                Style="{StaticResource HeaderQuietButtonStyle}"
+                                Command="{Binding ToggleModeCommand}"
+                                Visibility="{Binding ShowEditMarkdownHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Edit text"
+                                AutomationProperties.HelpText="Switches to the build guide text editor for the active guide."
+                                ToolTip="Edit the active build guide text directly." />
+                        <Button x:Name="PreviewHeaderButton"
+                                Content="Preview"
+                                Style="{StaticResource HeaderQuietButtonStyle}"
+                                Command="{Binding ToggleModeCommand}"
+                                Visibility="{Binding ShowPreviewHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Preview"
+                                AutomationProperties.HelpText="Switches back to the formatted build guide preview."
+                                ToolTip="Return to the formatted stage-by-stage build guide preview." />
+                        <Button x:Name="RevertHeaderButton"
+                                Content="Revert"
+                                Style="{StaticResource HeaderQuietButtonStyle}"
+                                Command="{Binding RevertCommand}"
+                                Visibility="{Binding ShowRevertSaveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Revert"
+                                ToolTip="Discard unsaved guide edits and reload the saved guide." />
+                        <Button x:Name="SaveHeaderButton"
+                                Content="Save"
+                                Style="{StaticResource HeaderPrimaryButtonStyle}"
+                                Command="{Binding SaveCommand}"
+                                Visibility="{Binding ShowRevertSaveHeader, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                AutomationProperties.Name="Save"
+                                ToolTip="Save your guide edits (applies on the next new chat)." />
+                    </StackPanel>
+                </Grid>
+            </Border>
         </Border>
 
         <Grid Grid.Row="1">
@@ -225,7 +253,8 @@
                             Style="{StaticResource PrimaryButtonStyle}"
                             HorizontalAlignment="Center"
                             Margin="0,16,0,0"
-                            AutomationProperties.Name="Retry loading build guide" />
+                            AutomationProperties.Name="Retry loading build guide"
+                            ToolTip="Try loading the build guide again." />
                 </StackPanel>
             </Border>
 
@@ -235,10 +264,13 @@
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto"
                               Visibility="{Binding IsPreviewMode, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <StackPanel x:Name="PreviewContentStack"
-                                MaxWidth="860"
-                                Margin="{StaticResource PadView}"
-                                HorizontalAlignment="Stretch">
+                    <Grid x:Name="PreviewLaneHost"
+                          MaxWidth="{StaticResource LaneMaxWidth}"
+                          HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="PreviewContentStack"
+                                    MaxWidth="{StaticResource LaneMaxWidth}"
+                                    Margin="{StaticResource PadView}"
+                                    HorizontalAlignment="Stretch">
                         <common:ErrorBanner Message="{Binding GuideLoadError}"
                                             Visibility="{Binding ShowGuideLoadError, Converter={StaticResource BoolToVisibilityConverter}}"
                                             Margin="0,0,0,16" />
@@ -301,7 +333,7 @@
 
                         <common:EmptyStateCard Icon="IconGuides"
                                                Title="No build notes in this guide yet"
-                                               Message="Replace this guide with .md or .build files, or paste Markdown notes in the guide panel."
+                                               Message="Add a build guide from a link, guide file, or pasted build notes."
                                                ActionText="Replace guide"
                                                ActionCommand="{Binding OpenReplaceGuideCommand}"
                                                HorizontalAlignment="Center"
@@ -310,8 +342,8 @@
 
                         <common:EmptyStateCard Icon="IconBook"
                                                Title="No build notes yet"
-                                               Message="This profile has no Markdown guide content. Edit Markdown to add skill links, gear priorities, or notes."
-                                               ActionText="Edit Markdown"
+                                               Message="No build notes yet. Add skill links, gear priorities, or leveling tips."
+                                               ActionText="Edit guide"
                                                ActionCommand="{Binding ToggleModeCommand}"
                                                HorizontalAlignment="Center"
                                                Margin="0,16,0,0"
@@ -319,11 +351,16 @@
 
                         <guides:GuideStagePreviewControl x:Name="StagePreview"
                                                          Visibility="{Binding ShowStagePreview, Converter={StaticResource BoolToVisibilityConverter}}" />
-                    </StackPanel>
+                        </StackPanel>
+                    </Grid>
                 </ScrollViewer>
 
-                <guides:GuideMarkdownEditorControl x:Name="EditorControl"
-                                                   Visibility="{Binding IsEditMode, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <Grid x:Name="EditorHost"
+                      MaxWidth="{StaticResource PageMaxWidth}"
+                      HorizontalAlignment="Stretch"
+                      Visibility="{Binding IsEditMode, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}">
+                    <guides:GuideMarkdownEditorControl x:Name="EditorControl" />
+                </Grid>
             </Grid>
         </Grid>
     </Grid>

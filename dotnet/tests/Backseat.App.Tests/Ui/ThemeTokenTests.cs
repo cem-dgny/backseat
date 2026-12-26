@@ -14,34 +14,61 @@ public sealed class ThemeTokenTests
 {
     private static readonly (string Key, string Hex)[] ColorTokens =
     [
-        ("BgSidebar", "#111214"),
-        ("BgCanvas", "#17181c"),
-        ("BgPanel", "#14151a"),
-        ("BgCard", "#1f2127"),
-        ("BgHover", "#272a32"),
-        ("BgActive", "#2e3139"),
-        ("BgInset", "#0f1013"),
-        ("Divider", "#25272e"),
-        ("FillKey", "#12FFFFFF"),
-        ("FillTrack", "#363943"),
-        ("TextPrimary", "#eceef2"),
-        ("TextSecondary", "#b6bbc4"),
-        ("TextMuted", "#8c929d"),
-        ("Accent", "#5b9cf6"),
-        ("AccentHover", "#7db1f8"),
-        ("AccentFg", "#0b1220"),
-        ("AccentTint", "#245b9cf6"),
-        ("StateReady", "#48b86e"),
-        ("StateListening", "#f0704f"),
-        ("StateThinking", "#e8ad3e"),
-        ("StateSpeaking", "#5b9cf6"),
-        ("StateStarting", "#9ba2ad"),
-        ("StateError", "#f2555d"),
-        ("StateErrorBg", "#2b1c20"),
-        ("RarityNormal", "#d9dce2"),
-        ("RarityMagic", "#8eaaf2"),
-        ("RarityRare", "#e7cf6f"),
-        ("RarityUnique", "#de8c4c"),
+        // Surfaces (Carbon & Cobalt)
+        ("BgFrame", "#0b0b0c"),
+        ("BgInset", "#0d0d0e"),
+        ("BgSidebar", "#121213"),
+        ("BgPanel", "#151516"),
+        ("BgCanvas", "#181819"),
+        ("BgComposer", "#1f2022"),
+        ("BgCard", "#232325"),
+        ("BgUserBubble", "#232325"),
+        ("BgHover", "#2b2b2e"),
+        ("BgActive", "#34353a"),
+
+        // Dividers, rims, and subtle fills
+        ("Divider", "#2b2b2e"),
+        ("BorderRim", "#3f3f44"),
+        ("FillKey", "#13F4F4F5"),
+        ("KeyFg", "#b4b6bd"),
+        ("FillTrack", "#34353a"),
+        ("Scrim", "#80000000"),
+
+        // Typography
+        ("TextPrimary", "#f4f4f5"),
+        ("TextSecondary", "#c8c9cd"),
+        ("TextMuted", "#97989f"),
+
+        // Studio Cobalt CTA + luminous cobalt ink
+        ("AccentCta", "#0e67b5"),
+        ("AccentCtaHover", "#1474c7"),
+        ("AccentCtaPressed", "#0b5394"),
+        ("AccentCtaFg", "#ffffff"),
+        ("AccentRim", "#2e8ae0"),
+        ("Accent", "#58aff8"),
+        ("AccentInk", "#58aff8"),
+        ("AccentHover", "#7ac1fa"),
+        ("AccentFg", "#0b1929"),
+        ("AccentTint", "#291476d2"),
+        ("AccentBorder", "#4d58aff8"),
+
+        // Semantic copilot states
+        ("StateReady", "#4ac487"),
+        ("StateListening", "#f27468"),
+        ("StateThinking", "#e8be6c"),
+        ("StateSpeaking", "#58aff8"),
+        ("StateStarting", "#9b9da6"),
+        ("StateError", "#f47179"),
+        ("StateErrorBg", "#32161a"),
+        ("StateErrorHoverBg", "#421d23"),
+        ("StateErrorPressedBg", "#261013"),
+        ("StateErrorBorder", "#61f47179"),
+
+        // PoE2 rarity tints
+        ("RarityNormal", "#e0e1e6"),
+        ("RarityMagic", "#85b8ff"),
+        ("RarityRare", "#ecd379"),
+        ("RarityUnique", "#ea9a5d"),
     ];
 
     private static readonly (string Key, string Expected)[] FontTokens =
@@ -70,6 +97,8 @@ public sealed class ThemeTokenTests
         ("Sp5", 20),
         ("Sp6", 24),
         ("Sp8", 32),
+        ("LaneMaxWidth", 780),
+        ("PageMaxWidth", 1080),
     ];
 
     private static readonly (string Key, double Expected)[] Radii =
@@ -79,6 +108,8 @@ public sealed class ThemeTokenTests
         ("RMd", 8),
         ("RLg", 10),
         ("RXl", 14),
+        ("R2Xl", 16),
+        ("RFull", 999),
     ];
 
     private static readonly string[] RequiredIcons =
@@ -182,6 +213,75 @@ public sealed class ThemeTokenTests
     }
 
     [Fact]
+    public void Carbon_and_cobalt_tokens_meet_wcag_aa_contrast_ratios()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            Application app = Application.Current ?? throw new InvalidOperationException("Application not initialised.");
+
+            Color GetColor(string key) => Assert.IsType<Color>(app.FindResource(key));
+
+            (string Label, string ForegroundKey, string BackgroundKey, double MinimumRatio)[] pairs =
+            [
+                ("Primary text on canvas", "TextPrimary", "BgCanvas", 12.0),
+                ("Primary text on card", "TextPrimary", "BgCard", 12.0),
+                ("Primary text on composer", "TextPrimary", "BgComposer", 12.0),
+                ("Primary text on user bubble", "TextPrimary", "BgUserBubble", 12.0),
+                ("Secondary text on canvas", "TextSecondary", "BgCanvas", 7.0),
+                ("Secondary text on card", "TextSecondary", "BgCard", 7.0),
+                ("Muted text on canvas", "TextMuted", "BgCanvas", 4.5),
+                ("Muted text on card", "TextMuted", "BgCard", 4.5),
+                ("Muted text on composer", "TextMuted", "BgComposer", 4.5),
+                ("White ink on Studio Cobalt CTA", "AccentCtaFg", "AccentCta", 4.5),
+                ("White ink on Studio Cobalt CTA hover", "AccentCtaFg", "AccentCtaHover", 4.5),
+                ("White ink on Studio Cobalt CTA pressed", "AccentCtaFg", "AccentCtaPressed", 4.5),
+                ("Cobalt ink on canvas", "AccentInk", "BgCanvas", 4.5),
+                ("Cobalt ink on card", "AccentInk", "BgCard", 4.5),
+                ("Cobalt ink on sidebar", "AccentInk", "BgSidebar", 4.5),
+                ("Legacy AccentFg on Accent", "AccentFg", "Accent", 4.5),
+                ("Ready state on canvas", "StateReady", "BgCanvas", 4.5),
+                ("Ready state on card", "StateReady", "BgCard", 4.5),
+                ("Listening state on canvas", "StateListening", "BgCanvas", 4.5),
+                ("Thinking state on canvas", "StateThinking", "BgCanvas", 4.5),
+                ("Speaking state on canvas", "StateSpeaking", "BgCanvas", 4.5),
+                ("Starting state on canvas", "StateStarting", "BgCanvas", 4.5),
+                ("Error state on canvas", "StateError", "BgCanvas", 4.5),
+                ("Error state on error surface", "StateError", "StateErrorBg", 4.5),
+                ("Error state on error hover surface", "StateError", "StateErrorHoverBg", 4.5),
+                ("Error state on card", "StateError", "BgCard", 4.5),
+                ("Keycap ink on sidebar", "KeyFg", "BgSidebar", 4.5),
+                ("Rarity normal on card", "RarityNormal", "BgCard", 4.5),
+                ("Rarity magic on card", "RarityMagic", "BgCard", 4.5),
+                ("Rarity rare on card", "RarityRare", "BgCard", 4.5),
+                ("Rarity unique on card", "RarityUnique", "BgCard", 4.5),
+            ];
+
+            foreach ((string label, string fgKey, string bgKey, double minimum) in pairs)
+            {
+                double ratio = ComputeContrastRatio(GetColor(fgKey), GetColor(bgKey));
+                Assert.True(
+                    ratio >= minimum,
+                    $"{label} ({fgKey} on {bgKey}) contrast ratio {ratio:F2}:1 is below {minimum:F1}:1.");
+            }
+        });
+    }
+
+    [Fact]
+    public void Primary_button_style_uses_studio_cobalt_cta_tokens()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            Application app = Application.Current ?? throw new InvalidOperationException("Application not initialised.");
+            Style style = Assert.IsType<Style>(app.FindResource("PrimaryButtonStyle"));
+            var setters = style.Setters.OfType<Setter>().ToDictionary(setter => setter.Property, setter => setter.Value);
+
+            Assert.Same(app.FindResource("AccentCtaBrush"), setters[Control.BackgroundProperty]);
+            Assert.Same(app.FindResource("AccentCtaFgBrush"), setters[Control.ForegroundProperty]);
+            Assert.Same(app.FindResource("AccentRimBrush"), setters[Control.BorderBrushProperty]);
+        });
+    }
+
+    [Fact]
     public void Tokens_match_design_md_typography_spacing_radii_and_shadow()
     {
         StaTestApplication.RunOnSta(() =>
@@ -212,6 +312,9 @@ public sealed class ThemeTokenTests
                 Assert.Equal(expected, radius.BottomRight);
                 Assert.Equal(expected, radius.BottomLeft);
             }
+
+            var userBubbleRadius = Assert.IsType<CornerRadius>(app.FindResource("RUserBubble"));
+            Assert.Equal(new CornerRadius(16, 16, 5, 16), userBubbleRadius);
 
             DropShadowEffect shadow = Assert.IsType<DropShadowEffect>(app.FindResource("ShadowPop"));
             Assert.Equal(Colors.Black, shadow.Color);
@@ -251,11 +354,15 @@ public sealed class ThemeTokenTests
             string[] styles =
             [
                 "PrimaryButtonStyle",
+                "SecondaryButtonStyle",
                 "QuietButtonStyle",
                 "DangerButtonStyle",
                 "IconButtonStyle",
                 "NavButtonStyle",
                 "PillButtonStyle",
+                "ComposerToolButtonStyle",
+                "SegmentedTabContainerStyle",
+                "SegmentedTabRadioButtonStyle",
                 "DarkTextBoxStyle",
                 "DarkMultilineTextBoxStyle",
                 "DarkComboBoxStyle",
@@ -263,6 +370,9 @@ public sealed class ThemeTokenTests
                 "DarkSliderStyle",
                 "DarkScrollViewerStyle",
                 "CardBorderStyle",
+                "ElevatedCardBorderStyle",
+                "FloatingComposerBorderStyle",
+                "UserBubbleBorderStyle",
                 "InsetWellStyle",
                 "ViewHeaderBorderStyle",
                 "FocusRingStyle",
@@ -384,6 +494,30 @@ public sealed class ThemeTokenTests
         }
 
         Assert.Empty(violations);
+    }
+
+    private static double ComputeContrastRatio(Color foreground, Color background)
+    {
+        double l1 = RelativeLuminance(foreground);
+        double l2 = RelativeLuminance(background);
+        double lighter = Math.Max(l1, l2);
+        double darker = Math.Min(l1, l2);
+        return (lighter + 0.05) / (darker + 0.05);
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linearize(byte channel)
+        {
+            double srgb = channel / 255.0;
+            return srgb <= 0.03928
+                ? srgb / 12.92
+                : Math.Pow((srgb + 0.055) / 1.055, 2.4);
+        }
+
+        return (0.2126 * Linearize(color.R))
+            + (0.7152 * Linearize(color.G))
+            + (0.0722 * Linearize(color.B));
     }
 
     private static IEnumerable<string> ExtractFontSizes(string content, Regex attribute, Regex setter)

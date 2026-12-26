@@ -242,27 +242,36 @@ public sealed class SettingsControllerUiTests
                     TimeSpan.FromSeconds(10),
                     logger: null,
                     controllerHotkeys: controllerService);
+                try
+                {
+                    Assert.True(window.HasControllerDiagnostics);
+                    Assert.Equal(UiState.Ready, window.ControllerDotState);
+                    Assert.Equal("Xbox Controller (Slot 1)", window.ControllerStatusLine);
+                    Assert.Equal("Buttons: none", window.ControllerButtonsLine);
 
-                Assert.True(window.HasControllerDiagnostics);
-                Assert.Equal(UiState.Ready, window.ControllerDotState);
-                Assert.Equal("Xbox Controller (Slot 1)", window.ControllerStatusLine);
-                Assert.Equal("Buttons: none", window.ControllerButtonsLine);
+                    // Invoke Loaded lifecycle cleanly without showing on primary monitor.
+                    window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                    FlushDispatcher(window);
+                    Assert.True(controllerService.HasRawInputSubscribers);
+                    Assert.True(controllerService.HasStatusSubscribers);
 
-                // Invoke Loaded lifecycle cleanly without showing on primary monitor.
-                window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
-                FlushDispatcher(window);
-                Assert.True(controllerService.HasRawInputSubscribers);
-                Assert.True(controllerService.HasStatusSubscribers);
+                    controllerService.RaiseRawInput(Pad(ControllerButtons.View | ControllerButtons.DpadUp, packet: 2));
+                    FlushDispatcher(window);
+                    Assert.Contains("View + D-Pad Up", window.ControllerButtonsLine, StringComparison.Ordinal);
+                    Assert.Contains(window.Lines, line => line.Contains("View + D-Pad Up", StringComparison.Ordinal));
 
-                controllerService.RaiseRawInput(Pad(ControllerButtons.View | ControllerButtons.DpadUp, packet: 2));
-                FlushDispatcher(window);
-                Assert.Contains("View + D-Pad Up", window.ControllerButtonsLine, StringComparison.Ordinal);
-                Assert.Contains(window.Lines, line => line.Contains("View + D-Pad Up", StringComparison.Ordinal));
-
-                window.Close();
-                FlushDispatcher(window);
-                Assert.False(controllerService.HasRawInputSubscribers);
-                Assert.False(controllerService.HasStatusSubscribers);
+                    window.Close();
+                    FlushDispatcher(window);
+                    Assert.False(controllerService.HasRawInputSubscribers);
+                    Assert.False(controllerService.HasStatusSubscribers);
+                }
+                finally
+                {
+                    if (window.IsVisible || controllerService.HasRawInputSubscribers || controllerService.HasStatusSubscribers)
+                    {
+                        window.Close();
+                    }
+                }
             });
         });
     }

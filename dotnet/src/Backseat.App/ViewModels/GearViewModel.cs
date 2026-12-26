@@ -115,6 +115,7 @@ public sealed class GearViewModel : ObservableObject, IDisposable
 {
     public const int FallbackSlotCount = 17;
     public const double DefaultSelfCopyWindowSeconds = 2.0;
+    public const string ToolbarHelperText = "Toggle Auto-equip to save items as you Ctrl+C in PoE2, or copy once and click Save from clipboard.";
     public const string ListeningLabelText = "Listening for Ctrl+C";
     public const string ListeningHintText = "Hover any equipped item in PoE2 and press Ctrl+C to update its slot";
     public const string IgnoredNonGearText = "Ignored non-gear item";

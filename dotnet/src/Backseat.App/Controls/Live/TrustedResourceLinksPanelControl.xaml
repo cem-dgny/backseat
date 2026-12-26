@@ -5,10 +5,34 @@
              Focusable="False"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True"
-             AutomationProperties.Name="Trusted resource links panel">
+             AutomationProperties.Name="Trusted sites panel">
+    <UserControl.Resources>
+        <StreamGeometry x:Key="IconGlobe">M 12 2 A 10 10 0 1 1 12 22 A 10 10 0 1 1 12 2 Z M 2 12 H 22 M 12 2 C 15.2 5.2 16.8 8.5 16.8 12 C 16.8 15.5 15.2 18.8 12 22 C 8.8 18.8 7.2 15.5 7.2 12 C 7.2 8.5 8.8 5.2 12 2 Z</StreamGeometry>
+        <StreamGeometry x:Key="IconExternalLink">M 14 4 H 20 V 10 M 10 14 L 20 4 M 18 13 V 19 A 2 2 0 0 1 16 21 H 5 A 2 2 0 0 1 3 19 V 8 A 2 2 0 0 1 5 6 H 11</StreamGeometry>
+
+        <Style x:Key="SiteRowDividerStyle" TargetType="{x:Type Border}">
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFirst}" Value="True">
+                    <Setter Property="BorderThickness" Value="0" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="SiteRowActionButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource IconButtonStyle}">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+        </Style>
+    </UserControl.Resources>
+
     <StackPanel>
         <TextBlock x:Name="DescriptionText"
-                   Text="Preferred wikis and build guide sites for this game (one URL per line). Backseat prefers these sources during web search and falls back to general results if a site blocks direct access."
+                   Text="Preferred wikis and build guide sites for this game. Backseat checks these first when searching online and falls back to general results if a site blocks access."
                    FontFamily="{StaticResource FontUi}"
                    FontSize="{StaticResource FsXs}"
                    Foreground="{StaticResource TextMutedBrush}"
@@ -38,7 +62,7 @@
                                VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock x:Name="StatelessNoticeText"
-                           Text="General Gaming is stateless. Switch to a game profile or use Add Game to save trusted resource links."
+                           Text="General Gaming is stateless. Switch to a game profile or use Add Game to save trusted sites."
                            Margin="0,6,0,0"
                            FontFamily="{StaticResource FontUi}"
                            FontSize="{StaticResource FsSm}"
@@ -54,7 +78,7 @@
                 Style="{StaticResource CardBorderStyle}"
                 Padding="14,12"
                 Visibility="{Binding ShowUnavailableNotice, Converter={StaticResource BoolToVisibilityConverter}}">
-            <TextBlock Text="Trusted resource links storage is not available in this session."
+            <TextBlock Text="Trusted sites storage is not available in this session."
                        FontFamily="{StaticResource FontUi}"
                        FontSize="{StaticResource FsSm}"
                        Foreground="{StaticResource TextSecondaryBrush}"
@@ -63,74 +87,305 @@
                        LineStackingStrategy="BlockLineHeight" />
         </Border>
 
-        <!-- Editor card (available named game profile) -->
-        <Border x:Name="EditorCard"
-                Style="{StaticResource CardBorderStyle}"
-                Padding="14,12"
-                Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVisibilityConverter}}">
-            <StackPanel>
-                <TextBox x:Name="LinksEditorBox"
-                         Style="{StaticResource DarkMultilineTextBoxStyle}"
-                         FontFamily="{StaticResource FontMono}"
-                         FontSize="{StaticResource FsXs}"
-                         Text="{Binding Content, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         MinHeight="130"
-                         MaxHeight="260"
-                         AcceptsReturn="True"
-                         TextWrapping="Wrap"
-                         HorizontalScrollBarVisibility="Disabled"
-                         VerticalScrollBarVisibility="Auto"
-                         AutomationProperties.Name="Trusted resource links" />
+        <!-- Main content (available named game profile) -->
+        <StackPanel x:Name="EditorCard"
+                    Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVisibilityConverter}}">
 
-                <TextBlock x:Name="LinksErrorText"
-                           Text="{Binding ErrorMessage}"
-                           Foreground="{StaticResource StateErrorBrush}"
-                           FontFamily="{StaticResource FontUi}"
-                           FontSize="{StaticResource FsXs}"
-                           TextWrapping="Wrap"
-                           Margin="0,8,0,0"
-                           Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}"
-                           AutomationProperties.LiveSetting="Polite" />
+            <!-- Structured sites list mode -->
+            <StackPanel x:Name="StructuredSitesPanel"
+                        Visibility="{Binding IsStructuredListVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Border x:Name="SitesListCard"
+                        Style="{StaticResource CardBorderStyle}"
+                        Padding="0">
+                    <StackPanel>
+                        <ItemsControl x:Name="SitesItemsControl"
+                                      ItemsSource="{Binding Sites}"
+                                      Focusable="False"
+                                      Visibility="{Binding HasSites, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource SiteRowDividerStyle}"
+                                            Padding="12,10">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
 
-                <WrapPanel Orientation="Horizontal"
-                           Margin="0,10,0,0">
-                    <Button x:Name="SaveLinksButton"
-                            Style="{StaticResource PrimaryButtonStyle}"
-                            Content="Save"
-                            Command="{Binding SaveCommand}"
-                            VerticalAlignment="Center"
-                            Margin="0,0,8,6"
-                            AutomationProperties.Name="Save trusted resource links"
-                            ToolTip="Save trusted resource links" />
-                    <Button x:Name="ResetLinksButton"
-                            Style="{StaticResource PillButtonStyle}"
-                            Content="Reset to default"
-                            Command="{Binding ResetToDefaultCommand}"
-                            VerticalAlignment="Center"
-                            Margin="0,0,8,6"
-                            AutomationProperties.Name="Reset trusted resource links to default"
-                            ToolTip="Restore shipped default resource links for this game" />
-                    <Button x:Name="DiscardLinksButton"
-                            Style="{StaticResource QuietButtonStyle}"
-                            Content="Discard"
-                            Command="{Binding DiscardChangesCommand}"
-                            Visibility="{Binding IsDirty, Converter={StaticResource BoolToVisibilityConverter}}"
-                            VerticalAlignment="Center"
-                            Margin="0,0,8,6"
-                            AutomationProperties.Name="Discard unsaved trusted resource links"
-                            ToolTip="Discard unsaved changes" />
-                    <TextBlock x:Name="LinksStatusText"
-                               Text="{Binding StatusText}"
+                                            <common:IconView Grid.Column="0"
+                                                             Icon="IconGlobe"
+                                                             Size="15"
+                                                             Foreground="{StaticResource AccentInkBrush}"
+                                                             VerticalAlignment="Top"
+                                                             Margin="0,2,10,0" />
+
+                                            <StackPanel Grid.Column="1"
+                                                        VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding DisplayTitle}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           LineHeight="18"
+                                                           LineStackingStrategy="BlockLineHeight" />
+                                                <TextBlock Text="{Binding Host}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,1,0,0"
+                                                           Visibility="{Binding ShowHostSubtitle, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                <TextBlock Text="{Binding Description}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           LineHeight="17"
+                                                           LineStackingStrategy="BlockLineHeight"
+                                                           Margin="0,3,0,0"
+                                                           Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="2"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Top"
+                                                        Margin="10,-3,-4,0">
+                                                <Button Style="{StaticResource SiteRowActionButtonStyle}"
+                                                        Command="{Binding OpenCommand}"
+                                                        ToolTip="{Binding OpenTooltip}"
+                                                        AutomationProperties.Name="{Binding OpenAutomationName}">
+                                                    <common:IconView Icon="IconExternalLink"
+                                                                     Size="13"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                </Button>
+                                                <Button Style="{StaticResource SiteRowActionButtonStyle}"
+                                                        Command="{Binding RemoveCommand}"
+                                                        ToolTip="{Binding RemoveTooltip}"
+                                                        AutomationProperties.Name="{Binding RemoveAutomationName}"
+                                                        Margin="2,0,0,0">
+                                                    <common:IconView Icon="IconClose"
+                                                                     Size="13"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock x:Name="EmptySitesNotice"
+                                   Text="No trusted sites yet. Add a wiki or guide site below."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   LineHeight="19"
+                                   LineStackingStrategy="BlockLineHeight"
+                                   Margin="14,16"
+                                   Visibility="{Binding ShowEmptySitesState, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Inline Add Site form -->
+                <Border x:Name="AddSiteCard"
+                        Style="{StaticResource CardBorderStyle}"
+                        Padding="12"
+                        Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Add a site"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,0,0,6" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="NewSiteUrlBox"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         FontSize="{StaticResource FsSm}"
+                                         MinHeight="34"
+                                         Padding="10,6"
+                                         Text="{Binding NewSiteUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         KeyDown="OnAddSiteKeyDown"
+                                         AutomationProperties.Name="New trusted site address" />
+                                <TextBlock Text="e.g. poe2db.tw"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="11,0,8,0"
+                                           IsHitTestVisible="False"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding NewSiteUrl, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+
+                            <Button x:Name="AddSiteButton"
+                                    Grid.Column="1"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Content="Add"
+                                    FontSize="{StaticResource FsSm}"
+                                    MinHeight="34"
+                                    Padding="12,5"
+                                    Margin="8,0,0,0"
+                                    Command="{Binding AddSiteCommand}"
+                                    AutomationProperties.Name="Add trusted site"
+                                    ToolTip="Add this site to your trusted list" />
+                        </Grid>
+
+                        <Grid Margin="0,6,0,0">
+                            <TextBox x:Name="NewSiteNoteBox"
+                                     Style="{StaticResource DarkTextBoxStyle}"
+                                     FontSize="{StaticResource FsXs}"
+                                     MinHeight="32"
+                                     Padding="10,5"
+                                     Text="{Binding NewSiteNote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     KeyDown="OnAddSiteKeyDown"
+                                     AutomationProperties.Name="Short description for new site" />
+                            <TextBlock Text="Short note (optional)"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="11,0,8,0"
+                                       IsHitTestVisible="False"
+                                       TextTrimming="CharacterEllipsis"
+                                       Visibility="{Binding NewSiteNote, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                        </Grid>
+
+                        <TextBlock x:Name="AddSiteErrorTextBlock"
+                                   Text="{Binding AddSiteErrorText}"
+                                   Foreground="{StaticResource StateErrorBrush}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,6,0,0"
+                                   Visibility="{Binding HasAddSiteError, Converter={StaticResource BoolToVisibilityConverter}}"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Raw list edit mode (power-user escape hatch) -->
+            <Border x:Name="RawEditorPanel"
+                    Style="{StaticResource CardBorderStyle}"
+                    Padding="12"
+                    Visibility="{Binding IsEditingRawList, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel>
+                    <TextBlock Text="One site per line. Lines starting with # are kept as comments."
                                FontFamily="{StaticResource FontUi}"
                                FontSize="{StaticResource FsXs}"
                                Foreground="{StaticResource TextMutedBrush}"
                                TextWrapping="Wrap"
-                               VerticalAlignment="Center"
-                               Margin="0,0,0,6"
-                               Visibility="{Binding StatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}"
+                               Margin="0,0,0,8" />
+
+                    <TextBox x:Name="LinksEditorBox"
+                             Style="{StaticResource DarkMultilineTextBoxStyle}"
+                             FontFamily="{StaticResource FontMono}"
+                             FontSize="{StaticResource FsXs}"
+                             Text="{Binding Content, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             MinHeight="140"
+                             MaxHeight="280"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             HorizontalScrollBarVisibility="Disabled"
+                             VerticalScrollBarVisibility="Auto"
+                             AutomationProperties.Name="Raw trusted sites list" />
+
+                    <TextBlock x:Name="LinksErrorText"
+                               Text="{Binding ErrorMessage}"
+                               Foreground="{StaticResource StateErrorBrush}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0"
+                               Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}"
                                AutomationProperties.LiveSetting="Polite" />
-                </WrapPanel>
-            </StackPanel>
-        </Border>
+
+                    <WrapPanel Orientation="Horizontal"
+                               Margin="0,10,0,0">
+                        <Button x:Name="SaveLinksButton"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Content="Save"
+                                Command="{Binding SaveCommand}"
+                                VerticalAlignment="Center"
+                                Margin="0,0,8,6"
+                                AutomationProperties.Name="Save trusted sites"
+                                ToolTip="Save trusted sites" />
+                        <Button x:Name="DiscardLinksButton"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Content="Discard"
+                                Command="{Binding DiscardChangesCommand}"
+                                Visibility="{Binding IsDirty, Converter={StaticResource BoolToVisibilityConverter}}"
+                                VerticalAlignment="Center"
+                                Margin="0,0,8,6"
+                                AutomationProperties.Name="Discard unsaved trusted sites changes"
+                                ToolTip="Discard unsaved changes" />
+                        <TextBlock x:Name="LinksStatusText"
+                                   Text="{Binding StatusText}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,0,6"
+                                   Visibility="{Binding StatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Calm footer row -->
+            <WrapPanel Orientation="Horizontal"
+                       Margin="0,10,0,0">
+                <Button x:Name="ResetLinksButton"
+                        Style="{StaticResource PillButtonStyle}"
+                        Content="Restore default sites"
+                        Command="{Binding ResetToDefaultCommand}"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,6"
+                        AutomationProperties.Name="Restore default sites"
+                        ToolTip="Restore default sites" />
+                <Button x:Name="ToggleRawListButton"
+                        Style="{StaticResource QuietButtonStyle}"
+                        Content="{Binding RawListToggleText}"
+                        Command="{Binding ToggleRawListCommand}"
+                        FontSize="{StaticResource FsXs}"
+                        Foreground="{StaticResource TextMutedBrush}"
+                        Padding="8,4"
+                        MinHeight="26"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,6"
+                        AutomationProperties.Name="{Binding RawListToggleText}"
+                        ToolTip="{Binding RawListToggleText}" />
+                <TextBlock x:Name="StructuredStatusText"
+                           Text="{Binding StatusText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,0,6"
+                           Visibility="{Binding ShowStructuredStatus, Converter={StaticResource BoolToVisibilityConverter}}"
+                           AutomationProperties.LiveSetting="Polite" />
+            </WrapPanel>
+            <TextBlock x:Name="StructuredErrorText"
+                       Text="{Binding ErrorMessage}"
+                       Foreground="{StaticResource StateErrorBrush}"
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsXs}"
+                       TextWrapping="Wrap"
+                       Margin="0,2,0,0"
+                       Visibility="{Binding ShowStructuredError, Converter={StaticResource BoolToVisibilityConverter}}"
+                       AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
     </StackPanel>
 </UserControl>
