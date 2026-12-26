@@ -11,8 +11,8 @@ The shipped desktop app is a pure WPF application on .NET 10. You do not need Py
 **Prerequisites**
 
 - Windows 10/11 x64
-- NVIDIA GPU with CUDA 13 runtime DLLs for GPU speech, or select `CPU` under **Settings -> Voice & Audio -> Advanced** for CPU-only speech (no CUDA needed)
-- An AI provider. Existing `agy`, `claude`, `codex`, or `omp` installs are detected automatically. On a brand-new PC, the **First-Run Setup Wizard** can download and sign in the official Codex helper with your ChatGPT Plus, Pro, Team, or Enterprise plan, or save an optional free Gemini / OpenAI / OpenRouter API key. You can also install and sign in to a subscription CLI yourself
+- NVIDIA GPU with CUDA 13 runtime DLLs for **NVIDIA CUDA (GPU)** speech, or select **CPU** under **Settings -> Voice & Audio -> Advanced** for CPU-only speech (no CUDA needed)
+- An AI provider. On a brand-new PC, the 5-step **First-Run Setup Wizard** lets you connect via ChatGPT sign-in, an already-installed subscription CLI (Gemini Antigravity, Claude Code, Codex, or Oh My Pi), or a free or paid API key (Google Gemini, OpenRouter, or OpenAI). Existing installs are detected automatically
 - For development: .NET 10 SDK with the .NET desktop development workload (Visual Studio 2022 17.14+ or newer)
 
 **Launch**
@@ -27,6 +27,7 @@ Backseat.App.exe --config <path>          # use a specific config.toml
 Backseat.App.exe --profile <game>         # start on a specific profile
 Backseat.App.exe --list-devices           # list mic / speaker devices
 Backseat.App.exe --test-hotkeys [seconds] # live hotkey diagnostics (default 10 s)
+Backseat.App.exe --fresh-onboarding       # open the full setup wizard on launch
 Backseat.App.exe --version                # print the application version
 Backseat.App.exe --help                   # print usage and exit
 ```
@@ -35,21 +36,28 @@ When you run these from a terminal, the app attaches to that console and prints 
 
 On first run, the app resolves the repository root from the working directory or executable location, copies `config.example.toml` to `config.toml` if needed, and downloads the Kokoro voices and Whisper `large-v3-turbo-q5_0` GGML model to `%LOCALAPPDATA%\game-copilot\models\`. If CUDA 13 is present but cuDNN 9 is missing and TTS uses the default `kokoro` engine with `cuda`, the app downloads NVIDIA's cuDNN 9.29.0.40 CUDA 13 archive into `%LOCALAPPDATA%\game-copilot\runtime\cudnn9-cuda13` automatically. When STT and TTS are both set to `cpu`, or when a CPU-only TTS engine (`tts.engine = "pocket_tts"` or `"supertonic"`) is selected, startup skips CUDA discovery and cuDNN setup entirely; when `tts.device = "cpu"`, cuDNN 9 is not installed or registered. If CUDA cannot initialize, speech engines fall back to CPU and show the active device in Settings and logs. Tap-to-talk VAD uses a separate ~2 MB Silero model cached under `%LOCALAPPDATA%\game-copilot\models\vad\silero_vad.onnx`, downloaded only when tap mode with `silence_detector = "vad"` is active.
 
-**First-Run Setup Wizard & AI Providers**
+**First-Run 5-Step Setup Wizard**
 
-On a brand-new PC with no installed coding assistant and no saved API key, Backseat opens a calm **First-Run Setup Wizard** over the main window while voice models prepare in the background. Existing users who already have `agy`, `claude`, `codex`, `omp`, or a saved API key never see the wizard and boot straight into Live. You can reopen it anytime from **Settings -> AI & Model -> Run setup wizard**.
+On a fresh install, Backseat opens a calm 5-step **Setup Wizard** over the main window while local voice models prepare in the background. You can step through all five stages at your own pace, click **Skip** at any time to jump straight to Live, or re-run the wizard anytime from **Settings -> System & Health -> Run setup wizard** (or by launching `Backseat.App.exe --fresh-onboarding`). You can also reopen AI setup from **Settings -> AI & Model -> Run setup wizard**.
 
-The wizard offers three plain-English choices (zero CLI, PATH, or terminal jargon required):
+1. **Step 1: AI** - Pick whichever AI option fits your setup (you can switch providers anytime in Settings with zero restart):
+   - **Sign in with ChatGPT:** Works with ChatGPT Plus, Pro, Team, or Enterprise plans. Backseat downloads OpenAI's official standalone Codex helper (`codex.exe`, about 133 MB) into `%LOCALAPPDATA%\game-copilot\runtimes\codex\`, verifies its exact byte length and SHA-256 checksum before extracting it, and opens your browser to sign in. Backseat never sees or stores your password or OpenAI auth tokens, makes no global `PATH` edits, and needs no admin rights. If a VPN or firewall blocks the browser redirect, choose **Use device code instead** to sign in with a one-time code.
+   - **Use Gemini (Antigravity), Claude Code, or Codex:** One click auto-detects already-installed Antigravity (`agy`), Claude Code (`claude`), Codex (`codex`, including the app-managed copy), or Oh My Pi (`omp`) subscriptions and connects the one you choose.
+   - **Use a free or paid API key:** Start free with Google Gemini, or use OpenRouter or OpenAI (with an optional custom API base URL for compatible gateways). Paste a key and click **Test & Connect**. Keys are stored only in **Windows Credential Manager**, never in `config.toml`, `.backseat-ui-state.json`, saved notes, Soul, chat logs, or diagnostics, and any accidental key text in logs is redacted. Free Google AI Studio Gemini keys have daily and per-minute limits that vary by model and reset at midnight Pacific Time, and Google's unpaid tier may review inputs to improve its models; the wizard notes this next to the link to get a key. **Google Search grounding** is off by default because newer Gemini keys need a billed Google AI Studio project for Search grounding; enable it under **Settings -> AI & Model** only if you have billing attached.
+   - You can also click **Set up game & voice first** to configure the rest of the wizard before connecting an AI provider.
+2. **Step 2: Game** - Choose what you are playing:
+   - **Path of Exile 2 (Full companion):** Automatically detects your `Client.txt` game log (with **Browse...** / **Change...** if your install is in a custom folder) and enables **Auto-stage copied items (Ctrl+C)** (**Recommended**, on by default for fresh PoE2 setup) so items you copy with `Ctrl+C` attach automatically to your next question. You can also optionally add a build guide right away by pasting a public Mobalytics PoE2 build URL and clicking **Download**, clicking **Upload guide file** to import a local guide file, or expanding **How do I get a build file?** for a quick copyable formatting prompt.
+   - **Another game:** Enter any game name (or click a quick-fill suggestion like Elden Ring, Diablo IV, or Factorio) to create a dedicated profile with saved notes and tailored coaching.
+   - **General Gaming:** Fast spoken or typed answers for any game with no saved memory between sessions.
+3. **Step 3: Voice** - Select your microphone **Input device**, run a quick **Test mic** check with the live level bar, and pick a 100% local voice engine (**Kokoro-82M**, **Kyutai Pocket TTS**, or **Supertonic 3**, with inline **Download** and **Test voice** buttons plus a spoken language selector for Supertonic 3). Prefer silent text on a second monitor? Flip on **Text-only for now (mute spoken replies)**.
+4. **Step 4: Controls** - Review the four core keyboard shortcuts (`F8` **Talk (Hands-free)**, `F9` **Talk + Screenshot**, `Ctrl+F9` **Screenshot only**, and `Ctrl+F10` **Stage clipboard item**, plus `Ctrl+Shift+X` to stop speech mid-sentence). If you play on a gamepad, toggle **Enable controller chords**, pick your button icon style (**Auto**, **Xbox**, **PlayStation**, or **Nintendo**), and use the safe 4-chord preset (`View + D-Pad Up / Right / Down / Left`).
+5. **Step 5: Personalize** - Launch straight into Live with a **Recommended** 3-to-4-question voice or chat check-in (**Personalize \<Game\>**) so Backseat learns your experience, playstyle, and goals, or click **Skip to Live** to jump right in. Once personalization is done or skipped, an empty Live screen shows clickable **Try asking** starter prompt chips so you can test Backseat with a single click.
 
-1. **Sign in with ChatGPT (Plus, Pro, Team, or Enterprise):** Backseat downloads OpenAI's official standalone Codex helper (`codex.exe`, about 133 MB) into `%LOCALAPPDATA%\game-copilot\runtimes\codex\`, verifies its exact byte length and SHA-256 checksum before extracting it, and opens your browser to sign in with ChatGPT. Backseat never sees or stores your password or OpenAI auth tokens, makes no global `PATH` edits, and needs no admin rights. Free ChatGPT accounts are rejected by OpenAI's Codex backend, and Team or Enterprise workspaces need admin permission for Codex; the wizard explains both cases in plain English and points you to the free Gemini key option. If a VPN or firewall blocks the browser redirect, choose **Sign in with a one-time code** instead.
-2. **Use an optional API key (free Google Gemini tier or paid OpenAI / OpenRouter):** Paste a key into the single box and click **Test & Connect**. Keys are stored only in **Windows Credential Manager**, never in `config.toml`, `.backseat-ui-state.json`, `MEMORY.md`, `SOUL.md`, chat logs, or diagnostics, and any accidental key text in logs is redacted. A free Google AI Studio Gemini key has daily and per-minute limits that vary by model and reset at midnight Pacific Time, and Google's unpaid tier may review inputs to improve its models; the wizard shows this note beside the direct link to get a key. **Google Search grounding** is off by default because newer Gemini keys need a billed Google AI Studio project for Search grounding; enable it under **Settings -> AI & Model** only if you have billing attached. OpenAI and OpenRouter keys work the same way, with an optional custom API base URL for compatible gateways.
-3. **Already have a coding assistant installed?** One click auto-detects existing Antigravity (`agy`), Claude Code (`claude`), Codex (`codex`, including the app-managed copy), or Oh My Pi (`omp`) installs and connects the one you pick.
-
-Choose **Skip for now** at any time to go straight to Live; the wizard stays reopenable from Settings. Switching between any subscription CLI (`agy`, `claude`, `codex`, `omp`) and any optional HTTP API provider (`gemini`, `openai`, `openrouter`), toggling Gemini Search grounding, and changing `api_base_url` all apply live with zero restart. If a selected provider fails to start (for example a missing API key), Backseat still opens to Live with a recoverable hint pointing to **Settings -> AI & Model** or the setup wizard, and the old backend keeps working when a switch fails.
+Switching between any subscription CLI (`agy`, `claude`, `codex`, `omp`) and any HTTP API provider (`gemini`, `openai`, `openrouter`), toggling Gemini Search grounding, and changing `api_base_url` all apply live with zero restart. If a selected provider fails to start (for example a missing API key), Backseat still opens to Live with a recoverable hint pointing to **Settings -> AI & Model** or the setup wizard, and the previous backend stays ready when a switch fails.
 
 **Portable Windows release**
 
-Run `powershell -ExecutionPolicy Bypass -File scripts/publish-dotnet.ps1` to produce `dist/Backseat-win-x64/` and `dist/Backseat-<version>-win-x64.zip` (the script prints the SHA256 checksum, file count, staged and zip sizes, and mode). Extract the zip to any folder outside the repository and run `Backseat.App.exe`. On first launch the app uses the bundled `config.example.toml` to create `config.toml` if it is missing, finds `profiles/poe2.md` and `profiles/general.md` next to the executable, and stores logs, cuDNN 9, and Whisper/Kokoro caches under `%LOCALAPPDATA%\game-copilot`. If the release was built with `-SelfContained:$false`, install the .NET 10 Desktop Runtime first; the default self-contained zip has no runtime prerequisite. The First-Run Setup Wizard handles first-time AI setup when no CLI or API key exists. `agy` must be installed and signed in for the default provider; for `claude`, `codex`, or `omp`, install and sign in to that CLI, or use the wizard to install the managed Codex helper or save a Gemini, OpenAI, or OpenRouter API key. Backseat never edits global tool configs.
+Run `powershell -ExecutionPolicy Bypass -File scripts/publish-dotnet.ps1` to produce `dist/Backseat-win-x64/` and `dist/Backseat-<version>-win-x64.zip` (the script prints the SHA256 checksum, file count, staged and zip sizes, and mode). Extract the zip to any folder outside the repository and run `Backseat.App.exe`. On first launch the app uses the bundled `config.example.toml` to create `config.toml` if it is missing, finds `profiles/poe2.md` and `profiles/general.md` next to the executable, and stores logs, cuDNN 9, and speech model caches under `%LOCALAPPDATA%\game-copilot`. If the release was built with `-SelfContained:$false`, install the .NET 10 Desktop Runtime first; the default self-contained zip has no runtime prerequisite. The 5-step Setup Wizard walks through AI, game, voice, controls, and personalization on first launch. Backseat never edits global tool configs.
 
 **Startup checklist and downloads**
 
@@ -106,10 +114,10 @@ Press `Ctrl+C` in the terminal to quit.
 | `F9` (hold) | Talk + Screenshot: ask by voice + screenshot of the active monitor, plus any staged screenshots and staged clipboard items |
 | `Ctrl+F9` | Stage a screenshot for the next `F8` or `F9` question |
 | `Ctrl+F10` | Stage the current clipboard (for example a PoE2 `Ctrl+C` item) for the next `F8` or `F9` question |
-| `Ctrl+Shift+G` | Save the `Ctrl+C` item on the clipboard as equipped gear (PoE2) |
 | `Ctrl+Shift+P` | Switch to the next game profile (fresh chat, spoken confirmation) |
 | `Ctrl+Shift+R` | Clear chat: clear the current chat history and start fresh context for the current profile, handoff archived, staged items dropped |
 | `Ctrl+Shift+X` | Stop speaking (during conversation mode it interrupts the reply and re-arms the mic) |
+| `Ctrl+Shift+G` *(optional)* | Save hovered gear: save the `Ctrl+C` item on the clipboard as equipped gear (PoE2); hidden from the Gear UI and available under **Settings -> Hotkeys -> More hotkeys** |
 
 `hotkeys.conversation` defaults to `F8` for Talk and `hotkeys.ptt_vision` defaults to `F9` for Talk + Screenshot. `hotkeys.ptt_clipboard` (labeled **Voice + Clipboard** in Settings, an optional live clipboard grab) is unbound by default (`""`); bind it or clear it under **Settings -> Hotkeys -> More hotkeys**. F8 Talk and F9 Talk + Screenshot already attach staged clipboard items automatically without reading unstaged clipboard text, and existing `config.toml` files that set `ptt_clipboard = "F10"` keep working and display cleanly. `hotkeys.ptt_voice_only` (optional voice-only hold-to-talk) and `hotkeys.compact_session` (**Compact chat**) are also unbound by default (`""`); bind `ptt_voice_only` under **More hotkeys**. In that same **More hotkeys** group, `reset_memory` appears as **Clear chat** (`Ctrl+Shift+R` by default). Existing `config.toml` files that explicitly bind `ptt_voice_only = "F8"` without a `conversation` key upgrade safely: `conversation` defaults to `""` with a warning until you rebind it in Settings.
 
@@ -142,9 +150,9 @@ Backseat saves window size, position, maximized state, Companion visibility and 
 The desktop app uses a compact left rail with up to three top-level destinations: **Live**, **Character** (PoE2 profiles only), and **Settings**. On generic profiles the rail hides **Character**, and switching to a generic profile from Character returns to Live.
 
 - **Live**: conversation stream, voice/typed composer, status dock, and a resizable **Companion** panel. Drag the splitter between chat and Companion to resize from `260px` to `520px` (default `320px`); double-click or press `Home` to reset, and the width persists in `.backseat-ui-state.json`. Below `880px` wide, Companion becomes a right-aligned overlay drawer with a scrim; `Escape` steps back from a sub-view to the Companion overview, then dismisses the drawer.
-- **Live Companion**: grouped rows for **Session & Model**, **Path of Exile 2** (PoE2 only), **Build Guide**, **Equipped Gear** (PoE2 only), **Memory**, and **Session Handoff**. Each row drills into an in-panel sub-view with a `< Companion / ...` header.
-- **Character**: pure in-game structured state. PoE2 profiles show **Gear**, **Skills & gems**, **Passives**, and **Build Guide** (Tab 4); generic profiles keep legacy loadout data under **Loadout**, but **Character** is hidden from the nav rail. Soul, Memory, Session Handoff, Notes, and PoB2 chrome are not part of Character.
-- **Settings**: grouped Orca-style overview (`MaxWidth="760"`) with drill-in sub-pages: **AI & Model**, **Soul**, **Voice & Audio**, **Hotkeys**, **Games & Profiles**, and **System & Health**. Settings auto-save; the header shows `Changes save automatically`, `Saving...`, `Saved`, `Reset to defaults`, `Restart needed`, or `Not saved`, and `Escape` returns from a sub-page to Settings overview (or cancels an inline confirmation or keybind capture). Every editable Settings page (as well as **Soul** and per-game **Trusted resource links**) includes a **Reset to defaults** button to restore shipped defaults for just that section without affecting other sections.
+- **Live Companion**: organized into two grouped sections. **Live context** holds **Session**, **Path of Exile 2** (PoE2 only), **Build Guide**, and **Equipped Gear** (PoE2 only). **Notes & continuity** holds **Saved Notes**, **Session Handoff**, and **Trusted Sites**. Each row drills into an in-panel sub-view with a `< Companion / ...` header.
+- **Character**: pure in-game structured state. PoE2 profiles show **Gear**, **Skills & gems**, **Passives**, and **Build Guide** (Tab 4); generic profiles keep legacy loadout data under **Loadout**, but **Character** is hidden from the nav rail. Soul, Saved Notes, Session Handoff, and PoB2 chrome are not part of Character.
+- **Settings**: grouped overview (`MaxWidth="760"`) with drill-in sub-pages: **AI & Model**, **Soul**, **Voice & Audio**, **Hotkeys**, **Games & Profiles**, and **System & Health** (which includes **Appearance**, **Window & tray**, **Local engines**, and **Setup wizard**). Settings auto-save; the header shows `Changes save automatically`, `Saving...`, `Saved`, `Reset to defaults`, `Restart needed`, or `Not saved`, and `Escape` returns from a sub-page to Settings overview (or cancels an inline confirmation or keybind capture). Every editable Settings page includes a **Reset to defaults** button to restore shipped defaults for just that section without affecting other sections (**Soul** uses **Reset Soul**, and **Trusted Sites** uses **Restore default sites**).
 
 **Tap-to-talk**
 
@@ -197,9 +205,9 @@ Enable **Controller hotkeys** under **Settings -> Hotkeys -> Controller** (`[con
 3. Hover item 2 and press `Ctrl+C`.
 4. Ask with `F8` (Talk) or hold `F9` (Talk + Screenshot): "Which of these two is better?"
 
-**Auto-stage copied items (opt-in)**
+**Auto-stage copied items**
 
-Turn on **Auto-stage copied items** under **Settings -> Games & Profiles -> Path of Exile 2**, or set `[poe2] auto_stage_copied_items = true` in `config.toml`. It is off by default and applies live without restart.
+**Auto-stage copied items (Ctrl+C)** is marked **Recommended** and turned on by default when you choose Path of Exile 2 in the First-Run Setup Wizard. You can toggle it anytime under **Settings -> Games & Profiles -> Path of Exile 2**, or set `[poe2] auto_stage_copied_items = true` in `config.toml`; changes apply live without restart.
 
 While enabled on a PoE2 profile (and with `[poe2] enabled = true`), each valid `Ctrl+C` PoE2 item tooltip is staged automatically. Copy item A, item B, then item C and all three are queued in the staging tray back-to-back, so one `F8` or `F9` question or typed chat can compare them without pressing `Ctrl+F10` for each drop.
 
@@ -236,19 +244,20 @@ Area level drives the match when present (1 to 16 Act 1, 17 to 32 Act 2, 33 to 4
 
 No card and no dock layout shift appear when the clipboard is not an equippable PoE2 item. The comparison runs locally with no LLM calls.
 
-**Edit your build or notes**
+**Edit or swap your build guide**
 
-Open `profiles/poe2.md` and edit it freely (your class, build, skill gems, target gear, and rules). Changes are picked up whenever a new chat starts (startup, `Ctrl+Shift+P`, `Ctrl+Shift+R`, Compact, or an automatic reset). The build guide is yours alone: the agent never edits it. You can also edit prompts and profiles in the app; see **Managing Game Profiles** below.
+Manage your build guide right inside **Character -> Build Guide** (add, import, paste, or click **Edit text** / **Preview**), or edit `profiles/poe2.md` directly if you prefer a text editor. Your build guide is yours alone: Backseat never edits it. Whenever you swap or update your active build guide, Backseat keeps your visible chat history on screen and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes so future advice immediately reflects your updated guide (unlike **Clear chat history**, which archives the chat and clears the screen). See **Adding a Build Guide** and **Managing Game Profiles** below.
 
-## Voice Gear Saves & Swap Slots
+## Equipped Gear & Swap Slots
 
-You can save gear without leaving the action. Three paths write to the same Gear Locker (`profiles/<key>_gear.md`):
+Keep your equipped PoE2 gear up to date so Backseat can compare drops against what you actually wear. Two simple paths save to the same Gear Locker (`profiles/<key>_gear.md`):
 
-- **`Ctrl+Shift+G`**: copy an equipped item with `Ctrl+C`, then press `Ctrl+Shift+G`.
-- **`F9` tooltip screenshot**: hold `F9` (Talk + Screenshot) while hovering an item tooltip and say "I just equipped this wand" or "I just replaced my main weapon with this wand". Backseat reads the tooltip and saves the item to the matching slot.
-- **Copied item**: press `Ctrl+C` on the item (staged automatically on PoE2 or manually with `Ctrl+F10`), then ask with `F8` (Talk) or `F9` (Talk + Screenshot) and say "I just equipped this".
+- **Option A: Quick clipboard save (Gear tab):** Hover an equipped item in PoE2 and press `Ctrl+C`, then click **Save from clipboard** on **Character -> Gear**. To save several slots in a row, toggle **Auto-equip on Ctrl+C** on the Gear tab and hover-copy each equipped piece in-game; Backseat saves each item automatically and shows a status banner with one-click **Undo**.
+- **Option B: Update via Backseat chat:** Copy an item in PoE2 with `Ctrl+C` (staged automatically when auto-stage is on, or manually with `Ctrl+F10`), or hold `F9` (Talk + Screenshot) while hovering an item tooltip, and ask Backseat in chat to update your gear, for example `"Update my gear with this copied item"` or `"I just equipped this wand"`.
 
-Voice saves confirm in the Live chat as a chip such as "Updated Weapon -> Brimstone Weaver" with an **Undo** button. Rings and charms fill their numbered slots automatically; currency, gems, and other non-equippable items are rejected with the error cue.
+*Power-user hotkey note:* `Ctrl+Shift+G` is no longer shown in the Gear UI to keep the workflow simple, but it remains available as an optional global binding (**Save hovered gear**) under **Settings -> Hotkeys -> More hotkeys** if you want a dedicated keybind.
+
+Chat and voice saves confirm in Live as a chip such as `"Updated Weapon -> Brimstone Weaver"` with an **Undo** button. Rings and charms fill their numbered slots automatically; currency, gems, and other non-equippable items are rejected cleanly.
 
 **Weapon Set 2 swap slots**
 
@@ -262,20 +271,30 @@ Ask by voice, for example "take my second ring out", or remove the slot in the C
 
 The **Character** view holds persistent in-game state for PoE2 profiles. Everything here survives restarts, is reloaded into every new chat, and can be edited by voice or by hand.
 
-- **Gear**: the Gear tab shows your equipped slots from `profiles/<key>_gear.md`, including `Weapon Swap` and `Offhand Swap`. Remove or replace items here; changes are undoable.
+- **Gear**: shows your equipped slots, including `Weapon Swap` and `Offhand Swap`. Use **Save from clipboard** or toggle **Auto-equip on Ctrl+C** to save copied PoE2 items, click **Ask about this item** to stage a saved item into Live chat, or remove and replace slots here; every change is undoable.
 - **Skills & gems**: active skills, spirit gems (persistent buffs that reserve Spirit), meta gems, their supports, and optional levels. When you show the full Skills panel (`G`) in an `F9` question and `memory.auto_capture` is on, Backseat can capture the panel automatically and show a confirmation chip. You can also ask "save my skills" or edit rows inline (add, edit, remove) in the Character view. Only supports that are actually socketed are recorded; nothing is inferred from the build guide.
 - **Passives**: Keystones, Notables grouped by Weapon Set 1 and Weapon Set 2, and Ascendancy nodes, with add and remove controls. You can save them from a passive tree screenshot or by voice.
-- **Build Guide**: Tab 4 embeds the full guide workspace with guide pills, import and replace, the Markdown editor, inline two-step remove confirmation, and Save. **Live Companion -> Build Guide** shows the matched stage and an **Open full guide** link to this tab.
-- **Generic profiles**: **Character** is hidden from the nav rail. Legacy goals, notes, and loadout rows remain stored in `profiles/<key>_character.json` and can still be edited through `backseat-mem` or voice; durable conversational memory lives under **Live Companion -> Memory**.
+- **Build Guide**: Tab 4 embeds the full build guide workspace with saved guide pills, **Add guide** and **Replace** (upload a guide file or paste build notes), **Edit text** and **Preview**, inline two-step **Remove** confirmation, and **Save**. Swapping or updating an active guide keeps your visible Live chat history and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes. **Live Companion -> Build Guide** shows the matched campaign/endgame stage and an **Open full guide** link to this tab.
+- **Generic profiles**: **Character** is hidden from the nav rail. Legacy goals, notes, and loadout rows remain stored in `profiles/<key>_character.json` and can still be edited through `backseat-mem` or voice; durable conversational notes live under **Live Companion -> Saved Notes**.
 - **Path of Building 2**: parked and hidden by default. There is no Character card, no Settings **PoB2 build XML** row, no file watcher, and no prompt injection. The parser and build service remain compiled behind an internal seam for a later batch.
 
-### Soul, Memory, and Session Handoff
+### Soul, Saved Notes, and Session Handoff
 
-- **Soul** lives under **Settings -> Soul**. It edits the global owner-controlled `SOUL.md` next to `config.toml` (gitignored): coach personality, voice brevity, honesty rules, spoiler posture, and hard "Never" guardrails. The template is seeded once on first run and an existing `SOUL.md` is never overwritten. Backseat cannot edit `SOUL.md`; it is injected as `[SOUL]` ahead of the profile prompt. Use **Save** or inline two-step **Reset to default**; changes hot-inject into the active chat on the next turn without clearing history. `Escape` cancels an inline confirmation, then returns to Settings overview.
-- **Updated default Soul guidance**: the default `SOUL.md` now states that Backseat sees only on-demand screenshots, clipboard text or items, voice or typed questions, and saved context, never a live gameplay video feed. Existing users who want that updated on-demand-screenshot guidance in their local `SOUL.md` can use **Reset to default** in **Settings -> Soul** or add the note manually. The system prompt always includes a short input-modality grounding line, so Backseat never assumes live video even with a customized `SOUL.md`.
-- **Memory** lives under **Live Companion -> Memory** and browses this game's two-tier memory under `profiles/memory/<safe-key>/` (gitignored): Tier 1 `MEMORY.md` is an always-loaded dated index (`- YYYY-MM-DD <fact>`, newest first, capped at 40 lines, 200 characters per fact, and 6 KB) shown as fact rows with inline **Forget** and **Add fact**; Tier 2 `<topic>.md` deep notes and `journal/YYYY-MM.md` monthly milestones are read and edited on demand, never injected every turn. Search filters across the whole memory tree. **Personalize memory** starts the adaptive interview, and **Undo last** reverts the most recent undoable memory revision. Every mutation is also undoable from a Live chip. **General Gaming** (`general`) is a lightweight stateless drop-in mode that never saves memory or prompts to personalize; its Companion Memory row shows **Stateless** and opens a one-step **Add a game** box whenever you want per-game Memory and tailored coaching.
+- **Soul** lives under **Settings -> Soul**. It controls Backseat's shared coaching personality across all games, and only you can edit it (Backseat can never modify your Soul). By default it opens a clean visual editor with structured chips:
+  - **Tone**: `Calm & Direct`, `Hype & Friendly`, or `Dry & Tactical`
+  - **Reply length**: `Short voice`, `Balanced`, or `Detailed`
+  - **Spoiler guard**: `No spoilers`, `Light hints`, or `Full info`
+  - **Coaching focus** (optional multi-select): `Builds & Gear`, `Boss Mechanics`, `Economy & Crafting`, `Story & Quests`
+  - **Custom instructions**: a plain-text box for any personal rules (for example, reminding you to cap chaos resistance before red maps)
+  Click **Save** to apply changes live on the next turn without clearing chat history, or use inline two-step **Reset Soul** to restore defaults. Power users can also click the quiet **Edit raw text** link (and **Back to visual editor**) or **Open file** at the bottom to inspect the underlying `SOUL.md` next to `config.toml`. `Escape` cancels an inline confirmation, then returns to Settings overview.
+- **On-demand screenshot grounding**: the default Soul notes that Backseat sees only on-demand screenshots, clipboard items or text, voice or typed questions, and saved context, never a live gameplay video feed. The system prompt also includes this grounding line automatically, so Backseat never assumes live video even with a customized Soul.
+- **Saved Notes** lives under **Live Companion -> Saved Notes**. It organizes everything Backseat remembers for the current game under plain-English titles:
+  - **Key Facts**: always-loaded dated facts about your experience, preferences, and goals, with inline **Edit**, delete, and **Add** controls.
+  - **Topic notes**: custom deep notes (click **+ New note** to create one) shown in a clean formatted reader view by default. Click **Edit** to update in plain text, or use the quiet **Edit raw text** toggle for raw editing.
+  - **Session Log**: monthly session highlights and milestones, with inline **Add**.
+  Use **Search saved notes** to filter across all notes, **Personalize coach** to start the quick interview, **Undo last** (or one-click **Undo** on Live chips) to revert a recent change, and the quiet **Open folder** link to open the underlying local folder (`profiles/memory/<safe-key>/`). **General Gaming** (`general`) is a lightweight stateless drop-in mode that never saves notes or prompts to personalize; its **Saved Notes** row shows **Stateless** and opens a one-step **Add a game** box whenever you want per-game notes and tailored coaching.
 - **Session Handoff** lives under **Live Companion -> Session Handoff**. It shows the four sections written by the last compaction, its age, and a stale badge when it is no longer seeded, with inline two-step **Clear handoff**. Clicking **View handoff** on a compaction divider in chat opens this sub-view in place without leaving Live.
-- **Migration and live state**: legacy `## Player Profile` bullets in `profiles/<key>.md` migrate once into `MEMORY.md` on first access without changing a single byte of the prompt file; clearing `MEMORY.md` never resurrects them. Live state (`Client.txt` zone and deaths, staged `Ctrl+C` items, Gear Diff, parked PoB2 data, `profiles/<key>_character.json`, and `profiles/<key>_gear.md`) is never copied into `MEMORY.md`.
+- **Migration and live state**: legacy `## Player Profile` bullets in `profiles/<key>.md` migrate once into **Key Facts** (`MEMORY.md`) on first access without changing a single byte of the prompt file; clearing **Key Facts** never resurrects them. Live state (`Client.txt` zone and deaths, staged `Ctrl+C` items, Gear Diff, parked PoB2 data, `profiles/<key>_character.json`, and `profiles/<key>_gear.md`) is never copied into **Key Facts**.
 
 **Spoken milestone auto-saves**
 
@@ -291,20 +310,21 @@ With `memory.auto_capture = true`, Backseat auto-saves clear, concrete progress 
 
 An optional interview asks 3 to 4 short, game-tailored questions one at a time by voice (`F8` Talk or `F9` Talk + Screenshot) or typed chat, adapting each follow-up to your previous answer. There are no Beginner / Intermediate / Veteran dropdowns or rigid buckets; facts describe your experience with this game versus adjacent games, build approach, spoiler preferences, and callout style. Start it from:
 
-- The calm **Personalize <Display Name>** card in the empty Live welcome when the profile has no `MEMORY.md` facts yet. **Skip** remembers the choice in `.backseat-ui-state.json` (zero new `config.toml` fields); populated chats never show this card.
-- **Live Companion -> Memory -> Personalize memory**.
+- Step 5 (**Personalize**) of the First-Run Setup Wizard.
+- The **Personalize <Display Name>** card (marked **Recommended**) in the empty Live welcome when the profile has no Key Facts yet. **Skip** remembers the choice in `.backseat-ui-state.json` (zero new `config.toml` fields); populated chats never show this card. Once personalization is done or skipped, an empty Live welcome shows clickable **Try asking** starter prompt chips tailored to your active game.
+- **Live Companion -> Saved Notes -> Personalize coach** (or the **Personalize** pill in the Saved Notes header).
 - The inline **Created <Display Name>. Want to personalize it with a 3 to 4 question interview?** bar after creating a profile in **Settings -> Games & Profiles**, with **Personalize now** (switches to the new profile if needed and opens Live) or **Skip**.
 - Simply saying "interview me", "personalize my profile", or "re-run the interview" in chat.
 
-You can say "skip", "stop", "enough", or "done" at any point to end early and save whatever useful facts you already shared. When the interview finishes, Backseat saves concise dated facts to `MEMORY.md` and shows a **Saved memory** chip with one-click **Undo**. Updating memory hot-reloads the active chat on the next turn without clearing the conversation or archiving the chat. You can also ask Backseat to forget a preference (`memory.forget`), which removes that line and stays undoable.
+You can say "skip", "stop", "enough", or "done" at any point to end early and save whatever useful facts you already shared. When the interview finishes, Backseat saves concise dated facts to **Saved Notes -> Key Facts** and shows a **Saved memory** chip with one-click **Undo**. Updating notes hot-reloads the active chat on the next turn without clearing the conversation or archiving the chat. You can also ask Backseat to forget a preference (`memory.forget`), which removes that line and stays undoable.
 
 **Live confirmation chips & Undo**
 
-Each agent or UI change appears under the owning Live chat answer as a confirmation chip, for example "Updated Weapon -> Brimstone Weaver", "Saved 4 skills & 2 notables", "Saved memory", "Saved topic -> boss-notes", or "Logged milestone". Click **Undo** on the chip to revert that revision, including deleting a newly created topic file or restoring prior `MEMORY.md` / journal lines. More than three chips on one answer collapse into "+N more". A mass removal (3 or more skills removed, or 6 or more passives removed in one batch) asks for confirmation first when `memory.confirm_mass_changes` is on. Undoing a memory change never reverts manual build guide edits or conflicts with character or gear revisions, and the conversation stays intact.
+Each agent or UI change appears under the owning Live chat answer as a confirmation chip, for example "Updated Weapon -> Brimstone Weaver", "Saved 4 skills & 2 notables", "Saved memory", "Saved topic -> boss-notes", or "Logged milestone". Click **Undo** on the chip to revert that revision, including deleting a newly created topic note or restoring prior Key Facts or Session Log entries. More than three chips on one answer collapse into "+N more". A mass removal (3 or more skills removed, or 6 or more passives removed in one batch) asks for confirmation first when `memory.confirm_mass_changes` is on. Undoing a note change never reverts manual build guide edits or conflicts with character or gear revisions, and the conversation stays intact.
 
 **History drawer**
 
-Open **History** from the Character view header to see recent Gear, Skills, Passives, and character revisions with origin, summary, and Undo. Memory edits also have **Undo last** in **Live Companion -> Memory** and one-click chips in Live. Undo restores the prior contents of every file that revision touched. If a newer change also touched that file, Backseat asks you to undo the newer change first; if the older snapshot was pruned by `memory.history_limit`, undo reports that it is unavailable. Every undo is itself a revision, so it can be undone too.
+Open **History** from the Character view header to see recent Gear, Skills, Passives, and character revisions with origin, summary, and Undo. Saved Notes edits also have **Undo last** in **Live Companion -> Saved Notes** and one-click chips in Live. Undo restores the prior contents of every file that revision touched. If a newer change also touched that file, Backseat asks you to undo the newer change first; if the older snapshot was pruned by `memory.history_limit`, undo reports that it is unavailable. Every undo is itself a revision, so it can be undone too.
 
 **Corrupt-file recovery**
 
@@ -360,30 +380,30 @@ After a successful compaction, Backseat pre-warms the fresh session with a silen
 
 Backseat can drive four subscription CLIs with no BYOK required: `agy` (default), `claude` (Claude Code), `codex` (Codex CLI), and `omp` (Oh My Pi). Set `[llm] provider` in `config.toml` or choose one in Settings. Backseat only launches the selected CLI and never edits global tool configs (`~/.claude`, `~/.codex`, `~/.omp`, `~/.pi`, `~/.gemini`, `~/.agents`); sign in to the CLI you want yourself, then let Backseat resolve it from `PATH` and common install folders. For `codex`, Backseat checks the app-managed `%LOCALAPPDATA%\game-copilot\runtimes\codex\codex.exe` first, so installing Codex from the setup wizard works immediately without restarting Backseat or changing `PATH`, and falls back to a system install when present. No API-key fields or provider-specific binary path keys are used for subscription CLIs.
 
-`agy` keeps the existing shared session workdir. `claude`, `codex`, and `omp` run in isolated per-provider session workdirs under the app session folder and share the local memory tools and workspace confinement, with per-provider CLI write guards and MCP isolation (`agy` `permissions.deny` plus workspace plugin config, `claude` `--safe-mode --strict-mcp-config --mcp-config`, `omp` `--only-mcp=backseat --tools`, `codex` `--sandbox read-only --ignore-user-config` plus `-c mcp_servers.backseat.url`). In **Settings -> AI & Model**, the **Provider** dropdown shows an availability badge (`Installed` or `Not found on PATH`) for the selected CLI. **Live Companion -> Session & Model** has compact Provider, Model, and Reasoning effort selectors for mid-session changes. Switching starts the new provider before closing the old one; if the CLI is missing or fails to start, provider, model, and effort roll back to the previous values, the old provider stays ready, and the error names the selected provider CLI to check.
+`agy` keeps the existing shared session workdir. `claude`, `codex`, and `omp` run in isolated per-provider session workdirs under the app session folder and share the local memory tools and workspace confinement, with per-provider CLI write guards and MCP isolation (`agy` `permissions.deny` plus workspace plugin config, `claude` `--safe-mode --strict-mcp-config --mcp-config`, `omp` `--only-mcp=backseat --tools`, `codex` `--sandbox read-only --ignore-user-config` plus `-c mcp_servers.backseat.url`). In **Settings -> AI & Model**, the **Provider** dropdown shows an availability badge (`Installed` or `Not found on PATH`) for the selected CLI. **Live Companion -> Session** has compact Provider and Model selectors for mid-session changes. Switching starts the new provider before closing the old one; if the CLI is missing or fails to start, provider, model, and effort roll back to the previous values, the old provider stays ready, and the error names the selected provider CLI to check.
 
 The **Provider** dropdown also offers three optional HTTP API providers with no local CLI requirement: **Google Gemini (API Key)** (`gemini`), **OpenAI (API Key)** (`openai`), and **OpenRouter (API Key)** (`openrouter`). Paste a key and click **Save** and **Test connection**; **Test connection** verifies the key with a zero-generation-cost model-list request, shows the discovered models, and never writes the key to `config.toml`. Keys live only in **Windows Credential Manager** (`Backseat:` entries) and stay redacted from logs and error messages. Google Gemini uses the `x-goog-api-key` header (never a query-string key), OpenAI and OpenRouter use `Authorization: Bearer`, and OpenRouter adds the `https://github.com/cem-dgny/backseat` attribution header. Newer Gemini keys need a billed Google AI Studio project for **Google Search grounding**, so the toggle (`[llm] gemini_search_grounding`) is off by default and shows a billing note; free-tier Gemini limits reset at midnight Pacific Time and unpaid prompts may be used by Google to improve its models. An optional `[llm] api_base_url` override supports `https://` or loopback `http://` OpenAI-compatible gateways. HTTP API providers read `SOUL.md`, `MEMORY.md`, `RESOURCES.md`, and your profile prompt on every session start or compaction, capture automatic memory through the same `<backseat-mem>` side-channel, and support compaction; they have no local shell, filesystem, or MCP tools. Switching between CLI and HTTP API providers, toggling Search grounding, and changing `api_base_url` apply live with zero restart, and a failed switch rolls provider, model, effort, and API base URL back to the previous values.
 
 ## Live Model and Reasoning Effort Switching
 
-You can change the provider, model, or reasoning effort from Settings or from **Live Companion -> Session & Model** without restarting Backseat:
+You can change the provider, model, or reasoning effort from Settings or from **Live Companion -> Session** without restarting Backseat:
 
 - **Settings -> AI & Model**: pick the **Provider** and a curated preset from the **Model** list for that provider (or type any custom model ID), then pick **Reasoning effort** (`Model default`, `None`, `Low`, `Medium`, `High`, `XHigh`, or `Max`). Saving the change shows no Restart Required banner.
-- **Live Companion -> Session & Model**: use the compact **Provider**, **Model**, and **Reasoning effort** selectors to switch mid-session.
+- **Live Companion -> Session**: use the compact **Provider** and **Model** selectors to switch mid-session, or click **Compact now** to summarize and refresh the chat context.
 
 Saving a provider, model, or effort change recycles the warm provider backend with the new CLI flags immediately. The Live header subtitle, context window meter, and Companion context meter retarget to the new provider and model's window on the next snapshot, while Character Memory, the handoff, the visible Live transcript, and staged screenshots or clipboard items are preserved. The next question starts a fresh CLI conversation (the previous CLI conversation is not resumed) seeded with your full profile memory and gear context. Unknown custom model IDs are accepted; context usage then shows token counts without a fabricated percent until the window is known.
 
 ## Context Window Meter, System Tray & Testers
 
-- **Context meter**: the Live header shows compact token usage (for example `14.2k · 1%`) with a breakdown tooltip, and **Live Companion -> Session & Model** shows turn count, usage text, and a single 3 px fill bar. Usage resets on clear chat history, profile switch, and compaction.
-- **System tray**: set `[ui] minimize_to_tray = true` or `close_to_tray = true` in `config.toml` or **Settings -> System & Health**. The dark tray icon tooltip shows the current state and profile. Left-click restores the window; right-click opens a menu with Show/Hide, Profile, Start/End Conversation, Stop Speaking (enabled while speaking), Mute voice / Unmute voice, and Exit. With both flags off (default), no tray icon is created and minimize/close behave as before.
-- **Appearance & Theme**: switch live between **Carbon & Cobalt** (default) and **Obsidian Azure** under **Settings -> System & Health -> Appearance** (persisted as `[ui] theme` in `config.toml`). Changes take effect instantaneously across the running app with no restart required.
+- **Context meter**: the Live header shows compact token usage (for example `14.2k · 1%`) with a breakdown tooltip, and **Live Companion -> Session** shows turn count, usage text, and a single 3 px fill bar. Usage resets on clear chat history, profile switch, and compaction.
+- **System tray**: set `[ui] minimize_to_tray = true` or `close_to_tray = true` in `config.toml` or **Settings -> System & Health -> Window & tray**. The dark tray icon tooltip shows the current state and profile. Left-click restores the window; right-click opens a menu with Show/Hide, Profile, Start/End Conversation, Stop Speaking (enabled while speaking), Mute voice / Unmute voice, and Exit. With both flags off (default), no tray icon is created and minimize/close behave as before.
+- **Appearance & Theme**: choose between two built-in dark themes under **Settings -> System & Health -> Appearance** (persisted as `[ui] theme` in `config.toml`): **Carbon & Cobalt** (default) and **Obsidian Azure**. Switching themes applies live across the entire running app with no restart required.
 - **Settings testers**: **Settings -> Voice & Audio** has **Test microphone** with a live level bar and numeric RMS readout plus, in tap mode with VAD ready, a second live speech-probability bar with a threshold marker and percentage readout (`Speech probability: 82%`), **Play chime** on the selected output, and **Test voice** for the draft voice/speed preview. **Settings -> Hotkeys** has **Test hotkeys**, which opens the modeless dark Hotkey Diagnostics window (single instance, focuses when reopened).
-- **VAD settings**: in tap mode, **Settings -> Voice & Audio** shows **Voice detector** (`Silero VAD (ignores keyboard)` or `RMS volume threshold`), **Speech probability threshold** for VAD with a readiness label (`Silero VAD ready` or the first-use download/fallback note), or the existing RMS threshold row when RMS is selected. Switching to tap mode or VAD, or starting a mic test in tap+VAD, warms the model in the background.
+- **VAD settings**: in tap mode, **Settings -> Voice & Audio** shows **Voice detector** (`Silero VAD (ignores keyboard noise)` or `RMS volume threshold`), **Speech probability threshold** for VAD with a readiness label (`Silero VAD ready` or the first-use download/fallback note), or the existing RMS threshold row when RMS is selected. Switching to tap mode or VAD, or starting a mic test in tap+VAD, warms the model in the background.
 
 ## Settings
 
-**Settings** opens a grouped Orca-style overview with drill-in sub-pages: **AI & Model**, **Soul**, **Voice & Audio**, **Hotkeys**, **Games & Profiles**, and **System & Health**. Changes save automatically, and the header status shows `Changes save automatically`, `Saving...`, `Saved`, `Restart needed`, or `Not saved`. Device changes (`stt.device`, `tts.device`) and PoE2 path or enable changes show the pinned **Restart required** banner with **Restart now**; other settings hot-reload. You can also edit `config.toml` directly. It covers the memory and compaction behavior:
+**Settings** opens a grouped overview with drill-in sub-pages: **AI & Model**, **Soul**, **Voice & Audio**, **Hotkeys**, **Games & Profiles**, and **System & Health** (which contains **Appearance**, **Window & tray**, **Local engines**, and **Setup wizard**). Changes save automatically, and the header status shows `Changes save automatically`, `Saving...`, `Saved`, `Restart needed`, or `Not saved`. Device changes (`stt.device`, `tts.device`) and PoE2 path or enable changes show the pinned **Restart required** banner with **Restart now**; other settings hot-reload. You can also edit `config.toml` directly. It covers the memory and compaction behavior:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -404,8 +424,8 @@ Saving a provider, model, or effort change recycles the warm provider backend wi
 | `memory.handoff_max_age_hours` | `72` | Older handoffs are not seeded into new sessions |
 | `memory.history_limit` | `50` | Number of revisions kept per profile (`5` to `500`) |
 | `hotkeys.compact_session` | `""` | Optional global hotkey to compact the chat (unbound by default) |
-| `stt.device` | `"cuda"` | Speech-to-text compute device under **Settings -> Voice & Audio -> Advanced**: `cuda` or `cpu`; changing it shows the Restart required banner |
-| `tts.device` | `"cuda"` | Text-to-speech compute device under **Settings -> Voice & Audio -> Advanced**: `cuda` or `cpu`; changing it shows the Restart required banner, `cpu` skips cuDNN 9 setup, and CPU-only engines (`pocket_tts`, `supertonic`) ignore it |
+| `stt.device` | `"cuda"` | Speech-to-text compute device under **Settings -> Voice & Audio -> Advanced**: **NVIDIA CUDA (GPU)** (`cuda`) or **CPU** (`cpu`); changing it shows the Restart required banner |
+| `tts.device` | `"cuda"` | Text-to-speech compute device under **Settings -> Voice & Audio -> Advanced**: **NVIDIA CUDA (GPU)** (`cuda`) or **CPU** (`cpu`); changing it shows the Restart required banner, **CPU** skips cuDNN 9 setup, and CPU-only engines (`pocket_tts`, `supertonic`) ignore it |
 
 All memory and compaction settings hot-reload; `memory.auto_capture` takes effect from the next session. Per-profile `character_file`, `handoff_file`, and `memory_schema` (`poe2` or `generic`) are optional overrides; absent keys derive `profiles/<key>_character.json` and `profiles/<key>_handoff.md`, and an explicit empty string disables that file. Generated files (`SOUL.md`, `profiles/memory/`, `profiles/*_character.json`, `profiles/*_handoff.md`, `profiles/.backseat-history/`, `profiles/.backseat-sessions/`) are gitignored.
 
@@ -460,7 +480,7 @@ uv run backseat-mem session compact
 - `apply` memory ops: `memory.add`, `memory.replace`, `memory.forget` for Tier 1 `MEMORY.md` (dated, deduped, line/byte capped), plus `memory.topic_write`, `memory.topic_remove`, and `memory.journal_add` for Tier 2. All record history snapshots and support Undo; `soul.*` ops are rejected because `SOUL.md` is owner-controlled.
 - Global flags: `--profile KEY` (offline only; a running session's profile is bound and a mismatch is rejected), `--offline` (force direct-file mode), `--config PATH` (offline `config.toml` path, default `./config.toml`).
 
-Stdout is always one line of JSON. Exit code `0` means success (including a no-op); `2` invalid JSON or validation error; `3` needs confirmation; `4` not applicable or state conflict; `5` Backseat unreachable; `6` Backseat is running and holds the owner lock (offline writes only: edit in **Live Companion -> Memory** or the Character view instead); `7` I/O error with nothing changed. Read-only commands (`show`, `validate`, `history`) work offline even while Backseat is running.
+Stdout is always one line of JSON. Exit code `0` means success (including a no-op); `2` invalid JSON or validation error; `3` needs confirmation; `4` not applicable or state conflict; `5` Backseat unreachable; `6` Backseat is running and holds the owner lock (offline writes only: edit in **Live Companion -> Saved Notes** or the Character view instead); `7` I/O error with nothing changed. Read-only commands (`show`, `validate`, `history`) work offline even while Backseat is running.
 
 ## Multi-Screenshot Questions
 
@@ -472,13 +492,19 @@ Stage up to 4 screenshots, then ask one question about all of them:
 
 Staged screenshots (or clipboard items staged with `Ctrl+F10` or PoE2 `Ctrl+C` auto-stage) attach automatically when you ask with `F8` (Talk) or `F9` (Talk + Screenshot). They go to the model oldest first, followed by the live capture taken when you release `F9`. If the live capture matches the last staged item, it is only sent once. Staged items expire after 90 seconds. Compaction keeps staged items for your next question. You can also drag image files onto the Live view to stage them, and click a staged or sent image thumbnail to inspect it in the lightbox.
 
-## How to get a `build.md` file
+## Adding a Build Guide
 
-A `build.md` file is just a plain text note with simple `#` headings. You do not need any special coding tool: Notepad works fine, and renaming a `.txt` file to `.md` works too. Once you add it under **Character -> Build Guide** (click **Add build guide** or **Replace**), Backseat reads it so every gear check and tip fits your actual build.
+A build guide can be a downloaded Mobalytics PoE2 guide, a plain text or `.md` file, or notes you paste directly into Backseat. Once you add it under **Character -> Build Guide** (click **Add guide** or **Replace**), Backseat reads it so every gear check and tip matches your actual build. You can also switch between **Preview** and **Edit text** anytime to tweak your guide directly.
 
-Here are the three easiest ways to get one:
+Whenever you swap or update your active build guide, Backseat keeps your visible chat history on screen and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes. That way your next question uses the updated guide immediately without wiping your screen (unlike **Clear chat history**, which archives the chat and clears the screen).
 
-1. **Copy-paste a build guide and ask an AI (or Backseat) to format it**
+Here are the easiest ways to add a build guide:
+
+1. **Download a Mobalytics PoE2 build link (First-Run Setup Wizard)**
+   - In Step 2 (**Game**) of the Setup Wizard with **Path of Exile 2** selected, paste any public Mobalytics PoE2 build URL (`https://mobalytics.gg/poe-2/builds/...`) and click **Download**.
+   - You can also click **Upload guide file** right there to import a local guide file.
+
+2. **Copy-paste any website guide and format it with AI**
    - Open your guide on Mobalytics, Maxroll, or `poe.ninja`.
    - Copy the key sections: main skill, links/supports, passive tree priorities, gear stats, and leveling notes.
    - Paste this 3-line prompt along with the copied guide into ChatGPT, Claude, Gemini, or Backseat:
@@ -489,14 +515,10 @@ Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and
 Keep exact skill names, important stats, and short bullet points with no fluff.
 ```
 
-   - Save the result as `build.md` and pick it with **Choose .md / .build files**, or paste it straight into **Or paste Markdown / build notes**. Inside that same panel, you can also click **How do I get a build.md?** to view these steps and hit **Copy prompt** in one click.
+   - Under **Character -> Build Guide -> Add guide** (or **Replace**), paste the result straight into **Or paste your build notes**, or save it as a plain text file and click **Choose guide file**. Inside that same panel, you can also expand **How do I bring in a guide from a website?** and click **Copy prompt** in one click.
 
-2. **Start from Backseat's built-in template (and PoB2 note)**
-   - Open `profiles/poe2.md` in any text editor to see a full, working example you can edit with your own class, skills, and gear.
-   - For Path of Exile 2, **Path of Building 2 (PoB2)** XML/share-code import is built in behind the **Character** tab (currently parked and hidden by default while `build.md` and `.build` guides are the active way to share your build plan).
-
-3. **Quick starter template**
-   - Copy these 10 lines into a plain text file named `build.md` and replace the details with your own:
+3. **Start from a quick template**
+   - Paste these 10 lines into **Or paste your build notes** (or save them in a plain text file) and replace the details with your own:
 
 ```markdown
 # My Build Name
@@ -512,24 +534,30 @@ Wand with +Spell/Chaos Skill levels, Cast Speed, boots with Movement Speed
 Upgrade weapon first; ask before changing supports
 ```
 
+   - You can also open `profiles/poe2.md` in any text editor to see a full working example. For Path of Exile 2, **Path of Building 2 (PoB2)** XML/share-code import is currently parked and hidden by default while text/guide imports are the active way to share your build plan.
+
 ## Managing Game Profiles
 
-**One-step Quick Add Game**: to start coaching with per-game memory for any game (such as `Elden Ring`, `Factorio`, or `Red Dead Redemption 2`), type the game name and press `Enter` (or click **Add game**) directly from the **General Gaming** welcome card on Live, the **Profile Switcher** popup in the left sidebar, or the **Live Companion -> Memory** stateless panel. Backseat generates a unique slug key, writes a game-aware starter prompt, initializes `profiles/memory/<safe-key>/MEMORY.md`, switches to the new profile, and opens Live with its optional **Personalize** prompt and active Companion Memory.
+**One-step Quick Add Game**: to start coaching with per-game notes for any game (such as `Elden Ring`, `Factorio`, or `Red Dead Redemption 2`), type the game name and press `Enter` (or click **Add game**) directly from the **General Gaming** welcome card on Live, the **Profile Switcher** popup in the left sidebar, or the **Live Companion -> Saved Notes** stateless panel. Backseat generates a unique slug key, writes a game-aware starter prompt, initializes your saved notes folder, switches to the new profile, and opens Live with its optional **Personalize** prompt and active **Saved Notes**.
 
 Open **Settings -> Games & Profiles**, or click `+ Manage profiles...` at the bottom of the sidebar profile popup to jump directly to that section. The manager lists every profile with its active badge, schema badge (`PoE2` or `Generic`), key, and row actions:
 
-- **+ New profile**: choose a starter template (`General Gaming`, `Action RPG (PoE2)`, `Souls / Action`, `CRPG / Strategy`, or `Co-op / Shooter`), edit the display name and auto-generated key, adjust the memory schema, optionally edit the Markdown prompt, and create the profile immediately or activate it after creation. Keys must start with a lowercase letter or digit, use only lowercase letters, digits, `-`, or `_`, and be at most 32 characters; reserved Windows device names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) are rejected. After creation, a quiet inline bar offers **Personalize now** or **Skip** for the optional 3 to 4 question interview; skipping is stored in `.backseat-ui-state.json`, never in `config.toml`, and creating a profile never opens a modal dialog or auto-starts the interview.
-- **Edit**: change the display name and Markdown prompt inline. Saving writes `profiles/<key>.md` and updates `[profiles.<key>] display_name` in `config.toml`; prompt edits reload the active prompt and reset the active chat session when needed.
+- **+ New profile**: choose a starter template (`General Gaming`, `Action RPG (PoE2)`, `Souls / Action`, `CRPG / Strategy`, or `Co-op / Shooter`), edit the display name and auto-generated key, adjust the memory schema, optionally edit the prompt, and create the profile immediately or activate it after creation. Keys must start with a lowercase letter or digit, use only lowercase letters, digits, `-`, or `_`, and be at most 32 characters; reserved Windows device names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) are rejected. After creation, a quiet inline bar offers **Personalize now** or **Skip** for the optional 3 to 4 question interview; skipping is stored in `.backseat-ui-state.json`, never in `config.toml`, and creating a profile never opens a modal dialog or auto-starts the interview.
+- **Edit**: change the display name and prompt inline. Saving writes `profiles/<key>.md` and updates `[profiles.<key>] display_name` in `config.toml`; prompt edits reload the active prompt and reset the active chat session when needed.
 - **Duplicate**: create a copy with a new key and display name. Only the prompt, memory schema, and whisper prompt are copied; gear, character, handoff, history, and session files start fresh.
 - **Delete**: click **Delete?**, then **Confirm delete** or **Cancel** inline (no modal dialog). At least one profile must remain, so delete is disabled when only one profile exists. Deleting the active profile switches to the first remaining profile first; deletion removes the `[profiles.<key>]` table and deletes the profile's prompt file only when that file lives strictly inside `profiles/` and is not referenced by another profile. Gear, character, handoff, history, and session files are never deleted.
 
 Profiles are written immediately to `config.toml` and `profiles/<key>.md` in the repository or portable app folder. Prompt files are UTF-8 without a BOM, comments and formatting in `config.toml` are preserved, and a failed validation or write leaves both the file and the running configuration unchanged. `[profiles] active` is only rewritten when the active profile is removed or when a deletion needs to point at a remaining profile.
 
-### Trusted resource links
+### Trusted Sites
 
-Each non-stateless game profile can keep a short list of preferred wiki and build guide URLs in `profiles/memory/<safe-key>/RESOURCES.md`. Edit the list in **Live Companion -> Trusted links** or while editing a profile in **Settings -> Games & Profiles**. Path of Exile 2 ships with defaults for poe2wiki.net, Mobalytics (`mobalytics.gg/poe-2`), Maxroll (`maxroll.gg/poe2`), and PoE2DB (`poe2db.tw`). Use **Reset to default** to restore the shipped list, or **Save** to store your own lines. Saving or resetting updates the active chat right away, so Backseat uses the new links on the next turn without a restart.
+Each non-stateless game profile keeps a structured list of preferred wikis and build guide sites under **Live Companion -> Trusted Sites** (and while editing a profile in **Settings -> Games & Profiles**). Path of Exile 2 ships with defaults for poe2wiki.net, Mobalytics (`mobalytics.gg/poe-2`), Maxroll (`maxroll.gg/poe2`), and PoE2DB (`poe2db.tw`).
 
-When a question needs an online lookup, Backseat passes these links to the coach and asks it to prefer them with `search_web`. General Gaming stays stateless and has no `RESOURCES.md` or trusted links editor. Other profiles start with a starter template you can fill in.
+- **Browse & manage**: each site row includes **Open** (opens the site in your browser) and **Remove** buttons.
+- **Add a site**: type a site address (for example `poe2db.tw`), add an optional short note, and click **Add**.
+- **Restore & power-user editing**: click **Restore default sites** to restore the shipped list for that game, or click the quiet **Edit raw list** button (and **Back to list view**) to edit one site per line directly (stored under `profiles/memory/<safe-key>/RESOURCES.md`).
+
+Saving or restoring updates the active chat right away so Backseat prefers your trusted sites on the next online lookup without restarting. **General Gaming** stays stateless and has no Trusted Sites list; switch to a game profile or use **Add game** to save trusted sites.
 
 ## Adding Another Game / Editing Profiles
 
@@ -545,7 +573,7 @@ whisper_prompt = "game terms, boss names, item names"
 
 3. Switch to it in-game with `Ctrl+Shift+P`, or start with `--profile <game>`.
 
-You can also create profiles through **Settings -> Games & Profiles** as described above. Non-PoE2 profiles use the generic memory schema by default (`memory_schema = "generic"`): goals, notes, a short character summary, and a loadout list. Every profile (PoE2 and generic alike) also gets two-tier memory under `profiles/memory/<safe-key>/` and shares the global owner-controlled `SOUL.md` next to `config.toml`. Generic profiles hide **Character** from the nav rail; manage conversational memory under **Live Companion -> Memory** and shared coach identity under **Settings -> Soul**.
+You can also create profiles through **Settings -> Games & Profiles** as described above. Non-PoE2 profiles use the generic memory schema by default (`memory_schema = "generic"`): goals, notes, a short character summary, and a loadout list. Every profile (PoE2 and generic alike) also gets **Saved Notes** under `profiles/memory/<safe-key>/` and shares the global owner-controlled **Soul** (`SOUL.md`) next to `config.toml`. Generic profiles hide **Character** from the nav rail; manage notes under **Live Companion -> Saved Notes** and shared coach identity under **Settings -> Soul**.
 
 ## Common Settings in `config.toml`
 
@@ -556,37 +584,38 @@ You can also create profiles through **Settings -> Games & Profiles** as describ
 | Talk and screenshot hotkeys | `[hotkeys] conversation` (default `"F8"`), `ptt_vision` (default `"F9"`); empty disables; `ptt_voice_only` is unbound by default |
 | Optional Voice + Clipboard hotkey | `[hotkeys] ptt_clipboard` (unbound by default `""`; existing `"F10"` configs still work; bind or clear under **Settings -> Hotkeys -> More hotkeys**) |
 | Controller hotkeys (opt-in XInput) | `[controller_hotkeys]` (`enabled = false`, `device_mode`, `device_slot`, `glyph_style`, `activation_mode`, `hold_threshold_ms`, `voice_trigger_mode`, bindings; **Settings -> Hotkeys -> Controller**; hot-reloads) |
-| Choose the LLM provider | `[llm] provider` (`agy` default, `claude`, `codex`, or `omp`; subscription CLIs only, no API keys) |
+| Choose the LLM provider | `[llm] provider` (subscription CLIs `agy`, `claude`, `codex`, `omp`, or HTTP API providers `gemini`, `openai`, `openrouter`; API keys live only in Windows Credential Manager) |
 | Choose the LLM model | `[llm] model` (default `gemini-4-neon-low`; curated presets depend on the active provider) |
 | Choose the voice engine | `[tts] engine` (`"kokoro"` default, `"pocket_tts"`, or `"supertonic"`; switches live without restart) |
 | Change voice, language, or speaking speed | `[tts] voice` (Kokoro, e.g. `af_heart`, `af_bella`, `am_fenrir`), `[tts] pocket_voice` (Pocket TTS, default `alba`), `[tts] supertonic_voice` (default `F1`), `[tts] supertonic_lang` (default `en`), `[tts] supertonic_steps` (default `5`), `[tts] speed` (Kokoro and Supertonic 3 only; all apply live without restart) |
 | Mute spoken replies | `[audio] tts_muted` (default `false`; Replay still speaks on demand) |
 | Turn audio cues off or change volume | `[audio] chimes_enabled`, `[audio] chimes_volume` |
-| Window, Companion, and profile state | `.backseat-ui-state.json` next to `config.toml` (keyboard `--profile` overrides saved profile) |
+| Appearance theme | `[ui] theme` (**Carbon & Cobalt** default or **Obsidian Azure**; **Settings -> System & Health -> Appearance**; switches live without restart) |
+| Window, Companion, and profile state | `.backseat-ui-state.json` next to `config.toml` (`--profile` overrides saved profile) |
 | Reset or compact after N turns or idle time | `[llm] max_turns = 20`, `[llm] idle_reset_seconds = 600`, `[llm] auto_compact`, `compact_at_turns`, `compact_idle_seconds` |
 | Memory and auto-capture toggles | `[memory] enabled`, `auto_capture`, `confirm_mass_changes`, `handoff_max_age_hours`, `history_limit` |
-| Global Soul and per-game memory | `<ConfigDirectory>/SOUL.md` and `profiles/memory/<safe-key>/{MEMORY.md, <topic>.md, journal/YYYY-MM.md}` (gitignored; zero new `config.toml` keys) |
+| Global Soul and per-game Saved Notes | `<ConfigDirectory>/SOUL.md` and `profiles/memory/<safe-key>/{MEMORY.md, <topic>.md, journal/YYYY-MM.md}` (gitignored; zero new `config.toml` keys) |
 | Tap-to-talk and silence tuning | `[audio] recording_mode = "tap_silence"`, `silence_stop_ms`, `silence_threshold_rms`, `min_speech_ms`, `no_speech_timeout_ms` |
 | Voice activity detector and threshold | `[audio] silence_detector = "vad"` (Silero VAD, default) or `"rms"`, `vad_threshold = 0.5` (`0.1` to `0.95`); both hot-reload without restart |
 | Typed replies voice toggle | `[ui] speak_typed_replies` (default `false`) |
 | Tray behavior | `[ui] minimize_to_tray`, `[ui] close_to_tray` (default `false`) |
 | Start on a specific game | `[profiles] active = "poe2"` |
 | Manage profiles in the app | **Settings -> Games & Profiles**, or `+ Manage profiles...` in the sidebar profile popup |
-| PoE2 clipboard auto-stage | `[poe2] auto_stage_copied_items` (default `false`; hot-reloads; **Settings -> Games & Profiles -> Path of Exile 2**) |
-| Speech compute devices | `[stt] device`, `[tts] device` (`cuda` or `cpu`; **Settings -> Voice & Audio -> Advanced**; restart required) |
+| PoE2 clipboard auto-stage | `[poe2] auto_stage_copied_items` (on by default after fresh PoE2 onboarding; hot-reloads; **Settings -> Games & Profiles -> Path of Exile 2**) |
+| Speech compute devices | `[stt] device`, `[tts] device` (**NVIDIA CUDA (GPU)** `"cuda"` or **CPU** `"cpu"`; **Settings -> Voice & Audio -> Advanced**; restart required) |
 | PoB2 local build sync | Parked and hidden by default; `[poe2] pob2_build_path` is ignored until the feature is re-enabled in a later batch |
 
 ## Quick Troubleshooting
 
 - **Screenshots are black:** run the game in **Borderless Windowed** mode.
-- **Wrong mic or headset:** run `uv run backseat --list-devices` and put part of the device name in `[audio] input_device` or `output_device`.
-- **Error tone on `Ctrl+F10` / `Ctrl+Shift+G`:** make sure your clipboard isn't empty (`Ctrl+C` first); for `Ctrl+Shift+G` (Gear Locker), currency, gems, and non-equippable items are ignored.
-- **Voice gear save did not stick:** confirm the item tooltip was fully visible on screen (for `F9`), or that the copied item was staged with `Ctrl+C` or `Ctrl+F10` before you asked with `F8` or `F9`, and check the slot name if you meant Weapon Set 2 (`Weapon Swap` / `Offhand Swap`).
+- **Wrong mic or headset:** pick it under **Settings -> Voice & Audio**, or run `Backseat.App.exe --list-devices` and put part of the device name in `[audio] input_device` or `output_device`.
+- **Error tone on `Ctrl+F10` or optional `Ctrl+Shift+G`:** make sure your clipboard isn't empty (`Ctrl+C` first); for Gear Locker saves, currency, gems, and non-equippable items are ignored.
+- **Voice or chat gear save did not stick:** confirm the item tooltip was fully visible on screen (for `F9`), or that the copied item was staged with `Ctrl+C` or `Ctrl+F10` before you asked with `F8` or `F9`, or use **Save from clipboard** / **Auto-equip on Ctrl+C** directly on **Character -> Gear**. Check the slot name if you meant Weapon Set 2 (`Weapon Swap` / `Offhand Swap`).
 - **First startup is slow:** Kokoro, Pocket TTS, or Supertonic 3 models are downloading and Whisper is warming up; later starts are fast.
 - **Pocket TTS will not speak or shows Not downloaded:** open **Settings -> Voice & Audio**, keep `Kyutai Pocket TTS` selected, and click **Download** (or retry after checking your connection); Pocket TTS needs ~132 MB of core weights plus ~6 MB per voice and never uses CUDA or cuDNN. Switch back to `Kokoro-82M` to speak immediately with the default engine.
 - **Supertonic 3 will not speak or shows Not downloaded:** open **Settings -> Voice & Audio**, keep `Supertonic 3` selected, and click **Download** (or retry after checking your connection); Supertonic 3 needs ~398 MB of FP32 ONNX core weights plus ~0.3 MB for the selected voice, runs CPU-only, and never uses CUDA or cuDNN. Check `%LOCALAPPDATA%\game-copilot\models\supertonic-3\LICENSE` for the cached OpenRAIL-M terms. Switch back to `Kokoro-82M` to speak immediately with the default engine.
-- **The copilot seems confused or stuck in an old topic:** open **Settings -> AI & Model -> Advanced -> Session limits & compaction** and click **Compact now** to keep track of what you were doing, or click **Clear chat history** (or press `Ctrl+Shift+R`) to start fresh.
+- **The copilot seems confused or stuck in an old topic:** open **Settings -> AI & Model -> Session & compaction** (or **Live Companion -> Session**) and click **Compact now** to keep track of what you were doing, or click **Clear chat history** (or press `Ctrl+Shift+R`) to start fresh.
 - **A Character tab shows a load error:** the file was set aside as `<name>.corrupt-<timestamp>`; use **Restore last saved version** to recover from History, or edit memory by voice. The corrupt file is never overwritten.
-- **`backseat-mem apply` exits 6:** Backseat is running and owns the memory files; apply the change through **Live Companion -> Memory** or while Backseat is closed. Exit 3 means a mass removal needs `--confirm`.
-- **Memory facts or Soul edits are missing:** verify `SOUL.md` sits next to `config.toml` and edit it under **Settings -> Soul**; check `profiles/memory/<safe-key>/MEMORY.md` for Tier 1 facts under **Live Companion -> Memory** (Tier 2 topics and `journal/YYYY-MM.md` are loaded on demand); remember `soul.*` ops are rejected because only the owner can edit `SOUL.md`.
+- **`backseat-mem apply` exits 6:** Backseat is running and owns the memory files; apply the change through **Live Companion -> Saved Notes** or while Backseat is closed. Exit 3 means a mass removal needs `--confirm`.
+- **Saved Notes or Soul edits are missing:** check **Settings -> Soul** (and click **Open file** if you want to inspect `SOUL.md` next to `config.toml`), or check **Live Companion -> Saved Notes** (**Key Facts** loads every turn while topic notes and **Session Log** load on demand). Remember `soul.*` ops are rejected because only you can edit Backseat's Soul.
 - **`agy` idle RAM from inherited global MCP servers:** `agy` v1.6.1 has no `--strict-mcp-config` flag, so it inherits global `~/.gemini/config/mcp_config.json` servers such as `gtasks-mcp` (extra `node.exe` child processes). Backseat never edits global config; run `agy mcp disable <name>` for unused servers to lower idle memory, or switch to `claude`, `omp`, or `codex` for strict per-session MCP isolation.

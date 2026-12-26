@@ -379,6 +379,11 @@ public sealed record UiMemoryUpdatedEvent(
     bool HandoffProvided,
     HandoffInfo? Handoff) : UiEvent;
 
+public sealed record UiSoulUpdatedEvent(
+    string Content,
+    MemoryChangeInfo Change,
+    string? TurnId) : UiEvent;
+
 public sealed record UiCompactionEvent(
     CompactionState State,
     HandoffInfo? Handoff,

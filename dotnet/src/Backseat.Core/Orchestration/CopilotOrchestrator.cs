@@ -197,6 +197,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
             try
             {
                 _soulStore.SoulChanged += OnSoulChanged;
+                _soulStore.SoulUpdated += OnSoulUpdated;
             }
             catch (Exception ex)
             {
@@ -1736,6 +1737,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
             try
             {
                 _soulStore.SoulChanged -= OnSoulChanged;
+                _soulStore.SoulUpdated -= OnSoulUpdated;
             }
             catch (Exception ex)
             {
@@ -2690,6 +2692,34 @@ public sealed class CopilotOrchestrator : IOrchestrator
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to queue SOUL.md context update");
+        }
+    }
+
+    private void OnSoulUpdated(SoulUpdateEvent evt)
+    {
+        if (IsClosedNow() || evt is null)
+        {
+            return;
+        }
+
+        try
+        {
+            ChangeSummary change = evt.Change;
+            var info = new MemoryChangeInfo
+            {
+                Kind = ChangeKind.Soul,
+                Label = change.Label,
+                Rev = change.Rev,
+                Origin = change.Origin,
+                Undoable = change.Undoable,
+                Undone = false,
+                Undoes = change.Undoes,
+            };
+            EmitToSink(sink => sink.EmitSoulUpdated(evt.Document.Content, info, evt.TurnId));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to emit Soul UI update");
         }
     }
 
@@ -4037,9 +4067,24 @@ public sealed class CopilotOrchestrator : IOrchestrator
             sideChannelBlocks = sideChannel.CapturedPayloads.Count;
             if (!token.IsCancellationRequested && answered && sideChannelBlocks > 0)
             {
+                (
+                    IReadOnlyList<string> memoryPayloads,
+                    IReadOnlyList<SoulUpdateRequest> soulUpdates,
+                    IReadOnlyList<string> partitionErrors) =
+                    MemorySideChannelApplier.PartitionCapturedPayloads(
+                        sideChannel.CapturedPayloads);
+                foreach (string partitionError in partitionErrors)
+                {
+                    _logger.LogWarning(
+                        "Side-channel Soul update not applied for {TurnId}: {Error}",
+                        turnId,
+                        partitionError);
+                }
+
                 if (_memory is not null
                     && _cfg.Memory.Enabled
-                    && ProfilePolicies.SupportsMemory(profile.Key))
+                    && ProfilePolicies.SupportsMemory(profile.Key)
+                    && memoryPayloads.Count > 0)
                 {
                     string? activeSessionId;
                     lock (_sessionStateGate)
@@ -4057,7 +4102,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
                                 profile.Key,
                                 activeSessionId,
                                 turnId,
-                                sideChannel.CapturedPayloads,
+                                memoryPayloads,
                                 token)
                             .ConfigureAwait(false);
                         sideChannelStatus = result.Status;
@@ -4081,6 +4126,46 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     finally
                     {
                         _suppressAgentEchoTurnId = previousEchoSuppression;
+                    }
+                }
+
+                if (_soulStore is not null)
+                {
+                    foreach (SoulUpdateRequest soulRequest in soulUpdates)
+                    {
+                        try
+                        {
+                            SoulUpdateResult soulResult = _soulStore.ApplyStructuredUpdate(
+                                soulRequest,
+                                MemoryOrigin.Agent,
+                                turnId);
+                            if (!soulResult.NoOp)
+                            {
+                                sideChannelStatus = SideChannelApplyStatus.Applied;
+                                sideChannelRev = soulResult.SoulRev;
+                            }
+                            else if (sideChannelStatus == SideChannelApplyStatus.None)
+                            {
+                                sideChannelStatus = SideChannelApplyStatus.NoOp;
+                            }
+                        }
+                        catch (MemoryOpError error)
+                        {
+                            sideChannelStatus = SideChannelApplyStatus.Rejected;
+                            _logger.LogWarning(
+                                "Side-channel Soul update not applied for {TurnId}: code={Code} message={Message}",
+                                turnId,
+                                error.Code,
+                                error.Message);
+                        }
+                        catch (Exception ex)
+                        {
+                            sideChannelStatus = SideChannelApplyStatus.Rejected;
+                            _logger.LogWarning(
+                                ex,
+                                "Side-channel Soul update failed for {TurnId}",
+                                turnId);
+                        }
                     }
                 }
             }

@@ -72,7 +72,7 @@ public sealed class SoulMemoryCardStaTests
 
                         // Default resting view is structured Soul preferences with zero SOUL.md mentions.
                         List<string> restingSoulTexts = CollectVisibleText(soulPanel);
-                        Assert.Contains("Applies to all games. Only you can change Backseat's Soul.", restingSoulTexts);
+                        Assert.Contains("Applies to all games. You can edit here or ask Backseat in chat or voice.", restingSoulTexts);
                         Assert.Contains("Saved", restingSoulTexts);
                         Assert.Contains("Tone", restingSoulTexts);
                         Assert.Contains("Reply length", restingSoulTexts);
@@ -126,7 +126,10 @@ public sealed class SoulMemoryCardStaTests
 
                         // Toggle back to visual editor re-parses cleanly.
                         soul.SoulDraftText = SoulStore.LoadDefaultTemplate()
-                            .Replace("default to light hints without major story or boss spoilers.", "never spoil anything.", StringComparison.Ordinal);
+                            .Replace(
+                                "- Spoiler guard: Light hints (give gentle nudges without spoiling major story beats or boss surprises).",
+                                "- Respect the player's spoiler preference saved in memory; never spoil anything.",
+                                StringComparison.Ordinal);
                         toggleRawSoul.Command.Execute(null);
                         RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
                         Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualSoulEditorPanel").Visibility);

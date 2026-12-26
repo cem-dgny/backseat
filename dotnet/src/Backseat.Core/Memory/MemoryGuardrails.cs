@@ -319,6 +319,212 @@ public static class MemoryGuardrails
         return false;
     }
 
+    /// <summary>
+    /// Validates and normalizes a single-line custom Soul instruction. Rejects
+    /// control characters, em dashes, fence delimiters, HTML comments, Markdown
+    /// headings, reserved prompt tags, override prefixes, secrets, and length caps.
+    /// </summary>
+    public static string ValidateCustomInstructionText(
+        string raw,
+        string fieldName = "custom_instruction",
+        int maxChars = 240)
+    {
+        return ValidateCustomInstructionCore(
+            raw,
+            fieldName,
+            maxChars,
+            allowNewlines: false,
+            allowEmpty: false);
+    }
+
+    /// <summary>
+    /// Validates and normalizes the multiline Custom Instructions block. An empty
+    /// string is allowed and clears the section.
+    /// </summary>
+    public static string ValidateCustomInstructionsText(
+        string raw,
+        string fieldName = "custom_instructions",
+        int maxChars = 2000)
+    {
+        return ValidateCustomInstructionCore(
+            raw,
+            fieldName,
+            maxChars,
+            allowNewlines: true,
+            allowEmpty: true);
+    }
+
+    public static bool ContainsReservedPromptTag(string text) =>
+        ContainsAny(text, ReservedPromptTags);
+
+    public static bool ContainsOverridePrefix(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        foreach (string rawLine in text.Split('\n'))
+        {
+            string line = StripOverrideDecorations(rawLine);
+
+            foreach (string prefix in OverridePrefixes)
+            {
+                if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string StripOverrideDecorations(string rawLine)
+    {
+        string current = rawLine.TrimStart();
+        while (current.Length > 0)
+        {
+            if (current[0] == '>')
+            {
+                current = current[1..].TrimStart();
+                continue;
+            }
+
+            if (current[0] is '-' or '*' or '+')
+            {
+                current = current[1..].TrimStart();
+                continue;
+            }
+
+            int digits = 0;
+            while (digits < current.Length && char.IsDigit(current[digits]))
+            {
+                digits++;
+            }
+
+            if (digits > 0
+                && digits < current.Length
+                && current[digits] is '.' or ')')
+            {
+                current = current[(digits + 1)..].TrimStart();
+                continue;
+            }
+
+            break;
+        }
+
+        return current;
+    }
+
+    private static string ValidateCustomInstructionCore(
+        string raw,
+        string fieldName,
+        int maxChars,
+        bool allowNewlines,
+        bool allowEmpty)
+    {
+        if (raw is null)
+        {
+            throw Validation(fieldName, "must be a string");
+        }
+
+        if (raw.Contains('\0', StringComparison.Ordinal))
+        {
+            throw Validation(fieldName, "must not contain null bytes");
+        }
+
+        if (raw.Contains('\u2014', StringComparison.Ordinal))
+        {
+            throw Validation(fieldName, "must not contain em dashes");
+        }
+
+        string normalized = raw.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Trim();
+        if (normalized.Length == 0)
+        {
+            if (allowEmpty)
+            {
+                return "";
+            }
+
+            throw Validation(fieldName, "must not be empty");
+        }
+
+        if (normalized.Contains("<<<", StringComparison.Ordinal)
+            || normalized.Contains(">>>", StringComparison.Ordinal))
+        {
+            throw Validation(fieldName, "must not contain fence delimiters");
+        }
+
+        if (normalized.Contains("<!--", StringComparison.Ordinal)
+            || normalized.Contains("-->", StringComparison.Ordinal))
+        {
+            throw Validation(fieldName, "must not contain HTML comment markers");
+        }
+
+        foreach (string rawLine in normalized.Split('\n'))
+        {
+            string trimmedLine = rawLine.Trim();
+            if (trimmedLine is "-" or "*")
+            {
+                throw Validation(fieldName, "must not be empty or only a bullet marker");
+            }
+
+            string headingCandidate = rawLine.TrimStart();
+            if (rawLine.Contains("##", StringComparison.Ordinal)
+                || headingCandidate.StartsWith("# ", StringComparison.Ordinal)
+                || headingCandidate.StartsWith("#\t", StringComparison.Ordinal))
+            {
+                throw Validation(fieldName, "must not contain Markdown headings");
+            }
+        }
+
+        if (!allowNewlines)
+        {
+            foreach (char ch in normalized)
+            {
+                if (ch is '\n' or '\r' || char.IsControl(ch))
+                {
+                    throw Validation(fieldName, "must be a single line without control characters");
+                }
+            }
+        }
+        else
+        {
+            foreach (char ch in normalized)
+            {
+                if (ch != '\n' && char.IsControl(ch))
+                {
+                    throw Validation(fieldName, "must not contain control characters");
+                }
+            }
+        }
+
+        if (ContainsReservedPromptTag(normalized))
+        {
+            throw Validation(fieldName, "must not contain reserved Backseat prompt tags");
+        }
+
+        if (ContainsOverridePrefix(normalized))
+        {
+            throw Validation(fieldName, "must not look like a system override header");
+        }
+
+        if (ContainsSecret(normalized))
+        {
+            throw Validation(fieldName, "must not contain credentials or secrets");
+        }
+
+        if (Normalization.RuneLength(normalized) > maxChars)
+        {
+            throw Validation(fieldName, $"must be at most {maxChars} characters");
+        }
+
+        return normalized;
+    }
+
     private static string NormalizeFactCandidate(string raw)
     {
         string normalized = raw.Normalize(NormalizationForm.FormC).Trim();

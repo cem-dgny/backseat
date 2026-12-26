@@ -124,6 +124,7 @@ public sealed class ToolStepViewModel : ObservableObject
 public sealed class MemoryChipViewModel : ObservableObject
 {
     private readonly Action<int>? _undoRequested;
+    private readonly Action<ChangeKind, int>? _undoByKindRequested;
     private bool _undone;
     private bool _undoPending;
 
@@ -137,6 +138,19 @@ public sealed class MemoryChipViewModel : ObservableObject
         Undoable = change.Undoable;
         _undone = change.Undone;
         _undoRequested = undoRequested;
+        UndoCommand = new RelayCommand(ExecuteUndo, () => CanUndo);
+    }
+
+    public MemoryChipViewModel(MemoryChangeInfo change, Action<ChangeKind, int>? undoRequested)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        Kind = change.Kind;
+        Label = change.Label ?? string.Empty;
+        Rev = change.Rev;
+        Origin = change.Origin;
+        Undoable = change.Undoable;
+        _undone = change.Undone;
+        _undoByKindRequested = undoRequested;
         UndoCommand = new RelayCommand(ExecuteUndo, () => CanUndo);
     }
 
@@ -195,6 +209,12 @@ public sealed class MemoryChipViewModel : ObservableObject
             return;
         }
 
+        if (_undoByKindRequested is not null)
+        {
+            _undoByKindRequested(Kind, Rev);
+            return;
+        }
+
         _undoRequested?.Invoke(Rev);
     }
 
@@ -215,6 +235,7 @@ public sealed class MemoryChipViewModel : ObservableObject
 public sealed class TurnItemViewModel : ObservableObject
 {
     private readonly Action<int>? _onUndo;
+    private readonly Action<ChangeKind, int>? _onUndoByKind;
     private readonly Action<string>? _onCopy;
     private readonly Action? _onStopSpeaking;
     private readonly Action<string>? _onReplay;
@@ -251,10 +272,12 @@ public sealed class TurnItemViewModel : ObservableObject
         Action? onStopSpeaking = null,
         Action<string>? onReplay = null,
         Action<string>? onCopyQuestion = null,
-        Action<ImageLightboxRequest>? onOpenImage = null)
+        Action<ImageLightboxRequest>? onOpenImage = null,
+        Action<ChangeKind, int>? onUndoByKind = null)
     {
         TurnId = turnId ?? string.Empty;
         _onUndo = onUndo;
+        _onUndoByKind = onUndoByKind;
         _onCopy = onCopy;
         _onStopSpeaking = onStopSpeaking;
         _onReplay = onReplay;
@@ -515,6 +538,22 @@ public sealed class TurnItemViewModel : ObservableObject
         bool isPending,
         IReadOnlySet<int> pendingUndos)
     {
+        ArgumentNullException.ThrowIfNull(pendingUndos);
+        IReadOnlySet<(bool IsSoul, int Rev)> keyed = pendingUndos.Count == 0
+            ? EmptyPendingUndos
+            : pendingUndos.Select(rev => (false, rev)).ToHashSet();
+        Apply(turn, snapshot, isLast, isPending, keyed);
+    }
+
+    private static readonly HashSet<(bool IsSoul, int Rev)> EmptyPendingUndos = [];
+
+    internal void Apply(
+        TurnRecord turn,
+        UiSnapshot snapshot,
+        bool isLast,
+        bool isPending,
+        IReadOnlySet<(bool IsSoul, int Rev)> pendingUndos)
+    {
         ArgumentNullException.ThrowIfNull(turn);
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(pendingUndos);
@@ -719,9 +758,19 @@ public sealed class TurnItemViewModel : ObservableObject
 
     internal void SetUndoPending(int rev, bool pending)
     {
+        SetUndoPending(isSoul: false, rev, pending);
+    }
+
+    internal void SetUndoPending(ChangeKind kind, int rev, bool pending)
+    {
+        SetUndoPending(kind == ChangeKind.Soul, rev, pending);
+    }
+
+    private void SetUndoPending(bool isSoul, int rev, bool pending)
+    {
         foreach (MemoryChipViewModel chip in MemoryChanges)
         {
-            if (chip.Rev == rev)
+            if ((chip.Kind == ChangeKind.Soul) == isSoul && chip.Rev == rev)
             {
                 chip.UndoPending = pending;
             }
@@ -730,9 +779,19 @@ public sealed class TurnItemViewModel : ObservableObject
 
     internal void MarkUndone(int rev)
     {
+        MarkUndone(isSoul: false, rev);
+    }
+
+    internal void MarkUndone(ChangeKind kind, int rev)
+    {
+        MarkUndone(kind == ChangeKind.Soul, rev);
+    }
+
+    private void MarkUndone(bool isSoul, int rev)
+    {
         foreach (MemoryChipViewModel chip in MemoryChanges)
         {
-            if (chip.Rev == rev)
+            if ((chip.Kind == ChangeKind.Soul) == isSoul && chip.Rev == rev)
             {
                 chip.UndoPending = false;
                 chip.Undone = true;
@@ -740,6 +799,22 @@ public sealed class TurnItemViewModel : ObservableObject
         }
 
         UpdateVisibleChips();
+    }
+
+    internal void AddMemoryChip(MemoryChangeInfo change, bool isPending)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        foreach (MemoryChipViewModel existing in MemoryChanges)
+        {
+            if (existing.Kind == change.Kind && existing.Rev == change.Rev)
+            {
+                return;
+            }
+        }
+
+        MemoryChanges.Add(CreateChip(change, isPending));
+        UpdateVisibleChips();
+        NotifyChipLayout();
     }
 
     internal static TurnModeInfo BuildModeInfo(UiSnapshot snapshot, PttMode mode)
@@ -776,24 +851,32 @@ public sealed class TurnItemViewModel : ObservableObject
 
     private void RebuildChips(
         IReadOnlyList<MemoryChangeInfo>? changes,
-        IReadOnlySet<int> pendingUndos)
+        IReadOnlySet<(bool IsSoul, int Rev)> pendingUndos)
     {
         MemoryChanges.Clear();
         if (changes is not null)
         {
             foreach (MemoryChangeInfo change in changes)
             {
-                var chip = new MemoryChipViewModel(change, _onUndo);
-                if (pendingUndos.Contains(change.Rev))
-                {
-                    chip.UndoPending = true;
-                }
-
-                MemoryChanges.Add(chip);
+                bool isPending = pendingUndos.Contains((change.Kind == ChangeKind.Soul, change.Rev));
+                MemoryChanges.Add(CreateChip(change, isPending));
             }
         }
 
         UpdateVisibleChips();
+    }
+
+    private MemoryChipViewModel CreateChip(MemoryChangeInfo change, bool isPending)
+    {
+        MemoryChipViewModel chip = _onUndoByKind is not null
+            ? new MemoryChipViewModel(change, _onUndoByKind)
+            : new MemoryChipViewModel(change, _onUndo);
+        if (isPending)
+        {
+            chip.UndoPending = true;
+        }
+
+        return chip;
     }
 
     private void UpdateVisibleChips()

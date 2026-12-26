@@ -1,7 +1,10 @@
 using System.Net.Http;
+using System.Text;
 using System.Text.Json.Nodes;
 using Backseat.Core.Contracts;
+using Backseat.Core.Memory;
 using Backseat.Core.Rpc;
+using Backseat.Core.Tests.Infrastructure;
 using Xunit;
 
 namespace Backseat.Core.Tests.Rpc;
@@ -1286,5 +1289,335 @@ public sealed class MemoryRpcServerTests
             "/api/memory/files",
             new JsonObject());
         Assert.Equal(405, MethodStatus);
+    }
+
+    [Fact]
+    public async Task Soul_routes_cover_get_update_noop_undo_and_validation()
+    {
+        await using SoulRpcHost host = SoulRpcHost.Start();
+        host.Bus.TurnId = "turn-3";
+
+        (int getStatus, JsonNode? getBody) = await host.SendAsync(HttpMethod.Get, "/api/soul");
+        Assert.Equal(200, getStatus);
+        JsonObject get = Assert.IsType<JsonObject>(getBody);
+        Assert.True(get["ok"]!.GetValue<bool>());
+        Assert.Equal(0, get["soul_rev"]!.GetValue<int>());
+        Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", get["summary"]!.GetValue<string>());
+        JsonObject initialSoul = Assert.IsType<JsonObject>(get["soul"]);
+        Assert.Equal("calm_direct", initialSoul["tone"]!.GetValue<string>());
+        Assert.Equal("short_voice", initialSoul["reply_length"]!.GetValue<string>());
+        Assert.Equal("light_hints", initialSoul["spoiler_guard"]!.GetValue<string>());
+        Assert.Empty(Assert.IsType<JsonArray>(initialSoul["focus_areas"]));
+        Assert.Equal("", initialSoul["custom_instructions"]!.GetValue<string>());
+
+        var updateBody = new JsonObject
+        {
+            ["tone"] = "dry_tactical",
+            ["reply_length"] = "balanced",
+            ["spoiler_guard"] = "no_spoilers",
+            ["add_focus_areas"] = new JsonArray("Boss Mechanics"),
+            ["add_custom_instruction"] = "Keep callouts short",
+            ["reason"] = "Player asked",
+        };
+        (int updateStatus, JsonNode? updatePayload) =
+            await host.SendAsync(HttpMethod.Post, "/api/soul", updateBody);
+        Assert.Equal(200, updateStatus);
+        JsonObject update = Assert.IsType<JsonObject>(updatePayload);
+        Assert.True(update["ok"]!.GetValue<bool>());
+        Assert.Equal(1, update["soul_rev"]!.GetValue<int>());
+        Assert.False(update["no_op"]!.GetValue<bool>());
+        Assert.Equal("Player asked", update["summary"]!.GetValue<string>());
+        JsonObject updatedSoul = Assert.IsType<JsonObject>(update["soul"]);
+        Assert.Equal("dry_tactical", updatedSoul["tone"]!.GetValue<string>());
+        Assert.Equal(["Boss Mechanics"], ((JsonArray)updatedSoul["focus_areas"]!).Select(n => n!.GetValue<string>()).ToArray());
+        Assert.Equal("- Keep callouts short", updatedSoul["custom_instructions"]!.GetValue<string>());
+        Assert.Contains(
+            ("turn-3", MemoryRpcApp.SoulToolStepLabel, false),
+            host.Bus.Steps);
+        Assert.Contains(
+            ("turn-3", MemoryRpcApp.SoulToolStepLabel, true),
+            host.Bus.Steps);
+
+        (int afterGetStatus, JsonNode? afterGetBody) =
+            await host.SendAsync(HttpMethod.Get, "/api/soul");
+        Assert.Equal(200, afterGetStatus);
+        JsonObject afterGet = Assert.IsType<JsonObject>(afterGetBody);
+        Assert.Equal(1, afterGet["soul_rev"]!.GetValue<int>());
+        Assert.Equal(
+            "dry_tactical",
+            afterGet["soul"]!["tone"]!.GetValue<string>());
+
+        (int noOpStatus, JsonNode? noOpBody) =
+            await host.SendAsync(HttpMethod.Post, "/api/soul", updateBody);
+        Assert.Equal(200, noOpStatus);
+        JsonObject noOp = Assert.IsType<JsonObject>(noOpBody);
+        Assert.True(noOp["no_op"]!.GetValue<bool>());
+        Assert.Equal(0, noOp["soul_rev"]!.GetValue<int>());
+        Assert.Equal("No changes", noOp["summary"]!.GetValue<string>());
+
+        (int undoStatus, JsonNode? undoBody) =
+            await host.SendAsync(HttpMethod.Post, "/api/soul/undo", new JsonObject());
+        Assert.Equal(200, undoStatus);
+        JsonObject undo = Assert.IsType<JsonObject>(undoBody);
+        Assert.Equal(2, undo["soul_rev"]!.GetValue<int>());
+        Assert.Equal("Undid: Player asked", undo["summary"]!.GetValue<string>());
+        JsonObject restored = Assert.IsType<JsonObject>(undo["soul"]);
+        Assert.Equal("calm_direct", restored["tone"]!.GetValue<string>());
+        Assert.Empty(Assert.IsType<JsonArray>(restored["focus_areas"]));
+        Assert.Equal("", restored["custom_instructions"]!.GetValue<string>());
+
+        (int repeatUndoStatus, JsonNode? repeatUndoBody) = await host.SendAsync(
+            HttpMethod.Post,
+            "/api/soul/undo",
+            new JsonObject { ["soul_rev"] = 1 });
+        await AssertErrorAsync(
+            (repeatUndoStatus, repeatUndoBody),
+            409,
+            MemoryErrorCodes.HistoryConflict,
+            ExitCodes.NotApplicable);
+        Assert.Equal(
+            "That Soul change was already undone.",
+            Assert.IsType<JsonObject>(repeatUndoBody)["message"]!.GetValue<string>());
+
+        foreach (JsonNode? badRev in new JsonNode?[] { "bad", 0, -1 })
+        {
+            (int badUndoStatus, JsonNode? badUndoBody) = await host.SendAsync(
+                HttpMethod.Post,
+                "/api/soul/undo",
+                new JsonObject { ["soul_rev"] = badRev });
+            await AssertErrorAsync(
+                (badUndoStatus, badUndoBody),
+                422,
+                MemoryErrorCodes.ValidationError,
+                ExitCodes.Invalid);
+        }
+
+        (int emptyStatus, JsonNode? emptyBody) =
+            await host.SendAsync(HttpMethod.Post, "/api/soul", new JsonObject());
+        await AssertErrorAsync((emptyStatus, emptyBody), 422, MemoryErrorCodes.ValidationError, ExitCodes.Invalid);
+        Assert.Equal(
+            "Provide at least one Soul field to update.",
+            Assert.IsType<JsonObject>(emptyBody)["message"]!.GetValue<string>());
+
+        (int badTypeStatus, JsonNode? badTypeBody) = await host.SendAsync(
+            HttpMethod.Post,
+            "/api/soul",
+            new JsonObject { ["tone"] = 5 });
+        await AssertErrorAsync(
+            (badTypeStatus, badTypeBody),
+            422,
+            MemoryErrorCodes.ValidationError,
+            ExitCodes.Invalid);
+        Assert.Equal(
+            "tone must be a string",
+            Assert.IsType<JsonObject>(badTypeBody)["message"]!.GetValue<string>());
+
+        (int invalidStatus, JsonNode? invalidBody) = await host.SendAsync(
+            HttpMethod.Post,
+            "/api/soul",
+            new JsonObject { ["spoiler_guard"] = "secretive" });
+        await AssertErrorAsync(
+            (invalidStatus, invalidBody),
+            422,
+            MemoryErrorCodes.ValidationError,
+            ExitCodes.Invalid);
+        Assert.Contains(
+            "no_spoilers, light_hints, full_info",
+            Assert.IsType<JsonObject>(invalidBody)["message"]!.GetValue<string>(),
+            StringComparison.Ordinal);
+
+        foreach ((HttpMethod method, string path) in new[]
+                 {
+                     (HttpMethod.Get, "/api/soul/undo"),
+                     (HttpMethod.Delete, "/api/soul"),
+                     (HttpMethod.Put, "/api/soul"),
+                 })
+        {
+            (int methodStatus, _) = await host.SendAsync(method, path);
+            Assert.Equal(405, methodStatus);
+        }
+
+        foreach ((HttpMethod method, string path, JsonNode? body) in new (HttpMethod, string, JsonNode?)[]
+                 {
+                     (HttpMethod.Get, "/api/soul", null),
+                     (HttpMethod.Post, "/api/soul", updateBody),
+                     (HttpMethod.Post, "/api/soul/undo", new JsonObject()),
+                 })
+        {
+            (int unauthorizedStatus, JsonNode? unauthorizedBody) = await host.SendAsync(
+                method,
+                path,
+                body,
+                includeToken: false);
+            await AssertErrorAsync(
+                (unauthorizedStatus, unauthorizedBody),
+                401,
+                MemoryErrorCodes.Unauthorized,
+                ExitCodes.Unreachable);
+        }
+    }
+
+    [Fact]
+    public async Task Soul_routes_work_when_memory_disabled_and_validate_optional_session_when_enabled()
+    {
+        await using SoulRpcHost disabledHost = SoulRpcHost.Start(memoryEnabled: false);
+        (int disabledStatus, JsonNode? disabledBody) = await disabledHost.SendAsync(
+            HttpMethod.Post,
+            "/api/soul",
+            new JsonObject { ["tone"] = "hype_friendly" },
+            sessionId: "ghost");
+        Assert.Equal(200, disabledStatus);
+        Assert.Equal(
+            "hype_friendly",
+            Assert.IsType<JsonObject>(disabledBody)["soul"]!["tone"]!.GetValue<string>());
+
+        await using SoulRpcHost enabledHost = SoulRpcHost.Start(memoryEnabled: true);
+        (int ghostStatus, JsonNode? ghostBody) = await enabledHost.SendAsync(
+            HttpMethod.Post,
+            "/api/soul",
+            new JsonObject { ["tone"] = "hype_friendly" },
+            sessionId: "ghost");
+        await AssertErrorAsync(
+            (ghostStatus, ghostBody),
+            412,
+            MemoryErrorCodes.UnknownSession,
+            ExitCodes.NotApplicable);
+
+        enabledHost.RealMemory!.BindSession("s1", "poe2");
+        (int validStatus, JsonNode? validBody) = await enabledHost.SendAsync(
+            HttpMethod.Post,
+            "/api/soul",
+            new JsonObject { ["tone"] = "hype_friendly" },
+            sessionId: "s1");
+        Assert.Equal(200, validStatus);
+        Assert.Equal(
+            "hype_friendly",
+            Assert.IsType<JsonObject>(validBody)["soul"]!["tone"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Soul_routes_report_not_applicable_without_soul_store()
+    {
+        await using SoulRpcHost host = SoulRpcHost.Start(withSoul: false);
+        foreach ((HttpMethod method, string path, JsonNode? body) in new (HttpMethod, string, JsonNode?)[]
+                 {
+                     (HttpMethod.Get, "/api/soul", null),
+                     (HttpMethod.Post, "/api/soul", new JsonObject { ["tone"] = "dry_tactical" }),
+                     (HttpMethod.Post, "/api/soul/undo", new JsonObject()),
+                 })
+        {
+            (int status, JsonNode? responseBody) = await host.SendAsync(method, path, body);
+            await AssertErrorAsync(
+                (status, responseBody),
+                412,
+                MemoryErrorCodes.NotApplicable,
+                ExitCodes.NotApplicable);
+            Assert.Equal(
+                "Soul store is not available",
+                Assert.IsType<JsonObject>(responseBody)["message"]!.GetValue<string>());
+        }
+    }
+
+    private sealed class SoulRpcHost : IAsyncDisposable
+    {
+        private readonly TempDirectory _temp;
+        private readonly LoopbackHttpServer _server;
+        private readonly HttpClient _client;
+        private readonly IMemoryService? _memory;
+
+        private SoulRpcHost(
+            TempDirectory temp,
+            IMemoryService? memory,
+            LoopbackHttpServer server,
+            HttpClient client,
+            string token,
+            RecordingRpcBus bus)
+        {
+            _temp = temp;
+            _memory = memory;
+            _server = server;
+            _client = client;
+            Token = token;
+            Bus = bus;
+        }
+
+        public string Token { get; }
+
+        public RecordingRpcBus Bus { get; }
+
+        public MemoryService? RealMemory => _memory as MemoryService;
+
+        public static SoulRpcHost Start(
+            bool memoryEnabled = true,
+            bool withSoul = true,
+            bool withMemory = true)
+        {
+            var temp = new TempDirectory();
+            AppConfig cfg = RpcTestSupport.CreateConfig(temp, memoryEnabled);
+            IMemoryService? memory = withMemory
+                ? new MemoryService(cfg, acquireLock: false, strictLock: false)
+                : null;
+            SoulStore? soul = withSoul
+                ? new SoulStore(Path.Combine(temp.Root, "SOUL.md"))
+                : null;
+            var bus = new RecordingRpcBus();
+            string token = MemoryRpcToken.Generate();
+            var app = new MemoryRpcApp(
+                memory,
+                cfg,
+                token,
+                onCompact: null,
+                bus: bus,
+                logger: null,
+                soulStore: soul);
+            LoopbackHttpServer server = app.CreateServer();
+            server.Start();
+            var client = new HttpClient
+            {
+                BaseAddress = new Uri(server.BaseUrl),
+                Timeout = TimeSpan.FromSeconds(15),
+            };
+            return new SoulRpcHost(temp, memory, server, client, token, bus);
+        }
+
+        public async Task<(int Status, JsonNode? Body)> SendAsync(
+            HttpMethod method,
+            string path,
+            JsonNode? body = null,
+            bool includeToken = true,
+            string? sessionId = null)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            if (body is not null)
+            {
+                request.Content = new StringContent(
+                    MemoryJson.Serialize(body),
+                    Encoding.UTF8,
+                    "application/json");
+            }
+
+            if (includeToken)
+            {
+                request.Headers.TryAddWithoutValidation("X-Backseat-Mem-Token", Token);
+            }
+
+            if (sessionId is not null)
+            {
+                request.Headers.TryAddWithoutValidation(MemoryRpcApp.SessionHeader, sessionId);
+            }
+
+            using HttpResponseMessage response = await _client.SendAsync(request);
+            string text = await response.Content.ReadAsStringAsync();
+            JsonNode? node = string.IsNullOrEmpty(text) ? null : JsonNode.Parse(text);
+            return ((int)response.StatusCode, node);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _client.Dispose();
+            await _server.StopAsync();
+            _memory?.Dispose();
+            _temp.Dispose();
+        }
     }
 }

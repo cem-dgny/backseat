@@ -970,7 +970,9 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
                     for (int c = 0; c < turn.MemoryChanges.Count; c++)
                     {
                         MemoryChangeInfo existing = turn.MemoryChanges[c];
-                        if (existing.Rev == targetRev && !existing.Undone)
+                        if (existing.Kind != ChangeKind.Soul
+                            && existing.Rev == targetRev
+                            && !existing.Undone)
                         {
                             updatedChanges ??= [.. turn.MemoryChanges];
                             updatedChanges[c] = existing with { Undone = true };
@@ -1013,6 +1015,90 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
                     turnId,
                     handoffProvided,
                     payloadHandoff),
+                starts);
+        }
+
+        StartSubscribers(starts);
+    }
+
+    public void EmitSoulUpdated(
+        string content,
+        MemoryChangeInfo change,
+        string? turnId = null)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        MemoryChangeInfo storedChange = SnapshotBuilder.CloneChange(change);
+        MemoryChangeInfo payloadChange = SnapshotBuilder.CloneChange(change);
+        string payloadContent = content ?? string.Empty;
+
+        List<Subscriber> starts = [];
+        lock (_lock)
+        {
+            UiSnapshot next = _snapshot;
+            if (storedChange.Undoes.HasValue)
+            {
+                int targetRev = storedChange.Undoes.Value;
+                var turns = new List<TurnRecord>(next.Turns);
+                for (int t = 0; t < turns.Count; t++)
+                {
+                    TurnRecord turn = turns[t];
+                    if (turn.MemoryChanges.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    List<MemoryChangeInfo>? updatedChanges = null;
+                    for (int c = 0; c < turn.MemoryChanges.Count; c++)
+                    {
+                        MemoryChangeInfo existing = turn.MemoryChanges[c];
+                        if (existing.Kind == ChangeKind.Soul
+                            && existing.Rev == targetRev
+                            && !existing.Undone)
+                        {
+                            updatedChanges ??= [.. turn.MemoryChanges];
+                            updatedChanges[c] = existing with { Undone = true };
+                        }
+                    }
+
+                    if (updatedChanges is not null)
+                    {
+                        turns[t] = turn with { MemoryChanges = updatedChanges };
+                    }
+                }
+
+                next = next with { Turns = turns };
+            }
+
+            if (turnId is not null)
+            {
+                int index = FindTurnIndex(next, turnId);
+                if (index >= 0)
+                {
+                    TurnRecord turn = next.Turns[index];
+                    bool alreadyPresent = false;
+                    foreach (MemoryChangeInfo existing in turn.MemoryChanges)
+                    {
+                        if (existing.Kind == storedChange.Kind && existing.Rev == storedChange.Rev)
+                        {
+                            alreadyPresent = true;
+                            break;
+                        }
+                    }
+
+                    if (!alreadyPresent)
+                    {
+                        var merged = new List<MemoryChangeInfo>(turn.MemoryChanges.Count + 1);
+                        merged.AddRange(turn.MemoryChanges);
+                        merged.Add(SnapshotBuilder.CloneChange(storedChange));
+                        TurnRecord updated = turn with { MemoryChanges = merged };
+                        next = next with { Turns = ReplaceTurn(next, index, updated) };
+                    }
+                }
+            }
+
+            _snapshot = next;
+            BroadcastLocked(
+                new UiSoulUpdatedEvent(payloadContent, payloadChange, turnId),
                 starts);
         }
 

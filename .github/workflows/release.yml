@@ -1,0 +1,574 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (for example v0.1.0-alpha.1)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease"
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release-windows:
+    name: Build, Audit, Attest & Publish (win-x64)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('dotnet/Directory.Build.props', 'dotnet/Directory.Packages.props', 'dotnet/**/*.csproj') }}
+          restore-keys: |
+            nuget-win-
+
+      - name: Derive and validate release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $rawTag = if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $env:INPUT_TAG
+          } else {
+            $env:REF_NAME
+          }
+          if ([string]::IsNullOrWhiteSpace($rawTag)) {
+            throw "Release tag is empty."
+          }
+          $tag = $rawTag.Trim()
+
+          if ($tag -cnotmatch '\Av(?<major>0|[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?:-(?<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\z') {
+            throw "Invalid release tag '$tag'. Expected strict SemVer starting with lowercase 'v' (for example v0.1.0 or v0.1.0-alpha.1)."
+          }
+
+          $major = $Matches["major"]
+          $minor = $Matches["minor"]
+          $patch = $Matches["patch"]
+          $pre = $Matches["pre"]
+
+          $coreVer = "$major.$minor.$patch"
+          $semVer = if ([string]::IsNullOrEmpty($pre)) { $coreVer } else { "$coreVer-$pre" }
+          $assemblyVer = "$coreVer.0"
+          $shortSha = $env:COMMIT_SHA.Substring(0, [Math]::Min(7, $env:COMMIT_SHA.Length))
+          $infoVer = "$semVer+$shortSha"
+
+          $tagLooksPrerelease = -not [string]::IsNullOrEmpty($pre)
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $isPrerelease = ($env:INPUT_PRERELEASE -ieq "true") -or $tagLooksPrerelease
+          } else {
+            $isPrerelease = $tagLooksPrerelease
+          }
+
+          $stageName = "Backseat-$tag-win-x64"
+          $zipName = "$stageName.zip"
+
+          Write-Host "Release tag:           $tag"
+          Write-Host "SemVer:                $semVer"
+          Write-Host "Assembly/File version: $assemblyVer"
+          Write-Host "InformationalVersion:  $infoVer"
+          Write-Host "Prerelease:            $isPrerelease"
+          Write-Host "Package archive:       $zipName"
+
+          @(
+            "tag=$tag"
+            "semver=$semVer"
+            "assembly_version=$assemblyVer"
+            "file_version=$assemblyVer"
+            "informational_version=$infoVer"
+            "short_sha=$shortSha"
+            "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())"
+            "stage_name=$stageName"
+            "zip_name=$zipName"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Run .NET verification gate (Release)
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-dotnet.ps1 -Configuration Release
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Publish and stage self-contained win-x64 package
+        env:
+          STAGE_NAME: ${{ steps.meta.outputs.stage_name }}
+          SEMVER: ${{ steps.meta.outputs.semver }}
+          ASSEMBLY_VERSION: ${{ steps.meta.outputs.assembly_version }}
+          FILE_VERSION: ${{ steps.meta.outputs.file_version }}
+          INFO_VERSION: ${{ steps.meta.outputs.informational_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $repoRoot = (Get-Location).Path
+          $distRoot = Join-Path $repoRoot "dist"
+          $stageDir = Join-Path $distRoot $env:STAGE_NAME
+          $memTempDir = Join-Path $distRoot ".memcli-publish"
+
+          if (Test-Path -LiteralPath $distRoot) {
+            Remove-Item -LiteralPath $distRoot -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+          $appProject = Join-Path $repoRoot "dotnet\src\Backseat.App\Backseat.App.csproj"
+          $memProject = Join-Path $repoRoot "dotnet\src\Backseat.MemCli\Backseat.MemCli.csproj"
+
+          $msbuildProps = @(
+            "-p:Version=$env:SEMVER"
+            "-p:AssemblyVersion=$env:ASSEMBLY_VERSION"
+            "-p:FileVersion=$env:FILE_VERSION"
+            "-p:InformationalVersion=$env:INFO_VERSION"
+            "-p:IncludeSourceRevisionInInformationalVersion=false"
+            "-p:DebugType=None"
+            "-p:DebugSymbols=false"
+            "-p:AllowedReferenceRelatedFileExtensions=none"
+          )
+
+          # Backseat.App.csproj copies Backseat.MemCli from its non-RID output during build.
+          Write-Host "--> Building Backseat.MemCli prerequisites (Release)"
+          & dotnet build $memProject -c Release --nologo @msbuildProps
+          if ($LASTEXITCODE -ne 0) {
+            throw "dotnet build failed for Backseat.MemCli with exit code $LASTEXITCODE."
+          }
+
+          Write-Host "--> Publishing Backseat.App (Release, win-x64, self-contained)"
+          & dotnet publish $appProject -c Release -r win-x64 --self-contained true --nologo -p:PublishSingleFile=false @msbuildProps -o $stageDir
+          if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish failed for Backseat.App with exit code $LASTEXITCODE."
+          }
+
+          Write-Host "--> Publishing Backseat.MemCli (Release, win-x64, self-contained)"
+          $memFiles = @(
+            "backseat-mem.exe"
+            "backseat-mem.dll"
+            "backseat-mem.deps.json"
+            "backseat-mem.runtimeconfig.json"
+          )
+          try {
+            & dotnet publish $memProject -c Release -r win-x64 --self-contained true --nologo -p:PublishSingleFile=false @msbuildProps -o $memTempDir
+            if ($LASTEXITCODE -ne 0) {
+              throw "dotnet publish failed for Backseat.MemCli with exit code $LASTEXITCODE."
+            }
+
+            foreach ($name in $memFiles) {
+              $source = Join-Path $memTempDir $name
+              if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+                throw "MemCli publish output is missing $name."
+              }
+              Copy-Item -LiteralPath $source -Destination (Join-Path $stageDir $name) -Force
+            }
+
+            $stageCore = Join-Path $stageDir "Backseat.Core.dll"
+            $memCore = Join-Path $memTempDir "Backseat.Core.dll"
+            if (-not (Test-Path -LiteralPath $stageCore) -and (Test-Path -LiteralPath $memCore)) {
+              Copy-Item -LiteralPath $memCore -Destination $stageCore -Force
+            }
+          } finally {
+            if (Test-Path -LiteralPath $memTempDir) {
+              Remove-Item -LiteralPath $memTempDir -Recurse -Force
+            }
+          }
+
+          # Bundle clean user-facing docs, starter config, notices, and clean starter profiles.
+          Copy-Item -LiteralPath (Join-Path $repoRoot "config.example.toml") -Destination (Join-Path $stageDir "config.example.toml") -Force
+          Copy-Item -LiteralPath (Join-Path $repoRoot "README.md") -Destination (Join-Path $stageDir "README.md") -Force
+          Copy-Item -LiteralPath (Join-Path $repoRoot "USER_MANUAL.md") -Destination (Join-Path $stageDir "USER_MANUAL.md") -Force
+          Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $stageDir "LICENSE") -Force
+          Copy-Item -LiteralPath (Join-Path $repoRoot "THIRD_PARTY_NOTICES.md") -Destination (Join-Path $stageDir "THIRD_PARTY_NOTICES.md") -Force
+
+          $stageProfiles = Join-Path $stageDir "profiles"
+          New-Item -ItemType Directory -Path $stageProfiles -Force | Out-Null
+          $poe2TemplatePath = Join-Path $repoRoot "profiles\poe2.template.md"
+          if (-not (Test-Path -LiteralPath $poe2TemplatePath -PathType Leaf)) {
+            throw "Missing starter profile template: profiles\poe2.template.md"
+          }
+          Copy-Item -LiteralPath $poe2TemplatePath -Destination (Join-Path $stageProfiles "poe2.md") -Force
+          Copy-Item -LiteralPath (Join-Path $repoRoot "profiles\general.md") -Destination (Join-Path $stageProfiles "general.md") -Force
+
+          $stageIcon = Join-Path $stageDir "Assets\Backseat.ico"
+          if (-not (Test-Path -LiteralPath $stageIcon)) {
+            New-Item -ItemType Directory -Path (Join-Path $stageDir "Assets") -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $repoRoot "dotnet\src\Backseat.App\Assets\Backseat.ico") -Destination $stageIcon -Force
+          }
+
+      - name: Clean-room leak and integrity audit
+        env:
+          STAGE_NAME: ${{ steps.meta.outputs.stage_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $repoRoot = (Get-Location).Path
+          $stageDir = Join-Path (Join-Path $repoRoot "dist") $env:STAGE_NAME
+          $problems = New-Object System.Collections.Generic.List[string]
+
+          $requiredFiles = @(
+            "Backseat.App.exe"
+            "Backseat.App.dll"
+            "Backseat.Core.dll"
+            "backseat-mem.exe"
+            "backseat-mem.dll"
+            "backseat-mem.deps.json"
+            "backseat-mem.runtimeconfig.json"
+            "Assets/Backseat.ico"
+            "config.example.toml"
+            "README.md"
+            "USER_MANUAL.md"
+            "LICENSE"
+            "THIRD_PARTY_NOTICES.md"
+            "profiles/poe2.md"
+            "profiles/general.md"
+          )
+          foreach ($relative in $requiredFiles) {
+            $fullPath = Join-Path $stageDir ($relative.Replace('/', '\'))
+            if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+              $problems.Add("missing required file: $relative")
+            } elseif ((Get-Item -LiteralPath $fullPath).Length -le 0) {
+              $problems.Add("empty required file: $relative")
+            }
+          }
+
+          $stageIcon = Join-Path $stageDir "Assets\Backseat.ico"
+          if (Test-Path -LiteralPath $stageIcon -PathType Leaf) {
+            $iconBytes = [System.IO.File]::ReadAllBytes($stageIcon)
+            if ($iconBytes.Length -lt 4 -or $iconBytes[0] -ne 0 -or $iconBytes[1] -ne 0 -or $iconBytes[2] -ne 1 -or $iconBytes[3] -ne 0) {
+              $problems.Add("invalid ICO header in Assets/Backseat.ico")
+            }
+          }
+
+          $stageCorePath = Join-Path $stageDir "Backseat.Core.dll"
+          if (Test-Path -LiteralPath $stageCorePath -PathType Leaf) {
+            $coreText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($stageCorePath))
+            foreach ($marker in @("name: character-memory", "name: gear-locker", "name: session-compact")) {
+              if ($coreText.IndexOf($marker, [System.StringComparison]::Ordinal) -lt 0) {
+                $problems.Add("embedded skill marker missing from Backseat.Core.dll: $marker")
+              }
+            }
+          }
+
+          $poe2TemplatePath = Join-Path $repoRoot "profiles\poe2.template.md"
+          $stagePoe2Path = Join-Path $stageDir "profiles\poe2.md"
+          if ((Test-Path -LiteralPath $poe2TemplatePath -PathType Leaf) -and (Test-Path -LiteralPath $stagePoe2Path -PathType Leaf)) {
+            $stageHash = (Get-FileHash -LiteralPath $stagePoe2Path -Algorithm SHA256).Hash
+            $templateHash = (Get-FileHash -LiteralPath $poe2TemplatePath -Algorithm SHA256).Hash
+            if ($stageHash -ne $templateHash) {
+              $problems.Add("staged profiles/poe2.md does not match profiles/poe2.template.md")
+            }
+          }
+
+          $forbiddenRelativePaths = @(
+            "config.toml"
+            "SOUL.md"
+            "MEMORY.md"
+            ".env"
+            ".backseat-ui-state.json"
+            "profiles\guides"
+            "profiles\memory"
+            "profiles\.backseat-history"
+            "profiles\.backseat-sessions"
+          )
+          foreach ($relative in $forbiddenRelativePaths) {
+            if (Test-Path -LiteralPath (Join-Path $stageDir $relative)) {
+              $problems.Add("forbidden path in staged package: $($relative.Replace('\', '/'))")
+            }
+          }
+
+          $forbiddenProfilePatterns = @(
+            "profiles\*_gear.md"
+            "profiles\*_character.json"
+            "profiles\*_handoff.md"
+            "profiles\*_pob2.json"
+          )
+          foreach ($pattern in $forbiddenProfilePatterns) {
+            $matchesFound = @(Get-ChildItem -Path (Join-Path $stageDir $pattern) -File -ErrorAction SilentlyContinue)
+            foreach ($item in $matchesFound) {
+              $problems.Add("forbidden user profile file in staged package: profiles/$($item.Name)")
+            }
+          }
+
+          $forbiddenLeafNames = @("MEMORY.md", "SOUL.md", "config.toml", ".env", ".backseat-ui-state.json")
+          $binaryExtensions = @(
+            ".dll", ".exe", ".pdb", ".onnx", ".bin", ".png", ".jpg", ".jpeg",
+            ".webp", ".gif", ".ico", ".zip", ".nupkg", ".cache", ".snk", ".pfx",
+            ".pdf", ".so", ".dylib", ".dat", ".wasm", ".node", ".ttf", ".otf",
+            ".woff", ".woff2"
+          )
+          $emDash = [char]0x2014
+          # Built from fragments so this workflow stays free of the literal term it rejects.
+          $personalTerm = "do" + "gan"
+          $localUserPathPattern = '(?i)(?:[A-Z]:\\Users\\|/Users/)'
+          $emailPattern = '(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
+          $secretTokenPattern = '(?<![A-Za-z0-9_-])(?:(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+|sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{8,})'
+          # OSS notice files are excluded from email scanning only to prevent future false positives from upstream maintainer notices.
+          $emailExcludedFiles = @("LICENSE", "THIRD_PARTY_NOTICES.md")
+
+          $stageRootPath = (Resolve-Path -LiteralPath $stageDir).Path.TrimEnd('\', '/')
+          $stagedFiles = @(Get-ChildItem -LiteralPath $stageDir -Recurse -File -Force)
+          foreach ($file in $stagedFiles) {
+            $relative = $file.FullName.Substring($stageRootPath.Length).TrimStart('\', '/').Replace('\', '/')
+            $ext = $file.Extension.ToLowerInvariant()
+
+            if ($ext -eq ".pdb") {
+              $problems.Add("debug symbol file (.pdb) leaked into staged package: $relative")
+              continue
+            }
+            if (($forbiddenLeafNames -contains $file.Name) -or ($file.Name -like ".env.*")) {
+              $problems.Add("forbidden sensitive/user file leaked into staged package: $relative")
+            }
+            if ($relative.IndexOf($emDash) -ge 0) {
+              $problems.Add("U+2014 em dash in staged path: $relative")
+            }
+            if ($relative.IndexOf($personalTerm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+              $problems.Add("personal username leak in staged path: $relative")
+            }
+            if ($relative -match $localUserPathPattern) {
+              $problems.Add("local user path leak in staged path: $relative")
+            }
+            if ($relative -match $emailPattern) {
+              $problems.Add("email address leak in staged path: $relative")
+            }
+            if ($relative -match $secretTokenPattern) {
+              $problems.Add("secret token pattern in staged path: $relative")
+            }
+
+            if ($binaryExtensions -contains $ext) {
+              continue
+            }
+
+            $checkEmail = $emailExcludedFiles -notcontains $relative
+            $lines = [System.IO.File]::ReadAllLines($file.FullName)
+            for ($i = 0; $i -lt $lines.Length; $i++) {
+              $line = $lines[$i]
+              $loc = "${relative}:$($i + 1)"
+              if ($line.IndexOf($emDash) -ge 0) {
+                $problems.Add("U+2014 em dash in staged file at $loc")
+              }
+              if ($line.IndexOf($personalTerm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $problems.Add("personal username leak in staged file at $loc")
+              }
+              if ($line -match $localUserPathPattern) {
+                $problems.Add("local user path leak in staged file at $loc")
+              }
+              if ($checkEmail -and ($line -match $emailPattern)) {
+                $problems.Add("email address leak in staged file at $loc")
+              }
+              if ($line -match $secretTokenPattern) {
+                $problems.Add("secret token pattern in staged file at $loc")
+              }
+            }
+          }
+
+          if ($problems.Count -gt 0) {
+            foreach ($problem in $problems) {
+              Write-Host "::error::$problem"
+            }
+            throw "Clean-room leak and integrity audit failed with $($problems.Count) problem(s)."
+          }
+
+          Write-Host "[PASS] Clean-room audit verified $($stagedFiles.Count) files: 0 .pdb, 0 leaked user/secret/path/email patterns, 0 U+2014 em dashes."
+
+      - name: Create ZIP archive and SHA256SUMS.txt
+        id: package
+        env:
+          STAGE_NAME: ${{ steps.meta.outputs.stage_name }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+          $repoRoot = (Get-Location).Path
+          $distRoot = Join-Path $repoRoot "dist"
+          $stageDir = Join-Path $distRoot $env:STAGE_NAME
+          $zipPath = Join-Path $distRoot $env:ZIP_NAME
+          $sumsPath = Join-Path $distRoot "SHA256SUMS.txt"
+
+          $files = @(Get-ChildItem -LiteralPath $stageDir -Recurse -File | Sort-Object -Property FullName)
+          $fileCount = $files.Count
+          $stageRootPath = (Resolve-Path -LiteralPath $stageDir).Path.TrimEnd('\', '/')
+
+          $archiveStream = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+          try {
+            $writer = [System.IO.Compression.ZipArchive]::new($archiveStream, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+            try {
+              foreach ($file in $files) {
+                $relative = $file.FullName.Substring($stageRootPath.Length).TrimStart('\', '/')
+                $entryName = $relative.Replace('\', '/')
+                if ($entryName.Contains('\')) {
+                  throw "Archive entry path contains a backslash: $entryName"
+                }
+                $entry = $writer.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+                $entryStream = $entry.Open()
+                try {
+                  $inputStream = [System.IO.File]::OpenRead($file.FullName)
+                  try {
+                    $inputStream.CopyTo($entryStream)
+                  } finally {
+                    $inputStream.Dispose()
+                  }
+                } finally {
+                  $entryStream.Dispose()
+                }
+              }
+            } finally {
+              $writer.Dispose()
+            }
+          } finally {
+            $archiveStream.Dispose()
+          }
+
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $backslashEntries = @($archive.Entries | Where-Object { $_.FullName.Contains('\') })
+            if ($backslashEntries.Count -gt 0) {
+              throw "Archive contains backslash entry names."
+            }
+            $zipEntryCount = @($archive.Entries | Where-Object { -not ($_.FullName.EndsWith("/") -or $_.FullName.EndsWith("\")) }).Count
+          } finally {
+            $archive.Dispose()
+          }
+          if ($zipEntryCount -ne $fileCount) {
+            throw "Archive entry count ($zipEntryCount) does not match staged file count ($fileCount)."
+          }
+
+          $zipSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $exeSha = (Get-FileHash -LiteralPath (Join-Path $stageDir "Backseat.App.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          $sumsContent = "$zipSha  $env:ZIP_NAME`n"
+          [System.IO.File]::WriteAllText($sumsPath, $sumsContent, [System.Text.UTF8Encoding]::new($false))
+
+          $zipBytes = (Get-Item -LiteralPath $zipPath).Length
+          Write-Host "Archive:       $env:ZIP_NAME ($zipBytes bytes, $fileCount files)"
+          Write-Host "ZIP SHA-256:   $zipSha"
+          Write-Host "EXE SHA-256:   $exeSha"
+
+          @(
+            "zip_sha256=$zipSha"
+            "exe_sha256=$exeSha"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/${{ steps.meta.outputs.zip_name }}
+            dist/SHA256SUMS.txt
+
+      - name: Generate release notes and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          ZIP_SHA256: ${{ steps.package.outputs.zip_sha256 }}
+          EXE_SHA256: ${{ steps.package.outputs.exe_sha256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $distRoot = Join-Path (Get-Location).Path "dist"
+          $zipPath = Join-Path $distRoot $env:ZIP_NAME
+          $sumsPath = Join-Path $distRoot "SHA256SUMS.txt"
+          $notesPath = Join-Path $distRoot "RELEASE_NOTES.md"
+
+          $notes = @"
+          ## Backseat $env:RELEASE_TAG (Windows x64 Portable)
+
+          - Built directly from source on GitHub Actions (commit ``$env:SHORT_SHA``) with verifiable build provenance (``gh attestation verify``).
+          - Strictly read-only toward games: no overlays, no memory reading, no DLL injection, no gameplay automation.
+          - Self-contained Windows x64 portable ZIP (no separate .NET runtime installation required).
+
+          ### Quick Start
+          1. Download ``$env:ZIP_NAME`` and extract it to a folder of your choice.
+          2. Run ``Backseat.App.exe`` (on first launch, ``config.example.toml`` is copied to ``config.toml`` automatically).
+          3. Make sure your subscription CLI backend (for example ``agy``) is installed and signed in on ``PATH``. See ``USER_MANUAL.md`` inside the folder for full setup details.
+
+          ### Verify Your Download
+
+          **SHA-256 checksums:**
+          - ``$env:ZIP_NAME``: ``$env:ZIP_SHA256`` (also in ``SHA256SUMS.txt`` for ``sha256sum -c SHA256SUMS.txt``)
+          - ``Backseat.App.exe`` (inside archive): ``$env:EXE_SHA256``
+
+          **Command Prompt:**
+          ``````bat
+          certutil -hashfile $env:ZIP_NAME SHA256
+          ``````
+
+          **PowerShell:**
+          ``````powershell
+          Get-FileHash $env:ZIP_NAME -Algorithm SHA256
+          ``````
+
+          **Verify GitHub Build Provenance:**
+          ``````sh
+          gh attestation verify $env:ZIP_NAME --repo $env:GITHUB_REPO
+          ``````
+          "@
+
+          if ($notes.IndexOf([char]0x2014) -ge 0) {
+            throw "Generated release notes contain a U+2014 em dash."
+          }
+
+          [System.IO.File]::WriteAllText($notesPath, $notes.Replace("`r`n", "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+
+          $ghArgs = @(
+            "release", "create", $env:RELEASE_TAG,
+            $zipPath, $sumsPath,
+            "--title", "Backseat $env:RELEASE_TAG",
+            "--notes-file", $notesPath
+          )
+          if ($env:EVENT_NAME -eq "push") {
+            $ghArgs += "--verify-tag"
+          } else {
+            $ghArgs += @("--target", $env:COMMIT_SHA)
+          }
+          if ($env:IS_PRERELEASE -eq "true") {
+            $ghArgs += "--prerelease"
+          }
+
+          Write-Host "--> Publishing GitHub Release $env:RELEASE_TAG"
+          & gh @ghArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release create failed with exit code $LASTEXITCODE."
+          }

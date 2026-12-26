@@ -1,9 +1,11 @@
+using System.IO;
 using System.Windows;
 using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Services;
 using Backseat.App.ViewModels;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
+using Backseat.Core.Memory;
 using Xunit;
 
 namespace Backseat.App.Tests.Ui;
@@ -751,6 +753,91 @@ public sealed class ShellViewModelTests
     }
 
     [Fact]
+    public void UiSoulUpdatedEvent_syncs_settings_character_and_live_chip_together()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "backseat-shell-soul-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var soulStore = new SoulStore(Path.Combine(root, "SOUL.md"));
+            soulStore.EnsureSeeded();
+            using var harness = new ShellHarness(soulStore: soulStore);
+
+            TurnRecord turn = new()
+            {
+                TurnId = "t-soul",
+                Question = "Be more tactical",
+                Answer = "Switched to Dry & tactical.",
+                Mode = PttMode.Typed,
+                Status = "done",
+            };
+            harness.Shell.ApplySnapshot(ShellHarness.Snapshot(turnCount: 1) with { Turns = [turn] });
+
+            SoulUpdateResult applied = soulStore.ApplyStructuredUpdate(
+                new SoulUpdateRequest { Tone = "dry_tactical", AddFocusAreas = ["Boss Mechanics"] },
+                MemoryOrigin.Agent,
+                "t-soul");
+            var change = new MemoryChangeInfo
+            {
+                Kind = ChangeKind.Soul,
+                Label = applied.Summary,
+                Rev = applied.SoulRev,
+                Origin = MemoryOrigin.Agent,
+                Undoable = true,
+                Undone = false,
+            };
+
+            // Wire SoulStore.SoulUpdated -> Events so Undo propagates back through ShellViewModel.
+            soulStore.SoulUpdated += evt =>
+            {
+                harness.Events.Emit(new UiSoulUpdatedEvent(
+                    evt.Document.Content,
+                    new MemoryChangeInfo
+                    {
+                        Kind = evt.Change.Kind,
+                        Label = evt.Change.Label,
+                        Rev = evt.Change.Rev,
+                        Origin = evt.Change.Origin,
+                        Undoable = evt.Change.Undoable,
+                        Undone = false,
+                        Undoes = evt.Change.Undoes,
+                    },
+                    evt.TurnId));
+            };
+
+            harness.Events.Emit(new UiSoulUpdatedEvent(applied.Document.Content, change, "t-soul"));
+
+            Assert.Equal(SoulTone.DryTactical, harness.Settings.Soul.SelectedSoulTone);
+            Assert.Equal(SoulTone.DryTactical, harness.Character.SoulMemory.SelectedSoulTone);
+            Assert.True(harness.Settings.Soul.SoulFocusOptions.Single(o => o.Label == "Boss Mechanics").IsSelected);
+            Assert.True(harness.Character.SoulMemory.SoulFocusOptions.Single(o => o.Label == "Boss Mechanics").IsSelected);
+            Assert.False(harness.Settings.Soul.IsSoulDirty);
+            Assert.False(harness.Character.SoulMemory.IsSoulDirty);
+
+            MemoryChipViewModel chip = Assert.Single(harness.Live.Turns.Single().MemoryChanges);
+            Assert.Equal(ChangeKind.Soul, chip.Kind);
+            Assert.Equal(applied.SoulRev, chip.Rev);
+            Assert.True(chip.CanUndo);
+            Assert.Equal("IconSpark", HistoryEntryViewModel.KindIconFor([ChangeKind.Soul]));
+
+            chip.UndoCommand.Execute(null);
+
+            Assert.True(chip.Undone);
+            Assert.Equal(SoulTone.CalmDirect, harness.Settings.Soul.SelectedSoulTone);
+            Assert.Equal(SoulTone.CalmDirect, harness.Character.SoulMemory.SelectedSoulTone);
+            Assert.False(harness.Settings.Soul.SoulFocusOptions.Single(o => o.Label == "Boss Mechanics").IsSelected);
+            Assert.False(harness.Character.SoulMemory.SoulFocusOptions.Single(o => o.Label == "Boss Mechanics").IsSelected);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void HandleEscape_is_scoped_to_the_active_view()
     {
         using var harness = new ShellHarness();
@@ -785,7 +872,8 @@ public sealed class ShellViewModelTests
             FakeVoicePreviewService? voicePreview = null,
             IChatSessionStore? chatSessionStore = null,
             IProfileManager? profileManager = null,
-            Action<string>? onDismissPlayerProfilePrompt = null)
+            Action<string>? onDismissPlayerProfilePrompt = null,
+            SoulStore? soulStore = null)
         {
             Toasts = new ToastService(_dispatcher, timerFactory: (_, _) => new NoopTimer());
             Config = new AppTestConfigService();
@@ -813,14 +901,16 @@ public sealed class ShellViewModelTests
                 () => shell?.ShowGuides(),
                 Profiles,
                 () => true,
-                chatSessions: chatSessionStore);
+                chatSessions: chatSessionStore,
+                soulStore: soulStore);
             Character = new CharacterViewModel(
                 _dispatcher,
                 Toasts,
                 Orchestrator,
                 Memory,
                 Clipboard,
-                Events);
+                Events,
+                soulStore: soulStore);
             GuidesVm = new GuidesViewModel(
                 _dispatcher,
                 Toasts,
@@ -834,7 +924,8 @@ public sealed class ShellViewModelTests
                 AudioDevices,
                 audioTest: audioTest,
                 voicePreview: voicePreview,
-                profileManager: profileManager);
+                profileManager: profileManager,
+                soulStore: soulStore);
             shell = new ShellViewModel(
                 _dispatcher,
                 Toasts,

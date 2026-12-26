@@ -188,6 +188,7 @@ public sealed class HistoryEntryViewModel : ObservableObject
             ChangeKind.Memory => "IconBook",
             ChangeKind.MemoryTopic => "IconFile",
             ChangeKind.MemoryJournal => "IconClock",
+            ChangeKind.Soul => "IconSpark",
             _ => "IconFile",
         };
     }

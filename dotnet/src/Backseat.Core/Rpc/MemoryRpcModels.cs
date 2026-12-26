@@ -431,6 +431,56 @@ public static class MemoryJson
         return array;
     }
 
+    public static string SoulToneWire(SoulTone tone) => tone switch
+    {
+        SoulTone.CalmDirect => "calm_direct",
+        SoulTone.HypeFriendly => "hype_friendly",
+        SoulTone.DryTactical => "dry_tactical",
+        _ => "custom",
+    };
+
+    public static string SoulReplyLengthWire(SoulReplyLength length) => length switch
+    {
+        SoulReplyLength.ShortVoice => "short_voice",
+        SoulReplyLength.Balanced => "balanced",
+        SoulReplyLength.Detailed => "detailed",
+        _ => "custom",
+    };
+
+    public static string SoulSpoilerGuardWire(SoulSpoilerGuard guard) => guard switch
+    {
+        SoulSpoilerGuard.NoSpoilers => "no_spoilers",
+        SoulSpoilerGuard.LightHints => "light_hints",
+        SoulSpoilerGuard.FullInfo => "full_info",
+        _ => "custom",
+    };
+
+    public static JsonObject SoulStyleJson(SoulStyleState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return new JsonObject
+        {
+            ["tone"] = SoulToneWire(state.Tone),
+            ["reply_length"] = SoulReplyLengthWire(state.ReplyLength),
+            ["spoiler_guard"] = SoulSpoilerGuardWire(state.SpoilerGuard),
+            ["focus_areas"] = StringArray(state.FocusAreas),
+            ["custom_instructions"] = state.CustomInstructions,
+        };
+    }
+
+    public static JsonObject SoulUpdateResultJson(SoulUpdateResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["soul_rev"] = result.SoulRev,
+            ["no_op"] = result.NoOp,
+            ["summary"] = result.Summary,
+            ["soul"] = SoulStyleJson(result.State),
+        };
+    }
+
     public static JsonArray StringArray(IEnumerable<string> values)
     {
         var array = new JsonArray();

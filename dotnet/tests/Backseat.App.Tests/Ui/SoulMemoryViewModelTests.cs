@@ -598,6 +598,106 @@ public sealed class SoulMemoryViewModelTests
     }
 
     [Fact]
+    public void ApplyExternalSoulUpdate_syncs_clean_state_and_clears_stale_error()
+    {
+        using var harness = new SoulMemoryHarness();
+        SoulMemoryViewModel vm = harness.Vm;
+        var changed = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+            {
+                changed.Add(e.PropertyName);
+            }
+        };
+
+        // Save invalid raw content to populate SoulError, then confirm matching external update clears it.
+        vm.SoulDraftText = "Bad \u2014 draft";
+        vm.SaveSoulCommand.Execute(null);
+        Assert.True(vm.HasSoulError);
+        vm.ApplyExternalSoulUpdate("Bad \u2014 draft");
+        Assert.False(vm.HasSoulError);
+        Assert.False(vm.IsSoulDirty);
+
+        SoulUpdateResult update = harness.SoulStore!.ApplyStructuredUpdate(
+            new SoulUpdateRequest
+            {
+                Tone = "dry_tactical",
+                ReplyLength = "detailed",
+                SpoilerGuard = "no_spoilers",
+                AddFocusAreas = ["Boss Mechanics"],
+                AddCustomInstruction = "Call out chaos res before red maps.",
+            },
+            MemoryOrigin.Agent,
+            "t1");
+
+        changed.Clear();
+        vm.ApplyExternalSoulUpdate(update.Document.Content);
+
+        Assert.False(vm.IsSoulDirty);
+        Assert.Equal("Saved", vm.SoulStatusText);
+        Assert.False(vm.HasSoulError);
+        Assert.Equal(update.Document.Content, vm.SoulDraftText);
+        Assert.Equal(SoulTone.DryTactical, vm.SelectedSoulTone);
+        Assert.True(vm.IsSoulToneDryTactical);
+        Assert.Equal(SoulReplyLength.Detailed, vm.SelectedSoulReplyLength);
+        Assert.True(vm.IsSoulReplyLengthDetailed);
+        Assert.Equal(SoulSpoilerGuard.NoSpoilers, vm.SelectedSoulSpoilerGuard);
+        Assert.True(vm.IsSoulSpoilerGuardNoSpoilers);
+        Assert.True(vm.SoulFocusOptions.Single(o => o.Label == "Boss Mechanics").IsSelected);
+        Assert.Equal("- Call out chaos res before red maps.", vm.SoulCustomInstructions);
+        Assert.Contains(nameof(SoulMemoryViewModel.SoulDraftText), changed);
+        Assert.Contains(nameof(SoulMemoryViewModel.SoulStyleSummaryText), changed);
+        Assert.Contains(nameof(SoulMemoryViewModel.IsSoulDirty), changed);
+        Assert.Contains(nameof(SoulMemoryViewModel.SoulStatusText), changed);
+    }
+
+    [Fact]
+    public void ApplyExternalSoulUpdate_preserves_dirty_draft_and_clears_dirty_when_matching()
+    {
+        using var harness = new SoulMemoryHarness();
+        SoulMemoryViewModel vm = harness.Vm;
+
+        vm.SelectSoulToneCommand.Execute(SoulTone.HypeFriendly);
+        string userDraft = vm.SoulDraftText;
+        Assert.True(vm.IsSoulDirty);
+
+        SoulUpdateResult external = harness.SoulStore!.ApplyStructuredUpdate(
+            new SoulUpdateRequest { Tone = "dry_tactical" },
+            MemoryOrigin.Agent,
+            "t2");
+
+        vm.ApplyExternalSoulUpdate(external.Document.Content);
+
+        // User's unsaved draft is preserved verbatim while saved state updates.
+        Assert.Equal(userDraft, vm.SoulDraftText);
+        Assert.Equal(SoulTone.HypeFriendly, vm.SelectedSoulTone);
+        Assert.True(vm.IsSoulDirty);
+        Assert.Equal("Unsaved changes", vm.SoulStatusText);
+
+        // When external content matches the user's draft, dirty state clears and status becomes Saved.
+        vm.ApplyExternalSoulUpdate(userDraft);
+        Assert.Equal(userDraft, vm.SoulDraftText);
+        Assert.False(vm.IsSoulDirty);
+        Assert.Equal("Saved", vm.SoulStatusText);
+
+        // Dirty raw text editor mode also preserves unsaved typing across external updates.
+        vm.ToggleRawSoulEditorCommand.Execute(null);
+        Assert.True(vm.IsEditingRawSoul);
+        string rawDraft = userDraft + "\n- Keep raw edit\n";
+        vm.SoulDraftText = rawDraft;
+        Assert.True(vm.IsSoulDirty);
+        SoulUpdateResult rawExternal = harness.SoulStore.ApplyStructuredUpdate(
+            new SoulUpdateRequest { SpoilerGuard = "no_spoilers" },
+            MemoryOrigin.Agent,
+            "t3");
+        vm.ApplyExternalSoulUpdate(rawExternal.Document.Content);
+        Assert.Equal(rawDraft, vm.SoulDraftText);
+        Assert.True(vm.IsSoulDirty);
+        Assert.Equal("Unsaved changes", vm.SoulStatusText);
+    }
+
+    [Fact]
     public void Escape_returns_to_overview_before_closing_history_drawer()
     {
         SoulStore? store = null;

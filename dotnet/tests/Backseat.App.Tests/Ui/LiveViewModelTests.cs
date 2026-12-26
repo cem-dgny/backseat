@@ -386,7 +386,8 @@ internal sealed class LiveHarness : IDisposable
         Func<string, bool>? isPlayerProfilePromptDismissed = null,
         Action<string>? onDismissPlayerProfilePrompt = null,
         bool firstRunHintsDismissed = false,
-        Action? onFirstRunHintsDismissed = null)
+        Action? onFirstRunHintsDismissed = null,
+        SoulStore? soulStore = null)
     {
         Toasts = new ToastService(_dispatcher, timerFactory: (_, _) => new NoopDisposable());
         ViewModel = new LiveViewModel(
@@ -405,7 +406,8 @@ internal sealed class LiveHarness : IDisposable
             isPlayerProfilePromptDismissed: isPlayerProfilePromptDismissed,
             onDismissPlayerProfilePrompt: onDismissPlayerProfilePrompt,
             firstRunHintsDismissed: firstRunHintsDismissed,
-            onFirstRunHintsDismissed: onFirstRunHintsDismissed);
+            onFirstRunHintsDismissed: onFirstRunHintsDismissed,
+            soulStore: soulStore);
     }
 
     public ToastService Toasts { get; }
@@ -1085,6 +1087,215 @@ public sealed class LiveViewModelTests
         ToastItem toast = Assert.Single(harness.Toasts.Toasts);
         Assert.Equal("Undid change", toast.Message);
         Assert.Equal(ToastKind.Success, toast.Kind);
+    }
+
+    [Fact]
+    public void Soul_chip_attaches_undoes_and_never_collides_with_memory_rev_1()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "backseat-live-soul-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var soulStore = new SoulStore(Path.Combine(root, "SOUL.md"));
+            soulStore.EnsureSeeded();
+            string initialSoul = soulStore.Read().Content;
+
+            using var harness = new LiveHarness(soulStore: soulStore);
+            LiveViewModel vm = harness.ViewModel;
+            TurnRecord turnRecord = LiveTestData.Turn("t1") with
+            {
+                MemoryChanges =
+                [
+                    new MemoryChangeInfo
+                    {
+                        Kind = ChangeKind.Notes,
+                        Label = "Saved note",
+                        Rev = 1,
+                        Origin = MemoryOrigin.Agent,
+                        Undoable = true,
+                        Undone = false,
+                    },
+                ],
+            };
+            vm.ApplySnapshot(LiveTestData.Ready() with { TurnCount = 1, Turns = [turnRecord] });
+
+            SoulUpdateResult applied = soulStore.ApplyStructuredUpdate(
+                new SoulUpdateRequest { Tone = "dry_tactical" },
+                MemoryOrigin.Agent,
+                "t1");
+            Assert.Equal(1, applied.SoulRev);
+            var soulChange = new MemoryChangeInfo
+            {
+                Kind = ChangeKind.Soul,
+                Label = applied.Summary,
+                Rev = applied.SoulRev,
+                Origin = MemoryOrigin.Agent,
+                Undoable = true,
+                Undone = false,
+            };
+            var soulEvt = new UiSoulUpdatedEvent(applied.Document.Content, soulChange, "t1");
+            vm.ApplySoulUpdated(soulEvt);
+            // Duplicate event with same (Kind, Rev) is ignored.
+            vm.ApplySoulUpdated(soulEvt);
+
+            TurnItemViewModel turn = Assert.Single(vm.Turns);
+            Assert.Equal(2, turn.MemoryChanges.Count);
+            MemoryChipViewModel memoryChip = turn.MemoryChanges[0];
+            MemoryChipViewModel soulChip = turn.MemoryChanges[1];
+            Assert.Equal(ChangeKind.Notes, memoryChip.Kind);
+            Assert.Equal(1, memoryChip.Rev);
+            Assert.Equal(ChangeKind.Soul, soulChip.Kind);
+            Assert.Equal(1, soulChip.Rev);
+            Assert.True(memoryChip.CanUndo);
+            Assert.True(soulChip.CanUndo);
+
+            // Re-entrancy guard: calling UndoSoulChange(1) inside SoulUpdated must not double-undo.
+            int undoNotifications = 0;
+            bool reenteredSoulUndo = false;
+            soulStore.SoulUpdated += evt =>
+            {
+                if (evt.Change.Undoes == 1)
+                {
+                    undoNotifications++;
+                    Assert.True(soulChip.UndoPending);
+                    Assert.False(memoryChip.UndoPending);
+                    Assert.False(soulChip.CanUndo);
+                    Assert.True(memoryChip.CanUndo);
+                    vm.UndoSoulChange(1);
+                    reenteredSoulUndo = true;
+                }
+            };
+
+            // Clicking the Soul chip UndoCommand routes to SoulStore.Undo(1) and leaves Memory rev 1 untouched.
+            soulChip.UndoCommand.Execute(null);
+
+            Assert.True(reenteredSoulUndo);
+            Assert.Equal(1, undoNotifications);
+            Assert.Equal(initialSoul, soulStore.Read().Content);
+            Assert.True(soulChip.Undone);
+            Assert.False(soulChip.UndoPending);
+            Assert.False(soulChip.CanUndo);
+            Assert.False(memoryChip.Undone);
+            Assert.False(memoryChip.UndoPending);
+            Assert.True(memoryChip.CanUndo);
+            Assert.Empty(harness.Memory.UndoRequests);
+            Assert.Single(harness.Toasts.Toasts, t => t.Kind == ToastKind.Success);
+
+            // Now undoing Memory rev 1 affects only the Memory chip.
+            harness.Memory.OnUndo = (profile, rev, origin) =>
+            {
+                Assert.Equal(1, rev);
+                Assert.True(memoryChip.UndoPending);
+                return new ApplyResult { Rev = 1, Summary = "Undid memory note", Changes = [] };
+            };
+            memoryChip.UndoCommand.Execute(null);
+            Assert.Single(harness.Memory.UndoRequests);
+            Assert.True(memoryChip.Undone);
+            Assert.True(soulChip.Undone);
+
+            // Opposite direction: matching Memory rev and Soul rev (secondSoul.SoulRev), undoing Memory leaves Soul untouched.
+            SoulUpdateResult secondSoul = soulStore.ApplyStructuredUpdate(
+                new SoulUpdateRequest { ReplyLength = "detailed" },
+                MemoryOrigin.Agent,
+                "t2");
+            TurnRecord secondTurn = LiveTestData.Turn("t2") with
+            {
+                MemoryChanges =
+                [
+                    new MemoryChangeInfo { Kind = ChangeKind.Notes, Label = "Note 2", Rev = secondSoul.SoulRev, Undoable = true },
+                    new MemoryChangeInfo { Kind = ChangeKind.Soul, Label = secondSoul.Summary, Rev = secondSoul.SoulRev, Undoable = true },
+                ],
+            };
+            vm.ApplySnapshot(LiveTestData.Ready() with { TurnCount = 2, Turns = [turnRecord, secondTurn] });
+            MemoryChipViewModel mem2 = vm.Turns[1].MemoryChanges[0];
+            MemoryChipViewModel soul2 = vm.Turns[1].MemoryChanges[1];
+            harness.Memory.OnUndo = (_, rev, _) => new ApplyResult { Rev = rev ?? secondSoul.SoulRev, Summary = "Undid note 2", Changes = [] };
+            mem2.UndoCommand.Execute(null);
+            Assert.True(mem2.Undone);
+            Assert.False(soul2.Undone);
+            Assert.True(soul2.CanUndo);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void UndoSoulChange_reports_conflict_errors_clears_pending_state_and_handles_null_store()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "backseat-live-soul-err-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var soulStore = new SoulStore(Path.Combine(root, "SOUL.md"));
+            soulStore.EnsureSeeded();
+            string initialSoul = soulStore.Read().Content;
+
+            SoulUpdateResult first = soulStore.ApplyStructuredUpdate(
+                new SoulUpdateRequest { Tone = "dry_tactical" },
+                MemoryOrigin.Agent,
+                "t1");
+            SoulUpdateResult second = soulStore.ApplyStructuredUpdate(
+                new SoulUpdateRequest { ReplyLength = "detailed" },
+                MemoryOrigin.Agent,
+                "t1");
+
+            using var harness = new LiveHarness(soulStore: soulStore);
+            LiveViewModel vm = harness.ViewModel;
+            TurnRecord turnRecord = LiveTestData.Turn("t1") with
+            {
+                MemoryChanges =
+                [
+                    new MemoryChangeInfo { Kind = ChangeKind.Soul, Label = first.Summary, Rev = first.SoulRev, Undoable = true },
+                    new MemoryChangeInfo { Kind = ChangeKind.Soul, Label = second.Summary, Rev = second.SoulRev, Undoable = true },
+                ],
+            };
+            vm.ApplySnapshot(LiveTestData.Ready() with { TurnCount = 1, Turns = [turnRecord] });
+            MemoryChipViewModel firstChip = vm.Turns[0].MemoryChanges[0];
+            MemoryChipViewModel secondChip = vm.Turns[0].MemoryChanges[1];
+
+            // Undoing an older revision while a newer revision is active throws HistoryConflict.
+            firstChip.UndoCommand.Execute(null);
+
+            Assert.False(firstChip.Undone);
+            Assert.False(firstChip.UndoPending);
+            Assert.True(firstChip.CanUndo);
+            ToastItem errorToast = Assert.Single(harness.Toasts.Toasts);
+            Assert.Equal(ToastKind.Error, errorToast.Kind);
+            Assert.StartsWith("Could not undo Soul change: ", errorToast.Message, StringComparison.Ordinal);
+
+            // Pending state was cleared in finally, so undoing rev 2 and retrying rev 1 succeeds.
+            secondChip.UndoCommand.Execute(null);
+            Assert.True(secondChip.Undone);
+            Assert.Equal(first.Document.Content, soulStore.Read().Content);
+
+            firstChip.UndoCommand.Execute(null);
+            Assert.True(firstChip.Undone);
+            Assert.False(firstChip.UndoPending);
+            Assert.False(firstChip.CanUndo);
+            Assert.Equal(initialSoul, soulStore.Read().Content);
+
+            // Null SoulStore is a safe no-op.
+            using var noSoul = new LiveHarness(soulStore: null);
+            noSoul.ViewModel.ApplySnapshot(LiveTestData.Ready() with { TurnCount = 1, Turns = [turnRecord] });
+            MemoryChipViewModel noSoulChip = noSoul.ViewModel.Turns[0].MemoryChanges[0];
+            noSoul.ViewModel.UndoSoulChange(first.SoulRev);
+            noSoulChip.UndoCommand.Execute(null);
+            Assert.False(noSoulChip.Undone);
+            Assert.False(noSoulChip.UndoPending);
+            Assert.Empty(noSoul.Toasts.Toasts);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
     }
 
     [Fact]

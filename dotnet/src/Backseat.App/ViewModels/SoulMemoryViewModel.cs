@@ -1034,6 +1034,25 @@ public sealed class SoulMemoryViewModel : ObservableObject
         _startInterviewCommand.NotifyCanExecuteChanged();
     }
 
+    public void ApplyExternalSoulUpdate(string content)
+    {
+        string next = content ?? string.Empty;
+        bool shouldSyncDraft = !IsSoulDirty || string.Equals(_soulDraftText, next, StringComparison.Ordinal);
+        _soulSavedContent = next;
+        if (shouldSyncDraft)
+        {
+            _soulDraftText = next;
+            OnPropertyChanged(nameof(SoulDraftText));
+            SyncSoulStyleFromDraft(preserveCustomInstructionsRaw: false);
+            if (_soulError.Length > 0)
+            {
+                SoulError = string.Empty;
+            }
+        }
+
+        NotifySoulDerived();
+    }
+
     public bool HandleEscape()
     {
         if (IsOverview)

@@ -12,10 +12,16 @@ public sealed class OrchestratorSoulMemoryTests
 {
     private sealed class SoulHarness : IAsyncDisposable
     {
-        public SoulHarness(TempDirectory temp, string? initialSoul = null)
+        public SoulHarness(
+            TempDirectory temp,
+            string? initialSoul = null,
+            string activeKey = "poe2",
+            bool memoryEnabled = true)
         {
             string profiles = temp.CreateDirectory("profiles");
+            ProfilesDir = profiles;
             string prompt = temp.WriteFile("profiles/poe2.md", "# Build Guide\n");
+            string generalPrompt = temp.WriteFile("profiles/general.md", "# General Gaming\n");
             var poe2 = new GameProfile("poe2", "Path of Exile 2")
             {
                 PromptFile = prompt,
@@ -24,15 +30,25 @@ public sealed class OrchestratorSoulMemoryTests
                 HandoffFile = Path.Combine(profiles, "poe2_handoff.md"),
                 MemorySchema = "poe2",
             };
+            var general = new GameProfile("general", "General Gaming")
+            {
+                PromptFile = generalPrompt,
+                GearFile = Path.Combine(profiles, "general_gear.md"),
+                CharacterFile = Path.Combine(profiles, "general_character.json"),
+                HandoffFile = Path.Combine(profiles, "general_handoff.md"),
+                MemorySchema = "generic",
+            };
             Cfg = new AppConfig
             {
                 Profiles = new Dictionary<string, GameProfile>(StringComparer.Ordinal)
                 {
                     ["poe2"] = poe2,
+                    ["general"] = general,
                 },
-                ActiveProfileKey = "poe2",
+                ActiveProfileKey = activeKey,
             };
             Cfg.Llm.CompactIdleSeconds = 0;
+            Cfg.Memory.Enabled = memoryEnabled;
             Memory = new MemoryService(Cfg, acquireLock: false, profilesDirectory: profiles);
             SoulPath = Path.Combine(temp.Root, "SOUL.md");
             Soul = new SoulStore(SoulPath);
@@ -75,9 +91,11 @@ public sealed class OrchestratorSoulMemoryTests
 
         public FakeChimes Chimes { get; } = new();
 
-        public FakeSink Sink { get; } = new();
+        public SoulRecordingSink Sink { get; } = new();
 
         public MemoryService Memory { get; }
+
+        public string ProfilesDir { get; }
 
         public string SoulPath { get; }
 
@@ -89,6 +107,121 @@ public sealed class OrchestratorSoulMemoryTests
         {
             await Orch.CloseAsync();
             Memory.Dispose();
+        }
+    }
+
+    private sealed class SoulRecordingSink : IUiEventSink
+    {
+        public List<(string TurnId, string Text, PttMode Mode, IReadOnlyList<AttachmentSummary> Attachments)> Transcripts { get; } = [];
+
+        public List<(string TurnId, string Text)> Tokens { get; } = [];
+
+        public List<(string TurnId, string Answer, TurnTimings Timings, string Model, int TurnCount, int MaxTurns)> TurnDone { get; } = [];
+
+        public List<(int TurnCount, int MaxTurns)> SessionResets { get; } = [];
+
+        public List<(MemoryView Memory, IReadOnlyList<MemoryChangeInfo> Changes, string? TurnId, bool HandoffProvided, HandoffInfo? Handoff)> MemoryUpdates { get; } = [];
+
+        public List<(string Content, MemoryChangeInfo Change, string? TurnId)> SoulUpdates { get; } = [];
+
+        public List<(string TurnId, string Label, bool Done)> ToolSteps { get; } = [];
+
+        public void EmitState(UiState state, PttMode? mode = null, string detail = "", double? startedAt = null)
+        {
+        }
+
+        public void EmitMicLevel(double level, double elapsedSeconds)
+        {
+        }
+
+        public void EmitTranscript(
+            string turnId,
+            string text,
+            PttMode mode,
+            IReadOnlyList<AttachmentSummary> attachments)
+        {
+            Transcripts.Add((turnId, text, mode, [.. attachments]));
+        }
+
+        public void EmitToolStep(string turnId, string label, bool done)
+        {
+            ToolSteps.Add((turnId, label, done));
+        }
+
+        public void EmitToken(string turnId, string text)
+        {
+            Tokens.Add((turnId, text));
+        }
+
+        public void EmitTurnDone(
+            string turnId,
+            string answer,
+            TurnTimings timings,
+            string model,
+            int turnCount,
+            int maxTurns)
+        {
+            TurnDone.Add((turnId, answer, timings, model, turnCount, maxTurns));
+        }
+
+        public void EmitStaging(StagingState staging)
+        {
+        }
+
+        public void EmitClientLog(ClientLogState state)
+        {
+        }
+
+        public void EmitGearUpdated(IReadOnlyList<GearSlotInfo> slots, string? savedSlot = null)
+        {
+        }
+
+        public void EmitProfileChanged(
+            string activeKey,
+            IReadOnlyList<ProfileSummary> profiles,
+            int turnCount,
+            int maxTurns)
+        {
+        }
+
+        public void EmitEngine(EngineStatus engine)
+        {
+        }
+
+        public void EmitError(UiErrorInfo? error)
+        {
+        }
+
+        public void EmitSessionReset(int turnCount, int maxTurns)
+        {
+            SessionResets.Add((turnCount, maxTurns));
+        }
+
+        public void EmitMemoryUpdated(
+            MemoryView memory,
+            IReadOnlyList<MemoryChangeInfo> changes,
+            string? turnId = null,
+            bool handoffProvided = false,
+            HandoffInfo? handoff = null)
+        {
+            MemoryUpdates.Add((memory, [.. changes], turnId, handoffProvided, handoff));
+        }
+
+        public void EmitSoulUpdated(
+            string content,
+            MemoryChangeInfo change,
+            string? turnId = null)
+        {
+            SoulUpdates.Add((content, change, turnId));
+        }
+
+        public void EmitCompaction(
+            CompactionState state,
+            HandoffInfo? handoff = null,
+            int? turnCount = null,
+            int? maxTurns = null,
+            CompactionMarker? marker = null)
+        {
         }
     }
 
@@ -254,5 +387,193 @@ public sealed class OrchestratorSoulMemoryTests
         Assert.Equal(PttMode.Typed, request.Mode);
         Assert.Empty(h.Llm.Resets);
         Assert.Empty(h.Sink.SessionResets);
+    }
+
+    [Fact]
+    public async Task Structured_soul_update_queues_context_emits_ui_event_and_undo_restores_without_reset()
+    {
+        using var temp = new TempDirectory();
+        await using var h = new SoulHarness(temp);
+        h.Orch.MarkReady();
+
+        SoulUpdateResult applied = h.Soul.ApplyStructuredUpdate(
+            new SoulUpdateRequest
+            {
+                Tone = "dry_tactical",
+                AddFocusAreas = ["Boss Mechanics"],
+                Reason = "Player asked",
+            },
+            MemoryOrigin.Agent,
+            "turn-1");
+        Assert.Equal(1, applied.SoulRev);
+
+        string queued = Assert.Single(h.Orch.Context.Snapshot());
+        Assert.StartsWith("[SOUL UPDATED]", queued, StringComparison.Ordinal);
+        Assert.Contains("- Tone: Dry & tactical", queued, StringComparison.Ordinal);
+        Assert.Contains("Coaching focus: Boss Mechanics", queued, StringComparison.Ordinal);
+        Assert.EndsWith("[/SOUL]", queued, StringComparison.Ordinal);
+
+        (string Content, MemoryChangeInfo Change, string? TurnId) soulEvent =
+            Assert.Single(h.Sink.SoulUpdates);
+        Assert.Equal(h.Soul.Read().Content, soulEvent.Content);
+        Assert.Equal("turn-1", soulEvent.TurnId);
+        Assert.Equal(ChangeKind.Soul, soulEvent.Change.Kind);
+        Assert.Equal(1, soulEvent.Change.Rev);
+        Assert.Equal("Player asked", soulEvent.Change.Label);
+        Assert.Equal(MemoryOrigin.Agent, soulEvent.Change.Origin);
+        Assert.True(soulEvent.Change.Undoable);
+        Assert.Null(soulEvent.Change.Undoes);
+        Assert.False(soulEvent.Change.Undone);
+        Assert.Empty(h.Llm.Resets);
+        Assert.Empty(h.Sink.SessionResets);
+        Assert.Equal(0, h.Orch.TurnCount);
+
+        Assert.True(await h.Orch.SubmitTextTurnAsync("next", false));
+        await h.Orch.WaitForTurnIdleAsync();
+        CopilotRequest firstRequest = Assert.Single(h.Llm.Requests);
+        Assert.Contains("[SOUL UPDATED]", firstRequest.ExtraContext, StringComparison.Ordinal);
+        Assert.Contains("- Tone: Dry & tactical", firstRequest.ExtraContext, StringComparison.Ordinal);
+        Assert.Equal(1, h.Orch.TurnCount);
+        Assert.Empty(h.Llm.Resets);
+        Assert.Empty(h.Sink.SessionResets);
+
+        SoulUpdateResult undone = h.Soul.Undo(1, MemoryOrigin.Ui, "turn-2");
+        Assert.Equal(2, undone.SoulRev);
+        Assert.Equal(1, undone.Change!.Undoes);
+        string undoQueued = Assert.Single(h.Orch.Context.Snapshot());
+        Assert.StartsWith("[SOUL UPDATED]", undoQueued, StringComparison.Ordinal);
+        Assert.Contains("- Tone: Calm & direct", undoQueued, StringComparison.Ordinal);
+        Assert.DoesNotContain("Coaching focus:", undoQueued, StringComparison.Ordinal);
+        Assert.Equal(2, h.Sink.SoulUpdates.Count);
+        (string UndoContent, MemoryChangeInfo UndoChange, string? UndoTurnId) undoEvent =
+            h.Sink.SoulUpdates[1];
+        Assert.Equal("turn-2", undoEvent.UndoTurnId);
+        Assert.Equal(ChangeKind.Soul, undoEvent.UndoChange.Kind);
+        Assert.Equal(2, undoEvent.UndoChange.Rev);
+        Assert.Equal(1, undoEvent.UndoChange.Undoes);
+        Assert.Equal(MemoryOrigin.Ui, undoEvent.UndoChange.Origin);
+        Assert.False(undoEvent.UndoChange.Undoable);
+        Assert.StartsWith("Undid: ", undoEvent.UndoChange.Label, StringComparison.Ordinal);
+        Assert.Equal(h.Soul.Read().Content, undoEvent.UndoContent);
+        Assert.Empty(h.Llm.Resets);
+        Assert.Empty(h.Sink.SessionResets);
+
+        Assert.True(await h.Orch.SubmitTextTurnAsync("after undo", false));
+        await h.Orch.WaitForTurnIdleAsync();
+        Assert.Equal(2, h.Llm.Requests.Count);
+        Assert.Equal(undoQueued, h.Llm.Requests[1].ExtraContext);
+        Assert.Equal(2, h.Orch.TurnCount);
+        Assert.Empty(h.Llm.Resets);
+        Assert.Empty(h.Sink.SessionResets);
+    }
+
+    [Fact]
+    public async Task Side_channel_soul_update_applies_on_stateless_general_without_memory_writes()
+    {
+        using var temp = new TempDirectory();
+        await using var h = new SoulHarness(temp, activeKey: "general");
+        const string visible = "Use fire against that boss.";
+        const string payload =
+            """{"reason":"Player asked","ops":[{"op":"soul.update","tone":"dry_tactical","add_focus_areas":["Boss Mechanics"]}]}""";
+        h.Llm.Deltas = [visible, "\n<backseat-mem>", payload, "</backseat-mem>"];
+        h.Orch.MarkReady();
+
+        Assert.True(await h.Orch.SubmitTextTurnAsync("please be dry", speakReply: false));
+        await h.Orch.WaitForTurnIdleAsync();
+
+        string tokens = string.Concat(h.Sink.Tokens.Select(token => token.Text));
+        Assert.Equal(visible, tokens);
+        Assert.DoesNotContain("<backseat-mem>", tokens, StringComparison.Ordinal);
+        Assert.DoesNotContain("soul.update", tokens, StringComparison.Ordinal);
+
+        SoulStyleState state = h.Soul.ReadStyleState();
+        Assert.Equal(SoulTone.DryTactical, state.Tone);
+        Assert.Equal(["Boss Mechanics"], state.FocusAreas);
+        Assert.Contains(
+            "- Tone: Dry & tactical",
+            h.Soul.Read().Content,
+            StringComparison.Ordinal);
+
+        string queued = Assert.Single(h.Orch.Context.Snapshot());
+        Assert.StartsWith("[SOUL UPDATED]", queued, StringComparison.Ordinal);
+        Assert.Contains("- Tone: Dry & tactical", queued, StringComparison.Ordinal);
+
+        (string Content, MemoryChangeInfo Change, string? TurnId) soulEvent =
+            Assert.Single(h.Sink.SoulUpdates);
+        string turnId = Assert.Single(h.Sink.Transcripts).TurnId;
+        Assert.Equal(turnId, soulEvent.TurnId);
+        Assert.Equal(ChangeKind.Soul, soulEvent.Change.Kind);
+        Assert.Equal(1, soulEvent.Change.Rev);
+        Assert.Equal("Player asked", soulEvent.Change.Label);
+        Assert.Equal(MemoryOrigin.Agent, soulEvent.Change.Origin);
+        Assert.Empty(h.Memory.History("general"));
+        Assert.False(Directory.Exists(Path.Combine(h.ProfilesDir, "memory", "general")));
+        Assert.Equal(1, h.Orch.TurnCount);
+        Assert.Empty(h.Llm.Resets);
+        Assert.Empty(h.Sink.SessionResets);
+    }
+
+    [Fact]
+    public async Task Side_channel_soul_update_applies_when_memory_disabled_and_skips_memory_ops()
+    {
+        using var temp = new TempDirectory();
+        await using var h = new SoulHarness(temp, memoryEnabled: false);
+        const string visible = "Dry callout ready.";
+        const string payload =
+            """{"reason":"Player asked","ops":[{"op":"memory.add","fact":"Prefers light hints"},{"op":"soul.update","tone":"hype_friendly"}]}""";
+        h.Llm.Deltas = [visible, "\n<backseat-mem>", payload, "</backseat-mem>"];
+        h.Orch.MarkReady();
+
+        Assert.True(await h.Orch.SubmitTextTurnAsync("be upbeat", speakReply: false));
+        await h.Orch.WaitForTurnIdleAsync();
+
+        string tokens = string.Concat(h.Sink.Tokens.Select(token => token.Text));
+        Assert.Equal(visible, tokens);
+        Assert.DoesNotContain("<backseat-mem>", tokens, StringComparison.Ordinal);
+        Assert.Equal(SoulTone.HypeFriendly, h.Soul.ReadStyleState().Tone);
+        Assert.Empty(h.Memory.GetMemoryFacts("poe2"));
+        Assert.Empty(h.Memory.History("poe2"));
+        Assert.Empty(h.Sink.MemoryUpdates);
+        (string Content, MemoryChangeInfo Change, string? TurnId) soulEvent =
+            Assert.Single(h.Sink.SoulUpdates);
+        string turnId = Assert.Single(h.Sink.Transcripts).TurnId;
+        Assert.Equal(turnId, soulEvent.TurnId);
+        Assert.Equal(ChangeKind.Soul, soulEvent.Change.Kind);
+        Assert.Equal(1, soulEvent.Change.Rev);
+        Assert.StartsWith(
+            "[SOUL UPDATED]",
+            Assert.Single(h.Orch.Context.Snapshot()),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Side_channel_soul_update_mixed_with_memory_ops_on_poe2_applies_both()
+    {
+        using var temp = new TempDirectory();
+        await using var h = new SoulHarness(temp);
+        const string visible = "Saved and tuned.";
+        const string payload =
+            """{"reason":"Save and tune","ops":[{"op":"memory.add","fact":"Prefers spoiler-free boss hints"},{"op":"soul.update","tone":"dry_tactical"}]}""";
+        h.Llm.Deltas = [visible, "\n<backseat-mem>", payload, "</backseat-mem>"];
+        h.Orch.MarkReady();
+
+        Assert.True(await h.Orch.SubmitTextTurnAsync("remember and be dry", speakReply: false));
+        await h.Orch.WaitForTurnIdleAsync();
+
+        string tokens = string.Concat(h.Sink.Tokens.Select(token => token.Text));
+        Assert.Equal(visible, tokens);
+        Assert.DoesNotContain("<backseat-mem>", tokens, StringComparison.Ordinal);
+        Assert.Contains(
+            h.Memory.GetMemoryFacts("poe2"),
+            fact => fact.Text == "Prefers spoiler-free boss hints");
+        Assert.Equal(SoulTone.DryTactical, h.Soul.ReadStyleState().Tone);
+        Assert.NotEmpty(h.Sink.MemoryUpdates);
+        (string Content, MemoryChangeInfo Change, string? TurnId) soulEvent =
+            Assert.Single(h.Sink.SoulUpdates);
+        Assert.Equal(ChangeKind.Soul, soulEvent.Change.Kind);
+        Assert.Equal(1, soulEvent.Change.Rev);
+        Assert.Contains(
+            h.Orch.Context.Snapshot(),
+            update => update.StartsWith("[SOUL UPDATED]", StringComparison.Ordinal));
     }
 }

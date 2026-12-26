@@ -269,6 +269,24 @@ public sealed class OpenAiCompatibleBackendTests
         Assert.Contains("https://maxroll.gg/poe2", system, StringComparison.Ordinal);
         Assert.Contains("[BACKSEAT MEMORY]", system, StringComparison.Ordinal);
         Assert.Contains("<backseat-mem>", system, StringComparison.Ordinal);
+        Assert.Contains(
+            "Only emit {\"op\":\"soul.update\",...} when the player explicitly asks",
+            system,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Soul update rules: emit soul.update only for lasting standing preferences",
+            system,
+            StringComparison.Ordinal);
+        Assert.Contains("never for one-off per-question asks", system, StringComparison.Ordinal);
+        Assert.Contains(
+            "use add_custom_instruction instead of forcing an unrelated preset chip",
+            system,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "keep game-specific build and reminder facts in per-game Saved Notes unless the player asks to put them in Soul or memory is disabled/stateless",
+            system,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("\u2014", system);
     }
 
     [Fact]

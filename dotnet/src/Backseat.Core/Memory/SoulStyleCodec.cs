@@ -59,11 +59,22 @@ public static class SoulStyleCodec
     private const string SpoilersSectionTitle = "Spoilers & Coaching Style";
     private const string CustomInstructionsTitle = "Custom Instructions";
     private const string NeverSectionTitle = "Never";
+    private const string WhoIAmSectionTitle = "Who I Am";
+
+    private const string LegacyWhoIAmSentence =
+        "I am Backseat, a calm, enthusiastic, sharp gaming coach sitting next to the player on a second monitor.";
+    private const string CurrentWhoIAmSentence =
+        "I am Backseat, a sharp gaming coach sitting next to the player on a second monitor.";
+    private const string LegacyReplyLengthBullet =
+        "- Lead with the direct answer in 1 to 3 short spoken sentences (under 55 words unless asked for detail).";
+    private const string LegacySpoilerGuardBullet =
+        "- Respect the player's spoiler preference saved in memory; default to light hints without major story or boss spoilers.";
 
     private static readonly string[] VoiceSectionTitles = [VoiceSectionTitle, "Voice and Pacing"];
     private static readonly string[] SpoilersSectionTitles = [SpoilersSectionTitle, "Spoilers and Coaching Style"];
     private static readonly string[] CustomSectionTitles = [CustomInstructionsTitle];
     private static readonly string[] NeverSectionTitles = [NeverSectionTitle];
+    private static readonly string[] WhoIAmSectionTitles = [WhoIAmSectionTitle];
     private static readonly char[] FocusSeparators = [',', ';', '\u00B7'];
 
     private static readonly string[] HypeToneKeywords =
@@ -238,53 +249,38 @@ public static class SoulStyleCodec
 
         if (IsSelectableTone(next.Tone))
         {
-            int voiceHeading = FindSectionHeading(lines, VoiceSectionTitles);
-            List<string> natural = voiceHeading >= 0
-                ? CollectNaturalLines(lines, voiceHeading, FindSectionEnd(lines, voiceHeading))
-                : [];
-            bool naturalMatches = DetectNaturalTone(natural) == next.Tone;
-            ApplyPreferenceMarker(
+            NormalizeLegacyWhoIAm(lines);
+            UpsertMarker(
                 lines,
                 VoiceSectionTitles,
                 VoiceSectionTitle,
                 MarkerKind.Tone,
                 ToneBullet(next.Tone),
-                newline,
-                naturalMatches);
+                newline);
         }
 
         if (IsSelectableReplyLength(next.ReplyLength))
         {
-            int voiceHeading = FindSectionHeading(lines, VoiceSectionTitles);
-            List<string> natural = voiceHeading >= 0
-                ? CollectNaturalLines(lines, voiceHeading, FindSectionEnd(lines, voiceHeading))
-                : [];
-            bool naturalMatches = DetectNaturalReplyLength(natural) == next.ReplyLength;
-            ApplyPreferenceMarker(
+            RemoveExactLineInSection(lines, VoiceSectionTitles, LegacyReplyLengthBullet);
+            UpsertMarker(
                 lines,
                 VoiceSectionTitles,
                 VoiceSectionTitle,
                 MarkerKind.ReplyLength,
                 ReplyLengthBullet(next.ReplyLength),
-                newline,
-                naturalMatches);
+                newline);
         }
 
         if (IsSelectableSpoilerGuard(next.SpoilerGuard))
         {
-            int spoilersHeading = FindSectionHeading(lines, SpoilersSectionTitles);
-            List<string> natural = spoilersHeading >= 0
-                ? CollectNaturalLines(lines, spoilersHeading, FindSectionEnd(lines, spoilersHeading))
-                : [];
-            bool naturalMatches = DetectNaturalSpoilerGuard(natural) == next.SpoilerGuard;
-            ApplyPreferenceMarker(
+            RemoveExactLineInSection(lines, SpoilersSectionTitles, LegacySpoilerGuardBullet);
+            UpsertMarker(
                 lines,
                 SpoilersSectionTitles,
                 SpoilersSectionTitle,
                 MarkerKind.SpoilerGuard,
                 SpoilerGuardBullet(next.SpoilerGuard),
-                newline,
-                naturalMatches);
+                newline);
         }
 
         IReadOnlyList<string> focusAreas = NormalizeFocusAreas(next.FocusAreas);
@@ -318,6 +314,43 @@ public static class SoulStyleCodec
     }
 
     /// <summary>
+    /// Returns the raw byte-for-byte slice of one "## Heading" section,
+    /// from its heading line through the line before the next "## "
+    /// heading or end of file. Returns an empty string when the section
+    /// is absent.
+    /// </summary>
+    public static string ExtractSectionRaw(string? markdown, string headingTitle)
+    {
+        if (string.IsNullOrWhiteSpace(markdown) || string.IsNullOrWhiteSpace(headingTitle))
+        {
+            return "";
+        }
+
+        string text = markdown!;
+        if (text.Length > 0 && text[0] == '\uFEFF')
+        {
+            text = text[1..];
+        }
+
+        List<Line> lines = SplitLines(text);
+        int heading = FindSectionHeading(lines, [headingTitle.Trim()]);
+        if (heading < 0)
+        {
+            return "";
+        }
+
+        int end = FindSectionEnd(lines, heading);
+        var builder = new StringBuilder();
+        for (int i = heading; i < end; i++)
+        {
+            builder.Append(lines[i].Text);
+            builder.Append(lines[i].Ending);
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
     /// Builds a compact plain-English summary for Settings. The summary never
     /// mentions the file name and never contains em dashes.
     /// </summary>
@@ -345,33 +378,48 @@ public static class SoulStyleCodec
         return string.Join(" \u00B7 ", parts);
     }
 
-    private static void ApplyPreferenceMarker(
-        List<Line> lines,
-        string[] sectionTitles,
-        string canonicalSectionTitle,
-        MarkerKind kind,
-        string canonicalBullet,
-        string newline,
-        bool naturalMatches)
+    private static void NormalizeLegacyWhoIAm(List<Line> lines)
     {
-        List<int> indices = FindMarkerIndices(lines, sectionTitles, kind);
-        if (indices.Count > 0)
+        int heading = FindSectionHeading(lines, WhoIAmSectionTitles);
+        if (heading < 0)
         {
-            if (naturalMatches)
-            {
-                RemoveMarkerLines(lines, indices);
-            }
-            else
-            {
-                UpdateFirstAndRemoveExtras(lines, indices, canonicalBullet);
-            }
-
             return;
         }
 
-        if (!naturalMatches)
+        int end = FindSectionEnd(lines, heading);
+        for (int i = heading + 1; i < end; i++)
         {
-            InsertMarker(lines, sectionTitles, canonicalSectionTitle, canonicalBullet, newline);
+            if (lines[i].Text.Contains(LegacyWhoIAmSentence, StringComparison.Ordinal))
+            {
+                lines[i] = lines[i] with
+                {
+                    Text = lines[i].Text.Replace(
+                        LegacyWhoIAmSentence,
+                        CurrentWhoIAmSentence,
+                        StringComparison.Ordinal),
+                };
+            }
+        }
+    }
+
+    private static void RemoveExactLineInSection(
+        List<Line> lines,
+        string[] sectionTitles,
+        string exactLine)
+    {
+        int heading = FindSectionHeading(lines, sectionTitles);
+        if (heading < 0)
+        {
+            return;
+        }
+
+        int end = FindSectionEnd(lines, heading);
+        for (int i = end - 1; i > heading; i--)
+        {
+            if (string.Equals(lines[i].Text.Trim(), exactLine, StringComparison.Ordinal))
+            {
+                RemoveLines(lines, i, 1);
+            }
         }
     }
 
@@ -633,7 +681,7 @@ public static class SoulStyleCodec
         _ => MarkerKind.None,
     };
 
-    private static SoulTone MapTone(string value) => NormalizeLabel(value) switch
+    private static SoulTone MapTone(string value) => NormalizeLabel(StripDescription(value)) switch
     {
         "calm & direct" or "calm and direct" or "calmdirect" or "calm" => SoulTone.CalmDirect,
         "hype & friendly" or "hype and friendly" or "hypefriendly" or "hype" => SoulTone.HypeFriendly,
@@ -641,7 +689,7 @@ public static class SoulStyleCodec
         _ => SoulTone.Custom,
     };
 
-    private static SoulReplyLength MapReplyLength(string value) => NormalizeLabel(value) switch
+    private static SoulReplyLength MapReplyLength(string value) => NormalizeLabel(StripDescription(value)) switch
     {
         "short voice" or "shortvoice" or "short" => SoulReplyLength.ShortVoice,
         "balanced" => SoulReplyLength.Balanced,
@@ -649,13 +697,20 @@ public static class SoulStyleCodec
         _ => SoulReplyLength.Custom,
     };
 
-    private static SoulSpoilerGuard MapSpoilerGuard(string value) => NormalizeLabel(value) switch
+    private static SoulSpoilerGuard MapSpoilerGuard(string value) => NormalizeLabel(StripDescription(value)) switch
     {
         "no spoilers" or "no spoiler" or "nospoilers" => SoulSpoilerGuard.NoSpoilers,
         "light hints" or "light hint" or "lighthints" => SoulSpoilerGuard.LightHints,
         "full info" or "full information" or "fullinfo" => SoulSpoilerGuard.FullInfo,
         _ => SoulSpoilerGuard.Custom,
     };
+
+    private static string StripDescription(string value)
+    {
+        string trimmed = value.Trim();
+        int descriptionStart = trimmed.IndexOf(" (", StringComparison.Ordinal);
+        return descriptionStart > 0 ? trimmed[..descriptionStart].Trim() : trimmed;
+    }
 
     private static bool IsSelectableTone(SoulTone tone) =>
         tone is SoulTone.CalmDirect or SoulTone.HypeFriendly or SoulTone.DryTactical;
@@ -668,25 +723,25 @@ public static class SoulStyleCodec
 
     private static string ToneBullet(SoulTone tone) => tone switch
     {
-        SoulTone.CalmDirect => "- Tone: Calm & direct",
-        SoulTone.HypeFriendly => "- Tone: Hype & friendly",
-        SoulTone.DryTactical => "- Tone: Dry & tactical",
+        SoulTone.CalmDirect => "- Tone: Calm & direct (steady, clear, and straight to the point).",
+        SoulTone.HypeFriendly => "- Tone: Hype & friendly (upbeat, encouraging, and energetic without filler).",
+        SoulTone.DryTactical => "- Tone: Dry & tactical (crisp, analytical, no-nonsense callouts).",
         _ => throw new ArgumentOutOfRangeException(nameof(tone)),
     };
 
     private static string ReplyLengthBullet(SoulReplyLength length) => length switch
     {
-        SoulReplyLength.ShortVoice => "- Reply length: Short voice",
-        SoulReplyLength.Balanced => "- Reply length: Balanced",
-        SoulReplyLength.Detailed => "- Reply length: Detailed",
+        SoulReplyLength.ShortVoice => "- Reply length: Short voice (lead with the direct answer in 1 to 3 short spoken sentences, under 55 words unless asked for detail).",
+        SoulReplyLength.Balanced => "- Reply length: Balanced (lead with the direct answer, then add brief context in 3 to 5 sentences when helpful).",
+        SoulReplyLength.Detailed => "- Reply length: Detailed (give thorough step-by-step reasoning, tradeoffs, and specifics while staying clear for speech).",
         _ => throw new ArgumentOutOfRangeException(nameof(length)),
     };
 
     private static string SpoilerGuardBullet(SoulSpoilerGuard guard) => guard switch
     {
-        SoulSpoilerGuard.NoSpoilers => "- Spoiler guard: No spoilers",
-        SoulSpoilerGuard.LightHints => "- Spoiler guard: Light hints",
-        SoulSpoilerGuard.FullInfo => "- Spoiler guard: Full info",
+        SoulSpoilerGuard.NoSpoilers => "- Spoiler guard: No spoilers (never reveal upcoming story, quests, zones, or boss mechanics unless explicitly asked).",
+        SoulSpoilerGuard.LightHints => "- Spoiler guard: Light hints (give gentle nudges without spoiling major story beats or boss surprises).",
+        SoulSpoilerGuard.FullInfo => "- Spoiler guard: Full info (share complete mechanic, quest, boss, and progression details freely).",
         _ => throw new ArgumentOutOfRangeException(nameof(guard)),
     };
 

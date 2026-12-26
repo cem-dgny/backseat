@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (.NET 10, Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('dotnet/Directory.Build.props', 'dotnet/Directory.Packages.props', 'dotnet/**/*.csproj') }}
+          restore-keys: |
+            nuget-win-
+
+      # scripts/verify-dotnet.ps1 builds dotnet/Backseat.sln with -warnaserror,
+      # runs xUnit with Category!=Integration&Category!=Cuda&Category!=LiveUi
+      # (excluding hardware-dependent GPU/audio/live-eval suites while keeping
+      # all Core, Windows, and offscreen WPF STA tests enabled on windows-latest),
+      # and scans dotnet/, scripts, and user-facing docs for U+2014 em dashes.
+      - name: Run .NET verification gate (Release)
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-dotnet.ps1 -Configuration Release
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      # verify-dotnet.ps1 does not scan .github/, so check workflow files directly.
+      - name: Verify zero U+2014 em dashes in workflows
+        run: |
+          $ErrorActionPreference = "Stop"
+          $emDash = [char]0x2014
+          $findings = New-Object System.Collections.Generic.List[string]
+          $repoRootPath = (Get-Location).Path.TrimEnd('\', '/')
+          $workflowFiles = @(Get-ChildItem -LiteralPath ".github" -Recurse -File)
+          foreach ($file in $workflowFiles) {
+            $lines = [System.IO.File]::ReadAllLines($file.FullName)
+            for ($i = 0; $i -lt $lines.Length; $i++) {
+              if ($lines[$i].IndexOf($emDash) -ge 0) {
+                $relative = $file.FullName.Substring($repoRootPath.Length).TrimStart('\', '/').Replace('\', '/')
+                $findings.Add(("{0}:{1}" -f $relative, ($i + 1)))
+              }
+            }
+          }
+          if ($findings.Count -gt 0) {
+            foreach ($finding in $findings) {
+              Write-Host "::error::U+2014 em dash found at $finding"
+            }
+            exit 1
+          }
+          Write-Host "Scanned $($workflowFiles.Count) file(s) under .github/; no U+2014 found."

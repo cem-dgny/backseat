@@ -447,6 +447,8 @@ public interface IUiEventSink
         bool handoffProvided = false,
         HandoffInfo? handoff = null);
 
+    void EmitSoulUpdated(string content, MemoryChangeInfo change, string? turnId = null) { }
+
     void EmitCompaction(
         CompactionState state,
         HandoffInfo? handoff = null,

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Backseat.Core.Contracts;
+using Backseat.Core.Rpc;
 
 namespace Backseat.Core.Memory;
 
@@ -46,6 +47,179 @@ public static class MemorySideChannelApplier
     private const int MaxReasonChars = 500;
     private const int MaxMessageChars = 300;
     private const string RenderedError = "Rejected by memory guardrails";
+    private const string SoulUpdateOp = "soul.update";
+
+    /// <summary>
+    /// Splits captured side-channel payloads into Soul structured updates and
+    /// remaining memory payloads without validating either against its store.
+    /// Payloads that cannot be split safely are passed through untouched so the
+    /// existing memory schema reports the original error.
+    /// </summary>
+    public static (
+        IReadOnlyList<string> MemoryPayloads,
+        IReadOnlyList<SoulUpdateRequest> SoulUpdates,
+        IReadOnlyList<string> ParseErrors) PartitionCapturedPayloads(
+        IReadOnlyList<string> rawPayloads)
+    {
+        var memoryPayloads = new List<string>();
+        var soulUpdates = new List<SoulUpdateRequest>();
+        var parseErrors = new List<string>();
+        if (rawPayloads is null || rawPayloads.Count == 0)
+        {
+            return (memoryPayloads, soulUpdates, parseErrors);
+        }
+
+        foreach (string payload in rawPayloads)
+        {
+            if (string.IsNullOrWhiteSpace(payload))
+            {
+                memoryPayloads.Add(payload ?? string.Empty);
+                continue;
+            }
+
+            JsonNode? node;
+            try
+            {
+                node = JsonNode.Parse(payload);
+            }
+            catch (JsonException)
+            {
+                memoryPayloads.Add(payload);
+                continue;
+            }
+            catch (ArgumentException)
+            {
+                memoryPayloads.Add(payload);
+                continue;
+            }
+
+            if (node is JsonArray array)
+            {
+                SplitOpArray(
+                    array,
+                    envelopeReason: null,
+                    out JsonArray remaining,
+                    out List<SoulUpdateRequest> extracted,
+                    parseErrors);
+                soulUpdates.AddRange(extracted);
+                if (remaining.Count == array.Count && extracted.Count == 0)
+                {
+                    memoryPayloads.Add(payload);
+                }
+                else if (remaining.Count > 0)
+                {
+                    memoryPayloads.Add(MemoryJson.Serialize(remaining));
+                }
+
+                continue;
+            }
+
+            if (node is not JsonObject envelope)
+            {
+                memoryPayloads.Add(payload);
+                continue;
+            }
+
+            if (TryGetSoulUpdateOpName(envelope) && !envelope.ContainsKey("ops"))
+            {
+                TryExtractSoulUpdate(envelope, envelopeReason: null, soulUpdates, parseErrors);
+                continue;
+            }
+
+            if (!envelope.TryGetPropertyValue("ops", out JsonNode? opsNode)
+                || opsNode is not JsonArray opsArray)
+            {
+                memoryPayloads.Add(payload);
+                continue;
+            }
+
+            string? envelopeReason = null;
+            if (envelope.TryGetPropertyValue("reason", out JsonNode? reasonNode)
+                && reasonNode is JsonValue reasonValue
+                && reasonValue.TryGetValue<string>(out string? parsedReason))
+            {
+                envelopeReason = parsedReason.Trim();
+            }
+
+            SplitOpArray(
+                opsArray,
+                envelopeReason,
+                out JsonArray remainingOps,
+                out List<SoulUpdateRequest> envelopeSouls,
+                parseErrors);
+            soulUpdates.AddRange(envelopeSouls);
+            if (remainingOps.Count == opsArray.Count && envelopeSouls.Count == 0)
+            {
+                memoryPayloads.Add(payload);
+            }
+            else if (remainingOps.Count > 0)
+            {
+                var rebuilt = (JsonObject)envelope.DeepClone();
+                rebuilt["ops"] = remainingOps;
+                memoryPayloads.Add(MemoryJson.Serialize(rebuilt));
+            }
+        }
+
+        return (memoryPayloads, soulUpdates, parseErrors);
+    }
+
+    private static void SplitOpArray(
+        JsonArray source,
+        string? envelopeReason,
+        out JsonArray remaining,
+        out List<SoulUpdateRequest> extracted,
+        List<string> parseErrors)
+    {
+        remaining = new JsonArray();
+        extracted = [];
+        for (int index = 0; index < source.Count; index++)
+        {
+            JsonNode? item = source[index];
+            if (item is not JsonObject op)
+            {
+                remaining.Add(item?.DeepClone());
+                continue;
+            }
+
+            if (!TryGetSoulUpdateOpName(op))
+            {
+                remaining.Add(op.DeepClone());
+                continue;
+            }
+
+            TryExtractSoulUpdate(op, envelopeReason, extracted, parseErrors);
+        }
+    }
+
+    private static void TryExtractSoulUpdate(
+        JsonObject op,
+        string? envelopeReason,
+        List<SoulUpdateRequest> target,
+        List<string> parseErrors)
+    {
+        try
+        {
+            SoulUpdateRequest request = MemoryRpcApp.ParseSoulUpdateRequest(op);
+            if (request.Reason is null && !string.IsNullOrWhiteSpace(envelopeReason))
+            {
+                request = request with { Reason = envelopeReason };
+            }
+
+            target.Add(request);
+        }
+        catch (MemoryOpError error)
+        {
+            parseErrors.Add(SanitizeMessage(error.Message));
+        }
+    }
+
+    private static bool TryGetSoulUpdateOpName(JsonObject obj)
+    {
+        return obj.TryGetPropertyValue("op", out JsonNode? opNode)
+            && opNode is JsonValue opValue
+            && opValue.TryGetValue<string>(out string? opName)
+            && string.Equals(opName, SoulUpdateOp, StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// Parses and merges all captured payloads, then applies them atomically with

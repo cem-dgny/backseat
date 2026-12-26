@@ -212,7 +212,7 @@
         </Grid>
 
         <TextBlock x:Name="SubtitleText"
-                   Text="Applies to all games. Only you can change Backseat's Soul."
+                   Text="Applies to all games. You can edit here or ask Backseat in chat or voice."
                    FontFamily="{StaticResource FontUi}"
                    FontSize="{StaticResource FsXs}"
                    Foreground="{StaticResource TextMutedBrush}"

@@ -922,12 +922,15 @@ public sealed class SettingsViewModelTests
 
         Assert.True(vm.AutoCompact);
         Assert.False(vm.AreLegacyTurnLimitsVisible);
+        Assert.True(vm.AreAutoCompactThresholdsVisible);
         Assert.Equal("20", vm.MaxTurnsText);
         Assert.Equal("600", vm.IdleResetSecondsText);
 
         vm.AutoCompact = false;
         Assert.True(vm.AreLegacyTurnLimitsVisible);
+        Assert.False(vm.AreAutoCompactThresholdsVisible);
         Assert.Contains(nameof(SettingsViewModel.AreLegacyTurnLimitsVisible), changed);
+        Assert.Contains(nameof(SettingsViewModel.AreAutoCompactThresholdsVisible), changed);
         Assert.Equal("20", vm.MaxTurnsText);
         Assert.Equal("600", vm.IdleResetSecondsText);
 
@@ -942,6 +945,7 @@ public sealed class SettingsViewModelTests
 
         vm.AutoCompact = true;
         Assert.False(vm.AreLegacyTurnLimitsVisible);
+        Assert.True(vm.AreAutoCompactThresholdsVisible);
         Assert.Equal("20", vm.MaxTurnsText);
         Assert.Equal("600", vm.IdleResetSecondsText);
         Assert.Null(vm.BuildPatch());
@@ -955,6 +959,106 @@ public sealed class SettingsViewModelTests
         Assert.Null(editedLlm.AutoCompact);
         Assert.Equal(25, editedLlm.MaxTurns);
         Assert.Null(editedLlm.IdleResetSeconds);
+    }
+
+    [Fact]
+    public async Task Raising_compact_thresholds_with_auto_compact_on_syncs_hidden_limits_and_saves_cleanly()
+    {
+        (SettingsViewModel vm, FakeConfigService configService, _, _) = SettingsHarness.CreateLoaded();
+        LlmConfigPatch? capturedPatch = null;
+        configService.PatchHandler = patch =>
+        {
+            capturedPatch = patch.Llm;
+            LlmConfig candidate = new()
+            {
+                MaxTurns = patch.Llm?.MaxTurns ?? vm.Baseline!.Llm.MaxTurns,
+                IdleResetSeconds = patch.Llm?.IdleResetSeconds ?? vm.Baseline!.Llm.IdleResetSeconds,
+                AutoCompact = patch.Llm?.AutoCompact ?? vm.Baseline!.Llm.AutoCompact,
+                CompactAtTurns = patch.Llm?.CompactAtTurns ?? vm.Baseline!.Llm.CompactAtTurns,
+                CompactIdleSeconds = patch.Llm?.CompactIdleSeconds ?? vm.Baseline!.Llm.CompactIdleSeconds,
+                CompactPrewarm = patch.Llm?.CompactPrewarm ?? vm.Baseline!.Llm.CompactPrewarm,
+                Provider = vm.Baseline!.Llm.Provider,
+                Model = vm.Baseline!.Llm.Model,
+                Effort = vm.Baseline!.Llm.Effort,
+            };
+            ConfigValidator.ValidateLlmConfig(candidate);
+            ConfigView updated = SettingsHarness.CreateConfig(view =>
+            {
+                view.Llm.MaxTurns = candidate.MaxTurns;
+                view.Llm.IdleResetSeconds = candidate.IdleResetSeconds;
+                view.Llm.AutoCompact = candidate.AutoCompact;
+                view.Llm.CompactAtTurns = candidate.CompactAtTurns;
+                view.Llm.CompactIdleSeconds = candidate.CompactIdleSeconds;
+            });
+            return Task.FromResult(new ConfigPatchResult { Config = updated });
+        };
+
+        Assert.True(vm.AutoCompact);
+        Assert.Equal(20, vm.Baseline!.Llm.MaxTurns);
+        Assert.Equal(600, vm.Baseline.Llm.IdleResetSeconds);
+
+        vm.CompactAtTurnsText = "25";
+        Assert.Null(vm.CompactAtTurnsError);
+        Assert.Null(vm.MaxTurnsError);
+        Assert.True(vm.CanSave);
+        await vm.SaveCommand.ExecuteAsync();
+
+        Assert.NotNull(capturedPatch);
+        Assert.Equal(25, capturedPatch!.CompactAtTurns);
+        Assert.Equal(26, capturedPatch.MaxTurns);
+        Assert.False(vm.HasSaveError);
+        Assert.Equal(25, vm.Draft!.Llm.CompactAtTurns);
+        Assert.Equal(26, vm.Draft.Llm.MaxTurns);
+
+        vm.CompactIdleSecondsText = "900";
+        Assert.Null(vm.CompactIdleError);
+        Assert.Null(vm.IdleResetError);
+        Assert.True(vm.CanSave);
+        await vm.SaveCommand.ExecuteAsync();
+
+        Assert.NotNull(capturedPatch);
+        Assert.Equal(900, capturedPatch!.CompactIdleSeconds);
+        Assert.Equal(901, capturedPatch.IdleResetSeconds);
+        Assert.False(vm.HasSaveError);
+        Assert.Equal(900, vm.Draft.Llm.CompactIdleSeconds);
+        Assert.Equal(901, vm.Draft.Llm.IdleResetSeconds);
+    }
+
+    [Fact]
+    public void Lowering_hard_reset_limits_with_auto_compact_off_syncs_hidden_compact_thresholds()
+    {
+        (SettingsViewModel vm, FakeConfigService configService, _, _) = SettingsHarness.CreateLoaded();
+        configService.PatchHandler = _ => Task.FromException<ConfigPatchResult>(
+            new ConfigValidationException("blocked"));
+
+        vm.AutoCompact = false;
+        vm.MaxTurnsText = "10";
+        vm.IdleResetSecondsText = "120";
+
+        Assert.Null(vm.MaxTurnsError);
+        Assert.Null(vm.IdleResetError);
+        Assert.Null(vm.CompactAtTurnsError);
+        Assert.Null(vm.CompactIdleError);
+        Assert.False(vm.HasValidationErrors);
+
+        ConfigPatch? patch = vm.BuildPatch();
+        Assert.NotNull(patch);
+        LlmConfigPatch llm = Assert.IsType<LlmConfigPatch>(patch!.Llm);
+        Assert.False(llm.AutoCompact);
+        Assert.Equal(10, llm.MaxTurns);
+        Assert.Equal(8, llm.CompactAtTurns);
+        Assert.Equal(120, llm.IdleResetSeconds);
+        Assert.Equal(60, llm.CompactIdleSeconds);
+
+        var candidate = new LlmConfig
+        {
+            AutoCompact = false,
+            MaxTurns = llm.MaxTurns!.Value,
+            CompactAtTurns = llm.CompactAtTurns!.Value,
+            IdleResetSeconds = llm.IdleResetSeconds!.Value,
+            CompactIdleSeconds = llm.CompactIdleSeconds!.Value,
+        };
+        ConfigValidator.ValidateLlmConfig(candidate);
     }
 
     [Fact]
@@ -1121,17 +1225,17 @@ public sealed class SettingsViewModelTests
         vm.IdleResetSecondsText = "600";
         vm.AutoCompact = false;
         vm.CompactAtTurnsText = "20";
-        Assert.Equal("Compact after turns must be lower than Max turns.", vm.CompactAtTurnsError);
-        Assert.True(vm.HasValidationErrors);
-        Assert.False(vm.CanSave);
+        Assert.Null(vm.CompactAtTurnsError);
+        Assert.False(vm.HasValidationErrors);
+        Assert.True(vm.CanSave);
 
         vm.CompactAtTurnsText = "12";
         Assert.Null(vm.CompactAtTurnsError);
         Assert.True(vm.CanSave);
 
         vm.CompactIdleSecondsText = "600";
-        Assert.Equal("Compact after idle must be lower than Idle reset.", vm.CompactIdleError);
-        Assert.False(vm.CanSave);
+        Assert.Null(vm.CompactIdleError);
+        Assert.True(vm.CanSave);
         vm.CompactIdleSecondsText = "120";
         Assert.Null(vm.CompactIdleError);
         Assert.True(vm.CanSave);

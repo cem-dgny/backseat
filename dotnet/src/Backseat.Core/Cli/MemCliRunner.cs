@@ -142,7 +142,11 @@ public sealed class MemCliRunner
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        CheckProfileMismatch(options);
+        if (!string.Equals(options.Command, "soul", StringComparison.Ordinal))
+        {
+            CheckProfileMismatch(options);
+        }
+
         string baseUrl = memUrl.TrimEnd('/');
         string profileEnv = Env("BACKSEAT_PROFILE").Trim();
         string profileKey = profileEnv.Length > 0 ? profileEnv : options.Profile ?? "";
@@ -162,6 +166,8 @@ public sealed class MemCliRunner
                 return await OnlineCompactAsync(options, client, cancellationToken).ConfigureAwait(false);
             case "memory":
                 return await OnlineMemoryAsync(options, client, profileKey, cancellationToken).ConfigureAwait(false);
+            case "soul":
+                return await OnlineSoulAsync(options, client, cancellationToken).ConfigureAwait(false);
             default:
                 throw new MemoryOpError(
                     MemoryErrorCodes.InternalError,
@@ -394,6 +400,58 @@ public sealed class MemCliRunner
         return ExitCodes.Ok;
     }
 
+    private async Task<int> OnlineSoulAsync(
+        CliOptions options,
+        MemoryRpcClient client,
+        CancellationToken cancellationToken)
+    {
+        switch (options.SoulCommand)
+        {
+            case "show":
+            {
+                RpcHttpResult result = await client
+                    .GetAsync("/api/soul", StandardTimeout, cancellationToken)
+                    .ConfigureAwait(false);
+                JsonObject response = ParseRemoteResponse(result.Status, result.Body);
+                EmitJson(response);
+                return ExitCodes.Ok;
+            }
+
+            case "update":
+            {
+                JsonObject body = BuildSoulUpdateBody(options);
+                RpcHttpResult result = await client
+                    .PostJsonAsync("/api/soul", body, StandardTimeout, cancellationToken)
+                    .ConfigureAwait(false);
+                JsonObject response = ParseRemoteResponse(result.Status, result.Body);
+                EmitJson(response);
+                return ExitCodes.Ok;
+            }
+
+            case "undo":
+            {
+                var body = new JsonObject();
+                if (options.Rev is int rev)
+                {
+                    body["soul_rev"] = rev;
+                }
+
+                RpcHttpResult result = await client
+                    .PostJsonAsync("/api/soul/undo", body, StandardTimeout, cancellationToken)
+                    .ConfigureAwait(false);
+                JsonObject response = ParseRemoteResponse(result.Status, result.Body);
+                EmitJson(response);
+                return ExitCodes.Ok;
+            }
+
+            default:
+                throw new MemoryOpError(
+                    MemoryErrorCodes.InternalError,
+                    $"Unsupported soul command: {options.SoulCommand}",
+                    "Run backseat-mem --help for supported commands.");
+        }
+    }
+
     private int ExecuteOffline(CliOptions options, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -404,6 +462,11 @@ public sealed class MemCliRunner
                 MemoryErrorCodes.NotApplicable,
                 "Session compaction requires a running Backseat instance",
                 "Start Backseat, then run backseat-mem session compact again.");
+        }
+
+        if (string.Equals(options.Command, "soul", StringComparison.Ordinal))
+        {
+            return OfflineSoul(options, cancellationToken);
         }
 
         AppConfig cfg = LoadOfflineConfig(options.ConfigPath);
@@ -420,6 +483,127 @@ public sealed class MemCliRunner
                 $"Unsupported command: {options.Command}",
                 "Run backseat-mem --help for supported commands."),
         };
+    }
+
+    private int OfflineSoul(CliOptions options, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = LoadOfflineConfig(options.ConfigPath);
+        string configDir = Path.GetDirectoryName(Path.GetFullPath(options.ConfigPath))
+            ?? Directory.GetCurrentDirectory();
+        var store = new SoulStore(Path.Combine(configDir, SoulStore.FileName));
+        switch (options.SoulCommand)
+        {
+            case "show":
+            {
+                SoulStyleState state = store.ReadStyleState();
+                EmitJson(new JsonObject
+                {
+                    ["ok"] = true,
+                    ["soul_rev"] = store.CurrentRevision,
+                    ["summary"] = SoulStyleCodec.FormatSummary(state),
+                    ["soul"] = MemoryJson.SoulStyleJson(state),
+                });
+                return ExitCodes.Ok;
+            }
+
+            case "update":
+            {
+                SoulUpdateResult result = store.ApplyStructuredUpdate(
+                    BuildSoulUpdateRequest(options),
+                    MemoryOrigin.Cli);
+                EmitJson(MemoryJson.SoulUpdateResultJson(result));
+                return ExitCodes.Ok;
+            }
+
+            case "undo":
+            {
+                SoulUpdateResult result = store.Undo(options.Rev, MemoryOrigin.Cli);
+                EmitJson(MemoryJson.SoulUpdateResultJson(result));
+                return ExitCodes.Ok;
+            }
+
+            default:
+                throw new MemoryOpError(
+                    MemoryErrorCodes.InternalError,
+                    $"Unsupported soul command: {options.SoulCommand}",
+                    "Run backseat-mem --help for supported commands.");
+        }
+    }
+
+    private static JsonObject BuildSoulUpdateBody(CliOptions options)
+    {
+        var body = new JsonObject();
+        if (options.Tone is not null)
+        {
+            body["tone"] = options.Tone;
+        }
+
+        if (options.ReplyLength is not null)
+        {
+            body["reply_length"] = options.ReplyLength;
+        }
+
+        if (options.SpoilerGuard is not null)
+        {
+            body["spoiler_guard"] = options.SpoilerGuard;
+        }
+
+        if (options.AddFocusAreas.Count > 0)
+        {
+            body["add_focus_areas"] = StringArrayNode(options.AddFocusAreas);
+        }
+
+        if (options.RemoveFocusAreas.Count > 0)
+        {
+            body["remove_focus_areas"] = StringArrayNode(options.RemoveFocusAreas);
+        }
+
+        if (options.AddInstruction is not null)
+        {
+            body["add_custom_instruction"] = options.AddInstruction;
+        }
+
+        if (options.RemoveInstruction is not null)
+        {
+            body["remove_custom_instruction"] = options.RemoveInstruction;
+        }
+
+        if (options.SetInstructions is not null)
+        {
+            body["set_custom_instructions"] = options.SetInstructions;
+        }
+
+        if (options.Reason is not null)
+        {
+            body["reason"] = options.Reason;
+        }
+
+        return body;
+    }
+
+    private static SoulUpdateRequest BuildSoulUpdateRequest(CliOptions options) => new()
+    {
+        Tone = options.Tone,
+        ReplyLength = options.ReplyLength,
+        SpoilerGuard = options.SpoilerGuard,
+        AddFocusAreas = options.AddFocusAreas.Count > 0 ? options.AddFocusAreas.ToArray() : null,
+        RemoveFocusAreas = options.RemoveFocusAreas.Count > 0 ? options.RemoveFocusAreas.ToArray() : null,
+        AddCustomInstruction = options.AddInstruction,
+        RemoveCustomInstruction = options.RemoveInstruction,
+        SetCustomInstructions = options.SetInstructions,
+        Reason = options.Reason,
+    };
+
+    private static JsonArray StringArrayNode(IEnumerable<string> values)
+    {
+        var array = new JsonArray();
+        foreach (string value in values)
+        {
+            array.Add(JsonValue.Create(value));
+        }
+
+        return array;
     }
 
     private int ExecuteValidate(CliOptions options, CancellationToken cancellationToken)

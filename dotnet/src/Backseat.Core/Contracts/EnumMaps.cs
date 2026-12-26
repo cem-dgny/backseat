@@ -60,6 +60,7 @@ public static class ContractEnumMaps
         ChangeKind.Memory => "memory",
         ChangeKind.MemoryTopic => "memory_topic",
         ChangeKind.MemoryJournal => "memory_journal",
+        ChangeKind.Soul => "soul",
         _ => throw new ArgumentOutOfRangeException(nameof(value), value, "Unknown ChangeKind."),
     };
 
@@ -152,6 +153,7 @@ public static class ContractEnumMaps
             case "memory": value = ChangeKind.Memory; return true;
             case "memory_topic": value = ChangeKind.MemoryTopic; return true;
             case "memory_journal": value = ChangeKind.MemoryJournal; return true;
+            case "soul": value = ChangeKind.Soul; return true;
             default: value = default; return false;
         }
     }

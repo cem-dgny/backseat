@@ -35,8 +35,14 @@ public sealed class SettingsViewStaTests
                 vm.Update(SettingsHarness.CreateSnapshot());
                 vm.OpenSection(SettingsSection.AiAndModel);
                 var view = new SettingsView { DataContext = vm };
+                var maxDivider = Assert.IsType<Border>(view.FindName("MaxTurnsDivider"));
+                var idleDivider = Assert.IsType<Border>(view.FindName("IdleResetDivider"));
                 var maxRow = Assert.IsType<SettingRowControl>(view.FindName("MaxTurnsRow"));
                 var idleRow = Assert.IsType<SettingRowControl>(view.FindName("IdleResetRow"));
+                var compactAtDivider = Assert.IsType<Border>(view.FindName("CompactAtTurnsDivider"));
+                var compactIdleDivider = Assert.IsType<Border>(view.FindName("CompactIdleDivider"));
+                var compactAtRow = Assert.IsType<SettingRowControl>(view.FindName("CompactAtTurnsRow"));
+                var compactIdleRow = Assert.IsType<SettingRowControl>(view.FindName("CompactIdleRow"));
                 var subHeader = Assert.IsType<SubViewHeaderControl>(view.FindName("SubPageHeader"));
                 var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
                 Assert.Null(view.FindName("SaveChangesButton"));
@@ -50,11 +56,19 @@ public sealed class SettingsViewStaTests
                     Assert.Equal(Visibility.Visible, scroll.Visibility);
 
                     Assert.True(vm.AutoCompact);
+                    Assert.Equal(Visibility.Collapsed, maxDivider.Visibility);
+                    Assert.Equal(Visibility.Collapsed, idleDivider.Visibility);
                     Assert.Equal(Visibility.Collapsed, maxRow.Visibility);
                     Assert.Equal(Visibility.Collapsed, idleRow.Visibility);
                     Assert.Equal(0, maxRow.ActualHeight);
                     Assert.Equal(0, idleRow.ActualHeight);
                     Assert.Equal(0, maxRow.DesiredSize.Height);
+                    Assert.Equal(Visibility.Visible, compactAtDivider.Visibility);
+                    Assert.Equal(Visibility.Visible, compactIdleDivider.Visibility);
+                    Assert.Equal(Visibility.Visible, compactAtRow.Visibility);
+                    Assert.Equal(Visibility.Visible, compactIdleRow.Visibility);
+                    Assert.True(compactAtRow.ActualHeight > 0);
+                    Assert.True(compactIdleRow.ActualHeight > 0);
 
                     AssertNoHorizontalOverflow(view, width);
                     Assert.True(
@@ -64,10 +78,18 @@ public sealed class SettingsViewStaTests
                     vm.AutoCompact = false;
                     view.UpdateLayout();
 
+                    Assert.Equal(Visibility.Visible, maxDivider.Visibility);
+                    Assert.Equal(Visibility.Visible, idleDivider.Visibility);
                     Assert.Equal(Visibility.Visible, maxRow.Visibility);
                     Assert.Equal(Visibility.Visible, idleRow.Visibility);
                     Assert.True(maxRow.ActualHeight > 0);
                     Assert.True(idleRow.ActualHeight > 0);
+                    Assert.Equal(Visibility.Collapsed, compactAtDivider.Visibility);
+                    Assert.Equal(Visibility.Collapsed, compactIdleDivider.Visibility);
+                    Assert.Equal(Visibility.Collapsed, compactAtRow.Visibility);
+                    Assert.Equal(Visibility.Collapsed, compactIdleRow.Visibility);
+                    Assert.Equal(0, compactAtRow.ActualHeight);
+                    Assert.Equal(0, compactIdleRow.ActualHeight);
                     AssertNoHorizontalOverflow(view, width);
                     Assert.True(
                         scroll.ExtentWidth <= scroll.ViewportWidth + 0.5,
@@ -76,8 +98,14 @@ public sealed class SettingsViewStaTests
                     vm.AutoCompact = true;
                     view.UpdateLayout();
 
+                    Assert.Equal(Visibility.Collapsed, maxDivider.Visibility);
+                    Assert.Equal(Visibility.Collapsed, idleDivider.Visibility);
                     Assert.Equal(Visibility.Collapsed, maxRow.Visibility);
                     Assert.Equal(Visibility.Collapsed, idleRow.Visibility);
+                    Assert.Equal(Visibility.Visible, compactAtDivider.Visibility);
+                    Assert.Equal(Visibility.Visible, compactIdleDivider.Visibility);
+                    Assert.Equal(Visibility.Visible, compactAtRow.Visibility);
+                    Assert.Equal(Visibility.Visible, compactIdleRow.Visibility);
                 }
             });
         });

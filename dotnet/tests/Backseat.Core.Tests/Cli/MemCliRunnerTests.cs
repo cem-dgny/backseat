@@ -1260,4 +1260,327 @@ public sealed class MemCliRunnerTests
             "Soul is owner-controlled and cannot be modified by Backseat.",
             soulJson["message"]!.GetValue<string>());
     }
+
+    private static JsonObject SoulShowResponse(int rev, string tone)
+    {
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["soul_rev"] = rev,
+            ["summary"] = "Dry & tactical \u00B7 Light hints \u00B7 Boss Mechanics",
+            ["soul"] = new JsonObject
+            {
+                ["tone"] = tone,
+                ["reply_length"] = "short_voice",
+                ["spoiler_guard"] = "light_hints",
+                ["focus_areas"] = new JsonArray("Boss Mechanics"),
+                ["custom_instructions"] = "",
+            },
+        };
+    }
+
+    private static JsonObject SoulUpdateResponse(int rev, bool noOp, string summary, string tone)
+    {
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["soul_rev"] = rev,
+            ["no_op"] = noOp,
+            ["summary"] = summary,
+            ["soul"] = new JsonObject
+            {
+                ["tone"] = tone,
+                ["reply_length"] = "detailed",
+                ["spoiler_guard"] = "no_spoilers",
+                ["focus_areas"] = new JsonArray("Boss Mechanics", "Builds & Gear"),
+                ["custom_instructions"] = "- Keep callouts short",
+            },
+        };
+    }
+
+    [Fact]
+    public async Task OnlineSoulShowUpdateAndUndoForwardRequests()
+    {
+        using var temp = new TempDirectory();
+        string inbox = temp.CreateDirectory("inbox");
+        await using var server = new RecordingHttpServer();
+        Dictionary<string, string?> env = CliTestSupport.OnlineEnv(server.Url, inbox);
+
+        server.Responses.Enqueue((200, SoulShowResponse(2, "dry_tactical")));
+        CliRunResult show = await CliTestSupport.RunAsync(["soul", "show"], env);
+        Assert.Equal(0, show.ExitCode);
+        JsonObject showJson = CliTestSupport.SingleLineJson(show.Stdout);
+        Assert.True(showJson["ok"]!.GetValue<bool>());
+        Assert.Equal(2, showJson["soul_rev"]!.GetValue<int>());
+        Assert.Equal("dry_tactical", showJson["soul"]!["tone"]!.GetValue<string>());
+        RecordedRpcRequest showRequest = Assert.Single(server.Requests);
+        Assert.Equal("GET", showRequest.Method);
+        Assert.Equal("/api/soul", showRequest.Path);
+        Assert.Equal("mem-token-abc", showRequest.Headers["X-Backseat-Mem-Token"]);
+        Assert.Empty(showRequest.Query);
+
+        server.Requests.Clear();
+        server.Responses.Enqueue((200, SoulUpdateResponse(3, false, "Player asked", "dry_tactical")));
+        CliRunResult update = await CliTestSupport.RunAsync(
+            [
+                "soul",
+                "update",
+                "--tone",
+                "dry_tactical",
+                "--reply-length",
+                "detailed",
+                "--spoiler-guard",
+                "no_spoilers",
+                "--add-focus",
+                "Boss Mechanics",
+                "--add-focus",
+                "builds_and_gear",
+                "--remove-focus",
+                "Story & Quests",
+                "--add-instruction",
+                "Keep callouts short",
+                "--remove-instruction",
+                "Old rule",
+                "--reason",
+                "Player asked",
+            ],
+            env);
+        Assert.Equal(0, update.ExitCode);
+        JsonObject updateJson = CliTestSupport.SingleLineJson(update.Stdout);
+        Assert.Equal(3, updateJson["soul_rev"]!.GetValue<int>());
+        RecordedRpcRequest updateRequest = Assert.Single(server.Requests);
+        Assert.Equal("POST", updateRequest.Method);
+        Assert.Equal("/api/soul", updateRequest.Path);
+        JsonObject updateBody = Assert.IsType<JsonObject>(JsonNode.Parse(updateRequest.Body));
+        Assert.Equal("dry_tactical", updateBody["tone"]!.GetValue<string>());
+        Assert.Equal("detailed", updateBody["reply_length"]!.GetValue<string>());
+        Assert.Equal("no_spoilers", updateBody["spoiler_guard"]!.GetValue<string>());
+        Assert.Equal(
+            ["Boss Mechanics", "builds_and_gear"],
+            ((JsonArray)updateBody["add_focus_areas"]!).Select(node => node!.GetValue<string>()).ToArray());
+        Assert.Equal(
+            ["Story & Quests"],
+            ((JsonArray)updateBody["remove_focus_areas"]!).Select(node => node!.GetValue<string>()).ToArray());
+        Assert.Equal("Keep callouts short", updateBody["add_custom_instruction"]!.GetValue<string>());
+        Assert.Equal("Old rule", updateBody["remove_custom_instruction"]!.GetValue<string>());
+        Assert.Equal("Player asked", updateBody["reason"]!.GetValue<string>());
+        Assert.False(updateBody.ContainsKey("set_custom_instructions"));
+        Assert.False(updateBody.ContainsKey("session_id"));
+        Assert.False(updateBody.ContainsKey("profile"));
+
+        server.Requests.Clear();
+        server.Responses.Enqueue((200, SoulUpdateResponse(4, false, "Cleared", "hype_friendly")));
+        CliRunResult setEmpty = await CliTestSupport.RunAsync(
+            ["soul", "update", "--set-instructions", ""],
+            env);
+        Assert.Equal(0, setEmpty.ExitCode);
+        JsonObject setBody = Assert.IsType<JsonObject>(
+            JsonNode.Parse(Assert.Single(server.Requests).Body));
+        Assert.True(setBody.ContainsKey("set_custom_instructions"));
+        Assert.Equal("", setBody["set_custom_instructions"]!.GetValue<string>());
+        Assert.False(setBody.ContainsKey("add_custom_instruction"));
+        Assert.False(setBody.ContainsKey("remove_custom_instruction"));
+
+        server.Requests.Clear();
+        server.Responses.Enqueue((200, SoulUpdateResponse(5, false, "Undid: Player asked", "hype_friendly")));
+        CliRunResult undoWithRev = await CliTestSupport.RunAsync(
+            ["soul", "undo", "--rev", "3"],
+            env);
+        Assert.Equal(0, undoWithRev.ExitCode);
+        RecordedRpcRequest undoRequest = Assert.Single(server.Requests);
+        Assert.Equal("POST", undoRequest.Method);
+        Assert.Equal("/api/soul/undo", undoRequest.Path);
+        JsonObject undoBody = Assert.IsType<JsonObject>(JsonNode.Parse(undoRequest.Body));
+        Assert.Equal(3, undoBody["soul_rev"]!.GetValue<int>());
+        Assert.False(undoBody.ContainsKey("session_id"));
+        Assert.False(undoBody.ContainsKey("profile"));
+
+        server.Requests.Clear();
+        server.Responses.Enqueue((200, SoulUpdateResponse(6, false, "Undid: Player asked", "hype_friendly")));
+        CliRunResult undoLatest = await CliTestSupport.RunAsync(["soul", "undo"], env);
+        Assert.Equal(0, undoLatest.ExitCode);
+        JsonObject undoLatestBody = Assert.IsType<JsonObject>(
+            JsonNode.Parse(Assert.Single(server.Requests).Body));
+        Assert.Empty(undoLatestBody);
+
+        server.Requests.Clear();
+        server.Responses.Enqueue((
+            422,
+            new JsonObject
+            {
+                ["ok"] = false,
+                ["code"] = "validation_error",
+                ["exit_code"] = 2,
+                ["message"] = "tone must be one of: calm_direct, hype_friendly, dry_tactical",
+                ["hint"] = "",
+            }));
+        CliRunResult invalidTone = await CliTestSupport.RunAsync(
+            ["soul", "update", "--tone", "chatty"],
+            env);
+        Assert.Equal(2, invalidTone.ExitCode);
+        JsonObject invalidJson = Assert.IsType<JsonObject>(invalidTone.Json);
+        Assert.Equal("validation_error", invalidJson["code"]!.GetValue<string>());
+        Assert.Contains(
+            "calm_direct, hype_friendly, dry_tactical",
+            invalidJson["message"]!.GetValue<string>(),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OfflineSoulCommandsShowUpdateNoOpAndUndoError()
+    {
+        using var temp = new TempDirectory();
+        string configPath = CliTestSupport.WriteConfig(temp);
+        string soulPath = Path.Combine(temp.Root, "SOUL.md");
+
+        CliRunResult showDefault = await CliTestSupport.RunAsync(
+            ["soul", "show", "--offline", "--config", configPath]);
+        Assert.Equal(0, showDefault.ExitCode);
+        JsonObject showDefaultJson = CliTestSupport.SingleLineJson(showDefault.Stdout);
+        Assert.True(showDefaultJson["ok"]!.GetValue<bool>());
+        Assert.Equal(0, showDefaultJson["soul_rev"]!.GetValue<int>());
+        Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", showDefaultJson["summary"]!.GetValue<string>());
+        Assert.Equal("calm_direct", showDefaultJson["soul"]!["tone"]!.GetValue<string>());
+        Assert.Equal("short_voice", showDefaultJson["soul"]!["reply_length"]!.GetValue<string>());
+        Assert.Equal("light_hints", showDefaultJson["soul"]!["spoiler_guard"]!.GetValue<string>());
+        Assert.Empty(Assert.IsType<JsonArray>(showDefaultJson["soul"]!["focus_areas"]));
+        Assert.Equal("", showDefaultJson["soul"]!["custom_instructions"]!.GetValue<string>());
+        Assert.False(File.Exists(soulPath));
+        Assert.DoesNotContain("\u2014", showDefault.Stdout);
+
+        string[] updateArgs =
+        [
+            "soul",
+            "update",
+            "--tone",
+            "hype_friendly",
+            "--reply-length",
+            "balanced",
+            "--spoiler-guard",
+            "no_spoilers",
+            "--add-focus",
+            "builds_and_gear",
+            "--add-instruction",
+            "Celebrate boss kills",
+            "--reason",
+            "Player asked",
+            "--offline",
+            "--config",
+            configPath,
+        ];
+        CliRunResult update = await CliTestSupport.RunAsync(updateArgs);
+        Assert.Equal(0, update.ExitCode);
+        JsonObject updateJson = CliTestSupport.SingleLineJson(update.Stdout);
+        Assert.Equal(1, updateJson["soul_rev"]!.GetValue<int>());
+        Assert.False(updateJson["no_op"]!.GetValue<bool>());
+        Assert.Equal("Player asked", updateJson["summary"]!.GetValue<string>());
+        Assert.Equal("hype_friendly", updateJson["soul"]!["tone"]!.GetValue<string>());
+        Assert.Equal("balanced", updateJson["soul"]!["reply_length"]!.GetValue<string>());
+        Assert.Equal("no_spoilers", updateJson["soul"]!["spoiler_guard"]!.GetValue<string>());
+        Assert.Equal(
+            ["Builds & Gear"],
+            ((JsonArray)updateJson["soul"]!["focus_areas"]!).Select(node => node!.GetValue<string>()).ToArray());
+        Assert.Equal("- Celebrate boss kills", updateJson["soul"]!["custom_instructions"]!.GetValue<string>());
+        Assert.DoesNotContain("\u2014", update.Stdout);
+        Assert.True(File.Exists(soulPath));
+        string written = File.ReadAllText(soulPath);
+        Assert.Contains("- Tone: Hype & friendly", written, StringComparison.Ordinal);
+        Assert.Contains("## Custom Instructions\n- Celebrate boss kills", written, StringComparison.Ordinal);
+
+        CliRunResult showAfter = await CliTestSupport.RunAsync(
+            ["soul", "show", "--offline", "--config", configPath]);
+        Assert.Equal(0, showAfter.ExitCode);
+        JsonObject showAfterJson = CliTestSupport.SingleLineJson(showAfter.Stdout);
+        Assert.Equal("hype_friendly", showAfterJson["soul"]!["tone"]!.GetValue<string>());
+        Assert.Equal("balanced", showAfterJson["soul"]!["reply_length"]!.GetValue<string>());
+
+        CliRunResult noOp = await CliTestSupport.RunAsync(updateArgs);
+        Assert.Equal(0, noOp.ExitCode);
+        JsonObject noOpJson = CliTestSupport.SingleLineJson(noOp.Stdout);
+        Assert.True(noOpJson["no_op"]!.GetValue<bool>());
+        Assert.Equal(0, noOpJson["soul_rev"]!.GetValue<int>());
+        Assert.Equal("No changes", noOpJson["summary"]!.GetValue<string>());
+
+        CliRunResult emptyUpdate = await CliTestSupport.RunAsync(
+            ["soul", "update", "--offline", "--config", configPath]);
+        Assert.Equal(2, emptyUpdate.ExitCode);
+        Assert.Equal(
+            "Provide at least one Soul field to update.",
+            Assert.IsType<JsonObject>(emptyUpdate.Json)["message"]!.GetValue<string>());
+
+        CliRunResult invalidTone = await CliTestSupport.RunAsync(
+            ["soul", "update", "--tone", "chatty", "--offline", "--config", configPath]);
+        Assert.Equal(2, invalidTone.ExitCode);
+        JsonObject invalidJson = Assert.IsType<JsonObject>(invalidTone.Json);
+        Assert.Equal("validation_error", invalidJson["code"]!.GetValue<string>());
+        Assert.Contains(
+            "calm_direct, hype_friendly, dry_tactical",
+            invalidJson["message"]!.GetValue<string>(),
+            StringComparison.Ordinal);
+
+        string contentBeforeUndo = File.ReadAllText(soulPath);
+        CliRunResult undoLatest = await CliTestSupport.RunAsync(
+            ["soul", "undo", "--offline", "--config", configPath]);
+        Assert.Equal(4, undoLatest.ExitCode);
+        JsonObject undoJson = Assert.IsType<JsonObject>(undoLatest.Json);
+        Assert.Equal("history_conflict", undoJson["code"]!.GetValue<string>());
+        Assert.Equal("No Soul changes to undo.", undoJson["message"]!.GetValue<string>());
+        Assert.Equal(contentBeforeUndo, File.ReadAllText(soulPath));
+
+        CliRunResult undoRev = await CliTestSupport.RunAsync(
+            ["soul", "undo", "--rev", "1", "--offline", "--config", configPath]);
+        Assert.Equal(4, undoRev.ExitCode);
+        JsonObject undoRevJson = Assert.IsType<JsonObject>(undoRev.Json);
+        Assert.Equal("history_conflict", undoRevJson["code"]!.GetValue<string>());
+        Assert.Equal("Soul revision not found.", undoRevJson["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task CliParser_soul_commands_validate_shapes_and_help_lists_soul()
+    {
+        CliRunResult help = await CliTestSupport.RunAsync(["--help"]);
+        Assert.Equal(0, help.ExitCode);
+        Assert.Contains("soul show", help.Stdout, StringComparison.Ordinal);
+        Assert.Contains("soul update", help.Stdout, StringComparison.Ordinal);
+        Assert.Contains("soul undo", help.Stdout, StringComparison.Ordinal);
+        Assert.Contains("{show,apply,validate,undo,history,session,memory,soul}", help.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u2014", help.Stdout);
+
+        foreach ((string[] args, string expected) in new[]
+                 {
+                     (new[] { "soul" }, "required: soul_command"),
+                     (
+                         new[] { "soul", "dance" },
+                         "invalid choice: 'dance' (choose from 'show', 'update', 'undo')"),
+                     (new[] { "soul", "show", "--tone", "dry_tactical" }, "unrecognized arguments: --tone"),
+                     (new[] { "soul", "update", "--rev", "2" }, "unrecognized arguments: --rev"),
+                     (new[] { "soul", "undo", "--add-focus", "Boss Mechanics" }, "unrecognized arguments: --add-focus"),
+                 })
+        {
+            CliRunResult result = await CliTestSupport.RunAsync(args);
+            Assert.Equal(2, result.ExitCode);
+            Assert.Contains(expected, result.Stderr, StringComparison.Ordinal);
+        }
+
+        CliParseResult parsed = CliParser.Parse(
+        [
+            "soul",
+            "update",
+            "--add-focus",
+            "Boss Mechanics",
+            "--add-focus",
+            "builds_and_gear",
+            "--remove-focus",
+            "Story & Quests",
+            "--tone",
+            "dry_tactical",
+        ]);
+        Assert.Null(parsed.Error);
+        Assert.NotNull(parsed.Options);
+        Assert.Equal("soul", parsed.Options!.Command);
+        Assert.Equal("update", parsed.Options.SoulCommand);
+        Assert.Equal("dry_tactical", parsed.Options.Tone);
+        Assert.Equal(["Boss Mechanics", "builds_and_gear"], parsed.Options.AddFocusAreas);
+        Assert.Equal(["Story & Quests"], parsed.Options.RemoveFocusAreas);
+    }
 }

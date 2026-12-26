@@ -16,6 +16,7 @@ namespace Backseat.Core.Rpc;
 public sealed class MemoryRpcApp
 {
     public const string ToolStepLabel = "Updating character memory";
+    public const string SoulToolStepLabel = "Updating Soul preferences";
     public const string SessionHeader = "X-Backseat-Session-Id";
 
     private const string TokenHeader = "X-Backseat-Mem-Token";
@@ -38,6 +39,7 @@ public sealed class MemoryRpcApp
     private readonly IMemoryRpcEventBus? _bus;
     private readonly ILogger _logger;
     private readonly MemoryMcpHandler _mcp;
+    private readonly SoulStore? _soulStore;
 
     public MemoryRpcApp(
         IMemoryService? memory,
@@ -45,7 +47,8 @@ public sealed class MemoryRpcApp
         string memToken,
         Func<string, Task<string>>? onCompact = null,
         IMemoryRpcEventBus? bus = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        SoulStore? soulStore = null)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         _memory = memory;
@@ -54,10 +57,13 @@ public sealed class MemoryRpcApp
         _onCompact = onCompact;
         _bus = bus;
         _logger = logger ?? NullLogger.Instance;
+        _soulStore = soulStore;
         _mcp = new MemoryMcpHandler(this, _logger);
     }
 
     public string Token => _token;
+
+    internal SoulStore? SoulStore => _soulStore;
 
     internal AppConfig Config => _cfg;
 
@@ -156,6 +162,15 @@ public sealed class MemoryRpcApp
                 case ("GET", "/api/memory/search"):
                     return RunSync("Memory search failed", () => SearchMemory(request));
 
+                case ("GET", "/api/soul"):
+                    return RunSync("Soul could not be read", () => GetSoul());
+
+                case ("POST", "/api/soul"):
+                    return RunSync("Soul update failed", () => PostSoul(request));
+
+                case ("POST", "/api/soul/undo"):
+                    return RunSync("Soul undo failed", () => PostSoulUndo(request));
+
                 case ("POST", MemoryMcpHandler.EndpointPath):
                     return await RunAsync("MCP request failed", () => _mcp.HandleAsync(request, ct))
                         .ConfigureAwait(false);
@@ -242,6 +257,7 @@ public sealed class MemoryRpcApp
             or "/rpc/memory/validate"
             or "/api/session/handoff" or "/rpc/memory/handoff"
             or "/api/memory/files" or "/api/memory/file" or "/api/memory/search"
+            or "/api/soul" or "/api/soul/undo"
             or MemoryMcpHandler.EndpointPath;
         int status = pathKnown ? 405 : 404;
         var error = new MemoryOpError(
@@ -950,6 +966,185 @@ public sealed class MemoryRpcApp
             Confirm = confirm,
             DryRun = dryRun,
         };
+    }
+
+    internal static SoulUpdateRequest ParseSoulUpdateRequest(JsonObject payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        return new SoulUpdateRequest
+        {
+            Tone = ReadOptionalString(payload, "tone"),
+            ReplyLength = ReadOptionalString(payload, "reply_length"),
+            SpoilerGuard = ReadOptionalString(payload, "spoiler_guard"),
+            AddFocusAreas = ReadOptionalStringArray(payload, "add_focus_areas"),
+            RemoveFocusAreas = ReadOptionalStringArray(payload, "remove_focus_areas"),
+            AddCustomInstruction = ReadOptionalString(payload, "add_custom_instruction"),
+            RemoveCustomInstruction = ReadOptionalString(payload, "remove_custom_instruction"),
+            SetCustomInstructions = ReadOptionalString(payload, "set_custom_instructions"),
+            Reason = ReadOptionalString(payload, "reason"),
+        };
+    }
+
+    private RpcResponse GetSoul()
+    {
+        SoulStore store = RequireSoulStore();
+        SoulStyleState state = store.ReadStyleState();
+        return RpcResponse.Json(
+            200,
+            new JsonObject
+            {
+                ["ok"] = true,
+                ["soul_rev"] = store.CurrentRevision,
+                ["summary"] = SoulStyleCodec.FormatSummary(state),
+                ["soul"] = MemoryJson.SoulStyleJson(state),
+            });
+    }
+
+    private RpcResponse PostSoul(RpcRequest request)
+    {
+        SoulStore store = RequireSoulStore();
+        JsonObject payload = ReadJsonObject(request, allowEmpty: false);
+        ValidateOptionalSoulSession(request);
+        SoulUpdateRequest update = ParseSoulUpdateRequest(payload);
+        string? turnId = _bus?.ActiveTurnId();
+        if (!string.IsNullOrEmpty(turnId))
+        {
+            _bus!.EmitToolStep(turnId, SoulToolStepLabel, done: false);
+        }
+
+        try
+        {
+            SoulUpdateResult result = store.ApplyStructuredUpdate(
+                update,
+                MemoryOrigin.Agent,
+                string.IsNullOrEmpty(turnId) ? null : turnId);
+            return RpcResponse.Json(200, MemoryJson.SoulUpdateResultJson(result));
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(turnId))
+            {
+                _bus?.EmitToolStep(turnId, SoulToolStepLabel, done: true);
+            }
+        }
+    }
+
+    private RpcResponse PostSoulUndo(RpcRequest request)
+    {
+        SoulStore store = RequireSoulStore();
+        JsonObject payload = ReadJsonObject(request, allowEmpty: true);
+        ValidateOptionalSoulSession(request);
+        int? soulRev = null;
+        JsonNode? revNode = null;
+        if (payload.TryGetPropertyValue("soul_rev", out JsonNode? soulRevNode) && soulRevNode is not null)
+        {
+            revNode = soulRevNode;
+        }
+        else if (payload.TryGetPropertyValue("rev", out JsonNode? revNodeValue) && revNodeValue is not null)
+        {
+            revNode = revNodeValue;
+        }
+
+        if (revNode is not null)
+        {
+            if (!TryGetInt(revNode, out int parsedRev) || parsedRev < 1)
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    "soul_rev must be an integer of at least 1",
+                    "Pass the Soul revision number to undo.");
+            }
+
+            soulRev = parsedRev;
+        }
+
+        string? turnId = _bus?.ActiveTurnId();
+        SoulUpdateResult result = store.Undo(
+            soulRev,
+            MemoryOrigin.Agent,
+            string.IsNullOrEmpty(turnId) ? null : turnId);
+        return RpcResponse.Json(200, MemoryJson.SoulUpdateResultJson(result));
+    }
+
+    private void ValidateOptionalSoulSession(RpcRequest request)
+    {
+        string? sessionRaw = request.HeaderOrNull(SessionHeader);
+        if (string.IsNullOrWhiteSpace(sessionRaw))
+        {
+            return;
+        }
+
+        if (_memory is null || !_cfg.Memory.Enabled)
+        {
+            return;
+        }
+
+        _ = AgentProfile(_memory, sessionRaw);
+    }
+
+    private SoulStore RequireSoulStore()
+    {
+        if (_soulStore is null)
+        {
+            throw new MemoryOpError(
+                MemoryErrorCodes.NotApplicable,
+                "Soul store is not available",
+                "Restart Backseat to load Soul support.");
+        }
+
+        return _soulStore;
+    }
+
+    private static string? ReadOptionalString(JsonObject payload, string name)
+    {
+        if (!payload.TryGetPropertyValue(name, out JsonNode? node) || node is null)
+        {
+            return null;
+        }
+
+        if (node is JsonValue value && value.TryGetValue<string>(out string? text))
+        {
+            return text;
+        }
+
+        throw new MemoryOpError(
+            MemoryErrorCodes.ValidationError,
+            $"{name} must be a string",
+            "Pass a plain string.");
+    }
+
+    private static IReadOnlyList<string>? ReadOptionalStringArray(JsonObject payload, string name)
+    {
+        if (!payload.TryGetPropertyValue(name, out JsonNode? node) || node is null)
+        {
+            return null;
+        }
+
+        if (node is not JsonArray array)
+        {
+            throw new MemoryOpError(
+                MemoryErrorCodes.ValidationError,
+                $"{name} must be a list of strings",
+                "Pass a JSON array of strings.");
+        }
+
+        var list = new List<string>(array.Count);
+        for (int index = 0; index < array.Count; index++)
+        {
+            JsonNode? item = array[index];
+            if (item is not JsonValue value
+                || !value.TryGetValue<string>(out string? text))
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    $"{name}[{index}] must be a string",
+                    "Pass a JSON array of strings.");
+            }
+
+            list.Add(text ?? string.Empty);
+        }
+
+        return list;
     }
 
     private static bool ParseBoolOption(

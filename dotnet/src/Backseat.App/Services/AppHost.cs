@@ -464,7 +464,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                     return await orchestrator.RequestCompactionAsync(reason, when).ConfigureAwait(false);
                 },
                 bus: rpcEventBus,
-                logger: Logger);
+                logger: Logger,
+                soulStore: SoulStore);
             RpcServer = rpcApp.CreateServer(Logger);
             _ownsRpcServer = true;
         }
@@ -912,7 +913,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             createQuickGame: QuickAddGameAsync,
             resourceLinksStore: ResourceLinksStore,
             firstRunHintsDismissed: storedWindowState.State.FirstRunHintsDismissed,
-            onFirstRunHintsDismissed: DismissFirstRunHints);
+            onFirstRunHintsDismissed: DismissFirstRunHints,
+            soulStore: SoulStore);
         var guidesVm = new GuidesViewModel(
             Dispatcher,
             _toasts,

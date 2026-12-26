@@ -6,6 +6,32 @@ namespace Backseat.Core.Tests.Memory;
 public sealed class SoulStyleCodecTests
 {
     private const char EmDash = '\u2014';
+    private const string CurrentWhoIAmSentence =
+        "I am Backseat, a sharp gaming coach sitting next to the player on a second monitor.";
+    private const string LegacyWhoIAmSentence =
+        "I am Backseat, a calm, enthusiastic, sharp gaming coach sitting next to the player on a second monitor.";
+    private const string LegacyReplyLengthBullet =
+        "- Lead with the direct answer in 1 to 3 short spoken sentences (under 55 words unless asked for detail).";
+    private const string LegacySpoilerGuardBullet =
+        "- Respect the player's spoiler preference saved in memory; default to light hints without major story or boss spoilers.";
+    private const string ToneCalmBullet =
+        "- Tone: Calm & direct (steady, clear, and straight to the point).";
+    private const string ToneHypeBullet =
+        "- Tone: Hype & friendly (upbeat, encouraging, and energetic without filler).";
+    private const string ToneDryBullet =
+        "- Tone: Dry & tactical (crisp, analytical, no-nonsense callouts).";
+    private const string LengthShortBullet =
+        "- Reply length: Short voice (lead with the direct answer in 1 to 3 short spoken sentences, under 55 words unless asked for detail).";
+    private const string LengthBalancedBullet =
+        "- Reply length: Balanced (lead with the direct answer, then add brief context in 3 to 5 sentences when helpful).";
+    private const string LengthDetailedBullet =
+        "- Reply length: Detailed (give thorough step-by-step reasoning, tradeoffs, and specifics while staying clear for speech).";
+    private const string SpoilerNoBullet =
+        "- Spoiler guard: No spoilers (never reveal upcoming story, quests, zones, or boss mechanics unless explicitly asked).";
+    private const string SpoilerLightBullet =
+        "- Spoiler guard: Light hints (give gentle nudges without spoiling major story beats or boss surprises).";
+    private const string SpoilerFullBullet =
+        "- Spoiler guard: Full info (share complete mechanic, quest, boss, and progression details freely).";
 
     private static SoulStyleState DefaultState() => new(
         SoulTone.CalmDirect,
@@ -21,6 +47,34 @@ public sealed class SoulStyleCodecTests
         IReadOnlyList<string>? focus = null,
         string custom = "") =>
         new(tone, length, guard, focus ?? Array.Empty<string>(), custom);
+
+    private static string BuildLegacyTemplate()
+    {
+        string template = SoulStore.LoadDefaultTemplate();
+        return template
+            .Replace(CurrentWhoIAmSentence, LegacyWhoIAmSentence, StringComparison.Ordinal)
+            .Replace(ToneCalmBullet + "\n", "", StringComparison.Ordinal)
+            .Replace(LengthShortBullet + "\n", LegacyReplyLengthBullet + "\n", StringComparison.Ordinal)
+            .Replace(SpoilerLightBullet + "\n", LegacySpoilerGuardBullet + "\n", StringComparison.Ordinal);
+    }
+
+    private static string BuildLegacyTemplateWithCustomProse()
+    {
+        string legacy = BuildLegacyTemplate();
+        return legacy
+            .Replace(
+                "I adapt to each game profile and each player's real experience across games.",
+                "I adapt to each game profile and each player's real experience across games.\nMy own note: keep this custom Who I Am line.",
+                StringComparison.Ordinal)
+            .Replace(
+                "- Keep advice grounded in what the player shared; explain briefly when helpful.",
+                "- Keep advice grounded in what the player shared; explain briefly when helpful.\n- Custom voice bullet: keep me verbatim.",
+                StringComparison.Ordinal)
+            .Replace(
+                "- Follow the active build guide when present; suggest upgrades without rewriting the plan unless asked.",
+                "- Follow the active build guide when present; suggest upgrades without rewriting the plan unless asked.\n- Custom spoiler bullet: keep me verbatim.",
+                StringComparison.Ordinal);
+    }
 
     private static string ExtractSection(string markdown, string title)
     {
@@ -65,6 +119,188 @@ public sealed class SoulStyleCodecTests
         Assert.NotEqual(SoulTone.Custom, state.Tone);
         Assert.NotEqual(SoulReplyLength.Custom, state.ReplyLength);
         Assert.NotEqual(SoulSpoilerGuard.Custom, state.SpoilerGuard);
+    }
+
+    [Fact]
+    public void Default_template_has_canonical_bullets_and_zero_legacy_conflicting_boilerplate()
+    {
+        string template = SoulStore.LoadDefaultTemplate();
+        string voice = ExtractSection(template, "Voice & Pacing");
+        string spoilers = ExtractSection(template, "Spoilers & Coaching Style");
+
+        Assert.DoesNotContain("calm, enthusiastic", template, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacyWhoIAmSentence, template, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacyReplyLengthBullet, template, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacySpoilerGuardBullet, template, StringComparison.Ordinal);
+        Assert.DoesNotContain("default to light hints", template, StringComparison.Ordinal);
+        Assert.Contains(CurrentWhoIAmSentence, ExtractSection(template, "Who I Am"), StringComparison.Ordinal);
+        Assert.Contains(ToneCalmBullet, voice, StringComparison.Ordinal);
+        Assert.Contains(LengthShortBullet, voice, StringComparison.Ordinal);
+        Assert.Contains(SpoilerLightBullet, spoilers, StringComparison.Ordinal);
+        Assert.Contains("- No markdown, bullet lists, tables, asterisks, URLs, or filler preamble in spoken replies.", voice, StringComparison.Ordinal);
+        Assert.Contains("- Pronounce stats cleanly for speech (say \"around 420 physical DPS\", not \"~420 pDPS\").", voice, StringComparison.Ordinal);
+        Assert.Contains("- Never talk down to the player or assume rigid Beginner/Intermediate/Veteran labels.", spoilers, StringComparison.Ordinal);
+        Assert.Contains("- Follow the active build guide when present; suggest upgrades without rewriting the plan unless asked.", spoilers, StringComparison.Ordinal);
+        Assert.DoesNotContain(EmDash, template);
+    }
+
+    [Fact]
+    public void Parse_reads_legacy_stock_template_as_defaults()
+    {
+        string legacy = BuildLegacyTemplate();
+
+        SoulStyleState state = SoulStyleCodec.Parse(legacy);
+
+        Assert.Equal(SoulTone.CalmDirect, state.Tone);
+        Assert.Equal(SoulReplyLength.ShortVoice, state.ReplyLength);
+        Assert.Equal(SoulSpoilerGuard.LightHints, state.SpoilerGuard);
+        Assert.Empty(state.FocusAreas);
+        Assert.Equal("", state.CustomInstructions);
+    }
+
+    [Fact]
+    public void Apply_legacy_template_removes_conflicts_and_rewrites_who_i_am_without_touching_custom_prose()
+    {
+        string legacy = BuildLegacyTemplateWithCustomProse();
+        Assert.Contains(LegacyWhoIAmSentence, legacy, StringComparison.Ordinal);
+        Assert.Contains(LegacyReplyLengthBullet, legacy, StringComparison.Ordinal);
+        Assert.Contains(LegacySpoilerGuardBullet, legacy, StringComparison.Ordinal);
+
+        SoulStyleState state = State(
+            tone: SoulTone.HypeFriendly,
+            length: SoulReplyLength.Balanced,
+            guard: SoulSpoilerGuard.NoSpoilers);
+        string applied = SoulStyleCodec.Apply(legacy, state);
+
+        Assert.DoesNotContain("calm, enthusiastic", applied, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacyWhoIAmSentence, applied, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacyReplyLengthBullet, applied, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacySpoilerGuardBullet, applied, StringComparison.Ordinal);
+        Assert.DoesNotContain("default to light hints", applied, StringComparison.Ordinal);
+        Assert.Contains(CurrentWhoIAmSentence, ExtractSection(applied, "Who I Am"), StringComparison.Ordinal);
+        Assert.Contains("My own note: keep this custom Who I Am line.", ExtractSection(applied, "Who I Am"), StringComparison.Ordinal);
+        Assert.Contains(ToneHypeBullet, ExtractSection(applied, "Voice & Pacing"), StringComparison.Ordinal);
+        Assert.Contains(LengthBalancedBullet, ExtractSection(applied, "Voice & Pacing"), StringComparison.Ordinal);
+        Assert.Contains("- Custom voice bullet: keep me verbatim.", ExtractSection(applied, "Voice & Pacing"), StringComparison.Ordinal);
+        Assert.Contains("- No markdown, bullet lists, tables, asterisks, URLs, or filler preamble in spoken replies.", applied, StringComparison.Ordinal);
+        Assert.Contains(SpoilerNoBullet, ExtractSection(applied, "Spoilers & Coaching Style"), StringComparison.Ordinal);
+        Assert.Contains("- Custom spoiler bullet: keep me verbatim.", ExtractSection(applied, "Spoilers & Coaching Style"), StringComparison.Ordinal);
+        Assert.Contains("- Follow the active build guide when present; suggest upgrades without rewriting the plan unless asked.", applied, StringComparison.Ordinal);
+        Assert.DoesNotContain(EmDash, applied);
+
+        SoulStyleState parsed = SoulStyleCodec.Parse(applied);
+        Assert.Equal(SoulTone.HypeFriendly, parsed.Tone);
+        Assert.Equal(SoulReplyLength.Balanced, parsed.ReplyLength);
+        Assert.Equal(SoulSpoilerGuard.NoSpoilers, parsed.SpoilerGuard);
+        Assert.Empty(parsed.FocusAreas);
+        Assert.Equal("", parsed.CustomInstructions);
+        Assert.Equal(applied, SoulStyleCodec.Apply(applied, state));
+    }
+
+    [Fact]
+    public void Apply_dry_tactical_detailed_full_info_eliminates_all_legacy_phrases()
+    {
+        string applied = SoulStyleCodec.Apply(
+            BuildLegacyTemplate(),
+            State(
+                tone: SoulTone.DryTactical,
+                length: SoulReplyLength.Detailed,
+                guard: SoulSpoilerGuard.FullInfo));
+
+        Assert.DoesNotContain("calm, enthusiastic", applied, StringComparison.Ordinal);
+        Assert.DoesNotContain("under 55 words", applied, StringComparison.Ordinal);
+        Assert.DoesNotContain("default to light hints", applied, StringComparison.Ordinal);
+        Assert.Contains(ToneDryBullet, applied, StringComparison.Ordinal);
+        Assert.Contains(LengthDetailedBullet, applied, StringComparison.Ordinal);
+        Assert.Contains(SpoilerFullBullet, applied, StringComparison.Ordinal);
+        Assert.DoesNotContain(EmDash, applied);
+
+        SoulStyleState parsed = SoulStyleCodec.Parse(applied);
+        Assert.Equal(SoulTone.DryTactical, parsed.Tone);
+        Assert.Equal(SoulReplyLength.Detailed, parsed.ReplyLength);
+        Assert.Equal(SoulSpoilerGuard.FullInfo, parsed.SpoilerGuard);
+    }
+
+    [Fact]
+    public void Apply_legacy_cleanup_leaves_custom_dimensions_untouched()
+    {
+        string legacy = BuildLegacyTemplate();
+        string editedTone = legacy.Replace(
+            "## Voice & Pacing\n",
+            "## Voice & Pacing\n- Tone: Poetic bard\n",
+            StringComparison.Ordinal);
+
+        SoulStyleState parsed = SoulStyleCodec.Parse(editedTone);
+        Assert.Equal(SoulTone.Custom, parsed.Tone);
+        Assert.Equal(SoulReplyLength.ShortVoice, parsed.ReplyLength);
+        Assert.Equal(SoulSpoilerGuard.LightHints, parsed.SpoilerGuard);
+
+        string updated = SoulStyleCodec.Apply(editedTone, parsed);
+
+        Assert.Contains("- Tone: Poetic bard", updated, StringComparison.Ordinal);
+        Assert.Contains(LegacyWhoIAmSentence, updated, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacyReplyLengthBullet, updated, StringComparison.Ordinal);
+        Assert.Contains(LengthShortBullet, updated, StringComparison.Ordinal);
+        Assert.DoesNotContain(LegacySpoilerGuardBullet, updated, StringComparison.Ordinal);
+        Assert.Contains(SpoilerLightBullet, updated, StringComparison.Ordinal);
+
+        SoulStyleState reparsed = SoulStyleCodec.Parse(updated);
+        Assert.Equal(SoulTone.Custom, reparsed.Tone);
+        Assert.Equal(SoulReplyLength.ShortVoice, reparsed.ReplyLength);
+        Assert.Equal(SoulSpoilerGuard.LightHints, reparsed.SpoilerGuard);
+    }
+
+    [Fact]
+    public void Parse_reads_legacy_short_markers_without_parenthetical_descriptions()
+    {
+        string markdown =
+            "# Owner soul\n\n" +
+            "## Voice & Pacing\n" +
+            "- Tone: Hype & friendly\n" +
+            "- Reply length: Balanced\n\n" +
+            "## Spoilers & Coaching Style\n" +
+            "- Spoiler guard: No spoilers\n";
+
+        SoulStyleState parsed = SoulStyleCodec.Parse(markdown);
+
+        Assert.Equal(SoulTone.HypeFriendly, parsed.Tone);
+        Assert.Equal(SoulReplyLength.Balanced, parsed.ReplyLength);
+        Assert.Equal(SoulSpoilerGuard.NoSpoilers, parsed.SpoilerGuard);
+        Assert.Empty(parsed.FocusAreas);
+        Assert.Equal("", parsed.CustomInstructions);
+    }
+
+    [Fact]
+    public void Parse_reads_canonical_descriptive_markers()
+    {
+        string markdown =
+            "# Owner soul\n\n" +
+            "## Voice & Pacing\n" +
+            ToneHypeBullet + "\n" +
+            LengthBalancedBullet + "\n\n" +
+            "## Spoilers & Coaching Style\n" +
+            SpoilerNoBullet + "\n";
+
+        SoulStyleState parsed = SoulStyleCodec.Parse(markdown);
+
+        Assert.Equal(SoulTone.HypeFriendly, parsed.Tone);
+        Assert.Equal(SoulReplyLength.Balanced, parsed.ReplyLength);
+        Assert.Equal(SoulSpoilerGuard.NoSpoilers, parsed.SpoilerGuard);
+    }
+
+    [Fact]
+    public void Format_summary_never_leaks_parenthetical_prompt_descriptions()
+    {
+        string summary = SoulStyleCodec.FormatSummary(State(
+            tone: SoulTone.HypeFriendly,
+            length: SoulReplyLength.Balanced,
+            guard: SoulSpoilerGuard.NoSpoilers,
+            focus: ["Boss Mechanics"]));
+
+        Assert.Equal("Hype & friendly \u00B7 Balanced \u00B7 No spoilers \u00B7 Boss Mechanics", summary);
+        Assert.DoesNotContain("(", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("upbeat", summary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("step-by-step", summary, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -173,9 +409,9 @@ public sealed class SoulStyleCodecTests
         string voice = ExtractSection(applied, "Voice & Pacing");
         string spoilers = ExtractSection(applied, "Spoilers & Coaching Style");
 
-        Assert.Contains("- Tone: Hype & friendly", voice, StringComparison.Ordinal);
-        Assert.Contains("- Reply length: Balanced", voice, StringComparison.Ordinal);
-        Assert.Contains("- Spoiler guard: No spoilers", spoilers, StringComparison.Ordinal);
+        Assert.Contains(ToneHypeBullet, voice, StringComparison.Ordinal);
+        Assert.Contains(LengthBalancedBullet, voice, StringComparison.Ordinal);
+        Assert.Contains(SpoilerNoBullet, spoilers, StringComparison.Ordinal);
         Assert.Contains("- Coaching focus: Builds & Gear, Boss Mechanics", spoilers, StringComparison.Ordinal);
         Assert.DoesNotContain("- Tone:", ExtractSection(applied, "Who I Am"), StringComparison.Ordinal);
         Assert.DoesNotContain("- Spoiler guard:", ExtractSection(applied, "Honesty & Accuracy"), StringComparison.Ordinal);
@@ -283,7 +519,13 @@ public sealed class SoulStyleCodecTests
         Assert.Equal("Stay brief.", parsed.CustomInstructions);
 
         string cleared = SoulStyleCodec.Apply(applied, State());
-        Assert.Equal(original, cleared);
+        Assert.StartsWith(original, cleared, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Custom Instructions", cleared, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Never", cleared, StringComparison.Ordinal);
+        Assert.Contains(ToneCalmBullet, cleared, StringComparison.Ordinal);
+        Assert.Contains(LengthShortBullet, cleared, StringComparison.Ordinal);
+        Assert.Contains(SpoilerLightBullet, cleared, StringComparison.Ordinal);
+        Assert.Equal("", SoulStyleCodec.Parse(cleared).CustomInstructions);
     }
 
     [Fact]
@@ -446,8 +688,8 @@ public sealed class SoulStyleCodecTests
     {
         string template = SoulStore.LoadDefaultTemplate();
         string edited = template.Replace(
-            "Respect the player's spoiler preference saved in memory; default to light hints without major story or boss spoilers.",
-            "Keep story details vague and never spell things out.",
+            SpoilerLightBullet,
+            "- Keep story details vague and never spell things out.",
             StringComparison.Ordinal);
 
         SoulStyleState parsed = SoulStyleCodec.Parse(edited);
@@ -622,9 +864,9 @@ public sealed class SoulStyleCodecTests
 
         string cleared = SoulStyleCodec.Apply(applied, DefaultState());
         Assert.StartsWith(document, cleared, StringComparison.Ordinal);
-        Assert.DoesNotContain("- Tone:", cleared, StringComparison.Ordinal);
-        Assert.DoesNotContain("- Reply length:", cleared, StringComparison.Ordinal);
-        Assert.DoesNotContain("- Spoiler guard:", cleared, StringComparison.Ordinal);
+        Assert.Contains(ToneCalmBullet, cleared, StringComparison.Ordinal);
+        Assert.Contains(LengthShortBullet, cleared, StringComparison.Ordinal);
+        Assert.Contains(SpoilerLightBullet, cleared, StringComparison.Ordinal);
         Assert.DoesNotContain("- Coaching focus:", cleared, StringComparison.Ordinal);
         Assert.DoesNotContain("## Custom Instructions", cleared, StringComparison.Ordinal);
 
@@ -634,6 +876,7 @@ public sealed class SoulStyleCodecTests
         Assert.Equal(SoulSpoilerGuard.LightHints, restored.SpoilerGuard);
         Assert.Empty(restored.FocusAreas);
         Assert.Equal("", restored.CustomInstructions);
+        Assert.Equal(cleared, SoulStyleCodec.Apply(cleared, DefaultState()));
     }
 
     [Fact]
@@ -724,5 +967,34 @@ public sealed class SoulStyleCodecTests
                 }
             }
         }
+    }
+
+    [Fact]
+    public void ExtractSectionRaw_returns_exact_section_slice_and_empty_when_missing()
+    {
+        string template = SoulStore.LoadDefaultTemplate();
+        string never = SoulStyleCodec.ExtractSectionRaw(template, "Never");
+        string honesty = SoulStyleCodec.ExtractSectionRaw(template, "Honesty & Accuracy");
+
+        Assert.StartsWith("## Never\n", never, StringComparison.Ordinal);
+        Assert.Contains("- Never edit SOUL.md, build guides, or profile rule files directly", never, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Honesty & Accuracy", never, StringComparison.Ordinal);
+        Assert.StartsWith("## Honesty & Accuracy\n", honesty, StringComparison.Ordinal);
+        Assert.EndsWith("\n\n", honesty, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Spoilers & Coaching Style", honesty, StringComparison.Ordinal);
+        Assert.DoesNotContain(EmDash, never);
+        Assert.DoesNotContain(EmDash, honesty);
+
+        string crlf = template.Replace("\n", "\r\n", StringComparison.Ordinal);
+        string crlfNever = SoulStyleCodec.ExtractSectionRaw(crlf, "Never");
+        Assert.Contains("\r\n", crlfNever, StringComparison.Ordinal);
+        Assert.Equal(
+            never.Replace("\n", "\r\n", StringComparison.Ordinal),
+            crlfNever);
+
+        Assert.Equal("", SoulStyleCodec.ExtractSectionRaw(template, "Missing Section"));
+        Assert.Equal("", SoulStyleCodec.ExtractSectionRaw(null, "Never"));
+        Assert.Equal("", SoulStyleCodec.ExtractSectionRaw("   ", "Never"));
+        Assert.Equal("", SoulStyleCodec.ExtractSectionRaw("# Owner soul\n", "Never"));
     }
 }

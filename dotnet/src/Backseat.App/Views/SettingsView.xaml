@@ -1169,14 +1169,15 @@
                                 <Border Style="{StaticResource GroupedCardBorderStyle}">
                                     <StackPanel>
                                         <settings:SettingRowControl Title="Auto-compact chat"
-                                                                    Description="Summarize the chat and continue in a fresh session before the turn limit. Runs in idle time.">
+                                                                    Description="Summarize long chats automatically instead of hard-resetting. Turn off to set hard-reset turn and idle limits.">
                                             <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
                                                       IsChecked="{Binding AutoCompact, Mode=TwoWay}"
                                                       AutomationProperties.Name="Auto-compact chat"
-                                                      ToolTip="Compact automatically before the turn limit" />
+                                                      ToolTip="Automatically summarize long chats instead of hard-resetting" />
                                         </settings:SettingRowControl>
 
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                        <Border x:Name="MaxTurnsDivider"
+                                                Style="{StaticResource SettingsRowDividerStyle}"
                                                 Visibility="{Binding AreLegacyTurnLimitsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <settings:SettingRowControl x:Name="MaxTurnsRow"
                                                                     Title="Max turns"
@@ -1189,7 +1190,8 @@
                                                      AutomationProperties.Name="Max turns" />
                                         </settings:SettingRowControl>
 
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                        <Border x:Name="IdleResetDivider"
+                                                Style="{StaticResource SettingsRowDividerStyle}"
                                                 Visibility="{Binding AreLegacyTurnLimitsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <settings:SettingRowControl x:Name="IdleResetRow"
                                                                     Title="Idle reset"
@@ -1202,22 +1204,28 @@
                                                      AutomationProperties.Name="Idle reset" />
                                         </settings:SettingRowControl>
 
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+                                        <Border x:Name="CompactAtTurnsDivider"
+                                                Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding AreAutoCompactThresholdsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <settings:SettingRowControl x:Name="CompactAtTurnsRow"
                                                                     Title="Compact after turns"
-                                                                    Description="Answered turns before Backseat compacts. Must be lower than Max turns."
-                                                                    Error="{Binding CompactAtTurnsError}">
+                                                                    Description="Answered turns before Backseat summarizes and starts a fresh context."
+                                                                    Error="{Binding CompactAtTurnsError}"
+                                                                    Visibility="{Binding AreAutoCompactThresholdsVisible, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <TextBox Style="{StaticResource DarkTextBoxStyle}"
                                                      Width="180"
                                                      Text="{Binding CompactAtTurnsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                      AutomationProperties.Name="Compact after turns" />
                                         </settings:SettingRowControl>
 
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+                                        <Border x:Name="CompactIdleDivider"
+                                                Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding AreAutoCompactThresholdsVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <settings:SettingRowControl x:Name="CompactIdleRow"
                                                                     Title="Compact after idle"
-                                                                    Description="Compact after this many seconds without a question. 0 turns it off."
-                                                                    Error="{Binding CompactIdleError}">
+                                                                    Description="Summarize after this many seconds without a question. 0 turns it off."
+                                                                    Error="{Binding CompactIdleError}"
+                                                                    Visibility="{Binding AreAutoCompactThresholdsVisible, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <TextBox Style="{StaticResource DarkTextBoxStyle}"
                                                      Width="180"
                                                      Text="{Binding CompactIdleSecondsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

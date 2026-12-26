@@ -30,6 +30,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private readonly ToastService _toasts;
     private readonly IOrchestrator _orchestrator;
     private readonly IMemoryService? _memory;
+    private readonly SoulStore? _soulStore;
     private readonly IClipboard _clipboard;
     private readonly Action? _onNavigateCharacterNotes;
     private readonly Action<string>? _onNavigateCharacterGearSlot;
@@ -41,7 +42,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private readonly Action<int>? _onCompanionWidthChanged;
     private readonly object _companionWidthLock = new();
     private readonly SystemClock _clock = new();
-    private readonly HashSet<int> _pendingUndos = [];
+    private readonly HashSet<(bool IsSoul, int Rev)> _pendingUndos = [];
     private readonly HashSet<string> _dismissedPlayerProfilePrompts = new(StringComparer.OrdinalIgnoreCase);
 
     private CancellationTokenSource? _companionWidthDebounceCts;
@@ -138,7 +139,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         Func<string, CancellationToken, Task<ProfileRecord>>? createQuickGame = null,
         TrustedResourceLinksStore? resourceLinksStore = null,
         bool firstRunHintsDismissed = false,
-        Action? onFirstRunHintsDismissed = null)
+        Action? onFirstRunHintsDismissed = null,
+        SoulStore? soulStore = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -149,6 +151,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _toasts = toasts;
         _orchestrator = orchestrator;
         _memory = memory;
+        _soulStore = soulStore;
         _clipboard = clipboard;
         _onNavigateCharacterNotes = onNavigateCharacterNotes;
         _onNavigateCharacterGearSlot = onNavigateCharacterGearSlot;
@@ -223,7 +226,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                 && Turns.Any(turn => turn.TurnId == turnId && turn.CanCopy));
         UndoChangeCommand = new RelayCommand<int>(
             UndoChange,
-            rev => _memory is not null && !_pendingUndos.Contains(rev));
+            rev => _memory is not null && !_pendingUndos.Contains((false, rev)));
         ViewHandoffCommand = new RelayCommand(OpenHandoffInCompanion);
         ToggleCompanionCommand = new RelayCommand(() => IsCompanionOpen = !IsCompanionOpen);
         RemoveStagedItemCommand = new RelayCommand<string>(
@@ -2223,13 +2226,14 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public void UndoChange(int rev)
     {
-        if (_memory is null || _pendingUndos.Contains(rev))
+        var key = (IsSoul: false, Rev: rev);
+        if (_memory is null || _pendingUndos.Contains(key))
         {
             return;
         }
 
-        _pendingUndos.Add(rev);
-        SetChipUndoPending(rev, true);
+        _pendingUndos.Add(key);
+        SetChipUndoPending(isSoul: false, rev, true);
         NotifyUndoCommand();
         try
         {
@@ -2248,10 +2252,80 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            _pendingUndos.Remove(rev);
-            SetChipUndoPending(rev, false);
+            _pendingUndos.Remove(key);
+            SetChipUndoPending(isSoul: false, rev, false);
             NotifyUndoCommand();
         }
+    }
+
+    public void UndoSoulChange(int soulRev)
+    {
+        var key = (IsSoul: true, Rev: soulRev);
+        if (_soulStore is null || _pendingUndos.Contains(key))
+        {
+            return;
+        }
+
+        _pendingUndos.Add(key);
+        SetChipUndoPending(isSoul: true, soulRev, true);
+        NotifyUndoCommand();
+        try
+        {
+            SoulUpdateResult result = _soulStore.Undo(soulRev, MemoryOrigin.Ui);
+            foreach (TurnItemViewModel turn in Turns)
+            {
+                turn.MarkUndone(ChangeKind.Soul, soulRev);
+            }
+
+            string message = string.IsNullOrWhiteSpace(result.Summary) ? "Undid Soul change" : result.Summary;
+            _toasts.ShowSuccess(message);
+        }
+        catch (Exception ex)
+        {
+            _toasts.ShowError($"Could not undo Soul change: {RelativeTimeFormatter.ErrorText(ex)}");
+        }
+        finally
+        {
+            _pendingUndos.Remove(key);
+            SetChipUndoPending(isSoul: true, soulRev, false);
+            NotifyUndoCommand();
+        }
+    }
+
+    internal void ApplySoulUpdated(UiSoulUpdatedEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        if (evt.Change.Undoes is int undoneRev)
+        {
+            foreach (TurnItemViewModel turn in Turns)
+            {
+                turn.MarkUndone(ChangeKind.Soul, undoneRev);
+            }
+        }
+
+        if (!string.IsNullOrEmpty(evt.TurnId))
+        {
+            TurnItemViewModel? turn = Turns.FirstOrDefault(
+                item => string.Equals(item.TurnId, evt.TurnId, StringComparison.Ordinal));
+            if (turn is not null)
+            {
+                bool isPending = _pendingUndos.Contains((evt.Change.Kind == ChangeKind.Soul, evt.Change.Rev));
+                turn.AddMemoryChip(evt.Change, isPending);
+            }
+        }
+
+        NotifyUndoCommand();
+    }
+
+    private void HandleChipUndo(ChangeKind kind, int rev)
+    {
+        if (kind == ChangeKind.Soul)
+        {
+            UndoSoulChange(rev);
+            return;
+        }
+
+        UndoChange(rev);
     }
 
     public void RemoveStagedItem(string itemId)
@@ -2684,7 +2758,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                     RequestStopSpeaking,
                     ReplayAnswer,
                     CopyQuestion,
-                    RaiseOpenImage);
+                    RaiseOpenImage,
+                    HandleChipUndo);
                 Turns.Insert(index, item);
             }
 
@@ -2904,7 +2979,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             RequestStopSpeaking,
             ReplayAnswer,
             CopyQuestion,
-            RaiseOpenImage);
+            RaiseOpenImage,
+            HandleChipUndo);
         var record = new TurnRecord
         {
             TurnId = string.Empty,
@@ -2976,11 +3052,12 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void SetChipUndoPending(int rev, bool pending)
+    private void SetChipUndoPending(bool isSoul, int rev, bool pending)
     {
+        ChangeKind kind = isSoul ? ChangeKind.Soul : ChangeKind.Notes;
         foreach (TurnItemViewModel turn in Turns)
         {
-            turn.SetUndoPending(rev, pending);
+            turn.SetUndoPending(kind, rev, pending);
         }
     }
 

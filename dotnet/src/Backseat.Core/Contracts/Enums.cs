@@ -63,6 +63,7 @@ public enum ChangeKind
     Memory,
     MemoryTopic,
     MemoryJournal,
+    Soul,
 }
 
 public enum CompactionReason

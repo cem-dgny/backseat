@@ -229,11 +229,11 @@ public sealed class Wave1OnDemandAndStatelessTests
             Assert.Contains(LiveVideoForbidden, combined, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("[DURABLE MEMORY]", combined, StringComparison.Ordinal);
             Assert.DoesNotContain("[BACKSEAT MEMORY]", combined, StringComparison.Ordinal);
-            Assert.DoesNotContain("<backseat-mem>", combined, StringComparison.Ordinal);
             Assert.DoesNotContain("memory.add", combined, StringComparison.Ordinal);
-            Assert.DoesNotContain("backseat-mem", combined, StringComparison.Ordinal);
             Assert.DoesNotContain("[CHARACTER MEMORY", combined, StringComparison.Ordinal);
             Assert.DoesNotContain("Memory tool shim invocation", combined, StringComparison.Ordinal);
+            Assert.Contains("[BACKSEAT SOUL]", combined, StringComparison.Ordinal);
+            Assert.Contains("{\"op\":\"soul.update\"", combined, StringComparison.Ordinal);
 
             if (setup is CliSessionSetup cli)
             {

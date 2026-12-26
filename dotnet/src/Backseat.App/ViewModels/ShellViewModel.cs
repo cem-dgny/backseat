@@ -859,6 +859,11 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
                 _character.UpdateGearSlots(gearEvent.Slots);
                 _live.ApplyGearSlots(gearEvent.Slots);
                 return;
+            case UiSoulUpdatedEvent soulUpdated:
+                _settings.Soul.ApplyExternalSoulUpdate(soulUpdated.Content);
+                _character.SoulMemory.ApplyExternalSoulUpdate(soulUpdated.Content);
+                _live.ApplySoulUpdated(soulUpdated);
+                return;
             case UiProfilesUpdatedEvent:
                 RefreshSnapshot();
                 if (!_settings.Profiles.IsBusy)

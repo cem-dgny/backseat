@@ -4,6 +4,8 @@ A lightweight Windows voice and screen co-pilot for PC games. Press one key or a
 
 > **Strictly read-only:** Backseat adds no game overlays, reads no game memory, injects no DLLs, and performs no gameplay automation. It only captures a screenshot, clipboard text, or log line when you ask.
 
+![Backseat Live View showing a Path of Exile 2 coaching session and live companion panel](docs/screenshots/01-live-chat.png)
+
 ## Highlights
 
 - **One-key voice + screen questions**: Talk hands-free (`F8`), hold to ask with a screenshot (`F9`), stage extra screenshots or items (`Ctrl+F9` / `Ctrl+F10`), or enable passive XInput controller chords (Xbox, PlayStation, Nintendo).
@@ -12,6 +14,23 @@ A lightweight Windows voice and screen co-pilot for PC games. Press one key or a
 - **Per-game profiles and memory**: One-step Quick Add Game, editable Markdown prompts, local two-tier memory with one-click Undo, customizable `SOUL.md` coach style, and per-game trusted wiki links.
 - **Path of Exile 2 helpers**: Live `Client.txt` zone and build-stage tracking, `Ctrl+C` gear locker with item diff cards, voice gear saves, and `build.md` guide support.
 - **Native Windows desktop app**: Pure `.NET 10` WPF application with no Python, Node, or WebView2 runtime required.
+
+## Screenshots
+
+### First-Run Setup Wizard
+Connect ChatGPT, an existing Antigravity (`agy`), Claude Code, Codex, or Oh My Pi (`omp`) install, or an optional API key in one guided flow.
+
+![Backseat First-Run Setup Wizard showing provider-neutral AI connection options](docs/screenshots/03-first-run-onboarding.png)
+
+### Coaching Style & Soul
+Tune tone, spoken reply length, spoiler guard, focus areas, and custom coaching rules across all games without editing raw Markdown.
+
+![Backseat Soul settings showing structured tone, reply length, spoiler guard, and coaching focus controls](docs/screenshots/02-companion-soul.png)
+
+### Local Voice Models & Audio
+Switch live between offline `Kokoro-82M`, `Kyutai Pocket TTS`, and `Supertonic 3` voice engines with built-in mic and voice testing.
+
+![Backseat Voice and Audio settings showing the local TTS model picker and voice controls](docs/screenshots/04-settings-voice-themes.png)
 
 ## Quick Start
 

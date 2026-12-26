@@ -42,6 +42,24 @@ public sealed class CliOptions
     public string? MemoryTarget { get; set; }
 
     public string? MemoryQuery { get; set; }
+
+    public string SoulCommand { get; set; } = "";
+
+    public string? Tone { get; set; }
+
+    public string? ReplyLength { get; set; }
+
+    public string? SpoilerGuard { get; set; }
+
+    public List<string> AddFocusAreas { get; } = [];
+
+    public List<string> RemoveFocusAreas { get; } = [];
+
+    public string? AddInstruction { get; set; }
+
+    public string? RemoveInstruction { get; set; }
+
+    public string? SetInstructions { get; set; }
 }
 
 public sealed class CliParseResult
@@ -64,7 +82,7 @@ public static class CliParser
 
     public const string UsageText =
         "usage: backseat-mem [-h] [--version] [--profile PROFILE] [--offline] [--config CONFIG]\n"
-        + "                    {show,apply,validate,undo,history,session,memory} ...\n";
+        + "                    {show,apply,validate,undo,history,session,memory,soul} ...\n";
 
     public const string HelpText =
         UsageText
@@ -72,7 +90,7 @@ public static class CliParser
         + "Backseat memory helper CLI.\n"
         + "\n"
         + "positional arguments:\n"
-        + "  {show,apply,validate,undo,history,session,memory}\n"
+        + "  {show,apply,validate,undo,history,session,memory,soul}\n"
         + "\n"
         + "options:\n"
         + "  -h, --help            show this help message and exit\n"
@@ -89,6 +107,12 @@ public static class CliParser
         + "  history [--limit LIMIT]\n"
         + "  session compact [--when now|after_turn]\n"
         + "  memory list|read TARGET|search QUERY [--limit LIMIT]\n"
+        + "  soul show\n"
+        + "  soul update [--tone VALUE] [--reply-length VALUE] [--spoiler-guard VALUE]\n"
+        + "              [--add-focus AREA]... [--remove-focus AREA]...\n"
+        + "              [--add-instruction TEXT] [--remove-instruction TEXT]\n"
+        + "              [--set-instructions TEXT] [--reason TEXT]\n"
+        + "  soul undo [--rev REV]\n"
         + "\n"
         + "sections:\n"
         + "  all, gear, character, skills, passives, loadout, goals, notes, handoff, player_profile\n";
@@ -102,6 +126,7 @@ public static class CliParser
         ["history"] = "history",
         ["session"] = "session",
         ["memory"] = "memory",
+        ["soul"] = "soul",
     };
 
     private static readonly HashSet<string> SectionChoices = new(StringComparer.Ordinal)
@@ -232,7 +257,10 @@ public static class CliParser
                 }
 
                 if (name is not ("--profile" or "--config" or "--section" or "--format"
-                    or "--rev" or "--limit" or "--when" or "--reason" or "--file" or "--ops-json"))
+                    or "--rev" or "--limit" or "--when" or "--reason" or "--file" or "--ops-json"
+                    or "--tone" or "--reply-length" or "--spoiler-guard"
+                    or "--add-focus" or "--remove-focus"
+                    or "--add-instruction" or "--remove-instruction" or "--set-instructions"))
                 {
                     return Error($"unrecognized arguments: {token}");
                 }
@@ -315,6 +343,30 @@ public static class CliParser
                         break;
                     case "--ops-json":
                         options.OpsJson = value;
+                        break;
+                    case "--tone":
+                        options.Tone = value;
+                        break;
+                    case "--reply-length":
+                        options.ReplyLength = value;
+                        break;
+                    case "--spoiler-guard":
+                        options.SpoilerGuard = value;
+                        break;
+                    case "--add-focus":
+                        options.AddFocusAreas.Add(value);
+                        break;
+                    case "--remove-focus":
+                        options.RemoveFocusAreas.Add(value);
+                        break;
+                    case "--add-instruction":
+                        options.AddInstruction = value;
+                        break;
+                    case "--remove-instruction":
+                        options.RemoveInstruction = value;
+                        break;
+                    case "--set-instructions":
+                        options.SetInstructions = value;
                         break;
                 }
 
@@ -564,6 +616,53 @@ public static class CliParser
                 options.MemoryCommand = memoryCommand;
                 break;
             }
+
+            case "soul":
+            {
+                if (positionals.Count == 0)
+                {
+                    return Error("the following arguments are required: soul_command");
+                }
+
+                string soulCommand = positionals[0];
+                if (soulCommand is not ("show" or "update" or "undo"))
+                {
+                    return Error(
+                        $"argument soul_command: invalid choice: '{soulCommand}' (choose from 'show', 'update', 'undo')");
+                }
+
+                if (positionals.Count > 1)
+                {
+                    return Error($"unrecognized arguments: {string.Join(" ", positionals.Skip(1))}");
+                }
+
+                string? soulInvalid = soulCommand switch
+                {
+                    "show" => FindDisallowed(usedOptions, generic, []),
+                    "update" => FindDisallowed(
+                        usedOptions,
+                        generic,
+                        [
+                            "--tone",
+                            "--reply-length",
+                            "--spoiler-guard",
+                            "--add-focus",
+                            "--remove-focus",
+                            "--add-instruction",
+                            "--remove-instruction",
+                            "--set-instructions",
+                            "--reason",
+                        ]),
+                    _ => FindDisallowed(usedOptions, generic, ["--rev"]),
+                };
+                if (soulInvalid is not null)
+                {
+                    return Error($"unrecognized arguments: {soulInvalid}");
+                }
+
+                options.SoulCommand = soulCommand;
+                break;
+            }
         }
 
         return new CliParseResult { Options = options };
@@ -593,7 +692,7 @@ public static class CliParser
     private static CliParseResult CommandChoiceError(string value) =>
         Error(
             $"argument command: invalid choice: '{value}' "
-            + "(choose from 'show', 'apply', 'validate', 'undo', 'history', 'session', 'memory')");
+            + "(choose from 'show', 'apply', 'validate', 'undo', 'history', 'session', 'memory', 'soul')");
 
     private static CliParseResult Error(string message) => new() { Error = message };
 }

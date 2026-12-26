@@ -35,6 +35,19 @@ public sealed class UiEventBusTests
         Undoes = undoes,
     };
 
+    private static MemoryChangeInfo SoulChange(
+        int rev,
+        MemoryOrigin origin = MemoryOrigin.Agent,
+        int? undoes = null,
+        string label = "Tone -> Dry & tactical") => new()
+    {
+        Kind = ChangeKind.Soul,
+        Label = label,
+        Rev = rev,
+        Origin = origin,
+        Undoes = undoes,
+    };
+
     private static HandoffInfo Handoff(string profile = "poe2") => new()
     {
         Profile = profile,
@@ -1045,6 +1058,81 @@ public sealed class UiEventBusTests
         CompactionMarker cloned = Assert.Single(clone.CompactionMarkers);
         Assert.NotSame(restored, cloned);
         Assert.Equal(restored, cloned);
+    }
+
+    [Fact]
+    public void Soul_updated_attaches_chip_broadcasts_event_and_clones()
+    {
+        var bus = new UiEventBus();
+        var context = new QueuedSynchronizationContext();
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, context);
+        context.RunAll();
+        events.Clear();
+
+        bus.EmitTranscript("t1", "Be more tactical", PttMode.Voice, []);
+        MemoryChangeInfo change = SoulChange(1);
+        bus.EmitSoulUpdated("# Soul v2\n", change, "t1");
+        context.RunAll();
+
+        UiSoulUpdatedEvent soulEvent = Assert.Single(events.OfType<UiSoulUpdatedEvent>());
+        Assert.Equal("# Soul v2\n", soulEvent.Content);
+        Assert.Equal("t1", soulEvent.TurnId);
+        Assert.NotSame(change, soulEvent.Change);
+        Assert.Equal(ChangeKind.Soul, soulEvent.Change.Kind);
+        Assert.Equal(1, soulEvent.Change.Rev);
+        Assert.Equal("Tone -> Dry & tactical", soulEvent.Change.Label);
+
+        MemoryChangeInfo chip = Assert.Single(bus.GetSnapshot().Turns[0].MemoryChanges);
+        Assert.Equal(ChangeKind.Soul, chip.Kind);
+        Assert.Equal(1, chip.Rev);
+        Assert.Equal("Tone -> Dry & tactical", chip.Label);
+        Assert.False(chip.Undone);
+
+        bus.EmitSoulUpdated("# Soul v2\n", change, "t1");
+        Assert.Single(bus.GetSnapshot().Turns[0].MemoryChanges);
+    }
+
+    [Fact]
+    public void Soul_and_memory_chips_with_same_revision_do_not_collide_on_undo()
+    {
+        var bus = new UiEventBus();
+        bus.EmitTranscript("t1", "Question", PttMode.Voice, []);
+        bus.EmitMemoryUpdated(Memory(1), [Change(1)], turnId: "t1");
+        bus.EmitSoulUpdated("# Soul v1\n", SoulChange(1), turnId: "t1");
+        Assert.Equal(2, bus.GetSnapshot().Turns[0].MemoryChanges.Count);
+
+        bus.EmitSoulUpdated(
+            "# Soul v1\n",
+            SoulChange(2, origin: MemoryOrigin.Undo, undoes: 1, label: "Undid tone"),
+            turnId: "t1");
+        UiSnapshot afterSoulUndo = bus.GetSnapshot();
+        MemoryChangeInfo memoryChip = afterSoulUndo.Turns[0].MemoryChanges.Single(
+            chip => chip.Kind == ChangeKind.Gear && chip.Rev == 1);
+        Assert.False(memoryChip.Undone);
+        MemoryChangeInfo soulChip = afterSoulUndo.Turns[0].MemoryChanges.Single(
+            chip => chip.Kind == ChangeKind.Soul && chip.Rev == 1);
+        Assert.True(soulChip.Undone);
+        MemoryChangeInfo soulUndo = afterSoulUndo.Turns[0].MemoryChanges.Single(
+            chip => chip.Kind == ChangeKind.Soul && chip.Rev == 2);
+        Assert.Equal(1, soulUndo.Undoes);
+        Assert.False(soulUndo.Undone);
+
+        var secondBus = new UiEventBus();
+        secondBus.EmitTranscript("t1", "Question", PttMode.Voice, []);
+        secondBus.EmitMemoryUpdated(Memory(1), [Change(1)], turnId: "t1");
+        secondBus.EmitSoulUpdated("# Soul v1\n", SoulChange(1), turnId: "t1");
+        secondBus.EmitMemoryUpdated(
+            Memory(2),
+            [Change(2, origin: MemoryOrigin.Undo, undoes: 1, label: "Undid gear")],
+            turnId: "t1");
+        UiSnapshot afterMemoryUndo = secondBus.GetSnapshot();
+        MemoryChangeInfo untouchedSoul = afterMemoryUndo.Turns[0].MemoryChanges.Single(
+            chip => chip.Kind == ChangeKind.Soul && chip.Rev == 1);
+        Assert.False(untouchedSoul.Undone);
+        MemoryChangeInfo undoneMemory = afterMemoryUndo.Turns[0].MemoryChanges.Single(
+            chip => chip.Kind == ChangeKind.Gear && chip.Rev == 1);
+        Assert.True(undoneMemory.Undone);
     }
 
     private sealed class QueuedSynchronizationContext : SynchronizationContext

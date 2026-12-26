@@ -2871,6 +2871,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public bool AreLegacyTurnLimitsVisible => Draft is not null && !Draft.Llm.AutoCompact;
 
+    public bool AreAutoCompactThresholdsVisible => Draft is not null && Draft.Llm.AutoCompact;
+
     // ----- Audio & Chimes -----
 
     public string RecordingMode
@@ -3890,6 +3892,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             Draft.Llm.AutoCompact = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(AreLegacyTurnLimitsVisible));
+            OnPropertyChanged(nameof(AreAutoCompactThresholdsVisible));
             RefreshErrors();
             RequestAutoSave(immediate: true);
         }
@@ -5952,6 +5955,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Draft));
         OnPropertyChanged(nameof(Baseline));
         OnPropertyChanged(nameof(AreLegacyTurnLimitsVisible));
+        OnPropertyChanged(nameof(AreAutoCompactThresholdsVisible));
         OnPropertyChanged(nameof(RecordingMode));
         OnPropertyChanged(nameof(SilenceDetector));
         OnPropertyChanged(nameof(SilenceDetectorToolTip));
@@ -7440,31 +7444,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void RefreshErrors()
     {
-        string? crossCompactAt = null;
-        string? crossCompactIdle = null;
-        if (Draft is not null && !Draft.Llm.AutoCompact)
-        {
-            if (Draft.Llm.MaxTurns > 2 && Draft.Llm.CompactAtTurns >= Draft.Llm.MaxTurns)
-            {
-                crossCompactAt = "Compact after turns must be lower than Max turns.";
-            }
-
-            if (Draft.Llm.IdleResetSeconds > 0
-                && Draft.Llm.CompactIdleSeconds > 0
-                && Draft.Llm.CompactIdleSeconds >= Draft.Llm.IdleResetSeconds)
-            {
-                crossCompactIdle = "Compact after idle must be lower than Idle reset.";
-            }
-        }
-
         MaxTurnsError = NormalizeError(_maxTurnsParseError) ?? NormalizeError(_serverMaxTurnsError);
         IdleResetError = NormalizeError(_idleResetParseError) ?? NormalizeError(_serverIdleResetError);
-        CompactAtTurnsError = NormalizeError(_compactAtParseError)
-            ?? NormalizeError(_serverCompactAtError)
-            ?? NormalizeError(crossCompactAt);
-        CompactIdleError = NormalizeError(_compactIdleParseError)
-            ?? NormalizeError(_serverCompactIdleError)
-            ?? NormalizeError(crossCompactIdle);
+        CompactAtTurnsError = NormalizeError(_compactAtParseError) ?? NormalizeError(_serverCompactAtError);
+        CompactIdleError = NormalizeError(_compactIdleParseError) ?? NormalizeError(_serverCompactIdleError);
         TtsSpeedError = NormalizeError(_ttsSpeedParseError) ?? NormalizeError(_serverTtsSpeedError);
         RecordingModeError = NormalizeError(_serverRecordingModeError);
         SilenceDetectorError = NormalizeError(_serverSilenceDetectorError);
@@ -7570,21 +7553,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             || !string.IsNullOrEmpty(_apiBaseUrlParseError))
         {
             return true;
-        }
-
-        if (Draft is not null && !Draft.Llm.AutoCompact)
-        {
-            if (Draft.Llm.MaxTurns > 2 && Draft.Llm.CompactAtTurns >= Draft.Llm.MaxTurns)
-            {
-                return true;
-            }
-
-            if (Draft.Llm.IdleResetSeconds > 0
-                && Draft.Llm.CompactIdleSeconds > 0
-                && Draft.Llm.CompactIdleSeconds >= Draft.Llm.IdleResetSeconds)
-            {
-                return true;
-            }
         }
 
         if (Draft is not null
@@ -7941,11 +7909,47 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string? provider = DiffString(draft.Provider, baseline.Provider);
         string? model = DiffString(draft.Model, baseline.Model);
         string? effort = DiffString(draft.Effort, baseline.Effort);
-        int? maxTurns = draft.MaxTurns != baseline.MaxTurns ? draft.MaxTurns : null;
-        int? idleReset = draft.IdleResetSeconds != baseline.IdleResetSeconds ? draft.IdleResetSeconds : null;
+        int effectiveMaxTurns = draft.MaxTurns;
+        int effectiveIdleReset = draft.IdleResetSeconds;
+        int effectiveCompactAtTurns = draft.CompactAtTurns;
+        int effectiveCompactIdle = draft.CompactIdleSeconds;
+
+        // Keep hidden counterpart limits valid for ConfigValidator in both modes
+        // without changing values that are not in conflict.
+        if (draft.AutoCompact)
+        {
+            if (effectiveMaxTurns > 2 && effectiveCompactAtTurns >= effectiveMaxTurns)
+            {
+                effectiveMaxTurns = effectiveCompactAtTurns + 1;
+            }
+
+            if (effectiveIdleReset > 0
+                && effectiveCompactIdle > 0
+                && effectiveCompactIdle >= effectiveIdleReset)
+            {
+                effectiveIdleReset = effectiveCompactIdle + 1;
+            }
+        }
+        else
+        {
+            if (effectiveMaxTurns > 2 && effectiveCompactAtTurns >= effectiveMaxTurns)
+            {
+                effectiveCompactAtTurns = Math.Max(2, effectiveMaxTurns - 2);
+            }
+
+            if (effectiveIdleReset > 0
+                && effectiveCompactIdle > 0
+                && effectiveCompactIdle >= effectiveIdleReset)
+            {
+                effectiveCompactIdle = effectiveIdleReset / 2;
+            }
+        }
+
+        int? maxTurns = effectiveMaxTurns != baseline.MaxTurns ? effectiveMaxTurns : null;
+        int? idleReset = effectiveIdleReset != baseline.IdleResetSeconds ? effectiveIdleReset : null;
         bool? autoCompact = draft.AutoCompact != baseline.AutoCompact ? draft.AutoCompact : null;
-        int? compactAtTurns = draft.CompactAtTurns != baseline.CompactAtTurns ? draft.CompactAtTurns : null;
-        int? compactIdle = draft.CompactIdleSeconds != baseline.CompactIdleSeconds ? draft.CompactIdleSeconds : null;
+        int? compactAtTurns = effectiveCompactAtTurns != baseline.CompactAtTurns ? effectiveCompactAtTurns : null;
+        int? compactIdle = effectiveCompactIdle != baseline.CompactIdleSeconds ? effectiveCompactIdle : null;
         bool? compactPrewarm = draft.CompactPrewarm != baseline.CompactPrewarm ? draft.CompactPrewarm : null;
         bool? geminiSearchGrounding = draft.GeminiSearchGrounding != baseline.GeminiSearchGrounding
             ? draft.GeminiSearchGrounding
