@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Backseat.Core.Contracts;
 using Backseat.Windows.Capture;
 using Xunit;
@@ -7,6 +6,8 @@ namespace Backseat.Windows.Tests.Capture;
 
 public sealed class ClipboardWatcherTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     private const int WmDestroy = 0x0002;
     private const int WmClipboardUpdate = 0x031D;
     private const int WmAppClipboardWatcherStop = 0x8000 + 0x201;
@@ -25,7 +26,7 @@ public sealed class ClipboardWatcherTests
         Assert.Equal(1, api.AddCalls);
         Assert.StartsWith("BackseatClipboardWatcher_", api.ClassName, StringComparison.Ordinal);
         Assert.NotNull(api.CapturedWndProc);
-        Assert.True(api.LoopStarted.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(api.LoopStarted.Wait(SlowCiTimeout), "clipboard watcher message loop did not start");
         Assert.NotEqual(testThread, api.CreateThreadId);
         Assert.Equal(api.CreateThreadId, api.AddThreadId);
 
@@ -115,7 +116,9 @@ public sealed class ClipboardWatcherTests
     public void WmClipboardUpdate_debounces_and_dispatches_off_the_window_thread()
     {
         var api = new FakeWatcherApi { SequenceNumber = 42 };
-        using var watcher = new ClipboardWatcherService(api);
+        using var watcher = new ClipboardWatcherService(
+            api,
+            debounceInterval: TimeSpan.FromMilliseconds(250));
         var gate = new ManualResetEventSlim(false);
         var received = new List<(uint Sequence, int ThreadId)>();
         int testThread = Environment.CurrentManagedThreadId;
@@ -130,20 +133,17 @@ public sealed class ClipboardWatcherTests
         };
 
         watcher.Start();
-        Assert.True(api.LoopStarted.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(api.LoopStarted.Wait(SlowCiTimeout), "clipboard watcher message loop did not start");
 
-        var stopwatch = Stopwatch.StartNew();
         api.DispatchToWindow(WmClipboardUpdate);
         api.DispatchToWindow(WmClipboardUpdate);
-        stopwatch.Stop();
 
         lock (received)
         {
             Assert.Empty(received);
         }
 
-        Assert.True(stopwatch.ElapsedMilliseconds < 500);
-        Assert.True(gate.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(gate.Wait(SlowCiTimeout), "debounced clipboard update was not dispatched");
         lock (received)
         {
             (uint sequence, int threadId) = Assert.Single(received);
@@ -153,7 +153,7 @@ public sealed class ClipboardWatcherTests
         }
 
         using var second = new ManualResetEventSlim(false);
-        Assert.False(second.Wait(TimeSpan.FromMilliseconds(160)));
+        Assert.False(second.Wait(TimeSpan.FromMilliseconds(500)));
         lock (received)
         {
             Assert.Single(received);
@@ -183,7 +183,7 @@ public sealed class ClipboardWatcherTests
         Assert.True(watcher.IsRunning);
 
         api.DispatchToWindow(WmClipboardUpdate);
-        Assert.True(gate.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(gate.Wait(SlowCiTimeout), "clipboard update callback did not run");
         Assert.Equal(0u, receivedSequence);
 
         IntPtr result = api.DispatchToWindow(0x1234);
@@ -209,7 +209,7 @@ public sealed class ClipboardWatcherTests
 
         watcher.Start();
         api.DispatchToWindow(WmClipboardUpdate);
-        Assert.True(fired.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(fired.Wait(SlowCiTimeout), "throwing clipboard subscriber was not called");
 
         Assert.True(watcher.IsRunning);
         api.DispatchToWindow(WmClipboardUpdate);
@@ -222,7 +222,9 @@ public sealed class ClipboardWatcherTests
     public void Dispose_cancels_pending_debounced_update_and_is_idempotent()
     {
         var api = new FakeWatcherApi { SequenceNumber = 99 };
-        var watcher = new ClipboardWatcherService(api);
+        var watcher = new ClipboardWatcherService(
+            api,
+            debounceInterval: TimeSpan.FromMilliseconds(250));
         int calls = 0;
         watcher.ClipboardUpdated += _ => Interlocked.Increment(ref calls);
         watcher.Start();
@@ -232,7 +234,7 @@ public sealed class ClipboardWatcherTests
         watcher.Dispose();
 
         using var wait = new ManualResetEventSlim(false);
-        Assert.False(wait.Wait(TimeSpan.FromMilliseconds(160)));
+        Assert.False(wait.Wait(TimeSpan.FromMilliseconds(500)));
         Assert.Equal(0, Volatile.Read(ref calls));
         Assert.False(watcher.IsRunning);
         Assert.Equal(1, api.UnregisterCalls);

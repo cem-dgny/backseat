@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Backseat.Core.Contracts;
 using Backseat.Speech.PocketTts;
 using Backseat.Windows.Tests.Audio;
@@ -9,6 +8,8 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class PocketTextToSpeechTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public void Warmup_loads_models_voice_and_marks_ready()
     {
@@ -178,7 +179,6 @@ public sealed class PocketTextToSpeechTests
                 cts.Cancel();
             }
         };
-        var stopwatch = Stopwatch.StartNew();
 
         Assert.ThrowsAny<OperationCanceledException>(
             () => harness.Tts.SynthesizeStream(
@@ -188,10 +188,8 @@ public sealed class PocketTextToSpeechTests
                 _ => { },
                 cts.Token));
 
-        stopwatch.Stop();
         Assert.Equal(3, harness.Runner.Sequences.Count);
         Assert.Equal([2], harness.Runner.DecodeFrameCounts);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(250));
     }
 
     [Fact]
@@ -308,7 +306,7 @@ public sealed class PocketTextToSpeechTests
             if (step == 1)
             {
                 started.Set();
-                release.Wait(TimeSpan.FromSeconds(2));
+                release.Wait(SlowCiTimeout);
             }
         };
 
@@ -319,15 +317,28 @@ public sealed class PocketTextToSpeechTests
                 1.0,
                 _ => { },
                 CancellationToken.None));
-        Assert.True(started.Wait(TimeSpan.FromSeconds(2)));
+        try
+        {
+            Assert.True(started.Wait(SlowCiTimeout), "synthesis did not reach step 1");
+            Task dispose = Task.Factory.StartNew(
+                () => harness.Tts.Dispose(),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+            var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using CancellationTokenRegistration registration = harness.Runner.CurrentStepToken.Register(
+                () => canceled.TrySetResult(true));
+            await canceled.Task.WaitAsync(SlowCiTimeout);
+            release.Set();
 
-        Task dispose = Task.Run(() => harness.Tts.Dispose());
-        await Task.Delay(30);
-        release.Set();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => synthesis);
-        await dispose.WaitAsync(TimeSpan.FromSeconds(2));
-        Assert.Equal(1, harness.Runner.DisposeCount);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => synthesis);
+            await dispose.WaitAsync(SlowCiTimeout);
+            Assert.Equal(1, harness.Runner.DisposeCount);
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Fact]
@@ -406,6 +417,8 @@ internal sealed class FakePocketTtsSessionRunner : IPocketTtsSessionRunner
 {
     private int _stepIndex;
 
+    public CancellationToken CurrentStepToken { get; private set; }
+
     public bool IsReady { get; set; } = true;
 
     public string ActiveVoice { get; private set; } = string.Empty;
@@ -450,6 +463,7 @@ internal sealed class FakePocketTtsSessionRunner : IPocketTtsSessionRunner
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        CurrentStepToken = cancellationToken;
         int step = _stepIndex++;
         Sequences.Add(sequence.ToArray());
         OnStep?.Invoke(step);

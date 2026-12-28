@@ -38,20 +38,23 @@ public sealed class AtomicFileStoreTests
     }
 
     [Fact]
-    public async Task WriteText_retries_target_sharing_lock_then_succeeds()
+    public void WriteText_retries_target_sharing_lock_then_succeeds()
     {
         using var temp = new TempDirectory();
         string target = temp.WriteFile("config.toml", "old\n");
-        var store = new AtomicFileStore();
+        using var hold = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None);
+        int retryCount = 0;
+        var store = new AtomicFileStore(
+            onReplaceRetry: (_, _) =>
+            {
+                retryCount++;
+                hold.Dispose();
+            },
+            sleep: _ => { });
 
-        using (var hold = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None))
-        {
-            Task writeTask = Task.Run(() => store.WriteText(target, "replaced\n"));
-            await Task.Delay(60);
-            hold.Dispose();
-            await writeTask.WaitAsync(TimeSpan.FromSeconds(5));
-        }
+        store.WriteText(target, "replaced\n");
 
+        Assert.True(retryCount >= 1);
         Assert.Equal("replaced\n", File.ReadAllText(target));
         Assert.Single(Directory.GetFiles(temp.Root));
     }

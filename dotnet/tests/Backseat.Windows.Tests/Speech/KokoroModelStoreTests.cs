@@ -383,7 +383,7 @@ public sealed class KokoroModelStoreTests
         };
 
         Task<KokoroModelPaths> download = store.EnsureModelsAsync(cts.Token, recorder);
-        await reported.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await reported.Task.WaitAsync(SlowCiTimeout);
         int countBeforeCancel = recorder.Snapshot().Count;
         cts.Cancel();
 

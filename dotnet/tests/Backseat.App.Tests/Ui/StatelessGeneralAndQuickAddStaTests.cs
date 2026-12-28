@@ -229,11 +229,7 @@ public sealed class StatelessGeneralAndQuickAddStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
 
                 byte[] wideGeneralPng = VisualFixture.RenderPng(window, VisualFixture.WideWidth, 800);

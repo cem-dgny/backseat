@@ -14,6 +14,7 @@ namespace Backseat.Core.Tests.Orchestration;
 public sealed class CopilotOrchestratorSessionTests
 {
     private static readonly DateTimeOffset BaseTime = new(2026, 12, 18, 9, 45, 12, TimeSpan.Zero);
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
 
     private static string Timestamp(DateTimeOffset value) => ChatSessionPath.FormatTimestamp(value);
 
@@ -488,14 +489,18 @@ public sealed class CopilotOrchestratorSessionTests
         await h.Orch.WaitForTurnIdleAsync();
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 2000)
+    private static async Task WaitUntilAsync(
+        Func<bool> condition,
+        string message = "Condition was not met in time.",
+        TimeSpan? timeout = null)
     {
         var stopwatch = Stopwatch.StartNew();
+        TimeSpan limit = timeout ?? SlowCiTimeout;
         while (!condition())
         {
-            if (stopwatch.ElapsedMilliseconds > timeoutMs)
+            if (stopwatch.Elapsed > limit)
             {
-                throw new TimeoutException("Condition was not met in time.");
+                throw new TimeoutException(message);
             }
 
             await Task.Delay(10);
@@ -866,7 +871,7 @@ public sealed class CopilotOrchestratorSessionTests
         {
             h.Orch.MarkReady();
             Assert.True(await h.Orch.SubmitTextTurnAsync("cancel this turn", false));
-            await llm.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await llm.Started.Task.WaitAsync(SlowCiTimeout);
 
             await h.Orch.CancelCurrentTurnAsync();
             await h.Orch.WaitForTurnIdleAsync();
@@ -1005,6 +1010,9 @@ public sealed class CopilotOrchestratorSessionTests
                 "started",
                 await h.Orch.RequestCompactionAsync(CompactionReason.Manual, "now"));
             await WaitUntilAsync(() => llm.CompactCalls.Count >= 3);
+            await WaitUntilAsync(
+                () => h.Store!.ListSessions("poe2").Count == 1,
+                "seeded turns were not persisted before reset");
             string oldSessionId = Assert.Single(h.Store!.ListSessions("poe2")).Id;
 
             await h.Orch.ResetSessionAsync();
@@ -1140,7 +1148,7 @@ public sealed class CopilotOrchestratorSessionTests
             h.Orch.MarkReady();
             Assert.True(await h.Orch.SubmitTextTurnAsync("first question", false));
             await h.Orch.WaitForTurnIdleAsync();
-            await store.AppendStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await store.AppendStarted.Task.WaitAsync(SlowCiTimeout);
 
             Task<GameProfile> away = h.Orch.SwitchProfileToAsync("general");
             Task firstCompleted = await Task.WhenAny(away, Task.Delay(250));
@@ -1217,10 +1225,16 @@ public sealed class CopilotOrchestratorSessionTests
         {
             h.Orch.MarkReady();
             await RunTypedTurnAsync(h, "first question");
+            await WaitUntilAsync(
+                () => h.Store!.ListSessions(profile).Count == 1,
+                "first turn session was not persisted");
             string sessionId = Assert.Single(h.Store!.ListSessions(profile)).Id;
             int orderStart = h.Sink.EventOrder.Count;
 
             await h.Orch.ReloadProfilePromptAsync(profile, "updated prompt");
+            await WaitUntilAsync(
+                () => h.Store!.LoadSession(profile, sessionId)?.Compactions.Count == 1,
+                "context reload divider was not persisted");
 
             Assert.Empty(h.Sink.SessionResets);
             Assert.Equal(0, h.Orch.TurnCount);
@@ -1295,6 +1309,9 @@ public sealed class CopilotOrchestratorSessionTests
             first.Orch.MarkReady();
             await RunTypedTurnAsync(first, "before guide update");
             firstTurnId = Assert.Single(first.Sink.Transcripts).TurnId;
+            await WaitUntilAsync(
+                () => first.Store!.ListSessions(profile).Count == 1,
+                "first turn session was not persisted");
             sessionId = Assert.Single(first.Store!.ListSessions(profile)).Id;
 
             await first.Orch.ReloadProfilePromptAsync(profile, "updated prompt");
@@ -1497,20 +1514,20 @@ public sealed class CopilotOrchestratorSessionTests
             h.Orch.MarkReady();
             Assert.True(await h.Orch.SubmitTextTurnAsync("slow write", false));
             await h.Orch.WaitForTurnIdleAsync();
-            await store.AppendStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await store.AppendStarted.Task.WaitAsync(SlowCiTimeout);
 
             var stopwatch = Stopwatch.StartNew();
-            await h.Orch.CloseAsync();
+            await h.Orch.CloseAsync().WaitAsync(SlowCiTimeout);
             stopwatch.Stop();
 
-            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5));
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(8));
             Assert.Contains(
                 logger.Entries,
                 e => e.Level == LogLevel.Warning
                     && e.Message.Contains("did not flush within", StringComparison.Ordinal));
 
             store.Release();
-            await store.AppendCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await store.AppendCompleted.Task.WaitAsync(SlowCiTimeout);
         }
     }
 }

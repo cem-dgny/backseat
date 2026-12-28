@@ -309,12 +309,8 @@ public sealed class ProfileManagerPanelStaTests
                     Content = view,
                     Width = 1280,
                     Height = 800,
-                    WindowStartupLocation = WindowStartupLocation.Manual,
-                    ShowInTaskbar = false,
-                    ShowActivated = false,
-                    Left = -32000,
-                    Top = -32000,
                 };
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 try
                 {
                     window.Show();
@@ -384,12 +380,8 @@ public sealed class ProfileManagerPanelStaTests
                     Content = view,
                     Width = 1280,
                     Height = 800,
-                    WindowStartupLocation = WindowStartupLocation.Manual,
-                    ShowInTaskbar = false,
-                    ShowActivated = false,
-                    Left = -32000,
-                    Top = -32000,
                 };
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 try
                 {
                     window.Show();

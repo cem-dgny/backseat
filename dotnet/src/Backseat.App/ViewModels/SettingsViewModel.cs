@@ -18,6 +18,7 @@ using Backseat.Core.Memory;
 using Backseat.Core.Packs;
 using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Security;
+using Backseat.Core.Updates;
 using Backseat.Windows.Audio;
 using Backseat.Windows.Input;
 
@@ -666,7 +667,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         IGamePackStore? gamePackStore = null,
         GamePackImporter? gamePackImporter = null,
         GamePackRuntimeCoordinator? gamePackRuntime = null,
-        Action? onPackRuntimeChanged = null)
+        Action? onPackRuntimeChanged = null,
+        IAppUpdateService? updateService = null,
+        Action? requestAppShutdown = null,
+        Action<Uri>? openExternalUri = null,
+        IClock? clock = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -721,6 +726,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             soulStore: soulStore);
         Soul.PropertyChanged += OnSoulPropertyChanged;
         SoulEditor = new SettingsSoulEditorViewModel(Soul, () => ActiveSection = SettingsSection.Overview);
+
+        Updates = new UpdateViewModel(
+            updateService,
+            dispatcher,
+            toasts,
+            requestAppShutdown: requestAppShutdown,
+            openExternalUri: openExternalUri,
+            clock: clock);
+        Updates.PropertyChanged += OnUpdatePropertyChanged;
 
         _openSectionCommand = new RelayCommand<object>(OpenSectionParameter);
         _backToOverviewCommand = new RelayCommand(
@@ -1187,6 +1201,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public SettingsSoulEditorViewModel SoulEditor { get; }
 
+    public UpdateViewModel Updates { get; }
+
     public SettingsSection ActiveSection
     {
         get => _activeSection;
@@ -1376,22 +1392,37 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         get
         {
+            string baseText;
             EngineStatus? engine = Engine;
             if (engine is null)
             {
-                return "Loading...";
+                baseText = "Loading...";
             }
-
-            if (engine.SttReady && engine.TtsReady && engine.LlmReady)
+            else if (engine.SttReady && engine.TtsReady && engine.LlmReady)
             {
                 string device = (engine.Device ?? string.Empty).Trim();
                 string deviceLabel = device.Length == 0
                     ? FormatDeviceShort(SttDevice)
                     : device.ToUpperInvariant();
-                return $"All ready \u00B7 {deviceLabel}";
+                baseText = $"All ready \u00B7 {deviceLabel}";
+            }
+            else
+            {
+                baseText = "Attention needed";
             }
 
-            return "Attention needed";
+            return Updates.IsUpdateAvailable
+                ? $"{baseText} \u00B7 Update available"
+                : baseText;
+        }
+    }
+
+    private void OnUpdatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || string.Equals(e.PropertyName, nameof(UpdateViewModel.IsUpdateAvailable), StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(SystemHealthOverviewText));
         }
     }
 
@@ -7167,6 +7198,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Profiles.Profiles.CollectionChanged -= OnProfilesCollectionChanged;
         Soul.PropertyChanged -= OnSoulPropertyChanged;
         SoulEditor.Dispose();
+        Updates.PropertyChanged -= OnUpdatePropertyChanged;
+        Updates.Dispose();
 
         _modelRefreshVersion++;
         _vadWarmupCts.Dispose();

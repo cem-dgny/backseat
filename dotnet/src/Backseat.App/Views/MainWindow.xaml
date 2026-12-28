@@ -358,7 +358,7 @@
                                 CommandParameter="Settings"
                                 Padding="{Binding SidebarNavPadding}"
                                 HorizontalContentAlignment="{Binding SidebarContentAlignment}"
-                                ToolTip="Settings"
+                                ToolTip="{Binding SettingsNavToolTip}"
                                 AutomationProperties.AutomationId="NavSettings"
                                 AutomationProperties.Name="Settings">
                             <Grid>
@@ -366,11 +366,24 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <common:IconView Grid.Column="0"
-                                                 Icon="IconSliders"
-                                                 Size="18"
-                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                                 VerticalAlignment="Center" />
+                                <Grid Grid.Column="0" VerticalAlignment="Center">
+                                    <common:IconView Icon="IconSliders"
+                                                     Size="18"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                     VerticalAlignment="Center" />
+                                    <Ellipse x:Name="SettingsUpdateBadgeDot"
+                                             Width="7"
+                                             Height="7"
+                                             Fill="{StaticResource AccentBrush}"
+                                             HorizontalAlignment="Right"
+                                             VerticalAlignment="Top"
+                                             Margin="0,-2,-2,0"
+                                             IsHitTestVisible="False"
+                                             ToolTip="Update available"
+                                             Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVisibilityConverter}}"
+                                             AutomationProperties.AutomationId="SettingsUpdateBadgeDot"
+                                             AutomationProperties.Name="Update available" />
+                                </Grid>
                                 <TextBlock Grid.Column="1"
                                            Text="Settings"
                                            Margin="12,0,0,0"

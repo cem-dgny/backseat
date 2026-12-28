@@ -108,17 +108,60 @@ public sealed class MainWindowWindowStateStaTests
         {
             using var temp = new TempDirectory();
             var store = new UiWindowStateStore(temp.Root);
-            Assert.True(store.Save(new UiWindowState
+            bool hasSecondary = TestWindowPlacement.TryGetSecondaryMonitor(out DisplayMonitorInfo secondary);
+            int expectedLeft;
+            int expectedTop;
+            int expectedWidth;
+            int expectedHeight;
+            FakeWorkAreaProvider provider;
+            if (hasSecondary)
             {
-                Left = 100,
-                Top = 80,
-                Width = 800,
-                Height = 600,
-                WindowState = "maximized",
-            }));
+                expectedWidth = Math.Max(800, (int)Math.Ceiling(640 * secondary.DpiScaleX));
+                expectedHeight = Math.Max(600, (int)Math.Ceiling(640 * secondary.DpiScaleY));
+                PointInt32 target = TestWindowPlacement.ComputeTargetOriginPixels(
+                    secondary.WorkAreaPixels,
+                    expectedWidth,
+                    expectedHeight);
+                expectedLeft = target.X;
+                expectedTop = target.Y;
+                Assert.True(store.Save(new UiWindowState
+                {
+                    Left = expectedLeft,
+                    Top = expectedTop,
+                    Width = expectedWidth,
+                    Height = expectedHeight,
+                    PhysicalBounds = true,
+                    WindowState = "maximized",
+                }));
+                provider = new FakeWorkAreaProvider(
+                    new MonitorWorkArea(
+                        secondary.WorkAreaPixels.Left,
+                        secondary.WorkAreaPixels.Top,
+                        secondary.WorkAreaPixels.Right,
+                        secondary.WorkAreaPixels.Bottom,
+                        false,
+                        secondary.DpiScaleX,
+                        secondary.DpiScaleY));
+            }
+            else
+            {
+                expectedLeft = 100;
+                expectedTop = 80;
+                expectedWidth = 800;
+                expectedHeight = 600;
+                Assert.True(store.Save(new UiWindowState
+                {
+                    Left = expectedLeft,
+                    Top = expectedTop,
+                    Width = expectedWidth,
+                    Height = expectedHeight,
+                    WindowState = "maximized",
+                }));
+                provider = new FakeWorkAreaProvider(
+                    new MonitorWorkArea(0, 0, 100000, 100000, true));
+            }
+
             using var harness = new MainWindowStaTests.WindowHarness();
-            var provider = new FakeWorkAreaProvider(
-                new MonitorWorkArea(0, 0, 100000, 100000, true));
             var window = new MainWindow(harness.Shell, store, provider.GetWorkAreas);
             try
             {
@@ -128,6 +171,10 @@ public sealed class MainWindowWindowStateStaTests
                 PumpDispatcher();
 
                 Assert.Equal(WindowState.Maximized, window.WindowState);
+                if (hasSecondary)
+                {
+                    Assert.True(TestWindowPlacement.IsWindowOnNonPrimaryMonitor(window));
+                }
 
                 DpiScale dpi = VisualTreeHelper.GetDpi(window);
                 double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
@@ -137,10 +184,20 @@ public sealed class MainWindowWindowStateStaTests
                 UiWindowState saved = store.Load().State;
 
                 Assert.Equal("maximized", saved.WindowState);
-                Assert.Equal((int)Math.Round(100 * scaleX), saved.Left);
-                Assert.Equal((int)Math.Round(80 * scaleY), saved.Top);
-                Assert.Equal((int)Math.Round(800 * scaleX), saved.Width);
-                Assert.Equal((int)Math.Round(600 * scaleY), saved.Height);
+                if (hasSecondary)
+                {
+                    Assert.Equal(expectedLeft, saved.Left);
+                    Assert.Equal(expectedTop, saved.Top);
+                    Assert.Equal(expectedWidth, saved.Width);
+                    Assert.Equal(expectedHeight, saved.Height);
+                }
+                else
+                {
+                    Assert.Equal((int)Math.Round(expectedLeft * scaleX), saved.Left);
+                    Assert.Equal((int)Math.Round(expectedTop * scaleY), saved.Top);
+                    Assert.Equal((int)Math.Round(expectedWidth * scaleX), saved.Width);
+                    Assert.Equal((int)Math.Round(expectedHeight * scaleY), saved.Height);
+                }
             }
             finally
             {
@@ -158,44 +215,41 @@ public sealed class MainWindowWindowStateStaTests
             using var temp = new TempDirectory();
             var store = new UiWindowStateStore(temp.Root);
             using var harness = new MainWindowStaTests.WindowHarness();
-            var provider = new FakeWorkAreaProvider(new MonitorWorkArea(0, 0, 100000, 100000, true));
+            var provider = new FakeWorkAreaProvider(new MonitorWorkArea(-100000, -100000, 100000, 100000, true));
             var window = new MainWindow(harness.Shell, store, provider.GetWorkAreas);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = 100;
-                window.Top = 80;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Width = 800;
                 window.Height = 600;
                 window.Show();
                 PumpDispatcher();
                 DpiScale dpi = VisualTreeHelper.GetDpi(window);
                 double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                double baseLeft = Math.Round(window.Left / 4.0) * 4.0;
 
                 window.FlushWindowState();
                 File.Delete(store.StatePath);
                 Assert.False(File.Exists(store.StatePath));
 
-                window.Left = 120;
+                window.Left = baseLeft + 20;
                 PumpDispatcher();
                 Assert.False(File.Exists(store.StatePath));
 
                 WaitUntil(() => File.Exists(store.StatePath));
                 UiWindowState debounced = store.Load().State;
-                Assert.Equal((int)Math.Round(120 * scaleX), debounced.Left);
+                Assert.Equal((int)Math.Round((baseLeft + 20) * scaleX), debounced.Left);
 
-                window.Left = 140;
+                window.Left = baseLeft + 40;
                 PumpDispatcher();
                 window.FlushWindowState();
-                Assert.Equal((int)Math.Round(140 * scaleX), store.Load().State.Left);
+                Assert.Equal((int)Math.Round((baseLeft + 40) * scaleX), store.Load().State.Left);
 
-                window.Left = 160;
+                window.Left = baseLeft + 60;
                 PumpDispatcher();
                 window.Close();
                 UiWindowState closed = store.Load().State;
-                Assert.Equal((int)Math.Round(160 * scaleX), closed.Left);
+                Assert.Equal((int)Math.Round((baseLeft + 60) * scaleX), closed.Left);
             }
             finally
             {
@@ -383,17 +437,39 @@ public sealed class MainWindowWindowStateStaTests
         {
             using var temp = new TempDirectory();
             var store = new UiWindowStateStore(temp.Root);
-            Assert.True(store.Save(new UiWindowState
+            bool hasSecondary = TestWindowPlacement.TryGetSecondaryMonitor(out DisplayMonitorInfo secondary);
+            if (hasSecondary)
             {
-                Left = 100,
-                Top = 80,
-                Width = 800,
-                Height = 600,
-                WindowState = "normal",
-                DismissedPlayerProfilePrompts = ["poe2", "general"],
-            }));
+                PointInt32 target = TestWindowPlacement.ComputeTargetOriginPixels(
+                    secondary.WorkAreaPixels,
+                    800,
+                    600);
+                Assert.True(store.Save(new UiWindowState
+                {
+                    Left = target.X,
+                    Top = target.Y,
+                    Width = 800,
+                    Height = 600,
+                    PhysicalBounds = true,
+                    WindowState = "normal",
+                    DismissedPlayerProfilePrompts = ["poe2", "general"],
+                }));
+            }
+            else
+            {
+                Assert.True(store.Save(new UiWindowState
+                {
+                    Left = 100,
+                    Top = 80,
+                    Width = 800,
+                    Height = 600,
+                    WindowState = "normal",
+                    DismissedPlayerProfilePrompts = ["poe2", "general"],
+                }));
+            }
+
             using var harness = new MainWindowStaTests.WindowHarness();
-            var provider = new FakeWorkAreaProvider(new MonitorWorkArea(0, 0, 100000, 100000, true));
+            var provider = new FakeWorkAreaProvider(new MonitorWorkArea(-100000, -100000, 100000, 100000, true));
             var window = new MainWindow(harness.Shell, store, provider.GetWorkAreas);
             try
             {
@@ -401,6 +477,10 @@ public sealed class MainWindowWindowStateStaTests
                 window.ShowActivated = false;
                 window.Show();
                 PumpDispatcher();
+                if (hasSecondary)
+                {
+                    Assert.True(TestWindowPlacement.IsWindowOnNonPrimaryMonitor(window));
+                }
 
                 // Simulate a prompt dismissal persisted after the window loaded.
                 UiWindowState current = store.Load().State;
@@ -412,27 +492,30 @@ public sealed class MainWindowWindowStateStaTests
                 DpiScale dpi = VisualTreeHelper.GetDpi(window);
                 double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
                 double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+                double movedLeft = (Math.Round(window.Left / 4.0) * 4.0) + 20;
+                double movedTop = (Math.Round(window.Top / 4.0) * 4.0) + 12;
 
-                window.Left = 120;
-                window.Top = 90;
+                window.Left = movedLeft;
+                window.Top = movedTop;
                 window.Width = 900;
                 window.Height = 650;
                 PumpDispatcher();
                 window.FlushWindowState();
 
                 UiWindowState flushed = store.Load().State;
-                Assert.Equal((int)Math.Round(120 * scaleX), flushed.Left);
-                Assert.Equal((int)Math.Round(90 * scaleY), flushed.Top);
+                Assert.Equal((int)Math.Round(movedLeft * scaleX), flushed.Left);
+                Assert.Equal((int)Math.Round(movedTop * scaleY), flushed.Top);
                 Assert.Equal((int)Math.Round(900 * scaleX), flushed.Width);
                 Assert.Equal((int)Math.Round(650 * scaleY), flushed.Height);
                 Assert.Equal(["poe2", "general", "hc"], flushed.DismissedPlayerProfilePrompts);
 
-                window.Left = 140;
+                double finalLeft = movedLeft + 20;
+                window.Left = finalLeft;
                 PumpDispatcher();
                 window.Close();
 
                 UiWindowState closed = store.Load().State;
-                Assert.Equal((int)Math.Round(140 * scaleX), closed.Left);
+                Assert.Equal((int)Math.Round(finalLeft * scaleX), closed.Left);
                 Assert.Equal(["poe2", "general", "hc"], closed.DismissedPlayerProfilePrompts);
             }
             finally
@@ -502,11 +585,7 @@ public sealed class MainWindowWindowStateStaTests
             var window = new MainWindow(harness.Shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 PumpDispatcher();
 
@@ -556,11 +635,7 @@ public sealed class MainWindowWindowStateStaTests
             using var harness = new MainWindowStaTests.WindowHarness();
             var provider = new FakeWorkAreaProvider(new MonitorWorkArea(0, 0, 1920, 1080, true));
             var window = new MainWindow(harness.Shell, store, provider.GetWorkAreas);
-            window.WindowStartupLocation = WindowStartupLocation.Manual;
-            window.ShowInTaskbar = false;
-            window.ShowActivated = false;
-            window.Left = -32000;
-            window.Top = -32000;
+            TestWindowPlacement.PositionOnSecondaryMonitor(window);
             window.Width = 900;
             window.Height = 700;
             window.Show();

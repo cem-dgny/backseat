@@ -261,11 +261,8 @@ public sealed class ImageLightboxStaTests
                 Content = root,
                 Width = 900,
                 Height = 700,
-                WindowStartupLocation = WindowStartupLocation.Manual,
-                Left = -32000,
-                Top = -32000,
-                ShowInTaskbar = false,
             };
+            TestWindowPlacement.PositionOnSecondaryMonitor(window, allowActivation: true);
             try
             {
                 window.Show();

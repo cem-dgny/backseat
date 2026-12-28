@@ -191,6 +191,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         _character.InterviewRequested += OnCharacterInterviewRequested;
         _settings.Profiles.PersonalizeNewProfileRequested += OnProfilePersonalizeRequested;
         _settings.Profiles.DismissNewProfilePersonalizationRequested += OnProfileDismissRequested;
+        _settings.Updates.PropertyChanged += OnUpdatePropertyChanged;
         _live.PropertyChanged += OnLivePropertyChanged;
 
         _live.SetAdaptiveState(_adaptive);
@@ -381,6 +382,10 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     public string GuidesNavTag => _activeView == AppView.Guides ? "Active" : string.Empty;
 
     public string SettingsNavTag => _activeView == AppView.Settings ? "Active" : string.Empty;
+
+    public bool HasAvailableUpdate => _settings.Updates.IsUpdateAvailable;
+
+    public string SettingsNavToolTip => HasAvailableUpdate ? "Settings (Update available)" : "Settings";
 
     public bool MinimizeToTray => _snapshot.Ui?.MinimizeToTray == true;
 
@@ -714,6 +719,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         DetachOnboarding();
+        _settings.Updates.PropertyChanged -= OnUpdatePropertyChanged;
         _settings.Dispose();
         _live.Dispose();
         _subscription?.Dispose();
@@ -732,6 +738,16 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             || string.Equals(e.PropertyName, nameof(LiveViewModel.IsCompanionOpen), StringComparison.Ordinal))
         {
             OnPropertyChanged(nameof(CompanionOpen));
+        }
+    }
+
+    private void OnUpdatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || string.Equals(e.PropertyName, nameof(UpdateViewModel.IsUpdateAvailable), StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(HasAvailableUpdate));
+            OnPropertyChanged(nameof(SettingsNavToolTip));
         }
     }
 

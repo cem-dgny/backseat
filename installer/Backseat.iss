@@ -95,3 +95,10 @@ Name: "{autodesktop}\Backseat"; Filename: "{app}\Backseat.App.exe"; WorkingDir: 
 
 [Run]
 Filename: "{app}\Backseat.App.exe"; Description: "{cm:LaunchProgram,Backseat}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Backseat.App.exe"; Description: "{cm:LaunchProgram,Backseat}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifnotsilent; Check: ShouldRelaunchAfterSilent
+
+[Code]
+function ShouldRelaunchAfterSilent(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

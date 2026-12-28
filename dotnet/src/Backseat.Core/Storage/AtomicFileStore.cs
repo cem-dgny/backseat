@@ -10,6 +10,19 @@ namespace Backseat.Core.Storage;
 public sealed class AtomicFileStore : IAtomicFileStore
 {
     private static readonly int[] ReplaceBackoffMs = [50, 100, 200];
+    private readonly Action<int, Exception>? _onReplaceRetry;
+    private readonly Action<int>? _sleep;
+
+    public AtomicFileStore()
+        : this(null, null)
+    {
+    }
+
+    internal AtomicFileStore(Action<int, Exception>? onReplaceRetry = null, Action<int>? sleep = null)
+    {
+        _onReplaceRetry = onReplaceRetry;
+        _sleep = sleep;
+    }
 
     public void WriteText(string path, string content)
     {
@@ -61,7 +74,8 @@ public sealed class AtomicFileStore : IAtomicFileStore
                 }
                 catch (Exception ex) when (attempt < ReplaceBackoffMs.Length && ex is IOException or UnauthorizedAccessException)
                 {
-                    Thread.Sleep(ReplaceBackoffMs[attempt]);
+                    _onReplaceRetry?.Invoke(attempt, ex);
+                    (_sleep ?? Thread.Sleep)(ReplaceBackoffMs[attempt]);
                 }
             }
         }

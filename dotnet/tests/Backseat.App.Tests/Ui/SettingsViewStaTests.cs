@@ -733,12 +733,8 @@ public sealed class SettingsViewStaTests
                     Content = view,
                     Width = 900,
                     Height = 700,
-                    WindowStartupLocation = WindowStartupLocation.Manual,
-                    Left = -32000,
-                    Top = -32000,
-                    ShowInTaskbar = false,
-                    ShowActivated = false,
                 };
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
 
                 try
                 {
@@ -909,12 +905,8 @@ public sealed class SettingsViewStaTests
                     Content = view,
                     Width = 900,
                     Height = 700,
-                    WindowStartupLocation = WindowStartupLocation.Manual,
-                    Left = -32000,
-                    Top = -32000,
-                    ShowInTaskbar = false,
-                    ShowActivated = false,
                 };
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
 
                 void StartPending()
                 {
@@ -1394,12 +1386,8 @@ public sealed class SettingsViewStaTests
                     Content = view,
                     Width = 900,
                     Height = 700,
-                    WindowStartupLocation = WindowStartupLocation.Manual,
-                    Left = -32000,
-                    Top = -32000,
-                    ShowInTaskbar = false,
-                    ShowActivated = false,
                 };
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
 
                 try
                 {

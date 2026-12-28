@@ -39,11 +39,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
 
                 foreach ((string viewName, AppView view, Type viewType) in Views())
@@ -185,11 +181,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -256,11 +248,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -297,11 +285,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -363,11 +347,7 @@ public sealed class MainWindowStaTests
             var window = new HotkeyDiagnosticsWindow(new HotkeyDiagnostics(), TimeSpan.FromSeconds(30));
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -397,11 +377,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -448,11 +424,9 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(harness.Shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = true;
-                window.Left = -32000;
-                window.Top = -32000;
+                // WPF rejects Show() with ShowActivated=false when WindowState is Maximized
+                // (exercised by RestoreFromTray below), so keep activation enabled on the secondary monitor.
+                TestWindowPlacement.PositionOnSecondaryMonitor(window, allowActivation: true);
                 window.Show();
                 window.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
 
@@ -493,7 +467,10 @@ public sealed class MainWindowStaTests
     {
         StaTestApplication.RunOnSta(() =>
         {
-            var launcher = new HotkeyDiagnosticsLauncher();
+            var launcher = new HotkeyDiagnosticsLauncher
+            {
+                ConfigureWindow = window => TestWindowPlacement.PositionOnSecondaryMonitor(window),
+            };
             HotkeyDiagnosticsWindow? window = null;
             HashSet<HotkeyDiagnosticsWindow> existing = Application.Current!.Windows
                 .OfType<HotkeyDiagnosticsWindow>()
@@ -535,11 +512,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(harness.Shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
 
@@ -579,11 +552,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -624,11 +593,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 StaTestApplication.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
 
@@ -676,11 +641,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 StaTestApplication.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
 
@@ -745,11 +706,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -801,11 +758,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Width = VisualFixture.CompactWidth;
                 window.Height = VisualFixture.CompactHeight;
                 window.Show();
@@ -852,11 +805,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -923,11 +872,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
 
@@ -971,11 +916,7 @@ public sealed class MainWindowStaTests
             var window = new MainWindow(shell);
             try
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 window.UpdateLayout();
                 FrameworkElement initialContent = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
@@ -1021,11 +962,7 @@ public sealed class MainWindowStaTests
             {
                 // Simulate a 1024x768 CI runner where WPF clamps the top-level window
                 // below AdaptiveStateHelper.WideMinWidth (1100px) and below height 800.
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.MaxWidth = 1024;
                 window.MaxHeight = 768;
                 window.Width = 1024;

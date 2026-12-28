@@ -8,6 +8,8 @@ namespace Backseat.Windows.Tests.Input;
 
 public sealed class HotkeyListenerServiceTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     private const int F8 = 0x77;
     private const int F9 = 0x78;
     private const int F10 = 0x79;
@@ -642,7 +644,7 @@ public sealed class HotkeyListenerServiceTests
             Assert.True(listener.IsRunning);
 
             keys.Set(F11);
-            Assert.True(pressed.Wait(TimeSpan.FromSeconds(2)), "reloaded PTT binding did not fire");
+            Assert.True(pressed.Wait(SlowCiTimeout), "reloaded PTT binding did not fire");
             Assert.Equal([(PttMode.Vision, PttAction.Press)], ptt.Take(1).Select(e => (e.Mode, e.Action)));
             Assert.Single(ptt, e => e.Action == PttAction.Press);
         }
@@ -720,9 +722,9 @@ public sealed class HotkeyListenerServiceTests
 
         listener.Start();
         keys.Set(F9);
-        Assert.True(secondSawPress.Wait(TimeSpan.FromSeconds(2)), "polling thread did not deliver press");
+        Assert.True(secondSawPress.Wait(SlowCiTimeout), "polling thread did not deliver press");
         keys.Clear(F9);
-        Assert.True(secondSawRelease.Wait(TimeSpan.FromSeconds(2)), "polling thread died after callback error");
+        Assert.True(secondSawRelease.Wait(SlowCiTimeout), "polling thread died after callback error");
         Assert.True(listener.IsRunning);
     }
 
@@ -746,10 +748,10 @@ public sealed class HotkeyListenerServiceTests
 
         listener.Start();
         keys.Set(Ctrl, Shift, X);
-        Assert.True(sawAction.Wait(TimeSpan.FromSeconds(2)), "action event did not fire");
+        Assert.True(sawAction.Wait(SlowCiTimeout), "action event did not fire");
         keys.Clear(Ctrl, Shift, X);
         keys.Set(F9);
-        Assert.True(sawPttPress.Wait(TimeSpan.FromSeconds(2)), "polling thread died after action callback error");
+        Assert.True(sawPttPress.Wait(SlowCiTimeout), "polling thread died after action callback error");
         Assert.True(listener.IsRunning);
     }
 
@@ -767,35 +769,44 @@ public sealed class HotkeyListenerServiceTests
             if (evt.Action == PttAction.Press && Interlocked.Increment(ref callbackCount) == 1)
             {
                 pressEntered.Set();
-                releaseCallback.Wait(TimeSpan.FromSeconds(5));
+                releaseCallback.Wait(SlowCiTimeout);
             }
         };
 
-        listener.Start();
-        keys.Set(F9);
-        Assert.True(pressEntered.Wait(TimeSpan.FromSeconds(2)), "first PTT callback did not start");
+        try
+        {
+            listener.Start();
+            keys.Set(F9);
+            Assert.True(pressEntered.Wait(SlowCiTimeout), "first PTT callback did not start");
 
-        listener.Stop();
-        listener.Start();
-        keys.Mark();
-        releaseCallback.Set();
+            listener.Stop();
+            listener.Start();
+            keys.Mark();
+            releaseCallback.Set();
 
-        Assert.True(
-            SpinWait.SpinUntil(() => !listener.IsRunning, TimeSpan.FromSeconds(2)),
-            "blocked poller did not exit after its callback returned");
-        Thread.Sleep(150);
-        Assert.Equal(0, keys.DistinctThreadCount);
-        Assert.True(keys.MaxConcurrent <= 1, "two pollers called GetAsyncKeyState concurrently");
+            Assert.True(
+                SpinWait.SpinUntil(() => !listener.IsRunning, SlowCiTimeout),
+                "blocked poller did not exit after its callback returned");
+            Thread.Sleep(150);
+            Assert.Equal(0, keys.DistinctThreadCount);
+            Assert.True(keys.MaxConcurrent <= 1, "two pollers called GetAsyncKeyState concurrently");
 
-        keys.Clear(F9);
-        keys.Mark();
-        listener.Start();
-        Assert.True(listener.IsRunning);
-        Assert.True(SpinWait.SpinUntil(() => keys.Calls > 0, TimeSpan.FromSeconds(2)), "restarted poller did not poll");
-        Assert.True(keys.DistinctThreadCount <= 1);
-        Assert.True(keys.MaxConcurrent <= 1);
-        listener.Stop();
-        Assert.False(listener.IsRunning);
+            keys.Clear(F9);
+            keys.Mark();
+            listener.Start();
+            Assert.True(listener.IsRunning);
+            Assert.True(
+                SpinWait.SpinUntil(() => keys.Calls > 0, SlowCiTimeout),
+                "restarted poller did not poll");
+            Assert.True(keys.DistinctThreadCount <= 1);
+            Assert.True(keys.MaxConcurrent <= 1);
+            listener.Stop();
+            Assert.False(listener.IsRunning);
+        }
+        finally
+        {
+            releaseCallback.Set();
+        }
     }
 
     [Fact]
@@ -831,7 +842,7 @@ public sealed class HotkeyListenerServiceTests
             if (message.Contains("Hotkey PTT vision: press", StringComparison.Ordinal))
             {
                 pressLogEntered.Set();
-                allowPressLog.Wait(TimeSpan.FromSeconds(5));
+                allowPressLog.Wait(SlowCiTimeout);
             }
         });
         var order = new List<PttAction>();
@@ -845,11 +856,21 @@ public sealed class HotkeyListenerServiceTests
         };
         keys.Set(F9);
 
-        Task pollTask = Task.Run(() => listener.PollOnce(now: 1.0));
-        Assert.True(pressLogEntered.Wait(TimeSpan.FromSeconds(2)));
-        listener.Reload(new HotkeysConfig { PttVision = "F11", PttVoiceOnly = "" });
-        allowPressLog.Set();
-        await pollTask.WaitAsync(TimeSpan.FromSeconds(2));
+        Task pollTask = Task.Factory.StartNew(
+            () => listener.PollOnce(now: 1.0),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+        try
+        {
+            Assert.True(pressLogEntered.Wait(SlowCiTimeout), "press log was not entered");
+            listener.Reload(new HotkeysConfig { PttVision = "F11", PttVoiceOnly = "" });
+        }
+        finally
+        {
+            allowPressLog.Set();
+        }
+        await pollTask.WaitAsync(SlowCiTimeout);
 
         lock (order)
         {

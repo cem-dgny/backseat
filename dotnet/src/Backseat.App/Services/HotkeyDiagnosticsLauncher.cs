@@ -21,6 +21,8 @@ public sealed class HotkeyDiagnosticsLauncher : IHotkeyDiagnosticsLauncher, IDis
         _logger = logger ?? NullLogger.Instance;
     }
 
+    internal Action<HotkeyDiagnosticsWindow>? ConfigureWindow { get; init; }
+
     public void Show()
     {
         if (_window is { IsLoaded: true })
@@ -50,6 +52,7 @@ public sealed class HotkeyDiagnosticsLauncher : IHotkeyDiagnosticsLauncher, IDis
         _window = window;
         try
         {
+            ConfigureWindow?.Invoke(window);
             window.Show();
         }
         catch

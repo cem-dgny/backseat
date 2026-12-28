@@ -628,12 +628,9 @@ public sealed class BatchHUiTests
                 {
                     Width = 560,
                     Height = 800,
-                    ShowInTaskbar = false,
-                    ShowActivated = false,
-                    Left = -32000,
-                    Top = -32000,
                     Content = card,
                 };
+                TestWindowPlacement.PositionOnSecondaryMonitor(window);
                 window.Show();
                 try
                 {

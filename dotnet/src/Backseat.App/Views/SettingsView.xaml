@@ -2910,6 +2910,10 @@
                                 </Border>
                             </common:GroupedSectionControl>
 
+                            <settings:UpdateSectionControl x:Name="UpdatesSection"
+                                                           DataContext="{Binding Updates}"
+                                                           Margin="0,16,0,0" />
+
                             <Grid Margin="4,16,4,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />

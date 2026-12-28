@@ -23,6 +23,7 @@ using Backseat.Core.Security;
 using Backseat.Core.Sessions;
 using Backseat.Core.State;
 using Backseat.Core.Storage;
+using Backseat.Core.Updates;
 using Backseat.Speech;
 using Backseat.Speech.Kokoro;
 using Backseat.Speech.PocketTts;
@@ -155,6 +156,12 @@ public sealed class AppHostDependencies
     public GamePackImporter? GamePackImporter { get; init; }
 
     public GamePackRuntimeCoordinator? GamePackRuntimeCoordinator { get; init; }
+
+    public IAppUpdateService? AppUpdateService { get; init; }
+
+    public Action? RequestAppShutdown { get; init; }
+
+    public Action<Uri>? OpenExternalUri { get; init; }
 }
 
 /// <summary>
@@ -209,6 +216,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private readonly IDisposable? _profileSubscription;
     private readonly bool _ownsLogger;
     private readonly bool _ownsRpcServer;
+    private readonly bool _ownsUpdateService;
+    private readonly IAppUpdateService _updateService;
     private readonly Exception? _initError;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _packRuntimeSyncGate = new(1, 1);
@@ -999,6 +1008,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             clipboardWriteNotifier: Clipboard as IClipboardWriteNotifier,
             onGearAutoCaptureStateChanged: () => _clipboardAutoStage.NotifyConfigChanged(),
             clock: clock);
+        _updateService = deps.AppUpdateService ?? new AppUpdateService(
+            currentVersionOverride: SemVer.GetCurrentAppVersion(typeof(AppHost).Assembly));
+        _ownsUpdateService = deps.AppUpdateService is null;
+        Action requestAppShutdown = deps.RequestAppShutdown ?? RequestDefaultAppShutdown;
+
         var settingsVm = new SettingsViewModel(
             Dispatcher,
             _toasts,
@@ -1029,7 +1043,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             gamePackStore: GamePackStore,
             gamePackImporter: GamePackImporter,
             gamePackRuntime: GamePackRuntime,
-            onPackRuntimeChanged: NotifyPackRuntimeChanged);
+            onPackRuntimeChanged: NotifyPackRuntimeChanged,
+            updateService: _updateService,
+            requestAppShutdown: requestAppShutdown,
+            openExternalUri: deps.OpenExternalUri,
+            clock: clock);
         settingsVmRef = settingsVm;
         shellRef = new ShellViewModel(
             Dispatcher,
@@ -2065,6 +2083,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     public IVoiceActivityDetector VoiceActivityDetector { get; }
 
+    public IAppUpdateService UpdateService => _updateService;
+
     public string? MemoryToken { get; }
 
     public string? MemCliPath { get; }
@@ -2182,6 +2202,42 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Logger.Warn("controller", "Controller hotkey service failed to start", ex);
+        }
+
+        BeginStartupUpdateCheck();
+    }
+
+    private void BeginStartupUpdateCheck()
+    {
+        CancellationToken hostToken = _lifetime.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Shell.Settings.Updates.RunStartupCheckIfDueAsync(hostToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (hostToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("updates", "Startup update check failed silently", ex);
+            }
+        }, CancellationToken.None);
+    }
+
+    private void RequestDefaultAppShutdown()
+    {
+        try
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                Application.Current?.Shutdown();
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("updates", "Could not schedule graceful shutdown for update", ex);
         }
     }
 
@@ -2372,6 +2428,10 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
         await DisposeUiResourceAsync(() => _onboarding.Dispose(), "onboarding").ConfigureAwait(false);
         await DisposeUiResourceAsync(() => Shell.Dispose(), "shell").ConfigureAwait(false);
+        if (_ownsUpdateService)
+        {
+            DisposeQuietly(_updateService, "app update service");
+        }
         await DisposeUiResourceAsync(
             () => DisposeQuietly(HotkeyDiagnostics, "hotkey diagnostics"),
             "hotkey diagnostics").ConfigureAwait(false);

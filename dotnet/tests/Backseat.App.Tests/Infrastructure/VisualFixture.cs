@@ -31,17 +31,24 @@ public static class VisualFixture
             Visual renderTarget = element;
             if (element is Window window)
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.ShowInTaskbar = false;
-                window.ShowActivated = false;
-                window.Left = -32000;
-                window.Top = -32000;
-                window.Width = width;
-                window.Height = height;
                 if (!window.IsVisible)
                 {
+                    TestWindowPlacement.PositionOnSecondaryMonitor(window);
+                    window.Width = width;
+                    window.Height = height;
                     window.Show();
                     openedWindow = true;
+                }
+                else
+                {
+                    if (TestWindowPlacement.TryGetSecondaryWorkAreaPixels(out _)
+                        && !TestWindowPlacement.IsWindowOnNonPrimaryMonitor(window))
+                    {
+                        TestWindowPlacement.PositionOnSecondaryMonitor(window);
+                    }
+
+                    window.Width = width;
+                    window.Height = height;
                 }
 
                 window.UpdateLayout();

@@ -7,7 +7,6 @@ using Backseat.App.Tests.Infrastructure;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.Core.Contracts;
-using Backseat.Windows.Capture;
 using Xunit;
 
 namespace Backseat.App.Tests.Ui;
@@ -708,22 +707,14 @@ public sealed class LiveChatHistoryWindowingTests
 
     private static Window CreateTestWindow(FrameworkElement content, double width, double height)
     {
-        MonitorInfo? secondary = new MonitorLocator()
-            .EnumerateMonitors()
-            .FirstOrDefault(monitor => !monitor.IsPrimary);
-        double left = secondary is not null ? secondary.Left + 40 : -32000;
-        double top = secondary is not null ? secondary.Top + 40 : -32000;
-        return new Window
+        var window = new Window
         {
             Content = content,
             Width = width,
             Height = height,
-            WindowStartupLocation = WindowStartupLocation.Manual,
-            Left = left,
-            Top = top,
-            ShowInTaskbar = false,
-            ShowActivated = false,
         };
+        TestWindowPlacement.PositionOnSecondaryMonitor(window);
+        return window;
     }
 
     private static void PumpDispatcher()

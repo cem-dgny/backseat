@@ -8,6 +8,8 @@ namespace Backseat.Windows.Tests.Audio;
 
 public sealed class WasapiRecorderTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public void PreRoll_counts_toward_max_record_duration()
     {
@@ -296,27 +298,35 @@ public sealed class WasapiRecorderTests
         var stream = new FakeCaptureStream(NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(16000, 1));
         var factory = new FakeCaptureStreamFactory(stream);
         using var recorder = new WasapiRecorder(config, streams: factory);
-        using var entered = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
         recorder.FrameCaptured += _ =>
         {
-            entered.Set();
-            release.Wait(TimeSpan.FromSeconds(5));
+            entered.TrySetResult(true);
+            release.Wait(SlowCiTimeout);
         };
         recorder.StartStream();
         recorder.BeginRecording();
 
-        Task emitTask = Task.Run(() => stream.Emit(AudioTestSignal.MonoFloatBlock(0.1f)));
+        Task emitTask = Task.Factory.StartNew(
+            () => stream.Emit(AudioTestSignal.MonoFloatBlock(0.1f)),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
         try
         {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(2)), "frame callback was not invoked");
-            Task<float[]> endTask = Task.Run(recorder.EndRecording);
-            await endTask.WaitAsync(TimeSpan.FromSeconds(2));
+            await entered.Task.WaitAsync(SlowCiTimeout);
+            Task<float[]> endTask = Task.Factory.StartNew(
+                recorder.EndRecording,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+            await endTask.WaitAsync(SlowCiTimeout);
         }
         finally
         {
             release.Set();
-            await emitTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await emitTask.WaitAsync(SlowCiTimeout);
         }
     }
 
