@@ -21,8 +21,14 @@ public enum GearAutoCaptureStatusKind
 public sealed class GearSlotItemViewModel : ObservableObject
 {
     private bool _isRecentlyUpdated;
+    private bool _isPinned;
+    private bool _isHovered;
 
-    public GearSlotItemViewModel(GearSlotInfo source, bool showGroupHeader, bool isRecentlyUpdated = false)
+    public GearSlotItemViewModel(
+        GearSlotInfo source,
+        bool showGroupHeader,
+        bool isRecentlyUpdated = false,
+        bool isPlaceholder = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         Slot = source.Slot;
@@ -38,7 +44,16 @@ public sealed class GearSlotItemViewModel : ObservableObject
         RawText = source.RawText ?? string.Empty;
         SummaryLines = source.SummaryLines ?? [];
         ShowGroupHeader = showGroupHeader;
+        IsPlaceholder = isPlaceholder;
         _isRecentlyUpdated = isRecentlyUpdated;
+
+        VisualKind = ComputeVisualKind(Slot, Occupied, Rarity);
+        IconKey = ComputeIconKey(Slot);
+        SetBadge = ComputeSetBadge(Slot);
+        ShortSlotLabel = ComputeShortSlotLabel(Slot);
+        ShortName = ComputeShortName(Slot, Occupied, Name);
+        StatSummary = Occupied ? ComputeStatSummary(SummaryLines) : string.Empty;
+        (ImplicitLine, ModLines) = SplitMods(SummaryLines);
     }
 
     public string Slot { get; }
@@ -48,6 +63,8 @@ public sealed class GearSlotItemViewModel : ObservableObject
     public string GroupLabel { get; }
 
     public bool ShowGroupHeader { get; }
+
+    public bool IsPlaceholder { get; }
 
     public bool Occupied { get; }
 
@@ -62,6 +79,28 @@ public sealed class GearSlotItemViewModel : ObservableObject
     public string RawText { get; }
 
     public IReadOnlyList<string> SummaryLines { get; }
+
+    public string VisualKind { get; }
+
+    public string IconKey { get; }
+
+    public string SetBadge { get; }
+
+    public bool HasSetBadge => SetBadge.Length > 0;
+
+    public string ShortSlotLabel { get; }
+
+    public string ShortName { get; }
+
+    public string StatSummary { get; }
+
+    public bool HasStatSummary => Occupied && StatSummary.Length > 0;
+
+    public string ImplicitLine { get; }
+
+    public bool HasImplicitLine => ImplicitLine.Length > 0;
+
+    public IReadOnlyList<string> ModLines { get; }
 
     public string DisplayName => Occupied
         ? (string.IsNullOrWhiteSpace(Name) ? "Saved item" : Name)
@@ -80,6 +119,236 @@ public sealed class GearSlotItemViewModel : ObservableObject
     {
         get => _isRecentlyUpdated;
         internal set => SetProperty(ref _isRecentlyUpdated, value);
+    }
+
+    public bool IsPinned
+    {
+        get => _isPinned;
+        internal set => SetProperty(ref _isPinned, value);
+    }
+
+    public bool IsHovered
+    {
+        get => _isHovered;
+        internal set => SetProperty(ref _isHovered, value);
+    }
+
+    private static string ComputeVisualKind(string slot, bool occupied, string rarity)
+    {
+        if (!occupied)
+        {
+            return "Empty";
+        }
+
+        if (string.Equals(slot, "Life Flask", StringComparison.OrdinalIgnoreCase))
+        {
+            return "LifeFlask";
+        }
+
+        if (string.Equals(slot, "Mana Flask", StringComparison.OrdinalIgnoreCase))
+        {
+            return "ManaFlask";
+        }
+
+        return rarity.Trim().ToLowerInvariant() switch
+        {
+            "unique" => "Unique",
+            "rare" => "Rare",
+            "magic" => "Magic",
+            _ => "Normal",
+        };
+    }
+
+    private static string ComputeIconKey(string slot)
+    {
+        return slot.Trim().ToLowerInvariant() switch
+        {
+            "weapon" or "weapon swap" => "IconSlotWeapon",
+            "offhand" or "offhand swap" => "IconSlotOffhand",
+            "helm" or "helmet" => "IconSlotHelmet",
+            "body armour" or "body" => "IconSlotBody",
+            "amulet" => "IconSlotAmulet",
+            "ring 1" or "ring 2" or "ring" => "IconSlotRing",
+            "gloves" => "IconSlotGloves",
+            "boots" => "IconSlotBoots",
+            "belt" => "IconSlotBelt",
+            "life flask" or "mana flask" => "IconSlotFlask",
+            "charm 1" or "charm 2" or "charm 3" or "charm" => "IconSlotCharm",
+            _ => "IconGear",
+        };
+    }
+
+    private static string ComputeSetBadge(string slot)
+    {
+        return slot switch
+        {
+            "Weapon" or "Offhand" => "I",
+            "Weapon Swap" or "Offhand Swap" => "II",
+            _ => string.Empty,
+        };
+    }
+
+    private static string ComputeShortSlotLabel(string slot)
+    {
+        return slot switch
+        {
+            "Charm 1" => "C1",
+            "Charm 2" => "C2",
+            "Charm 3" => "C3",
+            _ => slot,
+        };
+    }
+
+    private static string ComputeShortName(string slot, bool occupied, string name)
+    {
+        if (!occupied)
+        {
+            return "Empty";
+        }
+
+        string trimmed = string.IsNullOrWhiteSpace(name) ? slot : name.Trim();
+        if (slot.StartsWith("Charm", StringComparison.OrdinalIgnoreCase)
+            && trimmed.EndsWith(" Charm", StringComparison.OrdinalIgnoreCase)
+            && trimmed.Length > 6)
+        {
+            return trimmed[..^6].Trim();
+        }
+
+        return trimmed;
+    }
+
+    private static string ComputeStatSummary(IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        string? fallback = null;
+        foreach (string rawLine in lines)
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0
+                || line.StartsWith("Quality:", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("Sockets:", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("Stack Size:", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("Charges:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string compact = ShortenStatLine(line);
+            if (line.Contains("to Level of all", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Movement Speed", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Attack Speed", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Cast Speed", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("to maximum Life", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("to all Elemental Resistances", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Resistance", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("to Spirit", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Recovers ", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Evasion Rating:", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Armour:", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("Energy Shield:", StringComparison.OrdinalIgnoreCase))
+            {
+                return compact;
+            }
+
+            fallback ??= compact;
+        }
+
+        return fallback ?? ShortenStatLine(lines[0].Trim());
+    }
+
+    private static string ShortenStatLine(string line)
+    {
+        string result = line
+            .Replace(" (implicit)", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("to maximum Life", "Life", StringComparison.OrdinalIgnoreCase)
+            .Replace("to maximum Mana", "Mana", StringComparison.OrdinalIgnoreCase)
+            .Replace("to all Elemental Resistances", "All Res", StringComparison.OrdinalIgnoreCase)
+            .Replace("to Fire Resistance", "Fire Res", StringComparison.OrdinalIgnoreCase)
+            .Replace("to Cold Resistance", "Cold Res", StringComparison.OrdinalIgnoreCase)
+            .Replace("to Lightning Resistance", "Light Res", StringComparison.OrdinalIgnoreCase)
+            .Replace("to Chaos Resistance", "Chaos Res", StringComparison.OrdinalIgnoreCase)
+            .Replace("increased Movement Speed", "Move Spd", StringComparison.OrdinalIgnoreCase)
+            .Replace("increased Attack Speed", "Atk Spd", StringComparison.OrdinalIgnoreCase)
+            .Replace("increased Cast Speed", "Cast Spd", StringComparison.OrdinalIgnoreCase)
+            .Replace("increased Critical Hit Chance", "Crit", StringComparison.OrdinalIgnoreCase)
+            .Replace("to Level of all ", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("Spell Skills", "Spells", StringComparison.OrdinalIgnoreCase)
+            .Replace("Projectile Skills", "Proj", StringComparison.OrdinalIgnoreCase)
+            .Replace("Evasion Rating: ", "EV ", StringComparison.OrdinalIgnoreCase)
+            .Replace("Energy Shield: ", "ES ", StringComparison.OrdinalIgnoreCase)
+            .Replace("Armour: ", "AR ", StringComparison.OrdinalIgnoreCase)
+            .Replace("to Spirit", "Spirit", StringComparison.OrdinalIgnoreCase);
+
+        if (result.StartsWith("Recovers ", StringComparison.OrdinalIgnoreCase))
+        {
+            int overIdx = result.IndexOf(" over ", StringComparison.OrdinalIgnoreCase);
+            if (overIdx > 9)
+            {
+                result = result[9..overIdx].Trim();
+            }
+        }
+
+        return result.Length > 26 ? result[..25].TrimEnd() + "..." : result;
+    }
+
+    private static (string Implicit, IReadOnlyList<string> Mods) SplitMods(IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 0)
+        {
+            return (string.Empty, []);
+        }
+
+        int implicitIdx = -1;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (lines[i].Contains("(implicit)", StringComparison.OrdinalIgnoreCase))
+            {
+                implicitIdx = i;
+                break;
+            }
+        }
+
+        if (implicitIdx < 0 && lines.Count > 1 && LooksLikeHeaderStat(lines[0]))
+        {
+            implicitIdx = 0;
+        }
+
+        if (implicitIdx < 0)
+        {
+            return (string.Empty, lines);
+        }
+
+        string imp = lines[implicitIdx]
+            .Replace(" (implicit)", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Trim();
+        var mods = new List<string>(lines.Count - 1);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (i != implicitIdx)
+            {
+                mods.Add(lines[i]);
+            }
+        }
+
+        return (imp, mods);
+    }
+
+    private static bool LooksLikeHeaderStat(string line)
+    {
+        return line.StartsWith("Evasion", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Armour", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Energy Shield", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Physical Damage:", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Critical Hit Chance:", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Attacks per Second:", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Recovers ", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Used when", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Sockets:", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("Quality:", StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -125,6 +394,44 @@ public sealed class GearViewModel : ObservableObject, IDisposable
         .OrderByDescending(static slot => slot.Length)
         .ToArray();
 
+    private static readonly (string Key, string Group, string? Alias)[] PaperDollSlotSpecs =
+    [
+        ("Weapon", "equipment", null),
+        ("Offhand", "equipment", null),
+        ("Helm", "equipment", "Helmet"),
+        ("Body Armour", "equipment", null),
+        ("Amulet", "equipment", null),
+        ("Ring 1", "equipment", null),
+        ("Ring 2", "equipment", null),
+        ("Gloves", "equipment", null),
+        ("Belt", "equipment", null),
+        ("Boots", "equipment", null),
+        ("Life Flask", "flasks_charms", null),
+        ("Mana Flask", "flasks_charms", null),
+        ("Charm 1", "flasks_charms", null),
+        ("Charm 2", "flasks_charms", null),
+        ("Charm 3", "flasks_charms", null),
+    ];
+
+    private static readonly string[] CompactSlotOrder =
+    [
+        "Weapon",
+        "Offhand",
+        "Helm",
+        "Body Armour",
+        "Amulet",
+        "Ring 1",
+        "Ring 2",
+        "Gloves",
+        "Belt",
+        "Boots",
+        "Life Flask",
+        "Mana Flask",
+        "Charm 1",
+        "Charm 2",
+        "Charm 3",
+    ];
+
     private readonly IUiDispatcher _dispatcher;
     private readonly ToastService _toasts;
     private readonly IOrchestrator _orchestrator;
@@ -148,10 +455,31 @@ public sealed class GearViewModel : ObservableObject, IDisposable
     private readonly RelayCommand _toggleRawCommand;
     private readonly RelayCommand _toggleAutoCaptureCommand;
     private readonly RelayCommand _dismissAutoCaptureStatusCommand;
+    private readonly RelayCommand<object?> _selectSlotCommand;
     private readonly object _autoCaptureGate = new();
     private readonly SemaphoreSlim _autoCaptureProcessGate = new(1, 1);
     private bool _updatingSlots;
     private GearSlotItemViewModel? _selectedSlotItem;
+    private GearSlotItemViewModel? _hoveredSlot;
+    private GearSlotItemViewModel _weaponSlot = null!;
+    private GearSlotItemViewModel _offhandSlot = null!;
+    private GearSlotItemViewModel _helmSlot = null!;
+    private GearSlotItemViewModel _bodyArmourSlot = null!;
+    private GearSlotItemViewModel _amuletSlot = null!;
+    private GearSlotItemViewModel _ring1Slot = null!;
+    private GearSlotItemViewModel _ring2Slot = null!;
+    private GearSlotItemViewModel _glovesSlot = null!;
+    private GearSlotItemViewModel _beltSlot = null!;
+    private GearSlotItemViewModel _bootsSlot = null!;
+    private GearSlotItemViewModel _lifeFlaskSlot = null!;
+    private GearSlotItemViewModel _manaFlaskSlot = null!;
+    private GearSlotItemViewModel _charm1Slot = null!;
+    private GearSlotItemViewModel _charm2Slot = null!;
+    private GearSlotItemViewModel _charm3Slot = null!;
+    private GearSlotItemViewModel[] _paperDollSlots = [];
+    private IReadOnlyList<GearSlotItemViewModel> _overflowSlots = [];
+    private IReadOnlyList<GearSlotItemViewModel> _compactSlots = [];
+    private bool _hasOverflowSlots;
     private bool _isRawExpanded;
     private bool _isConfirmingClearAll;
     private bool _isPoe2Profile = true;
@@ -216,6 +544,9 @@ public sealed class GearViewModel : ObservableObject, IDisposable
             () => CanUndoAutoCapture,
             HandleCommandError);
         _dismissAutoCaptureStatusCommand = new RelayCommand(DismissAutoCaptureStatus);
+        _selectSlotCommand = new RelayCommand<object?>(ExecuteSelectSlotCommand);
+
+        RebuildPaperDollCache();
 
         if (_clipboardWatcher is not null)
         {
@@ -254,6 +585,186 @@ public sealed class GearViewModel : ObservableObject, IDisposable
     public string? SelectedSlot => _selectedSlotItem?.Slot;
 
     public GearSlotItemViewModel? SelectedDetail => _selectedSlotItem;
+
+    public GearSlotItemViewModel? PinnedSlot => _selectedSlotItem;
+
+    public GearSlotItemViewModel? HoveredSlot => _hoveredSlot;
+
+    public GearSlotItemViewModel? InspectedSlot => _hoveredSlot ?? _selectedSlotItem;
+
+    public bool IsPeeking => _hoveredSlot is not null && !ReferenceEquals(_hoveredSlot, _selectedSlotItem);
+
+    public string InspectorBadgeText => InspectedSlot is null ? string.Empty : (IsPeeking ? "Peeking" : "Pinned");
+
+    public bool HasInspectorBadge => InspectedSlot is not null;
+
+    public GearSlotItemViewModel WeaponSlot => _weaponSlot;
+
+    public GearSlotItemViewModel OffhandSlot => _offhandSlot;
+
+    public GearSlotItemViewModel HelmSlot => _helmSlot;
+
+    public GearSlotItemViewModel BodyArmourSlot => _bodyArmourSlot;
+
+    public GearSlotItemViewModel AmuletSlot => _amuletSlot;
+
+    public GearSlotItemViewModel Ring1Slot => _ring1Slot;
+
+    public GearSlotItemViewModel Ring2Slot => _ring2Slot;
+
+    public GearSlotItemViewModel GlovesSlot => _glovesSlot;
+
+    public GearSlotItemViewModel BeltSlot => _beltSlot;
+
+    public GearSlotItemViewModel BootsSlot => _bootsSlot;
+
+    public GearSlotItemViewModel LifeFlaskSlot => _lifeFlaskSlot;
+
+    public GearSlotItemViewModel ManaFlaskSlot => _manaFlaskSlot;
+
+    public GearSlotItemViewModel Charm1Slot => _charm1Slot;
+
+    public GearSlotItemViewModel Charm2Slot => _charm2Slot;
+
+    public GearSlotItemViewModel Charm3Slot => _charm3Slot;
+
+    public IReadOnlyList<GearSlotItemViewModel> OverflowSlots => _overflowSlots;
+
+    public bool HasOverflowSlots => _hasOverflowSlots;
+
+    public IReadOnlyList<GearSlotItemViewModel> CompactSlots => _compactSlots;
+
+    public bool InspectorIsOccupied => InspectedSlot?.Occupied == true;
+
+    public bool ShowInspectorEmpty => !InspectorIsOccupied;
+
+    public string InspectorSlotLabel => InspectedSlot?.Slot ?? string.Empty;
+
+    public string InspectorDisplayName
+    {
+        get
+        {
+            GearSlotItemViewModel? item = InspectedSlot;
+            if (item is null)
+            {
+                return string.Empty;
+            }
+
+            if (!item.Occupied)
+            {
+                return "Empty";
+            }
+
+            return string.IsNullOrWhiteSpace(item.Name) ? "Unnamed item" : item.Name;
+        }
+    }
+
+    public string InspectorRarity => InspectedSlot?.Rarity ?? string.Empty;
+
+    public string InspectorVisualKind => InspectedSlot?.VisualKind ?? "Empty";
+
+    public string InspectorIconKey => InspectedSlot?.IconKey ?? "IconGear";
+
+    public string InspectorSubtitle
+    {
+        get
+        {
+            GearSlotItemViewModel? item = InspectedSlot;
+            if (item is null)
+            {
+                return string.Empty;
+            }
+
+            if (!item.Occupied)
+            {
+                return item.Slot;
+            }
+
+            string baseType = item.BaseType.Trim();
+            if (baseType.Length > 0)
+            {
+                return baseType;
+            }
+
+            return item.ItemClass.Length > 0
+                ? $"{item.ItemClass} · {item.Slot}"
+                : item.Slot;
+        }
+    }
+
+    public string InspectorMetaLine
+    {
+        get
+        {
+            GearSlotItemViewModel? item = InspectedSlot;
+            if (item is null || !item.Occupied)
+            {
+                return string.Empty;
+            }
+
+            return item.BaseType.Trim().Length > 0 && item.ItemClass.Length > 0
+                ? $"{item.ItemClass} · {item.Slot}"
+                : string.Empty;
+        }
+    }
+
+    public bool HasInspectorMeta => InspectorMetaLine.Length > 0;
+
+    public string InspectorImplicitLine => InspectedSlot?.ImplicitLine ?? string.Empty;
+
+    public bool HasInspectorImplicit => InspectorIsOccupied && InspectorImplicitLine.Length > 0;
+
+    public IReadOnlyList<string> InspectorModLines => InspectedSlot?.ModLines ?? [];
+
+    public bool HasInspectorModLines => InspectorIsOccupied && InspectorModLines.Count > 0;
+
+    public bool HasNoInspectorMods => InspectorIsOccupied && !HasInspectorImplicit && !HasInspectorModLines;
+
+    public string InspectorRawText => InspectedSlot?.RawText ?? string.Empty;
+
+    public bool HasInspectorRawText => InspectorIsOccupied && InspectorRawText.Trim().Length > 0;
+
+    public bool ShowInspectorRawText => !IsPeeking && IsRawExpanded && HasInspectorRawText;
+
+    public bool ShowInspectorActions => InspectorIsOccupied && !IsPeeking;
+
+    public bool ShowInspectorPeekHint => InspectorIsOccupied && IsPeeking;
+
+    public bool InspectorShowSlotChip => InspectedSlot is not null;
+
+    public string InspectorSlotChipText => InspectedSlot?.Slot ?? string.Empty;
+
+    public string InspectorOnboardingHeading
+    {
+        get
+        {
+            GearSlotItemViewModel? item = InspectedSlot;
+            if (item is null)
+            {
+                return OccupiedCount > 0 ? "Select an equipped slot" : "No gear saved yet";
+            }
+
+            return $"Nothing saved for {item.Slot} yet";
+        }
+    }
+
+    public string InspectorOnboardingLead
+    {
+        get
+        {
+            GearSlotItemViewModel? item = InspectedSlot;
+            if (item is null)
+            {
+                return OccupiedCount > 0
+                    ? "Hover any slot to peek its stats, or click to pin it here."
+                    : "Save what you are wearing so Backseat can judge upgrades against it.";
+            }
+
+            return item.IsSwap
+                ? "Save what you use on weapon set 2 so Backseat can compare swaps too."
+                : "Hover an item in Path of Exile 2 and press Ctrl+C (or sync from PoB2) to populate this slot.";
+        }
+    }
 
     public IReadOnlyList<GearGroupViewModel> Groups
     {
@@ -400,6 +911,7 @@ public sealed class GearViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _isRawExpanded, value))
             {
                 OnPropertyChanged(nameof(ShowRawText));
+                OnPropertyChanged(nameof(ShowInspectorRawText));
                 OnPropertyChanged(nameof(RawChevronIcon));
             }
         }
@@ -537,6 +1049,8 @@ public sealed class GearViewModel : ObservableObject, IDisposable
 
     public ICommand DismissAutoCaptureStatusCommand => _dismissAutoCaptureStatusCommand;
 
+    public ICommand SelectSlotCommand => _selectSlotCommand;
+
     public event Action<GearSlotItemViewModel>? SlotSelectionRequested;
 
     public event Action<string?>? SelectionChanged;
@@ -577,6 +1091,9 @@ public sealed class GearViewModel : ObservableObject, IDisposable
             }
 
             _selectedSlotItem = match;
+            _hoveredSlot = null;
+            RebuildPaperDollCache();
+            SyncPinHoverFlags();
             bool rawUnchanged = match is not null
                 && string.Equals(match.RawText, previousRawText, StringComparison.Ordinal);
             IsConfirmingClearAll = false;
@@ -652,6 +1169,12 @@ public sealed class GearViewModel : ObservableObject, IDisposable
         {
             SetSelected(match, resetRaw: true, notifySelection: true);
         }
+        else if (_hoveredSlot is not null)
+        {
+            _hoveredSlot = null;
+            SyncPinHoverFlags();
+            NotifyInspectorChanged();
+        }
 
         if (scrollIntoView)
         {
@@ -659,6 +1182,18 @@ public sealed class GearViewModel : ObservableObject, IDisposable
         }
 
         return true;
+    }
+
+    public void SetHoveredSlot(GearSlotItemViewModel? slot)
+    {
+        if (ReferenceEquals(_hoveredSlot, slot))
+        {
+            return;
+        }
+
+        _hoveredSlot = slot;
+        SyncPinHoverFlags();
+        NotifyInspectorChanged();
     }
 
     public Task AskAboutItemAsync()
@@ -1538,6 +2073,8 @@ public sealed class GearViewModel : ObservableObject, IDisposable
     private void SetSelected(GearSlotItemViewModel? item, bool resetRaw, bool notifySelection)
     {
         _selectedSlotItem = item;
+        _hoveredSlot = null;
+        SyncPinHoverFlags();
         if (resetRaw)
         {
             IsRawExpanded = false;
@@ -1548,12 +2085,230 @@ public sealed class GearViewModel : ObservableObject, IDisposable
             IsConfirmingClearAll = false;
         }
 
-        NotifyAll();
+        NotifySelectionChanged();
         RefreshCommands();
         if (notifySelection)
         {
             SelectionChanged?.Invoke(item?.Slot);
         }
+    }
+
+    private void ExecuteSelectSlotCommand(object? parameter)
+    {
+        switch (parameter)
+        {
+            case GearSlotItemViewModel slotVm:
+                if (Slots.Contains(slotVm))
+                {
+                    SetSelected(slotVm, resetRaw: true, notifySelection: true);
+                }
+                else if (slotVm.IsPlaceholder)
+                {
+                    SetSelected(slotVm, resetRaw: true, notifySelection: false);
+                }
+                else
+                {
+                    SelectSlot(slotVm.Slot, scrollIntoView: false);
+                }
+
+                break;
+            case string slotName:
+                SelectSlot(slotName, scrollIntoView: false);
+                break;
+        }
+    }
+
+    private void RebuildPaperDollCache()
+    {
+        var byKey = new Dictionary<string, GearSlotItemViewModel>(PaperDollSlotSpecs.Length, StringComparer.OrdinalIgnoreCase);
+        var resolved = new List<GearSlotItemViewModel>(PaperDollSlotSpecs.Length);
+        var matchedRefs = new HashSet<GearSlotItemViewModel>(ReferenceEqualityComparer.Instance);
+
+        foreach ((string key, string group, string? alias) in PaperDollSlotSpecs)
+        {
+            GearSlotItemViewModel slot = ResolvePaperDollSlot(key, group, alias);
+            byKey[key] = slot;
+            resolved.Add(slot);
+            if (!slot.IsPlaceholder)
+            {
+                matchedRefs.Add(slot);
+            }
+        }
+
+        _weaponSlot = byKey["Weapon"];
+        _offhandSlot = byKey["Offhand"];
+        _helmSlot = byKey["Helm"];
+        _bodyArmourSlot = byKey["Body Armour"];
+        _amuletSlot = byKey["Amulet"];
+        _ring1Slot = byKey["Ring 1"];
+        _ring2Slot = byKey["Ring 2"];
+        _glovesSlot = byKey["Gloves"];
+        _beltSlot = byKey["Belt"];
+        _bootsSlot = byKey["Boots"];
+        _lifeFlaskSlot = byKey["Life Flask"];
+        _manaFlaskSlot = byKey["Mana Flask"];
+        _charm1Slot = byKey["Charm 1"];
+        _charm2Slot = byKey["Charm 2"];
+        _charm3Slot = byKey["Charm 3"];
+        _paperDollSlots = resolved.ToArray();
+
+        var overflow = new List<GearSlotItemViewModel>();
+        foreach (GearSlotItemViewModel slot in Slots)
+        {
+            if (!matchedRefs.Contains(slot))
+            {
+                overflow.Add(slot);
+            }
+        }
+
+        _overflowSlots = overflow;
+        _hasOverflowSlots = overflow.Count > 0;
+
+        var compact = new List<GearSlotItemViewModel>(CompactSlotOrder.Length + overflow.Count);
+        foreach (string name in CompactSlotOrder)
+        {
+            GearSlotItemViewModel slot = byKey[name];
+            if (slot.IsPlaceholder && (name == "Charm 2" || name == "Charm 3"))
+            {
+                continue;
+            }
+
+            compact.Add(slot);
+        }
+
+        compact.AddRange(overflow);
+        _compactSlots = compact;
+    }
+
+    private GearSlotItemViewModel ResolvePaperDollSlot(string primaryName, string group, string? alternateName = null)
+    {
+        GearSlotItemViewModel? occupiedMatch = null;
+        GearSlotItemViewModel? emptyMatch = null;
+        foreach (GearSlotItemViewModel slot in Slots)
+        {
+            bool matches = string.Equals(slot.Slot, primaryName, StringComparison.OrdinalIgnoreCase)
+                || (alternateName is not null && string.Equals(slot.Slot, alternateName, StringComparison.OrdinalIgnoreCase));
+            if (!matches)
+            {
+                continue;
+            }
+
+            if (slot.Occupied)
+            {
+                occupiedMatch ??= slot;
+                if (string.Equals(slot.Slot, primaryName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return slot;
+                }
+            }
+            else
+            {
+                emptyMatch ??= slot;
+            }
+        }
+
+        if (occupiedMatch is not null)
+        {
+            return occupiedMatch;
+        }
+
+        if (emptyMatch is not null)
+        {
+            return emptyMatch;
+        }
+
+        return new GearSlotItemViewModel(
+            new GearSlotInfo
+            {
+                Slot = primaryName,
+                Group = group,
+                Occupied = false,
+            },
+            showGroupHeader: false,
+            isPlaceholder: true);
+    }
+
+    private void SyncPinHoverFlags()
+    {
+        foreach (GearSlotItemViewModel slot in Slots)
+        {
+            slot.IsPinned = ReferenceEquals(slot, _selectedSlotItem);
+            slot.IsHovered = ReferenceEquals(slot, _hoveredSlot);
+        }
+
+        foreach (GearSlotItemViewModel slot in _paperDollSlots)
+        {
+            if (slot.IsPlaceholder)
+            {
+                slot.IsPinned = ReferenceEquals(slot, _selectedSlotItem);
+                slot.IsHovered = ReferenceEquals(slot, _hoveredSlot);
+            }
+        }
+    }
+
+    private void NotifySelectionChanged()
+    {
+        OnPropertyChanged(nameof(SelectedSlotItem));
+        OnPropertyChanged(nameof(SelectedSlot));
+        OnPropertyChanged(nameof(SelectedDetail));
+        OnPropertyChanged(nameof(PinnedSlot));
+        OnPropertyChanged(nameof(IsSelectedOccupied));
+        OnPropertyChanged(nameof(ShowOnboarding));
+        OnPropertyChanged(nameof(OnboardingHeading));
+        OnPropertyChanged(nameof(OnboardingLead));
+        OnPropertyChanged(nameof(ShowSlotChip));
+        OnPropertyChanged(nameof(SlotChipText));
+        OnPropertyChanged(nameof(DetailSlotLabel));
+        OnPropertyChanged(nameof(DetailItemName));
+        OnPropertyChanged(nameof(DetailRarity));
+        OnPropertyChanged(nameof(DetailSubtitle));
+        OnPropertyChanged(nameof(DetailMetaLine));
+        OnPropertyChanged(nameof(HasDetailMeta));
+        OnPropertyChanged(nameof(DetailAffixes));
+        OnPropertyChanged(nameof(HasAffixes));
+        OnPropertyChanged(nameof(HasNoAffixes));
+        OnPropertyChanged(nameof(DetailRawText));
+        OnPropertyChanged(nameof(HasRawText));
+        OnPropertyChanged(nameof(ShowRawText));
+        OnPropertyChanged(nameof(IsRawExpanded));
+        OnPropertyChanged(nameof(RawChevronIcon));
+        OnPropertyChanged(nameof(IsConfirmingClearAll));
+        OnPropertyChanged(nameof(ShowClearAllButton));
+        OnPropertyChanged(nameof(ShowClearConfirm));
+        NotifyInspectorChanged();
+    }
+
+    private void NotifyInspectorChanged()
+    {
+        OnPropertyChanged(nameof(HoveredSlot));
+        OnPropertyChanged(nameof(InspectedSlot));
+        OnPropertyChanged(nameof(IsPeeking));
+        OnPropertyChanged(nameof(InspectorBadgeText));
+        OnPropertyChanged(nameof(HasInspectorBadge));
+        OnPropertyChanged(nameof(InspectorIsOccupied));
+        OnPropertyChanged(nameof(ShowInspectorEmpty));
+        OnPropertyChanged(nameof(InspectorSlotLabel));
+        OnPropertyChanged(nameof(InspectorDisplayName));
+        OnPropertyChanged(nameof(InspectorRarity));
+        OnPropertyChanged(nameof(InspectorVisualKind));
+        OnPropertyChanged(nameof(InspectorIconKey));
+        OnPropertyChanged(nameof(InspectorSubtitle));
+        OnPropertyChanged(nameof(InspectorMetaLine));
+        OnPropertyChanged(nameof(HasInspectorMeta));
+        OnPropertyChanged(nameof(InspectorImplicitLine));
+        OnPropertyChanged(nameof(HasInspectorImplicit));
+        OnPropertyChanged(nameof(InspectorModLines));
+        OnPropertyChanged(nameof(HasInspectorModLines));
+        OnPropertyChanged(nameof(HasNoInspectorMods));
+        OnPropertyChanged(nameof(InspectorRawText));
+        OnPropertyChanged(nameof(HasInspectorRawText));
+        OnPropertyChanged(nameof(ShowInspectorRawText));
+        OnPropertyChanged(nameof(ShowInspectorActions));
+        OnPropertyChanged(nameof(ShowInspectorPeekHint));
+        OnPropertyChanged(nameof(InspectorShowSlotChip));
+        OnPropertyChanged(nameof(InspectorSlotChipText));
+        OnPropertyChanged(nameof(InspectorOnboardingHeading));
+        OnPropertyChanged(nameof(InspectorOnboardingLead));
     }
 
     private void NotifyAll()

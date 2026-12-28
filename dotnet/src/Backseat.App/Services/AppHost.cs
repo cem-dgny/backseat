@@ -14,6 +14,8 @@ using Backseat.Core.Guides;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Orchestration;
+using Backseat.Core.Packs;
+using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Poe2;
 using Backseat.Core.Profiles;
 using Backseat.Core.Rpc;
@@ -94,6 +96,10 @@ public sealed class AppHostDependencies
 
     public IPob2BuildService? Pob2BuildService { get; init; }
 
+    public IPob2LinkFetcher? Pob2LinkFetcher { get; init; }
+
+    public IPob2BuildDiscovery? Pob2BuildDiscovery { get; init; }
+
     public SoulStoreImpl? SoulStore { get; init; }
 
     public TrustedResourceLinksStore? ResourceLinksStore { get; init; }
@@ -143,6 +149,12 @@ public sealed class AppHostDependencies
     public ICliProviderDetector? CliProviderDetector { get; init; }
 
     public IMobalyticsBuildFetcher? MobalyticsBuildFetcher { get; init; }
+
+    public IGamePackStore? GamePackStore { get; init; }
+
+    public GamePackImporter? GamePackImporter { get; init; }
+
+    public GamePackRuntimeCoordinator? GamePackRuntimeCoordinator { get; init; }
 }
 
 /// <summary>
@@ -199,6 +211,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private readonly bool _ownsRpcServer;
     private readonly Exception? _initError;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _packRuntimeSyncGate = new(1, 1);
+    private long _packRuntimeSyncVersion;
     private readonly object _startGate = new();
     private readonly object _shutdownGate = new();
     private readonly object _dismissStateGate = new();
@@ -248,6 +262,10 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         _httpMessageHandler = deps.HttpMessageHandler;
         MobalyticsBuildFetcher = deps.MobalyticsBuildFetcher
             ?? new MobalyticsBuildFetcher(deps.HttpMessageHandler);
+        Pob2LinkFetcher = deps.Pob2LinkFetcher
+            ?? new Pob2LinkFetcher(deps.HttpMessageHandler);
+        Pob2BuildDiscovery = deps.Pob2BuildDiscovery
+            ?? new Pob2BuildDiscovery();
         SecretStore = deps.SecretStore ?? new WindowsCredentialSecretStore();
         _secretStoreForUi = new SecretRegisteringStore(SecretStore, this);
         CodexRuntime = deps.CodexRuntimeManager ?? new CodexRuntimeManager(
@@ -294,9 +312,23 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 ex);
         }
 
+        var packPathResolver = new SafePackPathResolver();
+        var packValidator = new GamePackValidator(pathResolver: packPathResolver);
+        GamePackStore = deps.GamePackStore ?? new GamePackStore(
+            RepositoryRoot,
+            new AtomicFileStore(),
+            Logger,
+            packValidator);
+        GamePackImporter = deps.GamePackImporter ?? new GamePackImporter(
+            GamePackStore,
+            packValidator,
+            new SystemClock(),
+            Logger);
+
         ResourceLinksStore = deps.ResourceLinksStore ?? new TrustedResourceLinksStore(
             Path.Combine(ProfilesDirectory, "memory"),
-            logger: Logger);
+            logger: Logger,
+            customDefaultTemplateProvider: ResolvePackDefaultResourceLinks);
         foreach (GameProfile profile in Config.Profiles.Values)
         {
             if (!profile.SupportsMemory)
@@ -411,15 +443,26 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             }
         }
 
+        UiSnapshot initialSnapshot = SnapshotBuilder.CreateInitial(Config, engine, initialMemory, initialHandoff) with
+        {
+            Profiles = SnapshotBuilder.ProfileSummaries(Config, GamePackStore),
+        };
         Bus = new UiEventBus(
-            SnapshotBuilder.CreateInitial(Config, engine, initialMemory, initialHandoff),
+            initialSnapshot,
             logger: Logger);
+
+        GamePackRuntime = deps.GamePackRuntimeCoordinator ?? new GamePackRuntimeCoordinator(
+            GamePackStore,
+            Bus,
+            packPathResolver,
+            Logger);
 
         _pob2BuildService = deps.Pob2BuildService
             ?? new Backseat.Core.Poe2.Pob2BuildService(
                 ProfilesDirectory,
                 new AtomicFileStore(),
-                Logger);
+                Logger,
+                linkFetcher: Pob2LinkFetcher);
         if (EnablePob2Integration)
         {
             PublishInitialPob2Build();
@@ -533,7 +576,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 logger: Logger,
                 pob2ContextProvider: pob2ContextProvider,
                 soulStore: SoulStore,
-                resourceLinksStore: ResourceLinksStore);
+                resourceLinksStore: ResourceLinksStore,
+                packStore: GamePackStore);
         }
 
         CliSessionSetup CreateCliSessionSetup() => new(
@@ -695,7 +739,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 sessions: SessionStore,
                 pob2BuildService: _pob2BuildService,
                 soulStore: SoulStore,
-                resourceLinksStore: ResourceLinksStore);
+                resourceLinksStore: ResourceLinksStore,
+                packRuntime: GamePackRuntime);
         }
 
         orchestratorRef = Orchestrator;
@@ -716,7 +761,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             Clipboard as IClipboardWriteNotifier,
             clock,
             Logger,
-            extraWatcherDemand: IsGearAutoCaptureWatcherDemandOpen);
+            extraWatcherDemand: IsGearAutoCaptureWatcherDemandOpen,
+            packRuntime: GamePackRuntime);
 
         Hotkeys = deps.Hotkeys ?? new HotkeyListenerService(Config.Hotkeys, logger: Logger);
         Hotkeys.PttReceived += evt => EnqueueOrchestratorEvent(
@@ -780,7 +826,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             guides: guideStore,
             sink: Bus,
             fileStore: new AtomicFileStore(),
-            logger: Logger);
+            logger: Logger,
+            packStore: GamePackStore,
+            resourceLinksStore: ResourceLinksStore);
 
         AudioDevices = deps.AudioDeviceService ?? new WasapiDeviceService(Logger);
         Func<string, string, string, double, CancellationToken, SpeechPcm>? previewSynthesizeWithEngine =
@@ -805,6 +853,14 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             ?? new CliProviderDetector(resolveBinary: ResolveCliBinary);
         ProviderDetector = providerDetector;
         ShellViewModel? shellRef = null;
+        var onboardingPackImport = new PackImportViewModel(
+            importer: GamePackImporter,
+            packStore: GamePackStore,
+            profileManager: ProfileManager,
+            runtimeCoordinator: GamePackRuntime,
+            dispatcher: Dispatcher,
+            toasts: _toasts,
+            onPackRuntimeChanged: NotifyPackRuntimeChanged);
         OnboardingGameStepViewModel? gameStepSlot = null;
         var gameStep = new OnboardingGameStepViewModel(
             discoverClientLog: () => ClientLogDiscovery.DiscoverClientLog(),
@@ -813,7 +869,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             createCustomGameAsync: CreateOnboardingCustomGameAsync,
             applySettingsAsync: ApplyOnboardingGameSettingsAsync,
             openExternalUrl: OpenOnboardingExternalUrl,
-            dispatcher: Dispatcher);
+            dispatcher: Dispatcher,
+            packImport: onboardingPackImport,
+            onPackProfileImported: SwitchProfileAfterPackImport);
         gameStepSlot = gameStep;
         var voiceStep = new OnboardingVoiceStepViewModel(
             audioDevices: AudioDevices,
@@ -914,7 +972,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             resourceLinksStore: ResourceLinksStore,
             firstRunHintsDismissed: storedWindowState.State.FirstRunHintsDismissed,
             onFirstRunHintsDismissed: DismissFirstRunHints,
-            soulStore: SoulStore);
+            soulStore: SoulStore,
+            packStore: GamePackStore,
+            packRuntime: GamePackRuntime);
         var guidesVm = new GuidesViewModel(
             Dispatcher,
             _toasts,
@@ -923,7 +983,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         var pob2BuildVm = new Pob2BuildViewModel(
             _pob2BuildService,
             profileKey: Config.ActiveProfileKey,
-            clock: clock);
+            clock: clock,
+            buildDiscovery: Pob2BuildDiscovery);
         var characterVm = new CharacterViewModel(
             Dispatcher,
             _toasts,
@@ -964,7 +1025,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                     string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
                     ct),
             openOnboardingWizard: OpenOnboardingWizard,
-            openFullOnboarding: OpenFullOnboardingWizard);
+            openFullOnboarding: OpenFullOnboardingWizard,
+            gamePackStore: GamePackStore,
+            gamePackImporter: GamePackImporter,
+            gamePackRuntime: GamePackRuntime,
+            onPackRuntimeChanged: NotifyPackRuntimeChanged);
         settingsVmRef = settingsVm;
         shellRef = new ShellViewModel(
             Dispatcher,
@@ -1021,6 +1086,16 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     public IChatSessionStore SessionStore { get; }
 
     public IMobalyticsBuildFetcher MobalyticsBuildFetcher { get; }
+
+    public IGamePackStore GamePackStore { get; }
+
+    public GamePackImporter GamePackImporter { get; }
+
+    public GamePackRuntimeCoordinator GamePackRuntime { get; }
+
+    public IPob2LinkFetcher Pob2LinkFetcher { get; }
+
+    public IPob2BuildDiscovery Pob2BuildDiscovery { get; }
 
     public ICodexRuntimeManager CodexRuntime { get; }
 
@@ -2094,6 +2169,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             onTtsWarmedUp: () => Shell.Settings.RefreshTtsModelStatuses(),
             secretStore: SecretStore);
         await coordinator.RunAsync(ct).ConfigureAwait(false);
+        long startupVersion = Interlocked.Increment(ref _packRuntimeSyncVersion);
+        await SyncPackRuntimeAndNotifyAsync(Config.ActiveProfileKey, ct, startupVersion).ConfigureAwait(false);
 
         // ControllerHotkeyService.Start is a no-op (zero threads, zero XInput
         // calls) when ControllerHotkeys.Enabled is false.
@@ -2202,6 +2279,15 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             }
         }
 
+        try
+        {
+            await GamePackRuntime.DisposeAsync().AsTask().WaitAsync(PollerStopShutdownTimeout).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("shutdown", "Game pack runtime coordinator stop failed", ex);
+        }
+
         bool orchestratorClosed = false;
         try
         {
@@ -2282,6 +2368,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         DisposeQuietly(Hotkeys, "hotkey listener");
         DisposeQuietly(ControllerHotkeys, "controller hotkey service");
         DisposeQuietly(MobalyticsBuildFetcher, "mobalytics build fetcher");
+        DisposeQuietly(Pob2LinkFetcher, "PoB2 link fetcher");
 
         await DisposeUiResourceAsync(() => _onboarding.Dispose(), "onboarding").ConfigureAwait(false);
         await DisposeUiResourceAsync(() => Shell.Dispose(), "shell").ConfigureAwait(false);
@@ -2482,14 +2569,121 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             }
         }
 
+        long version = Interlocked.Increment(ref _packRuntimeSyncVersion);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await SyncPackRuntimeAndNotifyAsync(activeKey, _lifetime.Token, version)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("packs", $"Failed to sync game pack runtime for profile '{activeKey}'", ex);
+            }
+        });
+    }
+
+    private void NotifyPackRuntimeChanged()
+    {
         try
         {
             _clipboardAutoStage.NotifyConfigChanged();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Logger.Warn("poe2", "Failed to refresh clipboard auto-stage state on profile switch", ex);
+            Logger.Warn("packs", "Failed to notify clipboard auto-stage after pack change", ex);
         }
+
+        try
+        {
+            Shell?.Live.RefreshActivePack();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("packs", "Failed to refresh active pack UI after pack change", ex);
+        }
+    }
+
+    private void SwitchProfileAfterPackImport(string profileKey)
+    {
+        if (string.IsNullOrWhiteSpace(profileKey))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Orchestrator.SwitchProfileToAsync(profileKey).ConfigureAwait(false);
+                NotifyPackRuntimeChanged();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("onboarding", $"Failed to switch to imported pack profile '{profileKey}'", ex);
+            }
+        });
+    }
+
+    private async Task SyncPackRuntimeAndNotifyAsync(
+        string profileKey,
+        CancellationToken ct,
+        long expectedVersion)
+    {
+        await _packRuntimeSyncGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (expectedVersion != Volatile.Read(ref _packRuntimeSyncVersion)
+                || !string.Equals(profileKey, Config.ActiveProfileKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            string packId = Config.Profiles.TryGetValue(profileKey, out GameProfile? profile)
+                ? profile.PackId ?? string.Empty
+                : string.Empty;
+
+            await GamePackRuntime.ActivateProfileAsync(profileKey, packId, ct).ConfigureAwait(false);
+
+            if (expectedVersion != Volatile.Read(ref _packRuntimeSyncVersion)
+                || !string.Equals(profileKey, Config.ActiveProfileKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            NotifyPackRuntimeChanged();
+        }
+        finally
+        {
+            _packRuntimeSyncGate.Release();
+        }
+    }
+
+    private string? ResolvePackDefaultResourceLinks(string profileKey)
+    {
+        if (string.IsNullOrWhiteSpace(profileKey)
+            || !Config.Profiles.TryGetValue(profileKey, out GameProfile? profile)
+            || string.IsNullOrWhiteSpace(profile.PackId))
+        {
+            return null;
+        }
+
+        if (!GamePackStore.TryGetInstalled(profile.PackId, out InstalledGamePack? pack)
+            || pack.Manifest.TrustedSites is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        return TrustedResourceLinksStore.FormatPackTrustedSitesMarkdown(
+            pack.Manifest.Name,
+            pack.Manifest.TrustedSites);
     }
 
     private bool IsGearAutoCaptureWatcherDemandOpen()

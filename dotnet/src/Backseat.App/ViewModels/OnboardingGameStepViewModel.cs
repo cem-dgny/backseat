@@ -74,6 +74,8 @@ public sealed class OnboardingGameStepViewModel : ObservableObject
     private readonly Func<OnboardingGameApplyRequest, CancellationToken, Task>? _applySettingsAsync;
     private readonly Action<string> _openExternalUrl;
     private readonly IUiDispatcher _dispatcher;
+    private readonly PackImportViewModel? _packImport;
+    private readonly Action<string>? _onPackProfileImported;
     private readonly AsyncRelayCommand _downloadMobalyticsCommand;
 
     private AppConfig? _config;
@@ -97,6 +99,8 @@ public sealed class OnboardingGameStepViewModel : ObservableObject
 
     private string _customGameName = string.Empty;
     private string _customGameErrorText = string.Empty;
+    private string _importedPackProfileKey = string.Empty;
+    private string _importedPackGameName = string.Empty;
 
     public OnboardingGameStepViewModel(
         Func<string?>? discoverClientLog = null,
@@ -105,7 +109,9 @@ public sealed class OnboardingGameStepViewModel : ObservableObject
         Func<string, CancellationToken, Task<string>>? createCustomGameAsync = null,
         Func<OnboardingGameApplyRequest, CancellationToken, Task>? applySettingsAsync = null,
         Action<string>? openExternalUrl = null,
-        IUiDispatcher? dispatcher = null)
+        IUiDispatcher? dispatcher = null,
+        PackImportViewModel? packImport = null,
+        Action<string>? onPackProfileImported = null)
     {
         _discoverClientLog = discoverClientLog ?? (() => ClientLogDiscovery.DiscoverClientLog());
         _importGuideFileAsync = importGuideFileAsync ?? DefaultImportGuideFileAsync;
@@ -114,6 +120,16 @@ public sealed class OnboardingGameStepViewModel : ObservableObject
         _applySettingsAsync = applySettingsAsync;
         _openExternalUrl = openExternalUrl ?? DefaultOpenExternalUrl;
         _dispatcher = dispatcher ?? new ImmediateUiDispatcher();
+        _packImport = packImport;
+        _onPackProfileImported = onPackProfileImported;
+        if (_packImport is not null)
+        {
+            _packImport.PackInstalled += OnPackInstalled;
+        }
+
+        OpenPackImportCommand = new RelayCommand(
+            () => _packImport?.Open(),
+            () => HasPackImport);
 
         _downloadMobalyticsCommand = new AsyncRelayCommand(
             async () => { await DownloadMobalyticsAsync().ConfigureAwait(true); },
@@ -135,6 +151,27 @@ public sealed class OnboardingGameStepViewModel : ObservableObject
     public ICommand OpenMobalyticsBuildsCommand { get; }
 
     public ICommand PickQuickGameSuggestionCommand { get; }
+
+    public PackImportViewModel? PackImport => _packImport;
+
+    public bool HasPackImport => _packImport?.IsAvailable == true;
+
+    public RelayCommand OpenPackImportCommand { get; }
+
+    private void OnPackInstalled(Backseat.Core.Packs.InstalledGamePack pack, string profileKey)
+    {
+        _importedPackProfileKey = (profileKey ?? string.Empty).Trim();
+        _importedPackGameName = (pack?.Manifest.Name ?? string.Empty).Trim();
+        if (_importedPackGameName.Length > 0)
+        {
+            CustomGameName = _importedPackGameName;
+        }
+
+        if (_importedPackProfileKey.Length > 0)
+        {
+            _onPackProfileImported?.Invoke(_importedPackProfileKey);
+        }
+    }
 
     public OnboardingGameChoice SelectedChoice
     {
@@ -284,6 +321,13 @@ public sealed class OnboardingGameStepViewModel : ObservableObject
         {
             if (SetProperty(ref _customGameName, value ?? string.Empty))
             {
+                if (_importedPackProfileKey.Length > 0
+                    && !string.Equals(_customGameName.Trim(), _importedPackGameName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _importedPackProfileKey = string.Empty;
+                    _importedPackGameName = string.Empty;
+                }
+
                 if (CustomGameErrorText.Length > 0)
                 {
                     CustomGameErrorText = string.Empty;
@@ -568,7 +612,12 @@ public sealed class OnboardingGameStepViewModel : ObservableObject
 
                 CustomGameErrorText = string.Empty;
                 string targetKey;
-                if (TryFindProfileKeyByName(trimmed, out string existingKey))
+                if (_importedPackProfileKey.Length > 0
+                    && string.Equals(trimmed, _importedPackGameName, StringComparison.OrdinalIgnoreCase))
+                {
+                    targetKey = _importedPackProfileKey;
+                }
+                else if (TryFindProfileKeyByName(trimmed, out string existingKey))
                 {
                     targetKey = existingKey;
                 }

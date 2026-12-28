@@ -851,14 +851,37 @@
                         </Border>
                     </StackPanel>
 
-                    <Grid Margin="16,18,16,12"
-                          Visibility="{Binding ShowStream, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel Margin="16,18,16,12"
+                                Visibility="{Binding ShowStream, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Button x:Name="LoadEarlierMessagesButton"
+                                Style="{StaticResource PillButtonStyle}"
+                                Command="{Binding LoadEarlierMessagesCommand}"
+                                HorizontalAlignment="Center"
+                                Margin="0,0,0,14"
+                                Padding="14,6"
+                                Visibility="{Binding HasEarlierMessages, Converter={StaticResource BoolToVisibilityConverter}}"
+                                AutomationProperties.Name="{Binding EarlierMessagesLabel}"
+                                ToolTip="Load older messages from this chat">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <common:IconView Icon="IconHistory"
+                                                 Size="14"
+                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                 VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding EarlierMessagesLabel}"
+                                           Margin="6,0,0,0"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           FontWeight="Medium"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                         <ItemsControl x:Name="StreamItemsControl"
                                       ItemsSource="{Binding StreamItems}"
                                       HorizontalAlignment="Stretch"
                                       MaxWidth="{StaticResource LaneMaxWidth}"
                                       Focusable="False" />
-                    </Grid>
+                    </StackPanel>
                 </Grid>
             </ScrollViewer>
 

@@ -1,4 +1,5 @@
 using Backseat.Core.Poe2;
+using Backseat.Core.Packs;
 
 namespace Backseat.Core.Contracts;
 
@@ -123,6 +124,10 @@ public sealed record ProfileSummary
     public string PromptFile { get; init; } = "";
 
     public string GearFile { get; init; } = "";
+
+    public string PackId { get; init; } = "";
+
+    public IReadOnlyList<string>? StarterPrompts { get; init; } = null;
 }
 
 public sealed record EngineStatus
@@ -317,6 +322,8 @@ public sealed record UiSnapshot
     public bool ConversationActive { get; init; }
 
     public Pob2BuildSummary? Pob2Build { get; init; }
+
+    public PackLiveState? PackLiveState { get; init; }
 }
 
 public abstract record UiEvent;
@@ -415,3 +422,5 @@ public sealed record UiWarmupEvent(WarmupProgress Progress) : UiEvent;
 public sealed record UiConversationEvent(bool Active, string Reason) : UiEvent;
 
 public sealed record UiPob2BuildEvent(Pob2BuildSummary? Build) : UiEvent;
+
+public sealed record UiPackLiveStateEvent(PackLiveState? State) : UiEvent;

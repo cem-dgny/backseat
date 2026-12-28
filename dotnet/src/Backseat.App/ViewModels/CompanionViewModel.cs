@@ -9,6 +9,7 @@ using Backseat.Core.Contracts;
 using Backseat.Core.Guides;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
+using Backseat.Core.Packs;
 
 namespace Backseat.App.ViewModels;
 
@@ -22,6 +23,7 @@ public enum CompanionSubView
     Memory,
     Handoff,
     TrustedLinks,
+    PackStatus,
 }
 
 public sealed class BuildHighlightViewModel
@@ -78,6 +80,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private readonly SoulMemoryViewModel _soulMemory;
     private readonly TrustedResourceLinksStore? _resourceLinksStore;
     private readonly TrustedResourceLinksViewModel _trustedLinks;
+    private readonly IGamePackStore? _packStore;
+    private readonly PackCompanionViewModel _packCompanion = new();
     private bool _trustedLinksInitialized;
     private readonly RelayCommand _undoLastMemoryCommand;
     private readonly RelayCommand _requestClearHandoffCommand;
@@ -147,7 +151,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         Action? onMemoryMutated = null,
         Func<string, CancellationToken, Task<ProfileRecord>>? createQuickGame = null,
         TrustedResourceLinksStore? resourceLinksStore = null,
-        Func<string, string, Task>? onResourceLinksSaved = null)
+        Func<string, string, Task>? onResourceLinksSaved = null,
+        IGamePackStore? packStore = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(profiles);
@@ -164,6 +169,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         _onMemoryMutated = onMemoryMutated;
         _compactCommand = compactCommand;
         _resourceLinksStore = resourceLinksStore;
+        _packStore = packStore;
+        _packCompanion.PropertyChanged += OnPackCompanionPropertyChanged;
         _trustedLinks = new TrustedResourceLinksViewModel(
             resourceLinksStore,
             onResourceLinksSaved,
@@ -238,6 +245,22 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
         _trustedLinks.PropertyChanged -= OnTrustedLinksPropertyChanged;
         _trustedLinks.Dispose();
+        _packCompanion.PropertyChanged -= OnPackCompanionPropertyChanged;
+    }
+
+    private void OnPackCompanionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(PackCompanionViewModel.ShowOverviewRow)
+                or nameof(PackCompanionViewModel.HasCards)
+                or nameof(PackCompanionViewModel.OverviewTitle)
+                or nameof(PackCompanionViewModel.IsLogConnected)
+                or nameof(PackCompanionViewModel.HasLogWatcher))
+        {
+            OnPropertyChanged(nameof(ShowPackOverviewRow));
+            OnPropertyChanged(nameof(PackOverviewCommand));
+            OnPropertyChanged(nameof(SubViewTitle));
+        }
     }
 
     private void OnModelsChanged(object? sender, LlmModelDiscoverySnapshot snapshot)
@@ -320,6 +343,14 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     public SoulMemoryViewModel SoulMemory => _soulMemory;
 
     public TrustedResourceLinksViewModel TrustedLinks => _trustedLinks;
+
+    public PackCompanionViewModel PackCompanion => _packCompanion;
+
+    public bool ShowPackOverviewRow => !ShowClientLog && _packCompanion.ShowOverviewRow;
+
+    public ICommand? PackOverviewCommand => ShowPackOverviewRow && _packCompanion.HasCards
+        ? NavigateSubViewCommand
+        : null;
 
     public string TrustedLinksRowValueText =>
         _resourceLinksStore is null
@@ -414,6 +445,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ShowStatelessMemoryCard));
             OnPropertyChanged(nameof(IsHandoffSubView));
             OnPropertyChanged(nameof(IsTrustedLinksSubView));
+            OnPropertyChanged(nameof(IsPackStatusSubView));
             OnPropertyChanged(nameof(SubViewTitle));
             if (NavigateBackCommand is RelayCommand back)
             {
@@ -444,6 +476,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     public bool IsTrustedLinksSubView => _activeSubView == CompanionSubView.TrustedLinks;
 
+    public bool IsPackStatusSubView => _activeSubView == CompanionSubView.PackStatus;
+
     public string SubViewTitle => _activeSubView switch
     {
         CompanionSubView.Session => "Session",
@@ -453,11 +487,19 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         CompanionSubView.Memory => "Saved Notes",
         CompanionSubView.Handoff => "Session Handoff",
         CompanionSubView.TrustedLinks => "Trusted Sites",
+        CompanionSubView.PackStatus => !string.IsNullOrWhiteSpace(_packCompanion.OverviewTitle)
+            ? _packCompanion.OverviewTitle
+            : _packCompanion.PackName,
         _ => string.Empty,
     };
 
     public void NavigateTo(CompanionSubView subView)
     {
+        if (subView == CompanionSubView.PackStatus && (!ShowPackOverviewRow || !_packCompanion.HasCards))
+        {
+            return;
+        }
+
         if (subView != CompanionSubView.Handoff && _isConfirmingClearHandoff)
         {
             IsConfirmingClearHandoff = false;
@@ -905,7 +947,14 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     public bool ShowClientLog
     {
         get => _showClientLog;
-        private set => SetProperty(ref _showClientLog, value);
+        private set
+        {
+            if (SetProperty(ref _showClientLog, value))
+            {
+                OnPropertyChanged(nameof(ShowPackOverviewRow));
+                OnPropertyChanged(nameof(PackOverviewCommand));
+            }
+        }
     }
 
     public bool IsClientConnected
@@ -1069,6 +1118,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
         ApplyGear(snapshot);
         ApplyClientLog(snapshot, key);
+        ApplyPackCompanion(snapshot, profile, displayName);
         ApplyHandoff(snapshot);
         ApplyMemory(snapshot);
         _soulMemory.ApplyMemoryView(snapshot.Memory ?? new MemoryView { Profile = key });
@@ -1577,6 +1627,68 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasGear));
         OnPropertyChanged(nameof(IsGearEmpty));
         OnPropertyChanged(nameof(GearRowValueText));
+    }
+
+    public void UpdatePackLiveState(PackLiveState? state)
+    {
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => UpdatePackLiveState(state));
+            return;
+        }
+
+        if (_lastSnapshot is not null)
+        {
+            _lastSnapshot = _lastSnapshot with { PackLiveState = state };
+        }
+
+        _packCompanion.UpdateLiveState(state);
+        if (_activeSubView == CompanionSubView.PackStatus && (!ShowPackOverviewRow || !_packCompanion.HasCards))
+        {
+            ActiveSubView = CompanionSubView.Overview;
+        }
+
+        OnPropertyChanged(nameof(ShowPackOverviewRow));
+        OnPropertyChanged(nameof(PackOverviewCommand));
+    }
+
+    public void UpdatePackStaging(StagingState? staging)
+    {
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => UpdatePackStaging(staging));
+            return;
+        }
+
+        _packCompanion.UpdateStaging(staging);
+    }
+
+    private void ApplyPackCompanion(UiSnapshot snapshot, ProfileSummary? profile, string displayName)
+    {
+        string packId = (profile?.PackId ?? string.Empty).Trim();
+        if (_packStore is null
+            || packId.Length == 0
+            || !_packStore.TryGetInstalled(packId, out InstalledGamePack? pack))
+        {
+            _packCompanion.Clear();
+            if (_activeSubView == CompanionSubView.PackStatus)
+            {
+                ActiveSubView = CompanionSubView.Overview;
+            }
+
+            OnPropertyChanged(nameof(ShowPackOverviewRow));
+            OnPropertyChanged(nameof(PackOverviewCommand));
+            return;
+        }
+
+        _packCompanion.Update(pack, snapshot.PackLiveState, snapshot.Staging, displayName);
+        if (_activeSubView == CompanionSubView.PackStatus && (!ShowPackOverviewRow || !_packCompanion.HasCards))
+        {
+            ActiveSubView = CompanionSubView.Overview;
+        }
+
+        OnPropertyChanged(nameof(ShowPackOverviewRow));
+        OnPropertyChanged(nameof(PackOverviewCommand));
     }
 
     private void ApplyClientLog(UiSnapshot snapshot, string activeKey)

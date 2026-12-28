@@ -225,6 +225,10 @@ public sealed class ConfigLoader : IConfigLoader
             ? PythonStr(displayValue)
             : key;
 
+        string packId = table.TryGetValue("pack_id", out object? packIdValue)
+            ? ConfigValidator.CoerceString(section, "pack_id", packIdValue).Trim()
+            : string.Empty;
+
         return new GameProfile
         {
             Key = key,
@@ -236,6 +240,7 @@ public sealed class ConfigLoader : IConfigLoader
             CharacterFile = characterFile,
             HandoffFile = handoffFile,
             MemorySchema = memorySchema,
+            PackId = packId,
         };
     }
 

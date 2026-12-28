@@ -234,7 +234,7 @@ public sealed class BatchHUiTests
         await vm.SubmitShareCodeCommand.ExecuteAsync();
 
         Assert.True(vm.HasError);
-        Assert.Equal("Paste a PoB2 export code to import.", vm.ErrorMessage);
+        Assert.Equal("Paste a PoB2 export code or pobb.in link to import.", vm.ErrorMessage);
         Assert.True(vm.IsPasteCodeOpen);
 
         vm.ShareCodeText = "export-code";
@@ -473,6 +473,7 @@ public sealed class BatchHUiTests
                     RenderBoth(host, _ =>
                     {
                         Assert.Contains("No local build synced yet. Works 100% offline.", CollectVisibleText(host));
+                        Assert.Contains("Detect latest PoB2 build", ButtonTexts(host));
                         Assert.Contains("Import XML...", ButtonTexts(host));
                         Assert.Contains("Paste code", ButtonTexts(host));
                     });
@@ -498,7 +499,7 @@ public sealed class BatchHUiTests
                     RenderBoth(host, _ =>
                     {
                         Assert.True(vm.IsPasteCodeOpen);
-                        Assert.Contains("Paste PoB2 export code (Base64)...", CollectVisibleText(host));
+                        Assert.Contains("Paste a PoB2 share code or https://pobb.in/... link...", CollectVisibleText(host));
                         Assert.Contains("Import", ButtonTexts(host));
                         Assert.Contains("Cancel", ButtonTexts(host));
                         Assert.NotNull(card.FindName("PasteCodeTextBox") as TextBox);

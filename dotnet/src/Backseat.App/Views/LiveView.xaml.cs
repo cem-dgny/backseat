@@ -12,11 +12,19 @@ namespace Backseat.App.Views;
 
 public partial class LiveView : UserControl
 {
+    private const double NearBottomThreshold = 48;
+
     private DispatcherTimer? _ttlTimer;
     private LiveViewModel? _boundViewModel;
+    private LiveViewModel? _lastAttachedViewModel;
     private bool _isNearBottom = true;
     private int _restoreScrollRevisionSeen;
-    private bool _restoreScrollPending;
+    private int _earlierLoadScrollRevisionSeen;
+    private bool _scrollToBottomPending;
+    private bool _preserveScrollPending;
+    private bool _applyingScrollAdjustment;
+    private double _anchorExtentHeight;
+    private double _anchorVerticalOffset;
     private Button? _pressedPttButton;
     private PttMode _pressedPttMode;
     private Task? _pendingDropTask;
@@ -29,6 +37,7 @@ public partial class LiveView : UserControl
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
         SizeChanged += OnSizeChanged;
         PreviewKeyDown += OnLiveViewPreviewKeyDown;
@@ -49,8 +58,14 @@ public partial class LiveView : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         StartTtlTimer();
-        AttachViewModel();
+        (bool isNewViewModel, bool restoreAdvancedWhileDetached) = AttachViewModel();
         UpdateAdaptive();
+        if (_boundViewModel is { Turns.Count: > 0 }
+            && !_preserveScrollPending
+            && (isNewViewModel || restoreAdvancedWhileDetached || _isNearBottom))
+        {
+            RequestScrollToBottom();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -60,13 +75,36 @@ public partial class LiveView : UserControl
         ReleasePtt();
     }
 
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && _isNearBottom && !_preserveScrollPending && _boundViewModel is { Turns.Count: > 0 })
+        {
+            RequestScrollToBottom();
+        }
+    }
+
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        AttachViewModel();
+        (bool isNewViewModel, bool restoreAdvancedWhileDetached) = AttachViewModel();
         UpdateAdaptive();
         if (IsLoaded)
         {
             StartTtlTimer();
+        }
+
+        if (_boundViewModel is { Turns.Count: > 0 }
+            && (isNewViewModel || restoreAdvancedWhileDetached))
+        {
+            _isNearBottom = true;
+            _scrollToBottomPending = true;
+            if (IsLoaded)
+            {
+                QueueScrollToBottom();
+            }
+        }
+        else if (IsLoaded && _isNearBottom && !_preserveScrollPending && _boundViewModel is { Turns.Count: > 0 })
+        {
+            QueueScrollToBottom();
         }
     }
 
@@ -75,12 +113,12 @@ public partial class LiveView : UserControl
         UpdateAdaptive();
     }
 
-    private void AttachViewModel()
+    private (bool IsNewViewModel, bool RestoreAdvancedWhileDetached) AttachViewModel()
     {
         var next = DataContext as LiveViewModel;
         if (ReferenceEquals(next, _boundViewModel))
         {
-            return;
+            return (false, false);
         }
 
         if (_boundViewModel is not null)
@@ -88,18 +126,36 @@ public partial class LiveView : UserControl
             _boundViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
+        bool isNewViewModel = !ReferenceEquals(next, _lastAttachedViewModel);
+        bool restoreAdvancedWhileDetached = false;
+
         _boundViewModel = next;
-        _restoreScrollPending = false;
+        _lastAttachedViewModel = next;
+        _scrollToBottomPending = false;
+        _preserveScrollPending = false;
         if (_boundViewModel is not null)
         {
-            _restoreScrollRevisionSeen = _boundViewModel.RestoreScrollRevision;
+            if (isNewViewModel)
+            {
+                _restoreScrollRevisionSeen = _boundViewModel.RestoreScrollRevision;
+            }
+            else if (_boundViewModel.RestoreScrollRevision != _restoreScrollRevisionSeen)
+            {
+                _restoreScrollRevisionSeen = _boundViewModel.RestoreScrollRevision;
+                restoreAdvancedWhileDetached = true;
+            }
+
+            _earlierLoadScrollRevisionSeen = _boundViewModel.EarlierLoadScrollRevision;
             _boundViewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
+
+        return (isNewViewModel, restoreAdvancedWhileDetached);
     }
 
     private void DetachViewModel()
     {
-        _restoreScrollPending = false;
+        _scrollToBottomPending = false;
+        _preserveScrollPending = false;
         if (_boundViewModel is not null)
         {
             _boundViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -115,7 +171,23 @@ public partial class LiveView : UserControl
             if (revision != _restoreScrollRevisionSeen)
             {
                 _restoreScrollRevisionSeen = revision;
-                _restoreScrollPending = true;
+                RequestScrollToBottom();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(LiveViewModel.EarlierLoadScrollRevision))
+        {
+            int revision = _boundViewModel?.EarlierLoadScrollRevision ?? 0;
+            if (revision != _earlierLoadScrollRevisionSeen)
+            {
+                _earlierLoadScrollRevisionSeen = revision;
+                _anchorExtentHeight = StreamScroll.ExtentHeight;
+                _anchorVerticalOffset = StreamScroll.VerticalOffset;
+                _preserveScrollPending = true;
+                _scrollToBottomPending = false;
+                _isNearBottom = false;
             }
 
             return;
@@ -126,30 +198,157 @@ public partial class LiveView : UserControl
             return;
         }
 
-        bool scrollToTop = _restoreScrollPending;
-        _restoreScrollPending = false;
+        if (_preserveScrollPending)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ApplyPendingEarlierScrollAnchor(finalize: true));
+            return;
+        }
 
+        if (_scrollToBottomPending || _isNearBottom)
+        {
+            QueueScrollToBottom();
+        }
+    }
+
+    private void RequestScrollToBottom()
+    {
+        _preserveScrollPending = false;
+        _isNearBottom = true;
+        _scrollToBottomPending = true;
+        QueueScrollToBottom();
+    }
+
+    private void QueueScrollToBottom()
+    {
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            if (scrollToTop)
+            if (_preserveScrollPending)
             {
-                StreamScroll.ScrollToTop();
-                _isNearBottom = false;
                 return;
             }
 
-            if (_isNearBottom)
+            if (!_scrollToBottomPending && !_isNearBottom)
             {
-                StreamScroll.ScrollToEnd();
+                return;
             }
+
+            _scrollToBottomPending = false;
+            ScrollStreamToBottomInternal();
         });
+    }
+
+    private void ApplyPendingEarlierScrollAnchor(bool finalize)
+    {
+        if (!_preserveScrollPending)
+        {
+            return;
+        }
+
+        if (finalize)
+        {
+            StreamScroll.UpdateLayout();
+        }
+
+        double delta = StreamScroll.ExtentHeight - _anchorExtentHeight;
+        if (delta > 0.01)
+        {
+            double targetOffset = Math.Clamp(
+                _anchorVerticalOffset + delta,
+                0,
+                StreamScroll.ScrollableHeight);
+            _applyingScrollAdjustment = true;
+            try
+            {
+                StreamScroll.ScrollToVerticalOffset(targetOffset);
+            }
+            finally
+            {
+                _applyingScrollAdjustment = false;
+            }
+        }
+
+        if (finalize)
+        {
+            _preserveScrollPending = false;
+            _isNearBottom = StreamScroll.ScrollableHeight - StreamScroll.VerticalOffset <= NearBottomThreshold;
+        }
+    }
+
+    private void ScrollStreamToBottomInternal()
+    {
+        _applyingScrollAdjustment = true;
+        try
+        {
+            StreamScroll.UpdateLayout();
+            StreamScroll.ScrollToEnd();
+            StreamScroll.UpdateLayout();
+        }
+        finally
+        {
+            _applyingScrollAdjustment = false;
+        }
+
+        _isNearBottom = StreamScroll.ScrollableHeight - StreamScroll.VerticalOffset <= NearBottomThreshold;
     }
 
     private void OnStreamScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (_applyingScrollAdjustment)
+        {
+            return;
+        }
+
+        if (_preserveScrollPending)
+        {
+            if (Math.Abs(e.ExtentHeightChange) > 0.01)
+            {
+                ApplyPendingEarlierScrollAnchor(finalize: false);
+            }
+
+            return;
+        }
+
         if (Math.Abs(e.ExtentHeightChange) < 0.01)
         {
-            _isNearBottom = StreamScroll.ScrollableHeight - StreamScroll.VerticalOffset <= 48;
+            if (Math.Abs(e.ViewportHeightChange) > 0.01 && (_scrollToBottomPending || _isNearBottom))
+            {
+                _applyingScrollAdjustment = true;
+                try
+                {
+                    StreamScroll.ScrollToEnd();
+                }
+                finally
+                {
+                    _applyingScrollAdjustment = false;
+                }
+
+                _isNearBottom = true;
+                return;
+            }
+
+            bool nearBottom = StreamScroll.ScrollableHeight - StreamScroll.VerticalOffset <= NearBottomThreshold;
+            _isNearBottom = nearBottom;
+            if (!nearBottom)
+            {
+                _scrollToBottomPending = false;
+            }
+
+            return;
+        }
+
+        if (e.ExtentHeightChange > 0.01 && (_scrollToBottomPending || _isNearBottom))
+        {
+            _applyingScrollAdjustment = true;
+            try
+            {
+                StreamScroll.ScrollToEnd();
+            }
+            finally
+            {
+                _applyingScrollAdjustment = false;
+            }
+
+            _isNearBottom = true;
         }
     }
 

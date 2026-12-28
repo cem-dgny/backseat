@@ -236,6 +236,8 @@ public sealed class GameProfile
 
     public string MemorySchema { get; set; } = "generic";
 
+    public string PackId { get; set; } = "";
+
     public bool IsStateless => ProfilePolicies.IsStateless(Key);
 
     public bool SupportsMemory => ProfilePolicies.SupportsMemory(Key);

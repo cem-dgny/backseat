@@ -960,6 +960,136 @@ public sealed class MainWindowStaTests
         });
     }
 
+    [Fact]
+    public void MainWindow_render_allows_wide_layout_beyond_virtual_screen_width()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new WindowHarness();
+            ShellViewModel shell = harness.Shell;
+            shell.ApplySnapshot(harness.ReadySnapshot());
+            var window = new MainWindow(shell);
+            try
+            {
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                window.ShowInTaskbar = false;
+                window.ShowActivated = false;
+                window.Left = -32000;
+                window.Top = -32000;
+                window.Show();
+                window.UpdateLayout();
+                FrameworkElement initialContent = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+                double nonClientWidth = initialContent.ActualWidth > 0
+                    ? Math.Max(0.0, window.ActualWidth - initialContent.ActualWidth)
+                    : 0.0;
+
+                int targetWidth = Math.Max(
+                    VisualFixture.WideWidth,
+                    (int)Math.Ceiling(SystemParameters.VirtualScreenWidth) + 256);
+                byte[] png = VisualFixture.RenderPng(window, targetWidth, VisualFixture.WideHeight);
+
+                Assert.True(png.Length > 8);
+                FrameworkElement rootContent = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+                double expectedContentWidth = Math.Max(1.0, targetWidth - nonClientWidth);
+                Assert.True(
+                    rootContent.ActualWidth >= expectedContentWidth - 1.0,
+                    $"Expected root content ActualWidth >= {expectedContentWidth - 1.0}, got {rootContent.ActualWidth} (VirtualScreenWidth={SystemParameters.VirtualScreenWidth}, nonClientWidth={nonClientWidth}).");
+                Assert.Equal(AdaptiveState.Wide, shell.Adaptive);
+                Assert.Equal(AdaptiveState.Wide, shell.Live.Adaptive);
+                Border sidebar = FindNamed<Border>(window, "SidebarBorder");
+                Assert.Equal(224.0, sidebar.ActualWidth, 1.0);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void MainWindow_render_keeps_shell_and_live_adaptive_wide_when_clamped_below_wide_min_width()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new WindowHarness();
+            ShellViewModel shell = harness.Shell;
+            shell.ApplySnapshot(harness.ReadySnapshot());
+            shell.NavigateCommand.Execute(nameof(AppView.Live));
+            shell.CompanionOpen = true;
+            var window = new MainWindow(shell);
+            try
+            {
+                // Simulate a 1024x768 CI runner where WPF clamps the top-level window
+                // below AdaptiveStateHelper.WideMinWidth (1100px) and below height 800.
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                window.ShowInTaskbar = false;
+                window.ShowActivated = false;
+                window.Left = -32000;
+                window.Top = -32000;
+                window.MaxWidth = 1024;
+                window.MaxHeight = 768;
+                window.Width = 1024;
+                window.Height = 768;
+                window.Show();
+                window.UpdateLayout();
+
+                Assert.True(window.ActualWidth <= 1024.0 + 1.0);
+                Assert.Equal(AdaptiveState.Medium, shell.Adaptive);
+                Assert.Equal(AdaptiveState.Medium, shell.Live.Adaptive);
+
+                FrameworkElement initialContent = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+                double nonClientWidth = initialContent.ActualWidth > 0
+                    ? Math.Max(0.0, window.ActualWidth - initialContent.ActualWidth)
+                    : 0.0;
+
+                Border sidebar = FindNamed<Border>(window, "SidebarBorder");
+                ContentControl host = FindNamed<ContentControl>(window, "ViewHost");
+                LiveView liveView = Assert.IsType<LiveView>(host.Content);
+                Border companionHost = FindVisualChildren<Border>(liveView)
+                    .First(border => border.Name == "CompanionHost");
+                Border drawerHost = FindVisualChildren<Border>(liveView)
+                    .First(border => border.Name == "CompanionDrawerHost");
+
+                foreach ((int width, int height, AdaptiveState expected, double sidebarWidth, double companionWidth, bool inlineLayout) in new[]
+                         {
+                             (VisualFixture.WideWidth, VisualFixture.WideHeight, AdaptiveState.Wide, 224.0, 320.0, true),
+                             (960, 800, AdaptiveState.Medium, 200.0, 320.0, true),
+                             (760, 800, AdaptiveState.Narrow, 64.0, 260.0, false),
+                             (VisualFixture.CompactWidth, VisualFixture.CompactHeight, AdaptiveState.Compact, 56.0, 260.0, false),
+                         })
+                {
+                    shell.CompanionOpen = true;
+                    byte[] png = VisualFixture.RenderPng(window, width, height);
+
+                    Assert.True(png.Length > 8);
+                    Assert.True(window.ActualWidth <= 1024.0 + 1.0);
+                    FrameworkElement rootContent = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+                    double expectedContentWidth = Math.Max(1.0, width - nonClientWidth);
+                    Assert.True(
+                        rootContent.ActualWidth >= expectedContentWidth - 1.0,
+                        $"Expected root content ActualWidth >= {expectedContentWidth - 1.0} at {width}x{height}, got {rootContent.ActualWidth} (nonClientWidth={nonClientWidth}).");
+                    Assert.Equal(expected, shell.Adaptive);
+                    Assert.Equal(shell.Adaptive, shell.Live.Adaptive);
+                    Assert.Equal(sidebarWidth, sidebar.ActualWidth, 1.0);
+                    Assert.Equal(companionWidth, shell.Live.CompanionWidth);
+
+                    if (inlineLayout)
+                    {
+                        Assert.Equal(companionWidth, companionHost.ActualWidth, 1.0);
+                    }
+                    else
+                    {
+                        Assert.Equal(shell.Live.CompanionDrawerWidth, drawerHost.ActualWidth, 1.0);
+                    }
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     private static void WaitForCompleted(Task task)
     {
         task.GetAwaiter().GetResult();

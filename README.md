@@ -35,7 +35,10 @@ Switch live between offline `Kokoro-82M`, `Kyutai Pocket TTS`, and `Supertonic 3
 ## Quick Start
 
 1. **Get Backseat**
-   Download and extract the portable zip from [Releases](https://github.com/cem-dgny/backseat/releases) and launch `Backseat.App.exe`, or build from source with the [.NET 10 SDK](https://dotnet.microsoft.com/download):
+   - **Recommended (1-click installer, Windows 10/11, no admin rights):** Download and run `Backseat-<version>-Setup.exe` from [Releases](https://github.com/cem-dgny/backseat/releases). Installs per-user into `%LOCALAPPDATA%\Backseat` with a Start Menu shortcut and preserves your config, memory, and customized profiles on upgrade.
+   - **Portable ZIP:** Download and extract `Backseat-<version>-win-x64.zip` from [Releases](https://github.com/cem-dgny/backseat/releases) and launch `Backseat.App.exe`.
+   - **Windows SmartScreen & verification:** Unsigned open-source alpha: if Windows SmartScreen says "Windows protected your PC", click **More info** -> **Run anyway**, or verify GitHub Actions build provenance with `gh attestation verify Backseat-<version>-Setup.exe --repo cem-dgny/backseat`.
+   - **Build from source** with the [.NET 10 SDK](https://dotnet.microsoft.com/download):
 
    ```powershell
    git clone https://github.com/cem-dgny/backseat.git

@@ -54,6 +54,11 @@ public sealed class StagingManager : IStagingManager
 
     public int AddClipboard(string? text)
     {
+        return AddClipboard(text, null, null);
+    }
+
+    public int AddClipboard(string? text, string? label, string? detail)
+    {
         lock (_gate)
         {
             double now = PurgeAll();
@@ -62,7 +67,7 @@ public sealed class StagingManager : IStagingManager
                 return _clips.Count;
             }
 
-            _clips.Add(new ClipEntry(NewId("clip"), text, now));
+            _clips.Add(new ClipEntry(NewId("clip"), text, now, label, detail));
             Cap(_clips, _cfg.MaxStagedClips);
             return _clips.Count;
         }
@@ -147,6 +152,16 @@ public sealed class StagingManager : IStagingManager
                         label = TruncateRunes(lines[0], 60);
                         detail = $"{CountRunes(entry.Text)} chars";
                     }
+                }
+
+                if (!string.IsNullOrWhiteSpace(entry.Label))
+                {
+                    label = TruncateRunes(entry.Label.Trim(), 60);
+                }
+
+                if (!string.IsNullOrWhiteSpace(entry.Detail))
+                {
+                    detail = entry.Detail.Trim();
                 }
 
                 clips.Add(new StagedItemInfo
@@ -380,5 +395,10 @@ public sealed class StagingManager : IStagingManager
         string? Label = null,
         ImagePreview? Preview = null);
 
-    private sealed record ClipEntry(string Id, string Text, double Timestamp);
+    private sealed record ClipEntry(
+        string Id,
+        string Text,
+        double Timestamp,
+        string? Label = null,
+        string? Detail = null);
 }

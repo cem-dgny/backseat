@@ -5,53 +5,200 @@
              x:Name="Root"
              Focusable="False">
     <UserControl.Resources>
-        <Style x:Key="GearSlotItemStyle" TargetType="{x:Type ListBoxItem}">
-            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
-            <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0,0,0,2" />
+        <!-- Accent bar / icon brush style driven by GearSlotItemViewModel.VisualKind -->
+        <Style x:Key="RarityBarStyle" TargetType="{x:Type Border}">
+            <Setter Property="Background" Value="{StaticResource RarityNormalAccentBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Unique">
+                    <Setter Property="Background" Value="{StaticResource RarityUniqueAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Rare">
+                    <Setter Property="Background" Value="{StaticResource RarityRareAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Magic">
+                    <Setter Property="Background" Value="{StaticResource RarityMagicAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Normal">
+                    <Setter Property="Background" Value="{StaticResource RarityNormalAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="LifeFlask">
+                    <Setter Property="Background" Value="{StaticResource FlaskLifeBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="ManaFlask">
+                    <Setter Property="Background" Value="{StaticResource FlaskManaBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Empty">
+                    <Setter Property="Background" Value="{StaticResource DividerBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="SlotIconToneStyle" TargetType="{x:Type common:IconView}">
+            <Setter Property="Foreground" Value="{StaticResource RarityNormalAccentBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Unique">
+                    <Setter Property="Foreground" Value="{StaticResource RarityUniqueAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Rare">
+                    <Setter Property="Foreground" Value="{StaticResource RarityRareAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Magic">
+                    <Setter Property="Foreground" Value="{StaticResource RarityMagicAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Normal">
+                    <Setter Property="Foreground" Value="{StaticResource RarityNormalAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="LifeFlask">
+                    <Setter Property="Foreground" Value="{StaticResource FlaskLifeBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="ManaFlask">
+                    <Setter Property="Foreground" Value="{StaticResource FlaskManaBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding VisualKind}" Value="Empty">
+                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                    <Setter Property="Opacity" Value="0.65" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="InspectorIconToneStyle" TargetType="{x:Type common:IconView}">
+            <Setter Property="Foreground" Value="{StaticResource RarityNormalAccentBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Unique">
+                    <Setter Property="Foreground" Value="{StaticResource RarityUniqueAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Rare">
+                    <Setter Property="Foreground" Value="{StaticResource RarityRareAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Magic">
+                    <Setter Property="Foreground" Value="{StaticResource RarityMagicAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Normal">
+                    <Setter Property="Foreground" Value="{StaticResource RarityNormalAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="LifeFlask">
+                    <Setter Property="Foreground" Value="{StaticResource FlaskLifeBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="ManaFlask">
+                    <Setter Property="Foreground" Value="{StaticResource FlaskManaBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Empty">
+                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="InspectorItemNameStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="Foreground" Value="{StaticResource RarityNormalBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Unique">
+                    <Setter Property="Foreground" Value="{StaticResource RarityUniqueBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Rare">
+                    <Setter Property="Foreground" Value="{StaticResource RarityRareBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Magic">
+                    <Setter Property="Foreground" Value="{StaticResource RarityMagicBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="LifeFlask">
+                    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="ManaFlask">
+                    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding InspectorVisualKind}" Value="Empty">
+                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="TileNameStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Occupied}" Value="False">
+                    <Setter Property="FontWeight" Value="Normal" />
+                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Base interactive paper-doll tile shell -->
+        <Style x:Key="PaperDollTileButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type ListBoxItem}">
-                        <Border x:Name="Bd"
-                                Background="Transparent"
-                                BorderBrush="Transparent"
-                                BorderThickness="1"
-                                CornerRadius="{StaticResource RMd}"
-                                SnapsToDevicePixels="True">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border x:Name="Indicator"
-                                        Grid.Column="0"
-                                        Width="2"
-                                        Background="{StaticResource AccentBrush}"
-                                        CornerRadius="1"
-                                        Margin="0,6,0,6"
-                                        Opacity="0" />
-                                <ContentPresenter Grid.Column="1" Margin="8,8,8,8" />
-                            </Grid>
-                        </Border>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Grid SnapsToDevicePixels="True">
+                            <Border x:Name="Surface"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{StaticResource RMd}"
+                                    SnapsToDevicePixels="True" />
+                            <Rectangle x:Name="DashedRim"
+                                       RadiusX="8"
+                                       RadiusY="8"
+                                       Stroke="{StaticResource BorderRimBrush}"
+                                       StrokeThickness="1"
+                                       StrokeDashArray="3 2.5"
+                                       Fill="Transparent"
+                                       Opacity="0.65"
+                                       Visibility="Collapsed"
+                                       IsHitTestVisible="False"
+                                       SnapsToDevicePixels="True" />
+                            <Border x:Name="TopAccent"
+                                    Height="2.5"
+                                    VerticalAlignment="Top"
+                                    Margin="6,0,6,0"
+                                    CornerRadius="0,0,2,2"
+                                    Style="{StaticResource RarityBarStyle}"
+                                    IsHitTestVisible="False" />
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgActiveBrush}" />
-                                <Setter TargetName="Indicator" Property="Opacity" Value="1" />
-                            </Trigger>
-                            <DataTrigger Binding="{Binding IsRecentlyUpdated}" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentTintBrush}" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                                <Setter TargetName="Indicator" Property="Opacity" Value="1" />
+                            <DataTrigger Binding="{Binding Occupied}" Value="False">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgInsetBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="Transparent" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="TopAccent" Property="Visibility" Value="Collapsed" />
                             </DataTrigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.45" />
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Collapsed" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRecentlyUpdated}" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgActiveBrush}" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Collapsed" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -59,19 +206,338 @@
             </Setter>
         </Style>
 
-        <Style x:Key="GearSlotNameStyle" TargetType="{x:Type TextBlock}">
-            <Setter Property="Foreground" Value="{Binding Rarity, Converter={StaticResource RarityToBrushConverter}}" />
-            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
-            <Setter Property="FontSize" Value="{StaticResource FsBase}" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="TextWrapping" Value="NoWrap" />
-            <Setter Property="Margin" Value="0,2,0,0" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Occupied}" Value="False">
-                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
+        <!-- Charm micro-slot inside the 3-slot Charms tray -->
+        <Style x:Key="CharmTileButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Grid SnapsToDevicePixels="True">
+                            <Border x:Name="Surface"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{StaticResource RSm}"
+                                    SnapsToDevicePixels="True" />
+                            <Rectangle x:Name="DashedRim"
+                                       RadiusX="6"
+                                       RadiusY="6"
+                                       Stroke="{StaticResource DividerBrush}"
+                                       StrokeThickness="1"
+                                       StrokeDashArray="2.5 2"
+                                       Fill="Transparent"
+                                       Visibility="Collapsed"
+                                       IsHitTestVisible="False"
+                                       SnapsToDevicePixels="True" />
+                            <Border x:Name="TopAccent"
+                                    Height="2"
+                                    VerticalAlignment="Top"
+                                    Margin="4,0,4,0"
+                                    CornerRadius="0,0,2,2"
+                                    Style="{StaticResource RarityBarStyle}"
+                                    IsHitTestVisible="False" />
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="1,4,1,3" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Occupied}" Value="False">
+                                <Setter TargetName="Surface" Property="Background" Value="Transparent" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="Transparent" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="TopAccent" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Collapsed" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRecentlyUpdated}" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="DashedRim" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
+
+        <!-- Compact / Overflow horizontal row button with 3px left rarity bar -->
+        <Style x:Key="CompactSlotRowButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Surface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{StaticResource RMd}"
+                                ClipToBounds="True"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="LeftBar"
+                                        Grid.Column="0"
+                                        Style="{StaticResource RarityBarStyle}" />
+                                <ContentPresenter Grid.Column="1"
+                                                  Margin="8,7,9,7"
+                                                  VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Occupied}" Value="False">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgInsetBrush}" />
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.78" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                                <Setter TargetName="Surface" Property="Opacity" Value="1" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Surface" Property="Opacity" Value="1" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRecentlyUpdated}" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Surface" Property="Opacity" Value="1" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Reusable slot content templates -->
+        <DataTemplate x:Key="TallTileContentTemplate">
+            <Grid Margin="6,8,6,8">
+                <Border Background="{StaticResource BgInsetBrush}"
+                        BorderBrush="{StaticResource DividerBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RXs}"
+                        Padding="5,0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Visibility="{Binding HasSetBadge, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock Text="{Binding SetBadge}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextMutedBrush}" />
+                </Border>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <TextBlock Text="{Binding Slot}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               HorizontalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap" />
+                    <common:IconView Icon="{Binding IconKey}"
+                                     Size="26"
+                                     Style="{StaticResource SlotIconToneStyle}"
+                                     HorizontalAlignment="Center"
+                                     Margin="0,6,0,6" />
+                    <TextBlock Text="{Binding DisplayName}"
+                               Style="{StaticResource TileNameStyle}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center" />
+                    <TextBlock Text="{Binding StatSummary}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               HorizontalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap"
+                               Margin="0,2,0,0"
+                               Visibility="{Binding HasStatSummary, Converter={StaticResource BoolToVisibilityConverter}}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="StdTileContentTemplate">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="3,6,3,5">
+                <TextBlock Text="{Binding Slot}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap" />
+                <common:IconView Icon="{Binding IconKey}"
+                                 Size="20"
+                                 Style="{StaticResource SlotIconToneStyle}"
+                                 HorizontalAlignment="Center"
+                                 Margin="0,4,0,4" />
+                <TextBlock Text="{Binding DisplayName}"
+                           Style="{StaticResource TileNameStyle}"
+                           HorizontalAlignment="Center"
+                           TextAlignment="Center" />
+                <TextBlock Text="{Binding StatSummary}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap"
+                           Margin="0,1,0,0"
+                           Visibility="{Binding HasStatSummary, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="FlaskTileContentTemplate">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="2,6,2,5">
+                <common:IconView Icon="{Binding IconKey}"
+                                 Size="20"
+                                 Style="{StaticResource SlotIconToneStyle}"
+                                 HorizontalAlignment="Center"
+                                 Margin="0,0,0,3" />
+                <TextBlock Text="{Binding DisplayName}"
+                           Style="{StaticResource TileNameStyle}"
+                           HorizontalAlignment="Center"
+                           TextAlignment="Center" />
+                <TextBlock Text="{Binding StatSummary}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap"
+                           Margin="0,1,0,0"
+                           Visibility="{Binding HasStatSummary, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="MiniTileContentTemplate">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="2,4,2,4">
+                <common:IconView Icon="{Binding IconKey}"
+                                 Size="16"
+                                 Style="{StaticResource SlotIconToneStyle}"
+                                 HorizontalAlignment="Center"
+                                 Margin="0,0,0,3" />
+                <TextBlock Text="{Binding DisplayName}"
+                           Style="{StaticResource TileNameStyle}"
+                           HorizontalAlignment="Center"
+                           TextAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="WideTileContentTemplate">
+            <Grid Margin="10,6,10,6" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <common:IconView Grid.Column="0"
+                                 Icon="{Binding IconKey}"
+                                 Size="20"
+                                 Style="{StaticResource SlotIconToneStyle}"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,9,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Slot}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap" />
+                    <TextBlock Text="{Binding DisplayName}"
+                               Style="{StaticResource TileNameStyle}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CharmTileContentTemplate">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <common:IconView Icon="{Binding IconKey}"
+                                 Size="15"
+                                 Style="{StaticResource SlotIconToneStyle}"
+                                 HorizontalAlignment="Center"
+                                 Margin="0,0,0,3" />
+                <TextBlock Text="{Binding ShortName}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CompactSlotRowContentTemplate">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <common:IconView Grid.Column="0"
+                                 Icon="{Binding IconKey}"
+                                 Size="16"
+                                 Style="{StaticResource SlotIconToneStyle}"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,8,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Slot}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap" />
+                    <TextBlock Text="{Binding DisplayName}"
+                               Style="{StaticResource TileNameStyle}" />
+                </StackPanel>
+                <Border Grid.Column="2"
+                        Background="{StaticResource BgInsetBrush}"
+                        BorderBrush="{StaticResource DividerBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RXs}"
+                        Padding="4,0"
+                        VerticalAlignment="Center"
+                        Margin="6,0,0,0"
+                        Visibility="{Binding HasSetBadge, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock Text="{Binding SetBadge}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextMutedBrush}" />
+                </Border>
+            </Grid>
+        </DataTemplate>
 
         <Style x:Key="AutoCaptureToggleStyle" TargetType="{x:Type CheckBox}">
             <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
@@ -175,6 +641,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- Row 0: Toolbar -->
         <Grid x:Name="ToolbarGrid" Grid.Row="0" Margin="0,0,0,4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="ToolbarMetaColumn" Width="*" />
@@ -271,6 +738,7 @@
             </WrapPanel>
         </Grid>
 
+        <!-- Row 1: Quiet Helper Caption -->
         <TextBlock x:Name="ToolbarHelperCaption"
                    Grid.Row="1"
                    Text="Toggle Auto-equip to save items as you Ctrl+C in PoE2, or copy once and click Save from clipboard."
@@ -280,6 +748,7 @@
                    TextWrapping="Wrap"
                    Margin="0,0,0,10" />
 
+        <!-- Row 2: Auto-capture Live Banner -->
         <Border x:Name="AutoCaptureBanner"
                 Grid.Row="2"
                 Background="{StaticResource BgCardBrush}"
@@ -428,414 +897,829 @@
             </Grid>
         </Border>
 
-        <Grid x:Name="LayoutGrid" Grid.Row="3">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="ListColumn" Width="240" />
-                <ColumnDefinition x:Name="DetailColumn" Width="*" />
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition x:Name="ListRow" Height="*" />
-                <RowDefinition x:Name="DetailRow" Height="0" />
-            </Grid.RowDefinitions>
+        <!-- Row 3: Workspace (Paper-Doll + Live Hover/Click Inspector) -->
+        <ScrollViewer x:Name="WorkspaceScroll"
+                      Grid.Row="3"
+                      Style="{StaticResource DarkScrollViewerStyle}"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <Grid x:Name="LayoutGrid" VerticalAlignment="Top">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="PaperDollColumn" Width="1.54*" />
+                    <ColumnDefinition x:Name="GapColumn" Width="16" />
+                    <ColumnDefinition x:Name="InspectorColumn" Width="1*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="PaperDollRow" Height="Auto" />
+                    <RowDefinition x:Name="GapRow" Height="0" />
+                    <RowDefinition x:Name="InspectorRow" Height="Auto" />
+                </Grid.RowDefinitions>
 
-            <Border x:Name="ListPane"
-                    Grid.Row="0"
-                    Grid.Column="0"
-                    Background="Transparent"
-                    SnapsToDevicePixels="True">
-                <Grid>
-                    <ListBox x:Name="SlotsList"
-                             ItemsSource="{Binding Slots}"
-                             SelectedItem="{Binding SelectedSlotItem, Mode=TwoWay}"
-                             ItemContainerStyle="{StaticResource GearSlotItemStyle}"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Padding="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             AutomationProperties.Name="Gear slots">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel>
-                                    <TextBlock Text="{Binding GroupLabel}"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsXs}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextMutedBrush}"
-                                               Visibility="{Binding ShowGroupHeader, Converter={StaticResource BoolToVisibilityConverter}}"
-                                               Margin="0,0,0,4" />
-                                    <TextBlock Text="{Binding Slot}"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsXs}"
-                                               Foreground="{StaticResource TextMutedBrush}" />
-                                    <TextBlock Text="{Binding DisplayName}"
-                                               Style="{StaticResource GearSlotNameStyle}" />
-                                    <TextBlock Text="{Binding BaseTypeText}"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsXs}"
-                                               Foreground="{StaticResource TextMutedBrush}"
-                                               TextTrimming="CharacterEllipsis"
-                                               TextWrapping="NoWrap"
-                                               Margin="0,2,0,0"
-                                               Visibility="{Binding HasBaseType, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                    <TextBlock Text="No gear slots available"
-                               FontFamily="{StaticResource FontUi}"
-                               FontSize="{StaticResource FsSm}"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Margin="0,12"
-                               Visibility="{Binding HasSlots, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
-                </Grid>
-            </Border>
+                <!-- Left: PoE2 Spatial Paper-Doll Stage -->
+                <Border x:Name="PaperDollStage"
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        Background="{StaticResource BgPanelBrush}"
+                        BorderBrush="{StaticResource DividerBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RLg}"
+                        Padding="14"
+                        SnapsToDevicePixels="True">
+                    <StackPanel>
+                        <StackPanel x:Name="WideStage">
+                        <!-- 5-column PoE2 Spatial Grid (wide >= 680px) -->
+                        <Grid x:Name="DollGrid" AutomationProperties.Name="Equipped gear paper-doll">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.06*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="1.06*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="1.78*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="1.06*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="1.06*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="64" />
+                                <RowDefinition Height="8" />
+                                <RowDefinition Height="56" />
+                                <RowDefinition Height="8" />
+                                <RowDefinition Height="68" />
+                                <RowDefinition Height="8" />
+                                <RowDefinition Height="66" />
+                                <RowDefinition Height="8" />
+                                <RowDefinition Height="64" />
+                                <RowDefinition Height="8" />
+                                <RowDefinition Height="74" />
+                            </Grid.RowDefinitions>
 
-            <Border x:Name="Seam"
-                    Grid.Row="0"
-                    Grid.Column="0"
-                    Width="1"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Stretch"
-                    Background="{StaticResource DividerBrush}"
-                    SnapsToDevicePixels="True" />
+                            <!-- Col 1: Weapon (rows 1-3) -->
+                            <Button x:Name="TileWeapon"
+                                    Grid.Column="0" Grid.Row="0" Grid.RowSpan="5"
+                                    DataContext="{Binding WeaponSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource TallTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
 
-            <ScrollViewer x:Name="DetailPane"
-                          Grid.Row="0"
-                          Grid.Column="1"
-                          Style="{StaticResource DarkScrollViewerStyle}"
-                          Padding="16,0,0,0">
-                <Grid>
-                    <StackPanel x:Name="OnboardingPanel"
-                                MaxWidth="620"
-                                HorizontalAlignment="Left"
-                                Visibility="{Binding ShowOnboarding, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <Border Background="{StaticResource FillKeyBrush}"
-                                CornerRadius="{StaticResource RXl}"
-                                Padding="8,2"
-                                HorizontalAlignment="Left"
-                                Visibility="{Binding ShowSlotChip, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <TextBlock Text="{Binding SlotChipText}"
+                            <!-- Col 3: Helm (rows 1-2) -->
+                            <Button x:Name="TileHelm"
+                                    Grid.Column="4" Grid.Row="0" Grid.RowSpan="3"
+                                    DataContext="{Binding HelmSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource StdTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 5: Offhand (rows 1-3) -->
+                            <Button x:Name="TileOffhand"
+                                    Grid.Column="8" Grid.Row="0" Grid.RowSpan="5"
+                                    DataContext="{Binding OffhandSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource TallTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 4: Amulet (row 2) -->
+                            <Button x:Name="TileAmulet"
+                                    Grid.Column="6" Grid.Row="2"
+                                    DataContext="{Binding AmuletSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource MiniTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 2: Ring 1 (row 3) -->
+                            <Button x:Name="TileRing1"
+                                    Grid.Column="2" Grid.Row="4"
+                                    DataContext="{Binding Ring1Slot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource MiniTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 3: Body Armour (rows 3-4) -->
+                            <Button x:Name="TileBodyArmour"
+                                    Grid.Column="4" Grid.Row="4" Grid.RowSpan="3"
+                                    DataContext="{Binding BodyArmourSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource TallTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 4: Ring 2 (row 3) -->
+                            <Button x:Name="TileRing2"
+                                    Grid.Column="6" Grid.Row="4"
+                                    DataContext="{Binding Ring2Slot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource MiniTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 2: Gloves (rows 4-5) -->
+                            <Button x:Name="TileGloves"
+                                    Grid.Column="2" Grid.Row="6" Grid.RowSpan="3"
+                                    DataContext="{Binding GlovesSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource StdTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 3: Belt (row 5) -->
+                            <Button x:Name="TileBelt"
+                                    Grid.Column="4" Grid.Row="8"
+                                    DataContext="{Binding BeltSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource WideTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 4: Boots (rows 4-5) -->
+                            <Button x:Name="TileBoots"
+                                    Grid.Column="6" Grid.Row="6" Grid.RowSpan="3"
+                                    DataContext="{Binding BootsSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource StdTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 2: Life Flask (row 6) -->
+                            <Button x:Name="TileLifeFlask"
+                                    Grid.Column="2" Grid.Row="10"
+                                    DataContext="{Binding LifeFlaskSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource FlaskTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+
+                            <!-- Col 3: 3-slot Charms Tray (row 6) -->
+                            <Border x:Name="CharmsTray"
+                                    Grid.Column="4" Grid.Row="10"
+                                    Background="{StaticResource BgInsetBrush}"
+                                    BorderBrush="{StaticResource DividerBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource RMd}"
+                                    Padding="4"
+                                    SnapsToDevicePixels="True">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="TileCharm1"
+                                            Grid.Column="0"
+                                            DataContext="{Binding Charm1Slot}"
+                                            Style="{StaticResource CharmTileButtonStyle}"
+                                            Content="{Binding}"
+                                            ContentTemplate="{StaticResource CharmTileContentTemplate}"
+                                            Click="OnTileClick"
+                                            MouseEnter="OnTileMouseEnter"
+                                            MouseLeave="OnTileMouseLeave" />
+                                    <Button x:Name="TileCharm2"
+                                            Grid.Column="2"
+                                            DataContext="{Binding Charm2Slot}"
+                                            Style="{StaticResource CharmTileButtonStyle}"
+                                            Content="{Binding}"
+                                            ContentTemplate="{StaticResource CharmTileContentTemplate}"
+                                            Click="OnTileClick"
+                                            MouseEnter="OnTileMouseEnter"
+                                            MouseLeave="OnTileMouseLeave" />
+                                    <Button x:Name="TileCharm3"
+                                            Grid.Column="4"
+                                            DataContext="{Binding Charm3Slot}"
+                                            Style="{StaticResource CharmTileButtonStyle}"
+                                            Content="{Binding}"
+                                            ContentTemplate="{StaticResource CharmTileContentTemplate}"
+                                            Click="OnTileClick"
+                                            MouseEnter="OnTileMouseEnter"
+                                            MouseLeave="OnTileMouseLeave" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Col 4: Mana Flask (row 6) -->
+                            <Button x:Name="TileManaFlask"
+                                    Grid.Column="6" Grid.Row="10"
+                                    DataContext="{Binding ManaFlaskSlot}"
+                                    Style="{StaticResource PaperDollTileButtonStyle}"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource FlaskTileContentTemplate}"
+                                    Click="OnTileClick"
+                                    MouseEnter="OnTileMouseEnter"
+                                    MouseLeave="OnTileMouseLeave" />
+                        </Grid>
+
+                        <!-- Secondary Weapon Set II / Overflow Slots row (visible when any extra real slot exists) -->
+                        <StackPanel x:Name="OverflowSection"
+                                    Margin="0,12,0,0"
+                                    Visibility="{Binding HasOverflowSlots, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Border Height="1"
+                                    Background="{StaticResource DividerBrush}"
+                                    Margin="0,0,0,9" />
+                            <TextBlock Text="Weapon set II and additional slots"
                                        FontFamily="{StaticResource FontUi}"
                                        FontSize="{StaticResource FsXs}"
-                                       Foreground="{StaticResource TextSecondaryBrush}" />
-                        </Border>
-                        <TextBlock Text="{Binding OnboardingHeading}"
-                                   FontFamily="{StaticResource FontDisplay}"
-                                   FontSize="{StaticResource FsXl}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,8,0,0" />
-                        <TextBlock Text="{Binding OnboardingLead}"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsSm}"
-                                   Foreground="{StaticResource TextSecondaryBrush}"
-                                   TextWrapping="Wrap"
-                                   LineHeight="19.5"
-                                   LineStackingStrategy="BlockLineHeight"
-                                   Margin="0,8,0,0" />
-
-                        <TextBlock Text="Option A: Quick clipboard save"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsSm}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                   Margin="0,18,0,10" />
-                        <StackPanel>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0"
-                                        Width="24"
-                                        Height="24"
-                                        Background="{StaticResource FillKeyBrush}"
-                                        CornerRadius="12"
-                                        VerticalAlignment="Top">
-                                    <TextBlock Text="1"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsXs}"
-                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
-                                </Border>
-                                <WrapPanel Grid.Column="1"
-                                           Orientation="Horizontal"
-                                           VerticalAlignment="Center"
-                                           Margin="12,2,0,0">
-                                    <TextBlock Text="Hover an equipped item in PoE2 and press "
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsSm}"
-                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                               TextWrapping="Wrap"
-                                               VerticalAlignment="Center" />
-                                    <common:KeycapBadge Text="Ctrl+C" VerticalAlignment="Center" />
-                                </WrapPanel>
-                            </Grid>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0"
-                                        Width="24"
-                                        Height="24"
-                                        Background="{StaticResource FillKeyBrush}"
-                                        CornerRadius="12"
-                                        VerticalAlignment="Top">
-                                    <TextBlock Text="2"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsXs}"
-                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
-                                </Border>
-                                <TextBlock Grid.Column="1"
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsSm}"
-                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                           TextWrapping="Wrap"
-                                           LineHeight="19.5"
-                                           LineStackingStrategy="BlockLineHeight"
-                                           VerticalAlignment="Center"
-                                           Margin="12,2,0,0">
-                                    <Run Text="Click " />
-                                    <Run Text="Save from clipboard" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <Run Text=" above, or turn on " />
-                                    <Run Text="Auto-equip on Ctrl+C" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <Run Text=" to save automatically as you hover and copy multiple slots." />
-                                </TextBlock>
-                            </Grid>
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="0,0,0,6" />
+                            <ItemsControl x:Name="OverflowList"
+                                          ItemsSource="{Binding OverflowSlots}"
+                                          Margin="-4,0,-4,0"
+                                          Focusable="False"
+                                          AutomationProperties.Name="Weapon set II and additional gear slots">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="2" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource CompactSlotRowButtonStyle}"
+                                                Content="{Binding}"
+                                                ContentTemplate="{StaticResource CompactSlotRowContentTemplate}"
+                                                Margin="4,0,4,6"
+                                                Click="OnTileClick"
+                                                MouseEnter="OnTileMouseEnter"
+                                                MouseLeave="OnTileMouseLeave" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                         </StackPanel>
 
-                        <Border Height="1"
-                                Background="{StaticResource DividerBrush}"
-                                Margin="0,18,0,16" />
+                        <!-- Compact Auto-Stack List (< 680px) -->
+                        <ItemsControl x:Name="CompactList"
+                                      ItemsSource="{Binding CompactSlots}"
+                                      Visibility="Collapsed"
+                                      Focusable="False"
+                                      AutomationProperties.Name="Compact gear slots">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid x:Name="CompactGrid" Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource CompactSlotRowButtonStyle}"
+                                            Content="{Binding}"
+                                            ContentTemplate="{StaticResource CompactSlotRowContentTemplate}"
+                                            Margin="3"
+                                            Click="OnTileClick"
+                                            MouseEnter="OnTileMouseEnter"
+                                            MouseLeave="OnTileMouseLeave" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
 
-                        <TextBlock Text="Option B: Update via Backseat chat"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsSm}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                   Margin="0,0,0,8" />
-                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Copy an item ("
-                                       FontFamily="{StaticResource FontUi}"
-                                       FontSize="{StaticResource FsSm}"
-                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                       VerticalAlignment="Center" />
-                            <common:KeycapBadge Text="Ctrl+C" VerticalAlignment="Center" />
-                            <TextBlock Text=") or take a screenshot ("
-                                       FontFamily="{StaticResource FontUi}"
-                                       FontSize="{StaticResource FsSm}"
-                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                       VerticalAlignment="Center" />
-                            <common:KeycapBadge Text="F9" VerticalAlignment="Center" />
-                            <TextBlock Text=" / "
-                                       FontFamily="{StaticResource FontUi}"
-                                       FontSize="{StaticResource FsSm}"
-                                       Foreground="{StaticResource TextMutedBrush}"
-                                       VerticalAlignment="Center" />
-                            <common:KeycapBadge Text="F10" VerticalAlignment="Center" />
-                            <TextBlock Text=") and ask Backseat in chat:"
-                                       FontFamily="{StaticResource FontUi}"
-                                       FontSize="{StaticResource FsSm}"
-                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                       TextWrapping="Wrap"
-                                       VerticalAlignment="Center" />
-                        </WrapPanel>
-                        <TextBlock Text="&quot;Update my gear with this copied item.&quot;"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsSm}"
-                                   FontStyle="Italic"
-                                   Foreground="{StaticResource TextMutedBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,6,0,0" />
-                    </StackPanel>
-
-                    <StackPanel Visibility="{Binding IsSelectedOccupied, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <TextBlock Text="{Binding DetailSlotLabel}"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsXs}"
-                                   Foreground="{StaticResource TextMutedBrush}" />
-                        <TextBlock Text="{Binding DetailItemName}"
-                                   FontFamily="{StaticResource FontDisplay}"
-                                   FontSize="{StaticResource FsXl}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{Binding DetailRarity, Converter={StaticResource RarityToBrushConverter}}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0" />
-                        <TextBlock Text="{Binding DetailSubtitle}"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsSm}"
-                                   Foreground="{StaticResource TextSecondaryBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,6,0,0" />
-                        <TextBlock Text="{Binding DetailMetaLine}"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsXs}"
-                                   Foreground="{StaticResource TextMutedBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0"
-                                   Visibility="{Binding HasDetailMeta, Converter={StaticResource BoolToVisibilityConverter}}" />
-
-                        <WrapPanel Orientation="Horizontal" Margin="0,16,0,0">
-                            <Button x:Name="AskAboutItemButton"
-                                    Command="{Binding AskAboutItemCommand}"
-                                    Style="{StaticResource PrimaryButtonStyle}"
-                                    Padding="{StaticResource PadButtonSm}"
-                                    MinHeight="32"
-                                    Margin="0,0,8,8"
-                                    AutomationProperties.Name="Ask about this item"
-                                    AutomationProperties.HelpText="Stages the selected gear item into Live chat for your next question."
-                                    ToolTip="Stage this saved item in Live chat so you can ask Backseat about it.">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <common:IconView Icon="IconMic"
-                                                     Size="16"
-                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                                     VerticalAlignment="Center" />
-                                    <TextBlock Text="Ask about this item"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsSm}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                               VerticalAlignment="Center"
-                                               Margin="6,0,0,0" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="CopyRawButton"
-                                    Command="{Binding CopyRawCommand}"
-                                    Style="{StaticResource QuietButtonStyle}"
-                                    Padding="{StaticResource PadButtonSm}"
-                                    MinHeight="32"
-                                    Margin="0,0,8,8"
-                                    AutomationProperties.Name="Copy raw item text"
-                                    AutomationProperties.HelpText="Copies the saved raw PoE2 item text to the clipboard."
-                                    ToolTip="Copy this item's full PoE2 text back to your clipboard.">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <common:IconView Icon="IconCopy"
-                                                     Size="16"
-                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                                     VerticalAlignment="Center" />
-                                    <TextBlock Text="Copy raw"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsSm}"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                               VerticalAlignment="Center"
-                                               Margin="6,0,0,0" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="DeleteSlotButton"
-                                    Command="{Binding DeleteSlotCommand}"
-                                    Style="{StaticResource DangerButtonStyle}"
-                                    Padding="{StaticResource PadButtonSm}"
-                                    MinHeight="32"
-                                    Margin="0,0,8,8"
-                                    AutomationProperties.Name="Delete slot"
-                                    AutomationProperties.HelpText="Deletes the saved item from the selected gear slot."
-                                    ToolTip="Remove the saved item from this slot (can be undone in History).">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <common:IconView Icon="IconTrash"
-                                                     Size="16"
-                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                                     VerticalAlignment="Center" />
-                                    <TextBlock Text="Remove"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsSm}"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                               VerticalAlignment="Center"
-                                               Margin="6,0,0,0" />
-                                </StackPanel>
-                            </Button>
-                        </WrapPanel>
-
-                        <TextBlock Text="Affixes"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsBase}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                   Margin="0,12,0,8" />
-                        <Border Background="{StaticResource BgCardBrush}"
-                                CornerRadius="{StaticResource RMd}"
-                                Padding="{StaticResource PadControl}"
-                                SnapsToDevicePixels="True">
+                        <!-- Rarity Legend Footer -->
+                        <Border x:Name="StageFooter"
+                                BorderBrush="{StaticResource DividerBrush}"
+                                BorderThickness="0,1,0,0"
+                                Margin="0,10,0,0"
+                                Padding="0,9,0,0">
                             <Grid>
-                                <ItemsControl ItemsSource="{Binding DetailAffixes}"
-                                              Visibility="{Binding HasAffixes, Converter={StaticResource BoolToVisibilityConverter}}"
-                                              Focusable="False">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding}"
-                                                       FontFamily="{StaticResource FontUi}"
-                                                       FontSize="{StaticResource FsSm}"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,2" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock Text="No modifier summary was saved for this item."
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsSm}"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           TextWrapping="Wrap"
-                                           Visibility="{Binding HasNoAffixes, Converter={StaticResource BoolToVisibilityConverter}}" />
-                            </Grid>
-                        </Border>
-
-                        <Button x:Name="ToggleRawButton"
-                                Command="{Binding ToggleRawCommand}"
-                                Style="{StaticResource QuietButtonStyle}"
-                                HorizontalAlignment="Left"
-                                Padding="{StaticResource PadButtonSm}"
-                                Margin="0,12,0,0"
-                                Visibility="{Binding HasRawText, Converter={StaticResource BoolToVisibilityConverter}}"
-                                AutomationProperties.Name="Raw item text"
-                                AutomationProperties.HelpText="Expands or collapses the raw copied item text."
-                                ToolTip="Show or hide the original copied PoE2 item text.">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <common:IconView Icon="{Binding RawChevronIcon}"
-                                                 Size="14"
-                                                 Foreground="{StaticResource TextSecondaryBrush}"
-                                                 VerticalAlignment="Center" />
-                                <TextBlock Text="Raw item text"
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsSm}"
-                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center"
-                                           Margin="6,0,0,0" />
-                                <TextBlock Text="Saved from clipboard"
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,12,2" VerticalAlignment="Center">
+                                        <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource RarityUniqueAccentBrush}" Margin="0,0,5,0" />
+                                        <TextBlock Text="Unique" FontFamily="{StaticResource FontUi}" FontSize="{StaticResource FsXs}" Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,12,2" VerticalAlignment="Center">
+                                        <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource RarityRareAccentBrush}" Margin="0,0,5,0" />
+                                        <TextBlock Text="Rare" FontFamily="{StaticResource FontUi}" FontSize="{StaticResource FsXs}" Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,12,2" VerticalAlignment="Center">
+                                        <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource RarityMagicAccentBrush}" Margin="0,0,5,0" />
+                                        <TextBlock Text="Magic" FontFamily="{StaticResource FontUi}" FontSize="{StaticResource FsXs}" Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,12,2" VerticalAlignment="Center">
+                                        <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource FlaskLifeBrush}" Margin="0,0,5,0" />
+                                        <TextBlock Text="Life" FontFamily="{StaticResource FontUi}" FontSize="{StaticResource FsXs}" Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2" VerticalAlignment="Center">
+                                        <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource FlaskManaBrush}" Margin="0,0,5,0" />
+                                        <TextBlock Text="Mana" FontFamily="{StaticResource FontUi}" FontSize="{StaticResource FsXs}" Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                </WrapPanel>
+                                <TextBlock x:Name="LayoutHintLabel"
+                                           Grid.Column="1"
+                                           Text="Mirrors PoE2 inventory"
                                            FontFamily="{StaticResource FontUi}"
                                            FontSize="{StaticResource FsXs}"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            VerticalAlignment="Center"
                                            Margin="8,0,0,0" />
-                            </StackPanel>
-                        </Button>
-                        <Border Style="{StaticResource InsetWellStyle}"
-                                Margin="0,8,0,0"
-                                Visibility="{Binding ShowRawText, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <TextBox Text="{Binding DetailRawText, Mode=OneWay}"
-                                     IsReadOnly="True"
-                                     BorderThickness="0"
-                                     Background="Transparent"
-                                     Foreground="{StaticResource TextSecondaryBrush}"
-                                     FontFamily="{StaticResource FontMono}"
-                                     FontSize="{StaticResource FsSm}"
-                                     TextWrapping="Wrap"
-                                     AcceptsReturn="True"
-                                     MaxHeight="240"
-                                     VerticalScrollBarVisibility="Auto"
-                                     HorizontalScrollBarVisibility="Disabled"
-                                     AutomationProperties.Name="Raw item text" />
+                            </Grid>
                         </Border>
                     </StackPanel>
-                </Grid>
-            </ScrollViewer>
-        </Grid>
+                </Border>
+
+                <!-- Right: Live Hover-Peek & Click-Pin Inspector Panel -->
+                <Border x:Name="InspectorPane"
+                        Grid.Row="0"
+                        Grid.Column="2"
+                        Background="{StaticResource BgPanelBrush}"
+                        BorderBrush="{StaticResource DividerBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RLg}"
+                        Padding="14"
+                        VerticalAlignment="Top"
+                        SnapsToDevicePixels="True"
+                        AutomationProperties.Name="Gear item inspector">
+                    <Grid>
+                        <!-- Empty / Onboarding state -->
+                        <StackPanel x:Name="OnboardingPanel"
+                                    Visibility="{Binding ShowInspectorEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="38"
+                                        Height="38"
+                                        CornerRadius="{StaticResource RMd}"
+                                        Background="{StaticResource BgInsetBrush}"
+                                        BorderBrush="{StaticResource DividerBrush}"
+                                        BorderThickness="1"
+                                        Margin="0,0,10,0">
+                                    <common:IconView Icon="{Binding InspectorIconKey}"
+                                                     Size="20"
+                                                     Style="{StaticResource InspectorIconToneStyle}"
+                                                     HorizontalAlignment="Center"
+                                                     VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding InspectorOnboardingHeading}"
+                                               FontFamily="{StaticResource FontDisplay}"
+                                               FontSize="{StaticResource FsLg}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextWrapping="Wrap" />
+                                    <Border Background="{StaticResource FillKeyBrush}"
+                                            CornerRadius="{StaticResource RXl}"
+                                            Padding="8,1"
+                                            HorizontalAlignment="Left"
+                                            Margin="0,4,0,0"
+                                            Visibility="{Binding InspectorShowSlotChip, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <TextBlock Text="{Binding InspectorSlotChipText}"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                    </Border>
+                                </StackPanel>
+                                <Border x:Name="OnboardingInspectorBadge"
+                                        Grid.Column="2"
+                                        Background="{StaticResource BgInsetBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource RFull}"
+                                        Padding="8,2"
+                                        VerticalAlignment="Top"
+                                        Margin="8,0,0,0"
+                                        Visibility="{Binding HasInspectorBadge, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Border.Style>
+                                        <Style TargetType="{x:Type Border}">
+                                            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPeeking}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding InspectorBadgeText}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               FontWeight="Medium">
+                                        <TextBlock.Style>
+                                            <Style TargetType="{x:Type TextBlock}">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPeeking}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
+
+                            <Border Background="{StaticResource BgInsetBrush}"
+                                    BorderBrush="{StaticResource DividerBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource RMd}"
+                                    Padding="12,10">
+                                <TextBlock Text="{Binding InspectorOnboardingLead}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           LineHeight="19.5"
+                                           LineStackingStrategy="BlockLineHeight" />
+                            </Border>
+
+                            <TextBlock Text="Option A: Quick clipboard save"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       Margin="0,16,0,8" />
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Width="22"
+                                            Height="22"
+                                            Background="{StaticResource FillKeyBrush}"
+                                            CornerRadius="11"
+                                            VerticalAlignment="Top">
+                                        <TextBlock Text="1"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <WrapPanel Grid.Column="1"
+                                               Orientation="Horizontal"
+                                               VerticalAlignment="Center"
+                                               Margin="10,1,0,0">
+                                        <TextBlock Text="Hover an equipped item in PoE2 and press "
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsSm}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" />
+                                        <common:KeycapBadge Text="Ctrl+C" VerticalAlignment="Center" />
+                                    </WrapPanel>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Width="22"
+                                            Height="22"
+                                            Background="{StaticResource FillKeyBrush}"
+                                            CornerRadius="11"
+                                            VerticalAlignment="Top">
+                                        <TextBlock Text="2"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsSm}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               LineHeight="19.5"
+                                               LineStackingStrategy="BlockLineHeight"
+                                               VerticalAlignment="Center"
+                                               Margin="10,1,0,0">
+                                        <Run Text="Click " />
+                                        <Run Text="Save from clipboard" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <Run Text=" above, or turn on " />
+                                        <Run Text="Auto-equip on Ctrl+C" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <Run Text=" to save automatically." />
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+
+                            <Border Height="1"
+                                    Background="{StaticResource DividerBrush}"
+                                    Margin="0,14,0,12" />
+
+                            <TextBlock Text="Option B: Update via Backseat chat"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       Margin="0,0,0,6" />
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Copy an item ("
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <common:KeycapBadge Text="Ctrl+C" VerticalAlignment="Center" />
+                                <TextBlock Text=") or screenshot ("
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <common:KeycapBadge Text="F9" VerticalAlignment="Center" />
+                                <TextBlock Text=" / "
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center" />
+                                <common:KeycapBadge Text="F10" VerticalAlignment="Center" />
+                                <TextBlock Text=") and ask:"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center" />
+                            </WrapPanel>
+                            <TextBlock Text="&quot;Update my gear with this copied item.&quot;"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       FontStyle="Italic"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,5,0,0" />
+                        </StackPanel>
+
+                        <!-- Occupied Item Inspector -->
+                        <StackPanel x:Name="OccupiedInspectorPanel"
+                                    Visibility="{Binding InspectorIsOccupied, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <!-- Header -->
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="38"
+                                        Height="38"
+                                        CornerRadius="{StaticResource RMd}"
+                                        Background="{StaticResource BgInsetBrush}"
+                                        BorderBrush="{StaticResource DividerBrush}"
+                                        BorderThickness="1"
+                                        VerticalAlignment="Top"
+                                        Margin="0,0,10,0">
+                                    <common:IconView Icon="{Binding InspectorIconKey}"
+                                                     Size="20"
+                                                     Style="{StaticResource InspectorIconToneStyle}"
+                                                     HorizontalAlignment="Center"
+                                                     VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="InspectorItemName"
+                                               Text="{Binding InspectorDisplayName}"
+                                               Style="{StaticResource InspectorItemNameStyle}"
+                                               FontFamily="{StaticResource FontDisplay}"
+                                               FontSize="{StaticResource FsLg}"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding InspectorSubtitle}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding InspectorMetaLine}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,1,0,0"
+                                               Visibility="{Binding HasInspectorMeta, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                </StackPanel>
+                                <Border x:Name="InspectorBadge"
+                                        Grid.Column="2"
+                                        Background="{StaticResource BgInsetBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource RFull}"
+                                        Padding="8,2"
+                                        VerticalAlignment="Top"
+                                        Margin="8,0,0,0"
+                                        Visibility="{Binding HasInspectorBadge, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Border.Style>
+                                        <Style TargetType="{x:Type Border}">
+                                            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPeeking}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock x:Name="InspectorBadgeLabel"
+                                               Text="{Binding InspectorBadgeText}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               FontWeight="Medium">
+                                        <TextBlock.Style>
+                                            <Style TargetType="{x:Type TextBlock}">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPeeking}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
+
+                            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,12" />
+
+                            <!-- Mods Well -->
+                            <Border Background="{StaticResource BgInsetBrush}"
+                                    BorderBrush="{StaticResource DividerBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource RMd}"
+                                    Padding="12,10"
+                                    SnapsToDevicePixels="True">
+                                <StackPanel>
+                                    <Border BorderBrush="{StaticResource DividerBrush}"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="0,0,0,7"
+                                            Margin="0,0,0,7"
+                                            Visibility="{Binding HasInspectorImplicit, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <TextBlock Text="{Binding InspectorImplicitLine}"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsSm}"
+                                                   Foreground="{StaticResource AccentInkBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </Border>
+                                    <ItemsControl ItemsSource="{Binding InspectorModLines}"
+                                                  Visibility="{Binding HasInspectorModLines, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                  Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,2" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="No modifier summary was saved for this item."
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsSm}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding HasNoInspectorMods, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Peek Hint (shown while hovering another slot) -->
+                            <TextBlock Text="Click this slot to pin it and manage actions."
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="0,12,0,0"
+                                       Visibility="{Binding ShowInspectorPeekHint, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                            <!-- Actions (for pinned slot) -->
+                            <StackPanel Visibility="{Binding ShowInspectorActions, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <WrapPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button x:Name="AskAboutItemButton"
+                                            Command="{Binding AskAboutItemCommand}"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            Padding="{StaticResource PadButtonSm}"
+                                            MinHeight="32"
+                                            Margin="0,0,6,6"
+                                            AutomationProperties.Name="Ask about this item"
+                                            AutomationProperties.HelpText="Stages the selected gear item into Live chat for your next question."
+                                            ToolTip="Stage this saved item in Live chat so you can ask Backseat about it.">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <common:IconView Icon="IconMic"
+                                                             Size="16"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                             VerticalAlignment="Center" />
+                                            <TextBlock Text="Ask about this item"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="6,0,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="CopyRawButton"
+                                            Command="{Binding CopyRawCommand}"
+                                            Style="{StaticResource QuietButtonStyle}"
+                                            Padding="{StaticResource PadButtonSm}"
+                                            MinHeight="32"
+                                            Margin="0,0,6,6"
+                                            AutomationProperties.Name="Copy raw item text"
+                                            AutomationProperties.HelpText="Copies the saved raw PoE2 item text to the clipboard."
+                                            ToolTip="Copy this item's full PoE2 text back to your clipboard.">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <common:IconView Icon="IconCopy"
+                                                             Size="16"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                             VerticalAlignment="Center" />
+                                            <TextBlock Text="Copy raw"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="6,0,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="DeleteSlotButton"
+                                            Command="{Binding DeleteSlotCommand}"
+                                            Style="{StaticResource DangerButtonStyle}"
+                                            Padding="{StaticResource PadButtonSm}"
+                                            MinHeight="32"
+                                            Margin="0,0,0,8"
+                                            AutomationProperties.Name="Delete slot"
+                                            AutomationProperties.HelpText="Deletes the saved item from the selected gear slot."
+                                            ToolTip="Remove the saved item from this slot (can be undone in History).">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <common:IconView Icon="IconTrash"
+                                                             Size="16"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                             VerticalAlignment="Center" />
+                                            <TextBlock Text="Remove"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="6,0,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+
+                                <Button x:Name="ToggleRawButton"
+                                        Command="{Binding ToggleRawCommand}"
+                                        Style="{StaticResource QuietButtonStyle}"
+                                        HorizontalAlignment="Left"
+                                        Padding="{StaticResource PadButtonSm}"
+                                        Margin="0,4,0,0"
+                                        Visibility="{Binding HasInspectorRawText, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        AutomationProperties.Name="Raw item text"
+                                        AutomationProperties.HelpText="Expands or collapses the raw copied item text."
+                                        ToolTip="Show or hide the original copied PoE2 item text.">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <common:IconView Icon="{Binding RawChevronIcon}"
+                                                         Size="14"
+                                                         Foreground="{StaticResource TextSecondaryBrush}"
+                                                         VerticalAlignment="Center" />
+                                        <TextBlock Text="Raw item text"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsSm}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="6,0,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Border Style="{StaticResource InsetWellStyle}"
+                                        Margin="0,8,0,0"
+                                        Visibility="{Binding ShowInspectorRawText, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <TextBox Text="{Binding InspectorRawText, Mode=OneWay}"
+                                             IsReadOnly="True"
+                                             BorderThickness="0"
+                                             Background="Transparent"
+                                             Foreground="{StaticResource TextSecondaryBrush}"
+                                             FontFamily="{StaticResource FontMono}"
+                                             FontSize="{StaticResource FsSm}"
+                                             TextWrapping="Wrap"
+                                             AcceptsReturn="True"
+                                             MaxHeight="220"
+                                             VerticalScrollBarVisibility="Auto"
+                                             HorizontalScrollBarVisibility="Disabled"
+                                             AutomationProperties.Name="Raw item text" />
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </ScrollViewer>
     </Grid>
 </UserControl>

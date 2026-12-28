@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Backseat.Core.Contracts;
 using Backseat.Core.Hotkeys;
 using Backseat.Core.Llm;
+using Backseat.Core.Packs;
 using Backseat.Core.Profiles;
 using Backseat.Core.Storage;
 using Microsoft.Extensions.Logging;
@@ -315,6 +316,11 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             string characterFile = (profile.CharacterFile ?? "").Trim();
             string handoffFile = (profile.HandoffFile ?? "").Trim();
             string whisperPrompt = (profile.WhisperPrompt ?? "").Trim();
+            string packId = (profile.PackId ?? "").Trim();
+            if (packId.Length > 0 && !GamePackLimits.IsValidPackId(packId))
+            {
+                throw new ProfileValidationException("Game pack id is invalid.");
+            }
 
             TomlConfigDocument doc = LoadProfileDocument();
             bool hasActive = doc.Root.TryGetValue("profiles", out object? profilesValue)
@@ -358,6 +364,11 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 doc.SetValue(section, "system_prompt", systemPrompt);
             }
 
+            if (packId.Length > 0)
+            {
+                doc.SetValue(section, "pack_id", packId);
+            }
+
             _fileStore.WriteText(_configPath, doc.ToToml());
 
             profile.Key = key;
@@ -365,6 +376,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             profile.MemorySchema = schema;
             profile.SystemPrompt = systemPrompt;
             profile.WhisperPrompt = whisperPrompt;
+            profile.PackId = packId;
             Config.Profiles[key] = profile;
         }
 

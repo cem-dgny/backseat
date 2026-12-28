@@ -2,6 +2,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Backseat.App.ViewModels;
+using Backseat.App.Views;
 
 namespace Backseat.App.Tests.Infrastructure;
 
@@ -26,6 +28,7 @@ public static class VisualFixture
         bool openedWindow = false;
         try
         {
+            Visual renderTarget = element;
             if (element is Window window)
             {
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -42,6 +45,62 @@ public static class VisualFixture
                 }
 
                 window.UpdateLayout();
+
+                // On headless/CI displays narrower or shorter than the target size
+                // (for example 1024x768 on GitHub Actions windows-latest), WPF clamps
+                // top-level Window layout to GetSystemMetrics(SM_CXMAXTRACK/SM_CYMAXTRACK).
+                // When clamped, synchronize ShellViewModel width and lay out the window's
+                // root content at the exact requested dimensions so responsive Wide layout
+                // and binding checks run identically to wide desktop monitors.
+                if ((window.ActualWidth < width - 1.0 || window.ActualHeight < height - 1.0)
+                    && window.Content is FrameworkElement content)
+                {
+                    var shell = window.DataContext as ShellViewModel;
+                    shell?.UpdateWidth(width);
+
+                    window.UpdateLayout();
+
+                    // Subtract non-client border chrome so arranged content matches unclamped
+                    // desktop window.Content dimensions (for example Narrow 760x800 clamped by
+                    // height on 1024x768 CI runners).
+                    double nonClientWidth = content.ActualWidth > 0
+                        ? Math.Max(0.0, window.ActualWidth - content.ActualWidth)
+                        : 0.0;
+                    double nonClientHeight = content.ActualHeight > 0
+                        ? Math.Max(0.0, window.ActualHeight - content.ActualHeight)
+                        : 0.0;
+                    double contentWidth = Math.Max(1.0, width - nonClientWidth);
+                    double contentHeight = Math.Max(1.0, height - nonClientHeight);
+
+                    // Widening the sidebar during window.UpdateLayout() shrinks ViewHost/LiveView
+                    // inside the clamped window, firing LiveView.OnSizeChanged -> UpdateAdaptive(),
+                    // which reads the clamped window.ActualWidth and overwrites shell.Live.Adaptive
+                    // and WorkspaceWidth. Re-sync shell width before measuring at target dimensions.
+                    // We intentionally leave shell at the rendered width even when openedWindow is
+                    // false (matching the unclamped path), because callers assert post-render state.
+                    // Direct content.Measure/Arrange also leaves a deferred WPF layout pass queued
+                    // on the dispatcher, so callers should inspect layout/adaptive state immediately
+                    // after render rather than after a post-render DispatcherPriority.Loaded/Render flush.
+                    shell?.UpdateWidth(width);
+                    content.Measure(new Size(contentWidth, contentHeight));
+                    content.Arrange(new Rect(0, 0, contentWidth, contentHeight));
+
+                    // Align LiveViewModel workspace width with the arranged target size so
+                    // CompanionMaxWidth, CompanionWidth, and CompanionDrawerWidth match unclamped
+                    // rendering. Calling window.UpdateLayout() here would re-clamp content.
+                    if (shell is not null)
+                    {
+                        LiveView? liveView = FindVisualDescendant<LiveView>(content);
+                        if (liveView is not null && liveView.ActualWidth > 0)
+                        {
+                            shell.Live.SetWorkspaceWidth(liveView.ActualWidth);
+                            content.Measure(new Size(contentWidth, contentHeight));
+                            content.Arrange(new Rect(0, 0, contentWidth, contentHeight));
+                        }
+                    }
+
+                    renderTarget = content;
+                }
             }
             else
             {
@@ -53,7 +112,7 @@ public static class VisualFixture
             }
 
             var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(element);
+            bitmap.Render(renderTarget);
 
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
@@ -92,5 +151,27 @@ public static class VisualFixture
     {
         ArgumentNullException.ThrowIfNull(element);
         return new Rect(0, 0, element.ActualWidth, element.ActualHeight);
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int index = 0; index < count; index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, index);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            T? nested = FindVisualDescendant<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 }

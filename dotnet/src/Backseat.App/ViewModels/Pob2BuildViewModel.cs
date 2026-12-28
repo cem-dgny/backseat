@@ -15,16 +15,21 @@ namespace Backseat.App.ViewModels;
 public sealed class Pob2BuildViewModel : ObservableObject
 {
     private const string MissingServiceMessage = "PoB2 build sync is unavailable.";
-    private const string EmptyShareCodeMessage = "Paste a PoB2 export code to import.";
+    private const string EmptyShareCodeMessage = "Paste a PoB2 export code or pobb.in link to import.";
+    private const string NoBuildsFolderMessage = "No local Path of Building 2 builds folder found yet.";
+    private const string NoBuildFilesFoundMessage = "No Path of Building 2 build files found in your local Builds folder yet.";
     private const string DefaultSourceLabel = "Synced build";
     private const string SharedCodeSourceLabel = "Shared code";
+    private const string PobbInSourceLabel = "pobb.in";
 
     private readonly IPob2BuildService? _service;
     private readonly Func<string?> _pickXmlFile;
     private readonly IClock _clock;
+    private readonly IPob2BuildDiscovery _buildDiscovery;
     private string _profileKey;
     private Pob2BuildSummary? _summary;
     private bool _isSyncing;
+    private string _statusMessage = string.Empty;
     private string _errorMessage = string.Empty;
     private bool _isPasteCodeOpen;
     private string _shareCodeText = string.Empty;
@@ -34,12 +39,15 @@ public sealed class Pob2BuildViewModel : ObservableObject
         IPob2BuildService? service = null,
         string profileKey = "poe2",
         Func<string?>? pickXmlFile = null,
-        IClock? clock = null)
+        IClock? clock = null,
+        IPob2BuildDiscovery? buildDiscovery = null)
     {
         _service = service;
         _profileKey = NormalizeProfileKey(profileKey);
+        _buildDiscovery = buildDiscovery ?? new Pob2BuildDiscovery();
         _pickXmlFile = pickXmlFile ?? PickXmlFileWithDialog;
         _clock = clock ?? new SystemClock();
+        DetectLatestBuildCommand = new AsyncRelayCommand(DetectLatestBuildAsync, () => !IsSyncing, OnCommandError);
         ImportXmlCommand = new AsyncRelayCommand(ImportXmlAsync, () => !IsSyncing, OnCommandError);
         TogglePasteCodeCommand = new RelayCommand(TogglePasteCode, () => !IsSyncing);
         SubmitShareCodeCommand = new AsyncRelayCommand(SubmitShareCodeAsync, () => !IsSyncing, OnCommandError);
@@ -74,7 +82,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
     }
 
-    public string StatusText => IsSyncing ? "Syncing..." : string.Empty;
+    public string StatusText => IsSyncing ? "Syncing..." : _statusMessage;
 
     public string ErrorMessage
     {
@@ -137,9 +145,11 @@ public sealed class Pob2BuildViewModel : ObservableObject
 
             if (label.Length == 0)
             {
-                label = string.Equals(summary.SourceKind, "share_code", StringComparison.OrdinalIgnoreCase)
-                    ? SharedCodeSourceLabel
-                    : DefaultSourceLabel;
+                label = string.Equals(summary.SourceKind, "pobb_in", StringComparison.OrdinalIgnoreCase)
+                    ? PobbInSourceLabel
+                    : string.Equals(summary.SourceKind, "share_code", StringComparison.OrdinalIgnoreCase)
+                        ? SharedCodeSourceLabel
+                        : DefaultSourceLabel;
             }
 
             if (summary.SyncedAtUtc == default)
@@ -258,6 +268,8 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
     }
 
+    public AsyncRelayCommand DetectLatestBuildCommand { get; }
+
     public AsyncRelayCommand ImportXmlCommand { get; }
 
     public RelayCommand TogglePasteCodeCommand { get; }
@@ -293,6 +305,20 @@ public sealed class Pob2BuildViewModel : ObservableObject
         if (SetSummary(summary))
         {
             ErrorMessage = string.Empty;
+            SetStatusMessage(string.Empty);
+        }
+    }
+
+    public string? ResolveInitialBuildsDirectory()
+    {
+        try
+        {
+            string? dir = _buildDiscovery.FindExistingBuildsDirectory();
+            return !string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) ? dir : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return null;
         }
     }
 
@@ -305,6 +331,76 @@ public sealed class Pob2BuildViewModel : ObservableObject
     public void CancelClear()
     {
         IsConfirmingClear = false;
+    }
+
+    private async Task DetectLatestBuildAsync()
+    {
+        if (IsSyncing)
+        {
+            return;
+        }
+
+        if (_service is null)
+        {
+            ErrorMessage = MissingServiceMessage;
+            return;
+        }
+
+        string targetProfileKey = _profileKey;
+        IsPasteCodeOpen = false;
+        ShareCodeText = string.Empty;
+        IsConfirmingClear = false;
+        IsSyncing = true;
+        ErrorMessage = string.Empty;
+        SetStatusMessage(string.Empty);
+        try
+        {
+            Pob2DiscoveredBuild? latest = await Task
+                .Run(() => _buildDiscovery.FindLatestBuildXml())
+                .ConfigureAwait(true);
+            if (!string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (latest is null)
+            {
+                string? existingDir = await Task
+                    .Run(() => _buildDiscovery.FindExistingBuildsDirectory())
+                    .ConfigureAwait(true);
+                if (!string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                SetStatusMessage(string.IsNullOrWhiteSpace(existingDir)
+                    ? NoBuildsFolderMessage
+                    : NoBuildFilesFoundMessage);
+                return;
+            }
+
+            Pob2SyncResult result = await _service.ImportXmlFileAsync(targetProfileKey, latest.FilePath).ConfigureAwait(true);
+            if (!string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (ApplySyncResult(result))
+            {
+                _service.WatchConfiguredPath(targetProfileKey, latest.FilePath);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+            {
+                ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            }
+        }
+        finally
+        {
+            IsSyncing = false;
+        }
     }
 
     private async Task ImportXmlAsync()
@@ -329,6 +425,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
         string path = picked!.Trim();
         IsSyncing = true;
         ErrorMessage = string.Empty;
+        SetStatusMessage(string.Empty);
         try
         {
             Pob2SyncResult result = await _service.ImportXmlFileAsync(_profileKey, path).ConfigureAwait(true);
@@ -383,6 +480,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
 
         IsSyncing = true;
         ErrorMessage = string.Empty;
+        SetStatusMessage(string.Empty);
         try
         {
             Pob2SyncResult result = await _service.ImportShareCodeAsync(_profileKey, code).ConfigureAwait(true);
@@ -417,6 +515,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
 
         IsSyncing = true;
         ErrorMessage = string.Empty;
+        SetStatusMessage(string.Empty);
         try
         {
             Pob2SyncResult result = await _service.SyncFromConfiguredPathAsync(_profileKey).ConfigureAwait(true);
@@ -460,6 +559,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
 
         IsSyncing = true;
         ErrorMessage = string.Empty;
+        SetStatusMessage(string.Empty);
         try
         {
             await _service.ClearAsync(_profileKey).ConfigureAwait(true);
@@ -544,10 +644,22 @@ public sealed class Pob2BuildViewModel : ObservableObject
         ShareCodeText = string.Empty;
         IsConfirmingClear = false;
         ErrorMessage = string.Empty;
+        SetStatusMessage(string.Empty);
+    }
+
+    private void SetStatusMessage(string message)
+    {
+        string next = message ?? string.Empty;
+        if (!string.Equals(_statusMessage, next, StringComparison.Ordinal))
+        {
+            _statusMessage = next;
+            OnPropertyChanged(nameof(StatusText));
+        }
     }
 
     private void NotifyCommandStates()
     {
+        DetectLatestBuildCommand.NotifyCanExecuteChanged();
         ImportXmlCommand.NotifyCanExecuteChanged();
         TogglePasteCodeCommand.NotifyCanExecuteChanged();
         SubmitShareCodeCommand.NotifyCanExecuteChanged();
@@ -663,15 +775,21 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
     }
 
-    private static string? PickXmlFileWithDialog()
+    private string? PickXmlFileWithDialog()
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Import Path of Building 2 XML",
-            Filter = "Path of Building 2 XML (*.xml)|*.xml|All files (*.*)|*.*",
+            Title = "Import Path of Building 2 build",
+            Filter = "Path of Building 2 builds (*.xml)|*.xml|All files (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = false,
         };
+        string? initialDir = ResolveInitialBuildsDirectory();
+        if (!string.IsNullOrWhiteSpace(initialDir))
+        {
+            dialog.InitialDirectory = initialDir;
+        }
+
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 }

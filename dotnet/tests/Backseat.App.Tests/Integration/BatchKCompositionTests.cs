@@ -13,6 +13,7 @@ using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Orchestration;
+using Backseat.Core.Security;
 using Backseat.Core.State;
 using Xunit;
 
@@ -410,6 +411,7 @@ memory_schema = "generic"
         {
             Version = UiWindowStateStore.CurrentVersion,
             CompanionWidth = 440,
+            OnboardingCompleted = true,
         }));
         using var logger = new RotatingFileLogger(temp.Combine("logs"));
 
@@ -522,6 +524,13 @@ memory_schema = "generic"
     {
         var dispatcher = new DrainingUiDispatcher();
         _dispatcher = dispatcher;
+        if (!File.Exists(temp.Combine(UiWindowStateStore.FileName)))
+        {
+            temp.WriteFile(
+                UiWindowStateStore.FileName,
+                "{\"version\":1,\"onboarding_completed\":true}");
+        }
+
         return CompositionRoot.Create(
             new StartupOptions
             {
@@ -534,6 +543,7 @@ memory_schema = "generic"
             {
                 Logger = logger,
                 Dispatcher = dispatcher,
+                SecretStore = new InMemorySecretStore(),
                 SpeechToText = new AppTestSpeechToText(),
                 TextToSpeech = new AppTestTextToSpeech(),
                 LlmBackend = llm,

@@ -106,6 +106,14 @@ public static class ThemePaletteService
             ["RarityMagic"] = Parse("#85b8ff"),
             ["RarityRare"] = Parse("#ecd379"),
             ["RarityUnique"] = Parse("#ea9a5d"),
+
+            // Muted dark-mode rarity and flask accent tints for paper-doll bars and slot icons
+            ["RarityNormalAccent"] = Parse("#6e7a8d"),
+            ["RarityMagicAccent"] = Parse("#5c92f0"),
+            ["RarityRareAccent"] = Parse("#cca654"),
+            ["RarityUniqueAccent"] = Parse("#cf7d46"),
+            ["FlaskLife"] = Parse("#d95353"),
+            ["FlaskMana"] = Parse("#4b8bf5"),
         });
 
     private static readonly IReadOnlyDictionary<string, Color> ObsidianAzurePalette =
@@ -166,6 +174,14 @@ public static class ThemePaletteService
             ["RarityMagic"] = Parse("#8abaff"),
             ["RarityRare"] = Parse("#efd67e"),
             ["RarityUnique"] = Parse("#ed9e60"),
+
+            // Muted dark-mode rarity and flask accent tints for paper-doll bars and slot icons
+            ["RarityNormalAccent"] = Parse("#748196"),
+            ["RarityMagicAccent"] = Parse("#6399f5"),
+            ["RarityRareAccent"] = Parse("#d1ab59"),
+            ["RarityUniqueAccent"] = Parse("#d4824b"),
+            ["FlaskLife"] = Parse("#de5b5b"),
+            ["FlaskMana"] = Parse("#5694f7"),
         });
 
     private static readonly ConditionalWeakTable<ResourceDictionary, ThemePaletteState> ScopedStates = new();

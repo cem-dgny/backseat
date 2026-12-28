@@ -274,22 +274,20 @@ public sealed class SmokeTests
         Assert.Contains("\"memory_facts\":[]", sessionCompact, StringComparison.Ordinal);
         Assert.Contains("\"journal_entries\":[]", sessionCompact, StringComparison.Ordinal);
 
-        // gear-locker still tracks the legacy Python port verbatim.
+        // gear-locker still tracks the legacy Python port verbatim when the Python tree is present.
         // character-memory evolved ahead of Python in Batch I, and memory, player-profile, and session-compact are .NET-only.
-        foreach (string name in new[] { EmbeddedSkills.GearLocker })
+        string pythonSkillsDir = Path.Combine(repo.RepositoryRoot, "src", "game_copilot", "agent_skills");
+        if (Directory.Exists(pythonSkillsDir))
         {
-            string sourcePath = Path.Combine(
-                repo.RepositoryRoot,
-                "src",
-                "game_copilot",
-                "agent_skills",
-                name,
-                "SKILL.md");
-            byte[] expected = File.ReadAllBytes(sourcePath);
-            byte[] actual = EmbeddedSkills.ReadBytes(name);
+            foreach (string name in new[] { EmbeddedSkills.GearLocker })
+            {
+                string sourcePath = Path.Combine(pythonSkillsDir, name, "SKILL.md");
+                byte[] expected = File.ReadAllBytes(sourcePath);
+                byte[] actual = EmbeddedSkills.ReadBytes(name);
 
-            Assert.True(expected.Length > 0, $"Missing source skill: {sourcePath}");
-            Assert.Equal(expected, actual);
+                Assert.True(expected.Length > 0, $"Missing source skill: {sourcePath}");
+                Assert.Equal(expected, actual);
+            }
         }
     }
 }

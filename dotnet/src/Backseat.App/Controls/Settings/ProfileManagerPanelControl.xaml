@@ -20,14 +20,33 @@
                        TextWrapping="Wrap"
                        VerticalAlignment="Center"
                        Margin="0,0,8,0" />
-            <Button x:Name="NewProfileButton"
-                    Grid.Column="1"
-                    Content="+ New profile"
-                    Style="{StaticResource PillButtonStyle}"
-                    Command="{Binding ToggleNewProfileCommand}"
-                    AutomationProperties.Name="New profile"
-                    ToolTip="Create a new game profile" />
+            <WrapPanel Grid.Column="1"
+                       Orientation="Horizontal"
+                       VerticalAlignment="Center">
+                <Button x:Name="ImportPackButton"
+                        Content="Import Game Pack"
+                        Style="{StaticResource QuietButtonStyle}"
+                        FontSize="{StaticResource FsXs}"
+                        MinHeight="26"
+                        Padding="{StaticResource PadPill}"
+                        Margin="0,0,6,0"
+                        Command="{Binding OpenImportPackCommand}"
+                        Visibility="{Binding IsPackImportAvailable, Converter={StaticResource BoolToVisibilityConverter}}"
+                        AutomationProperties.Name="Import Game Pack"
+                        ToolTip="Import a game pack from a ZIP archive or folder" />
+                <Button x:Name="NewProfileButton"
+                        Content="+ New profile"
+                        Style="{StaticResource PillButtonStyle}"
+                        Command="{Binding ToggleNewProfileCommand}"
+                        AutomationProperties.Name="New profile"
+                        ToolTip="Create a new game profile" />
+            </WrapPanel>
         </Grid>
+
+        <settings:PackImportDialogControl x:Name="PackImportDialog"
+                                          DataContext="{Binding PackImport}"
+                                          Margin="0,0,0,12"
+                                          Visibility="{Binding IsOpen, Converter={StaticResource BoolToVisibilityConverter}}" />
 
         <Border x:Name="PostCreatePromptBar"
                 Style="{StaticResource CardBorderStyle}"
@@ -232,6 +251,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0"
                                                        Text="{Binding DisplayName}"
@@ -257,6 +277,22 @@
                                                            VerticalAlignment="Center" />
                                             </Border>
                                             <Border Grid.Column="2"
+                                                    Background="{StaticResource BgPanelBrush}"
+                                                    BorderBrush="{StaticResource DividerBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="{StaticResource RXs}"
+                                                    Padding="6,2"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{Binding HasPackBadge, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                    SnapsToDevicePixels="True">
+                                                <TextBlock Text="{Binding PackBadgeText}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource AccentInkBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border Grid.Column="3"
                                                     Background="{StaticResource BgHoverBrush}"
                                                     CornerRadius="{StaticResource RXs}"
                                                     Padding="6,2"
@@ -413,6 +449,58 @@
                                                    Margin="0,4,0,0"
                                                    Visibility="{Binding DataContext.HasEditResourceLinksHint, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}"
                                                    AutomationProperties.LiveSetting="Polite" />
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,12,0,0"
+                                                Visibility="{Binding DataContext.ShowEditPackSettings, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <TextBlock Text="Game pack options"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   Margin="0,0,0,6" />
+                                        <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                  Content="Automatic clipboard staging"
+                                                  FontSize="{StaticResource FsSm}"
+                                                  IsChecked="{Binding DataContext.EditPackClipboardAutoStage, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Mode=TwoWay}"
+                                                  Visibility="{Binding DataContext.ShowEditPackClipboardToggle, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                  Margin="0,0,0,10"
+                                                  AutomationProperties.Name="Pack automatic clipboard staging" />
+                                        <StackPanel Visibility="{Binding DataContext.ShowEditPackLogPath, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <TextBlock Text="Manual log file path (optional)"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       Margin="0,0,0,4" />
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox Grid.Column="0"
+                                                         Style="{StaticResource DarkTextBoxStyle}"
+                                                         FontFamily="{StaticResource FontMono}"
+                                                         FontSize="{StaticResource FsXs}"
+                                                         Text="{Binding DataContext.EditPackManualLogPath, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.Name="Pack manual log file path" />
+                                                <Button Grid.Column="1"
+                                                        Content="Browse..."
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        MinHeight="34"
+                                                        Padding="10,4"
+                                                        Margin="8,0,0,0"
+                                                        Click="OnBrowsePackLogClick"
+                                                        AutomationProperties.Name="Browse pack log file" />
+                                                <Button Grid.Column="2"
+                                                        Content="Clear"
+                                                        Style="{StaticResource QuietButtonStyle}"
+                                                        MinHeight="34"
+                                                        Padding="10,4"
+                                                        Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.ClearEditPackLogCommand, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
+                                                        AutomationProperties.Name="Clear pack log file path" />
+                                            </Grid>
+                                        </StackPanel>
                                     </StackPanel>
 
                                     <TextBlock Text="{Binding DataContext.EditError, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"

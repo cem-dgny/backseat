@@ -54,6 +54,19 @@ public interface IProfileManager
         Task.FromException<ProfileRecord>(
             new NotSupportedException("Quick Add Game is not supported by this profile manager."));
 
+    /// <summary>
+    /// Creates an editable profile from an installed Game Pack, copying the
+    /// upstream prompt into <c>profiles/&lt;key&gt;.md</c> and linking
+    /// <c>pack_id</c> in config.
+    /// </summary>
+    Task<ProfileRecord> CreateFromPackAsync(
+        string packId,
+        string? profileKey = null,
+        string? displayName = null,
+        CancellationToken ct = default) =>
+        Task.FromException<ProfileRecord>(
+            new NotSupportedException("Game Pack profile creation is not supported by this profile manager."));
+
     Task<ProfileRecord> DuplicateAsync(ProfileDuplicateRequest request, CancellationToken ct = default);
 
     Task<ProfileRecord> UpdateAsync(string key, ProfileUpdateRequest request, CancellationToken ct = default);

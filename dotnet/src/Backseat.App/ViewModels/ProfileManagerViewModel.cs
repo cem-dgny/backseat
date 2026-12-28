@@ -1,10 +1,13 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
 using Backseat.Core.Memory;
+using Backseat.Core.Packs;
+using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Profiles;
 
 namespace Backseat.App.ViewModels;
@@ -29,6 +32,10 @@ public sealed class ProfileManagerViewModel : ObservableObject
     private readonly Action<string>? _onDismissNewProfilePrompt;
     private readonly TrustedResourceLinksStore? _resourceLinksStore;
     private readonly Func<string, string, Task>? _onResourceLinksSaved;
+    private readonly IGamePackStore? _packStore;
+    private readonly GamePackImporter? _packImporter;
+    private readonly GamePackRuntimeCoordinator? _packRuntime;
+    private readonly Action? _onPackRuntimeChanged;
 
     private bool _isBusy;
     private bool _isCreatingProfile;
@@ -51,6 +58,13 @@ public sealed class ProfileManagerViewModel : ObservableObject
     private string _editResourceLinksContent = string.Empty;
     private string _editResourceLinksOriginal = string.Empty;
     private string _editResourceLinksHint = string.Empty;
+    private string _editPackId = string.Empty;
+    private bool _editPackHasClipboardMatcher;
+    private bool _editPackHasLogWatcher;
+    private bool _editPackClipboardAutoStage;
+    private bool _editPackClipboardAutoStageOriginal;
+    private string _editPackManualLogPath = string.Empty;
+    private string _editPackManualLogPathOriginal = string.Empty;
     private bool _isEditLoading;
     private string? _editError;
 
@@ -61,7 +75,11 @@ public sealed class ProfileManagerViewModel : ObservableObject
         Action<string, string>? onPersonalizeNewProfile = null,
         Action<string>? onDismissNewProfilePrompt = null,
         TrustedResourceLinksStore? resourceLinksStore = null,
-        Func<string, string, Task>? onResourceLinksSaved = null)
+        Func<string, string, Task>? onResourceLinksSaved = null,
+        IGamePackStore? packStore = null,
+        GamePackImporter? packImporter = null,
+        GamePackRuntimeCoordinator? packRuntime = null,
+        Action? onPackRuntimeChanged = null)
     {
         _manager = manager;
         _dispatcher = dispatcher;
@@ -70,8 +88,28 @@ public sealed class ProfileManagerViewModel : ObservableObject
         _onDismissNewProfilePrompt = onDismissNewProfilePrompt;
         _resourceLinksStore = resourceLinksStore;
         _onResourceLinksSaved = onResourceLinksSaved;
+        _packStore = packStore;
+        _packImporter = packImporter;
+        _packRuntime = packRuntime;
+        _onPackRuntimeChanged = onPackRuntimeChanged;
+
+        PackImport = new PackImportViewModel(
+            importer: packImporter,
+            packStore: packStore,
+            profileManager: manager,
+            runtimeCoordinator: packRuntime,
+            dispatcher: dispatcher,
+            toasts: toasts,
+            onCompleted: _ => RefreshProfiles(),
+            onPackRuntimeChanged: onPackRuntimeChanged);
 
         ToggleNewProfileCommand = new RelayCommand(ToggleNewProfile, () => IsAvailable && !IsBusy);
+        OpenImportPackCommand = new RelayCommand(
+            () => PackImport.Open(),
+            () => IsPackImportAvailable && !IsBusy);
+        ClearEditPackLogCommand = new RelayCommand(
+            () => EditPackManualLogPath = string.Empty,
+            () => ShowEditPackLogPath && !IsBusy && !IsEditLoading && !string.IsNullOrWhiteSpace(EditPackManualLogPath));
         CancelNewProfileCommand = new RelayCommand(CancelNewProfile, () => IsCreatingProfile && !IsBusy);
         ToggleAdvancedCommand = new RelayCommand(ToggleAdvanced, () => IsAvailable && !IsBusy);
         CreateProfileCommand = new AsyncRelayCommand(
@@ -98,6 +136,41 @@ public sealed class ProfileManagerViewModel : ObservableObject
     }
 
     public bool IsAvailable => _manager is not null;
+
+    public PackImportViewModel PackImport { get; }
+
+    public bool IsPackImportAvailable => PackImport.IsAvailable;
+
+    public RelayCommand OpenImportPackCommand { get; }
+
+    public RelayCommand ClearEditPackLogCommand { get; }
+
+    public bool ShowEditPackSettings =>
+        HasEditingProfile
+        && !string.IsNullOrWhiteSpace(_editPackId)
+        && (_editPackHasClipboardMatcher || _editPackHasLogWatcher);
+
+    public bool ShowEditPackClipboardToggle => ShowEditPackSettings && _editPackHasClipboardMatcher;
+
+    public bool ShowEditPackLogPath => ShowEditPackSettings && _editPackHasLogWatcher;
+
+    public bool EditPackClipboardAutoStage
+    {
+        get => _editPackClipboardAutoStage;
+        set => SetProperty(ref _editPackClipboardAutoStage, value);
+    }
+
+    public string EditPackManualLogPath
+    {
+        get => _editPackManualLogPath;
+        set
+        {
+            if (SetProperty(ref _editPackManualLogPath, value ?? string.Empty))
+            {
+                ClearEditPackLogCommand?.NotifyCanExecuteChanged();
+            }
+        }
+    }
 
     public bool IsBusy
     {
@@ -403,7 +476,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         Profiles.Clear();
         foreach (ProfileRecord record in records)
         {
-            Profiles.Add(new ProfileRowViewModel(this, record, canDelete));
+            Profiles.Add(new ProfileRowViewModel(this, record, canDelete, ResolvePackVersion(record.PackId)));
         }
 
         OnPropertyChanged(nameof(HasProfiles));
@@ -445,7 +518,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         Profiles.Clear();
         foreach (ProfileRecord record in records)
         {
-            var row = new ProfileRowViewModel(this, record, canDelete);
+            var row = new ProfileRowViewModel(this, record, canDelete, ResolvePackVersion(record.PackId));
             if (editingKey is not null && string.Equals(record.Key, editingKey, StringComparison.Ordinal))
             {
                 row.IsEditing = true;
@@ -489,6 +562,8 @@ public sealed class ProfileManagerViewModel : ObservableObject
     internal void NotifyAllCommands()
     {
         ToggleNewProfileCommand?.NotifyCanExecuteChanged();
+        OpenImportPackCommand?.NotifyCanExecuteChanged();
+        ClearEditPackLogCommand?.NotifyCanExecuteChanged();
         CancelNewProfileCommand?.NotifyCanExecuteChanged();
         ToggleAdvancedCommand?.NotifyCanExecuteChanged();
         CreateProfileCommand?.NotifyCanExecuteChanged();
@@ -780,6 +855,14 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 linksDoc = _resourceLinksStore.Read(row.Key, snapshot.DisplayName);
             }
 
+            InstalledGamePack? installedPack = null;
+            if (_packStore is not null
+                && !string.IsNullOrWhiteSpace(row.PackId)
+                && _packStore.TryGetInstalled(row.PackId, out InstalledGamePack? resolvedPack))
+            {
+                installedPack = resolvedPack;
+            }
+
             await OnUiAsync(() =>
             {
                 if (_editingRow is not null && !ReferenceEquals(_editingRow, row))
@@ -795,10 +878,19 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 _editResourceLinksOriginal = linksDoc?.Content ?? string.Empty;
                 _editResourceLinksContent = _editResourceLinksOriginal;
                 _editResourceLinksHint = string.Empty;
+                _editPackId = installedPack?.PackId ?? string.Empty;
+                _editPackHasClipboardMatcher = installedPack?.Manifest.ClipboardMatcher is not null;
+                _editPackHasLogWatcher = installedPack?.Manifest.LogWatcher is not null;
+                _editPackClipboardAutoStageOriginal = installedPack?.Metadata.ClipboardAutoStageEnabled == true;
+                _editPackClipboardAutoStage = _editPackClipboardAutoStageOriginal;
+                _editPackManualLogPathOriginal = installedPack?.Metadata.ManualLogPath ?? string.Empty;
+                _editPackManualLogPath = _editPackManualLogPathOriginal;
                 EditError = null;
                 OnPropertyChanged(nameof(EditResourceLinksContent));
                 OnPropertyChanged(nameof(EditResourceLinksHint));
                 OnPropertyChanged(nameof(HasEditResourceLinksHint));
+                OnPropertyChanged(nameof(EditPackClipboardAutoStage));
+                OnPropertyChanged(nameof(EditPackManualLogPath));
                 NotifyEditingChanged();
             }).ConfigureAwait(true);
         }
@@ -851,6 +943,23 @@ public sealed class ProfileManagerViewModel : ObservableObject
             }
         }
 
+        string packId = _editPackId;
+        bool packClipboardChanged = _editPackHasClipboardMatcher
+            && _editPackClipboardAutoStage != _editPackClipboardAutoStageOriginal;
+        string nextManualLogPath = (_editPackManualLogPath ?? string.Empty).Trim();
+        bool packLogChanged = _editPackHasLogWatcher
+            && !string.Equals(nextManualLogPath, _editPackManualLogPathOriginal, StringComparison.Ordinal);
+
+        if (_packStore is not null && !string.IsNullOrWhiteSpace(packId) && packLogChanged)
+        {
+            string? pathError = ValidateManualLogPath(nextManualLogPath);
+            if (pathError is not null)
+            {
+                await OnUiAsync(() => EditError = pathError).ConfigureAwait(true);
+                return;
+            }
+        }
+
         await OnUiAsync(() =>
         {
             EditError = null;
@@ -890,6 +999,36 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 {
                     Trace.TraceWarning($"Profile resource links onSaved callback failed: {callbackEx.Message}");
                 }
+            }
+
+            if (_packStore is not null
+                && !string.IsNullOrWhiteSpace(packId)
+                && (packClipboardChanged || packLogChanged))
+            {
+                bool clipboardValue = _editPackClipboardAutoStage;
+                _packStore.UpdateInstallMetadata(packId, meta => meta with
+                {
+                    ClipboardAutoStageEnabled = _editPackHasClipboardMatcher
+                        ? clipboardValue
+                        : meta.ClipboardAutoStageEnabled,
+                    ManualLogPath = _editPackHasLogWatcher
+                        ? nextManualLogPath
+                        : meta.ManualLogPath,
+                });
+
+                if (_packRuntime is not null)
+                {
+                    try
+                    {
+                        await _packRuntime.RefreshActivePackAsync().ConfigureAwait(true);
+                    }
+                    catch (Exception runtimeEx) when (runtimeEx is not OutOfMemoryException)
+                    {
+                        Trace.TraceWarning($"Could not refresh pack runtime after profile save: {runtimeEx.Message}");
+                    }
+                }
+
+                await OnUiAsync(() => _onPackRuntimeChanged?.Invoke()).ConfigureAwait(true);
             }
 
             await OnUiAsync(() =>
@@ -1000,6 +1139,176 @@ public sealed class ProfileManagerViewModel : ObservableObject
         }
     }
 
+    internal static string? ValidateManualLogPath(
+        string? rawPath,
+        Func<string, FileAttributes?>? pathAttributesProbe = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return null;
+        }
+
+        string path = rawPath.Trim();
+        int maxPathLength = GamePackLimits.MaxCandidatePathChars * 4;
+        if (path.Length > maxPathLength)
+        {
+            return $"Manual log file path must be at most {maxPathLength} characters.";
+        }
+
+        if (!HasExplicitDriveRoot(path))
+        {
+            if (HasLeadingSeparatorPair(path))
+            {
+                return "Manual log file path cannot be a network or device path.";
+            }
+
+            return "Enter a full local Windows file path starting with a drive letter (for example C:\\Games\\game.log).";
+        }
+
+        for (int i = 0; i < path.Length; i++)
+        {
+            char ch = path[i];
+            if (char.IsControl(ch))
+            {
+                return "Manual log file path cannot contain control characters.";
+            }
+
+            if (ch == ':' && i != 1)
+            {
+                return "Manual log file path cannot contain alternate data stream colons.";
+            }
+        }
+
+        string remainder = path[3..];
+        if (remainder.Length == 0)
+        {
+            return "Manual log file path must point to a file, not a drive root.";
+        }
+
+        string[] segments = remainder.Split(['\\', '/']);
+        for (int i = 0; i < segments.Length; i++)
+        {
+            string segment = segments[i];
+            if (segment.Length == 0)
+            {
+                return "Manual log file path cannot contain empty path segments or end with a slash.";
+            }
+
+            if (segment is "." or "..")
+            {
+                return "Manual log file path cannot contain relative '.' or '..' segments.";
+            }
+
+            if (segment.EndsWith('.') || segment.EndsWith(' '))
+            {
+                return "Manual log file path segments cannot end with a dot or space.";
+            }
+
+            if (segment.IndexOfAny(['<', '>', '"', '|', '?', '*']) >= 0)
+            {
+                return "Manual log file path contains invalid characters.";
+            }
+
+            if (GamePackLimits.IsWindowsReservedName(segment))
+            {
+                return $"Manual log file path cannot use reserved Windows name '{segment}'.";
+            }
+        }
+
+        string extension = Path.GetExtension(segments[^1]);
+        if (!GamePackLimits.IsAllowedLogExtension(extension))
+        {
+            return $"Manual log file must use an allowed extension ({string.Join(", ", GamePackLimits.AllowedLogExtensions)}).";
+        }
+
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return "Manual log file path is not valid.";
+        }
+
+        if (HasLeadingSeparatorPair(normalized) || !HasExplicitDriveRoot(normalized))
+        {
+            return "Manual log file path must resolve to a local drive-letter path.";
+        }
+
+        string normalizedExtension = Path.GetExtension(normalized);
+        if (!GamePackLimits.IsAllowedLogExtension(normalizedExtension))
+        {
+            return $"Manual log file must use an allowed extension ({string.Join(", ", GamePackLimits.AllowedLogExtensions)}).";
+        }
+
+        string? root = Path.GetPathRoot(normalized);
+        if (string.IsNullOrEmpty(root))
+        {
+            return "Manual log file path is not valid.";
+        }
+
+        Func<string, FileAttributes?> probe = pathAttributesProbe ?? DefaultPathAttributesProbe;
+        string current = root;
+        if (HasReparsePoint(current, probe, out string? rootError))
+        {
+            return rootError;
+        }
+
+        string[] fullSegments = normalized[root.Length..]
+            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string segment in fullSegments)
+        {
+            current = Path.Combine(current, segment);
+            if (HasReparsePoint(current, probe, out string? segError))
+            {
+                return segError;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasLeadingSeparatorPair(string path) =>
+        path.Length >= 2 && (path[0] is '\\' or '/') && (path[1] is '\\' or '/');
+
+    private static bool HasExplicitDriveRoot(string path) =>
+        path.Length >= 3
+        && char.IsAsciiLetter(path[0])
+        && path[1] == ':'
+        && path[2] is '\\' or '/';
+
+    private static FileAttributes? DefaultPathAttributesProbe(string path) =>
+        File.GetAttributes(path);
+
+    private static bool HasReparsePoint(
+        string path,
+        Func<string, FileAttributes?> probe,
+        out string? error)
+    {
+        error = null;
+        try
+        {
+            FileAttributes? attributes = probe(path);
+            if (attributes.HasValue && (attributes.Value & FileAttributes.ReparsePoint) != 0)
+            {
+                error = "Manual log file path cannot traverse symlinks or reparse points.";
+                return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Security.SecurityException)
+        {
+            error = "Could not verify manual log file path safety.";
+            return true;
+        }
+    }
+
     private void EndEdit()
     {
         if (_editingRow is not null)
@@ -1019,10 +1328,19 @@ public sealed class ProfileManagerViewModel : ObservableObject
         _editResourceLinksOriginal = string.Empty;
         _editResourceLinksContent = string.Empty;
         _editResourceLinksHint = string.Empty;
+        _editPackId = string.Empty;
+        _editPackHasClipboardMatcher = false;
+        _editPackHasLogWatcher = false;
+        _editPackClipboardAutoStage = false;
+        _editPackClipboardAutoStageOriginal = false;
+        _editPackManualLogPath = string.Empty;
+        _editPackManualLogPathOriginal = string.Empty;
         EditError = null;
         OnPropertyChanged(nameof(EditResourceLinksContent));
         OnPropertyChanged(nameof(EditResourceLinksHint));
         OnPropertyChanged(nameof(HasEditResourceLinksHint));
+        OnPropertyChanged(nameof(EditPackClipboardAutoStage));
+        OnPropertyChanged(nameof(EditPackManualLogPath));
         NotifyEditingChanged();
     }
 
@@ -1066,9 +1384,25 @@ public sealed class ProfileManagerViewModel : ObservableObject
         OnPropertyChanged(nameof(HasEditingProfile));
         OnPropertyChanged(nameof(ShowEditResourceLinks));
         OnPropertyChanged(nameof(CanResetEditResourceLinks));
+        OnPropertyChanged(nameof(ShowEditPackSettings));
+        OnPropertyChanged(nameof(ShowEditPackClipboardToggle));
+        OnPropertyChanged(nameof(ShowEditPackLogPath));
         SaveEditCommand?.NotifyCanExecuteChanged();
         RevertEditCommand?.NotifyCanExecuteChanged();
         ResetEditResourceLinksCommand?.NotifyCanExecuteChanged();
+        ClearEditPackLogCommand?.NotifyCanExecuteChanged();
+    }
+
+    private string ResolvePackVersion(string? packId)
+    {
+        if (_packStore is null || string.IsNullOrWhiteSpace(packId))
+        {
+            return string.Empty;
+        }
+
+        return _packStore.TryGetInstalled(packId, out InstalledGamePack? pack)
+            ? pack.Manifest.Version
+            : string.Empty;
     }
 
     private Task OnUiAsync(Action action)
@@ -1122,7 +1456,11 @@ public sealed class ProfileRowViewModel : ObservableObject
     private bool _isConfirmingDelete;
     private string _errorMessage = string.Empty;
 
-    public ProfileRowViewModel(ProfileManagerViewModel owner, ProfileRecord record, bool canDelete)
+    public ProfileRowViewModel(
+        ProfileManagerViewModel owner,
+        ProfileRecord record,
+        bool canDelete,
+        string? packVersion = null)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(record);
@@ -1132,6 +1470,8 @@ public sealed class ProfileRowViewModel : ObservableObject
         DisplayName = record.DisplayName;
         SchemaLabel = record.SchemaLabel;
         PromptFile = record.PromptFile;
+        PackId = record.PackId ?? string.Empty;
+        PackVersion = (packVersion ?? string.Empty).Trim();
         _isActive = record.IsActive;
 
         EditCommand = new RelayCommand(
@@ -1160,6 +1500,16 @@ public sealed class ProfileRowViewModel : ObservableObject
     public string SchemaLabel { get; }
 
     public string PromptFile { get; }
+
+    public string PackId { get; }
+
+    public string PackVersion { get; }
+
+    public bool HasPackBadge => !string.IsNullOrWhiteSpace(PackId);
+
+    public string PackBadgeText => string.IsNullOrWhiteSpace(PackVersion)
+        ? "Pack"
+        : $"Pack \u00b7 v{PackVersion}";
 
     public bool IsActive
     {

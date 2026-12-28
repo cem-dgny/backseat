@@ -33,6 +33,8 @@ public sealed record ProfileRecord
 
     public string GearFile { get; init; } = "";
 
+    public string PackId { get; init; } = "";
+
     public bool IsActive { get; init; }
 
     public string SchemaLabel => string.Equals(MemorySchema, "poe2", StringComparison.OrdinalIgnoreCase)
@@ -63,6 +65,8 @@ public sealed record ProfileCreateRequest
     public string MemorySchema { get; init; } = "";
 
     public string PromptContent { get; init; } = "";
+
+    public string PackId { get; init; } = "";
 
     public bool Activate { get; init; }
 }

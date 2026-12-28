@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
 using Backseat.Core.Guides;
+using Backseat.Core.Memory;
+using Backseat.Core.Packs;
 using Backseat.Core.Sessions;
 using Backseat.Core.Storage;
 using Microsoft.Extensions.Logging;
@@ -167,6 +169,8 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
     private readonly IGuideService? _guides;
     private readonly IUiEventSink? _sink;
     private readonly IAtomicFileStore _fileStore;
+    private readonly IGamePackStore? _packStore;
+    private readonly TrustedResourceLinksStore? _resourceLinksStore;
     private readonly ILogger _logger;
     private readonly string _workspaceRoot;
     private readonly string _profilesDirectory;
@@ -181,7 +185,9 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
         IGuideService? guides = null,
         IUiEventSink? sink = null,
         IAtomicFileStore? fileStore = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        IGamePackStore? packStore = null,
+        TrustedResourceLinksStore? resourceLinksStore = null)
     {
         ArgumentNullException.ThrowIfNull(configStore);
         ArgumentNullException.ThrowIfNull(orchestrator);
@@ -196,6 +202,8 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
         _guides = guides;
         _sink = sink;
         _fileStore = fileStore ?? new AtomicFileStore();
+        _packStore = packStore;
+        _resourceLinksStore = resourceLinksStore;
         _logger = logger ?? NullLogger.Instance;
     }
 
@@ -335,7 +343,8 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
             displayName,
             schema,
             template.WhisperPrompt.Trim(),
-            promptPath);
+            promptPath,
+            request.PackId);
 
         _fileStore.WriteText(promptPath, promptContent);
         try
@@ -374,6 +383,136 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
         {
             _gate.Release();
         }
+    }
+
+    public async Task<ProfileRecord> CreateFromPackAsync(
+        string packId,
+        string? profileKey = null,
+        string? displayName = null,
+        CancellationToken ct = default)
+    {
+        if (_packStore is null)
+        {
+            throw new ProfileValidationException("Game pack support is not configured.");
+        }
+
+        string normalizedPackId = (packId ?? "").Trim();
+        if (normalizedPackId.Length == 0)
+        {
+            throw new ProfileValidationException("Game pack id is required.");
+        }
+
+        if (!GamePackLimits.IsValidPackId(normalizedPackId))
+        {
+            throw new ProfileValidationException("Game pack id is invalid.");
+        }
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(
+                    () => CreateFromPackCoreAsync(normalizedPackId, profileKey, displayName, ct),
+                    ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<ProfileRecord> CreateFromPackCoreAsync(
+        string packId,
+        string? profileKey,
+        string? displayName,
+        CancellationToken ct)
+    {
+        if (_packStore is null
+            || !_packStore.TryGetInstalled(packId, out InstalledGamePack? pack))
+        {
+            throw new ProfileValidationException($"Unknown game pack: '{packId}'.");
+        }
+
+        string upstreamPrompt;
+        try
+        {
+            upstreamPrompt = _packStore.ReadUpstreamPrompt(packId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new ProfileValidationException(
+                $"Could not read game pack '{packId}': {ex.Message}",
+                ex);
+        }
+
+        GamePackManifest manifest = pack.Manifest;
+        string resolvedDisplayName = ProfileRules.ValidateDisplayName(
+            string.IsNullOrWhiteSpace(displayName) ? manifest.Name : displayName);
+        string key = string.IsNullOrWhiteSpace(profileKey)
+            ? SuggestKey(resolvedDisplayName)
+            : ProfileRules.NormalizeKey(profileKey);
+        string? keyError = ValidateKey(key);
+        if (keyError is not null)
+        {
+            throw new ProfileValidationException(keyError);
+        }
+
+        string promptPath = PromptFilePath(key);
+        ValidateNewProfilePaths(key);
+        ValidateNewPromptPathAvailable(key, promptPath);
+        if (File.Exists(promptPath))
+        {
+            throw new ProfileValidationException($"A prompt file already exists for key '{key}'.");
+        }
+
+        GameProfile profile = BuildProfile(
+            key,
+            resolvedDisplayName,
+            "generic",
+            (manifest.WhisperPrompt ?? "").Trim(),
+            promptPath,
+            manifest.Id);
+
+        _fileStore.WriteText(promptPath, upstreamPrompt);
+        try
+        {
+            await _configStore.AddProfileAsync(profile, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            TryDeleteFile(promptPath);
+            throw;
+        }
+
+        _memory?.RegisterProfile(profile);
+        EnsureGameMemoryWorkspaceReady(profile.Key);
+
+        if (manifest.TrustedSites is { Count: > 0 })
+        {
+            try
+            {
+                TrustedResourceLinksStore resourceStore = _resourceLinksStore
+                    ?? new TrustedResourceLinksStore(
+                        Path.Combine(_profilesDirectory, "memory"),
+                        _fileStore,
+                        _logger);
+                string markdown = TrustedResourceLinksStore.FormatPackTrustedSitesMarkdown(
+                    manifest.Name,
+                    manifest.TrustedSites);
+                resourceStore.Save(profile.Key, markdown, profile.DisplayName);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Could not seed RESOURCES.md for game pack profile '{Profile}': {Reason}",
+                    profile.Key,
+                    ex.Message);
+            }
+        }
+
+        await CompleteCreateAsync(profile, activate: false).ConfigureAwait(false);
+        return ToRecord(profile);
     }
 
     private async Task<ProfileRecord> CreateQuickGameCoreAsync(
@@ -522,7 +661,8 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
             displayName,
             schema,
             (source.WhisperPrompt ?? "").Trim(),
-            promptPath);
+            promptPath,
+            source.PackId);
 
         _fileStore.WriteText(promptPath, sourceContent);
         try
@@ -732,7 +872,8 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
         string displayName,
         string schema,
         string whisperPrompt,
-        string promptPath)
+        string promptPath,
+        string? packId = null)
     {
         return new GameProfile(key, displayName)
         {
@@ -745,7 +886,19 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
             CharacterFile = Path.GetFullPath(Path.Combine(_profilesDirectory, $"{key}_character.json")),
             HandoffFile = Path.GetFullPath(Path.Combine(_profilesDirectory, $"{key}_handoff.md")),
             MemorySchema = schema,
+            PackId = ValidatePackId(packId),
         };
+    }
+
+    private static string ValidatePackId(string? rawPackId)
+    {
+        string packId = (rawPackId ?? "").Trim();
+        if (packId.Length > 0 && !GamePackLimits.IsValidPackId(packId))
+        {
+            throw new ProfileValidationException("Game pack id is invalid.");
+        }
+
+        return packId;
     }
 
     private string PromptFilePath(string key)
@@ -997,6 +1150,7 @@ public sealed class ProfileManagerService : IProfileManager, IDisposable
             MemorySchema = profile.MemorySchema,
             PromptFile = profile.PromptFile ?? "",
             GearFile = profile.GearFile ?? "",
+            PackId = profile.PackId ?? "",
             IsActive = string.Equals(profile.Key, _config.ActiveProfileKey, StringComparison.Ordinal),
         };
     }

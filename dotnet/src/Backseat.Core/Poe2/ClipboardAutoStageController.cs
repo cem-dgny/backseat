@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text;
 using Backseat.Core.Contracts;
 using Backseat.Core.Imaging;
+using Backseat.Core.Packs;
+using Backseat.Core.Packs.Runtime;
 using Microsoft.Extensions.Logging;
 
 namespace Backseat.Core.Poe2;
@@ -28,6 +30,9 @@ public sealed class ClipboardAutoStageController : IDisposable
     private readonly double _burstDedupeWindowSeconds;
     private readonly double _selfCopyWindowSeconds;
     private readonly Func<bool>? _extraWatcherDemand;
+    private readonly Func<string?, PackClipboardMatch?>? _packClipboardMatcher;
+    private readonly Func<bool>? _packClipboardGate;
+    private readonly GamePackRuntimeCoordinator? _packRuntime;
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _processGate = new(1, 1);
     private readonly Dictionary<string, string> _stagedHashesById = new(StringComparer.Ordinal);
@@ -50,7 +55,10 @@ public sealed class ClipboardAutoStageController : IDisposable
         ILogger? logger = null,
         double burstDedupeWindowSeconds = DefaultBurstDedupeWindowSeconds,
         double selfCopyWindowSeconds = DefaultSelfCopyWindowSeconds,
-        Func<bool>? extraWatcherDemand = null)
+        Func<bool>? extraWatcherDemand = null,
+        Func<string?, PackClipboardMatch?>? packClipboardMatcher = null,
+        Func<bool>? packClipboardGate = null,
+        GamePackRuntimeCoordinator? packRuntime = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
@@ -62,6 +70,9 @@ public sealed class ClipboardAutoStageController : IDisposable
         _burstDedupeWindowSeconds = burstDedupeWindowSeconds;
         _selfCopyWindowSeconds = selfCopyWindowSeconds;
         _extraWatcherDemand = extraWatcherDemand;
+        _packClipboardMatcher = packClipboardMatcher;
+        _packClipboardGate = packClipboardGate;
+        _packRuntime = packRuntime;
 
         if (_watcher is not null)
         {
@@ -157,7 +168,7 @@ public sealed class ClipboardAutoStageController : IDisposable
 
     public async Task<bool> ProcessClipboardChangeAsync(uint sequenceNumber, CancellationToken ct = default)
     {
-        if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || !IsGateOpen())
+        if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || !IsAnyGateOpen())
         {
             return false;
         }
@@ -165,7 +176,7 @@ public sealed class ClipboardAutoStageController : IDisposable
         await _processGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || !IsGateOpen())
+            if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested || !IsAnyGateOpen())
             {
                 return false;
             }
@@ -223,10 +234,55 @@ public sealed class ClipboardAutoStageController : IDisposable
                 return false;
             }
 
-            if (!ItemParser.IsPoe2ItemText(normalized))
+            bool poe2Mode = IsPoe2GateOpen();
+            bool packMode = !poe2Mode && IsPackGateOpen();
+            if (!poe2Mode && !packMode)
             {
-                // Never log rejected clipboard text.
                 return false;
+            }
+
+            PackClipboardMatch? packMatch = null;
+            string? matchedPackId = null;
+            if (poe2Mode)
+            {
+                if (!ItemParser.IsPoe2ItemText(normalized))
+                {
+                    // Never log rejected clipboard text.
+                    return false;
+                }
+            }
+            else
+            {
+                matchedPackId = _packRuntime?.ActivePack?.PackId;
+                Func<string?, PackClipboardMatch?>? matcher = _packClipboardMatcher;
+                if (matcher is null && _packRuntime is not null)
+                {
+                    matcher = text =>
+                        _packRuntime.TryMatchClipboard(text, out PackClipboardMatch? found)
+                            ? found
+                            : null;
+                }
+
+                if (matcher is null)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    packMatch = matcher(normalized);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger?.LogWarning(ex, "Game pack clipboard matcher failed");
+                    return false;
+                }
+
+                if (packMatch is null)
+                {
+                    // Never log rejected clipboard text.
+                    return false;
+                }
             }
 
             var preIds = SnapshotStagedHashes(digest, out bool alreadyStaged);
@@ -253,7 +309,21 @@ public sealed class ClipboardAutoStageController : IDisposable
             int count;
             try
             {
-                count = await _orchestrator.AutoStageClipboardTextAsync(normalized, ct).ConfigureAwait(false);
+                if (poe2Mode)
+                {
+                    count = await _orchestrator.AutoStageClipboardTextAsync(normalized, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    string prefix = (packMatch!.LlmPrefix ?? "").Trim();
+                    string payload = BuildPackPayload(prefix, normalized);
+                    count = await _orchestrator.AutoStageClipboardTextAsync(
+                            payload,
+                            packMatch.Label,
+                            packMatch.Detail,
+                            ct)
+                        .ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -268,6 +338,11 @@ public sealed class ClipboardAutoStageController : IDisposable
             if (count < 0)
             {
                 return false;
+            }
+
+            if (!poe2Mode && packMatch is not null && _packRuntime is not null)
+            {
+                _packRuntime.RecordClipboardStaged(packMatch, matchedPackId);
             }
 
             lock (_stateGate)
@@ -321,7 +396,9 @@ public sealed class ClipboardAutoStageController : IDisposable
         }
     }
 
-    private bool ShouldWatch() => IsGateOpen() || IsExtraDemandOpen();
+    private bool ShouldWatch() => IsAnyGateOpen() || IsExtraDemandOpen();
+
+    private bool IsAnyGateOpen() => IsPoe2GateOpen() || IsPackGateOpen();
 
     private bool IsExtraDemandOpen()
     {
@@ -341,7 +418,7 @@ public sealed class ClipboardAutoStageController : IDisposable
         }
     }
 
-    private bool IsGateOpen()
+    private bool IsPoe2GateOpen()
     {
         if (!_config.Poe2.Enabled || !_config.Poe2.AutoStageCopiedItems)
         {
@@ -351,6 +428,50 @@ public sealed class ClipboardAutoStageController : IDisposable
         try
         {
             return Poe2ProfileHelper.IsPoe2Profile(_config.ActiveProfile());
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private bool IsPackGateOpen()
+    {
+        if (_packClipboardMatcher is null && _packRuntime is null)
+        {
+            return false;
+        }
+
+        if (_packClipboardGate is not null)
+        {
+            try
+            {
+                if (!_packClipboardGate())
+                {
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Game pack clipboard gate check failed");
+                return false;
+            }
+        }
+
+        if (_packRuntime is not null && _packRuntime.ActiveClipboardMatcher is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            GameProfile active = _config.ActiveProfile();
+            if (Poe2ProfileHelper.IsPoe2Profile(active))
+            {
+                return false;
+            }
+
+            return true;
         }
         catch (InvalidOperationException)
         {
@@ -541,5 +662,55 @@ public sealed class ClipboardAutoStageController : IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes(normalized);
         byte[] hash = SHA256.HashData(bytes);
         return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static string BuildPackPayload(string prefix, string normalized)
+    {
+        string payload = prefix.Length > 0 ? $"{prefix}\n{normalized}" : normalized;
+        if (Encoding.UTF8.GetByteCount(payload) <= StagingManager.MaxItemTextBytes)
+        {
+            return payload;
+        }
+
+        if (prefix.Length > 0)
+        {
+            int prefixBytes = Encoding.UTF8.GetByteCount(prefix) + 1;
+            int remaining = StagingManager.MaxItemTextBytes - prefixBytes;
+            if (remaining > 0)
+            {
+                return $"{prefix}\n{TruncateUtf8(normalized, remaining)}";
+            }
+        }
+
+        return TruncateUtf8(payload, StagingManager.MaxItemTextBytes);
+    }
+
+    private static string TruncateUtf8(string value, int maxBytes)
+    {
+        if (maxBytes <= 0 || string.IsNullOrEmpty(value))
+        {
+            return "";
+        }
+
+        if (Encoding.UTF8.GetByteCount(value) <= maxBytes)
+        {
+            return value;
+        }
+
+        int total = 0;
+        int index = 0;
+        foreach (Rune rune in value.EnumerateRunes())
+        {
+            int size = rune.Utf8SequenceLength;
+            if (total + size > maxBytes)
+            {
+                break;
+            }
+
+            total += size;
+            index += rune.Utf16SequenceLength;
+        }
+
+        return value[..index];
     }
 }

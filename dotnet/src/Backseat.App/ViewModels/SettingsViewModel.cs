@@ -15,6 +15,8 @@ using Backseat.Core.Contracts;
 using Backseat.Core.Hotkeys;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
+using Backseat.Core.Packs;
+using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Security;
 using Backseat.Windows.Audio;
 using Backseat.Windows.Input;
@@ -660,7 +662,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         ISecretStore? secretStore = null,
         Func<string, string, CancellationToken, Task<HttpConnectionTestResult>>? testHttpApiConnectionAsync = null,
         Action? openOnboardingWizard = null,
-        Action? openFullOnboarding = null)
+        Action? openFullOnboarding = null,
+        IGamePackStore? gamePackStore = null,
+        GamePackImporter? gamePackImporter = null,
+        GamePackRuntimeCoordinator? gamePackRuntime = null,
+        Action? onPackRuntimeChanged = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -701,7 +707,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             profileManager,
             dispatcher,
             toasts,
-            resourceLinksStore: resourceLinksStore);
+            resourceLinksStore: resourceLinksStore,
+            packStore: gamePackStore,
+            packImporter: gamePackImporter,
+            packRuntime: gamePackRuntime,
+            onPackRuntimeChanged: onPackRuntimeChanged);
         Profiles.SetActiveProfile(config.Config.ActiveProfileKey);
         Profiles.Profiles.CollectionChanged += OnProfilesCollectionChanged;
 

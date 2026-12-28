@@ -804,6 +804,10 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             case UiClientLogEvent clientLogEvent:
                 ApplyClientLogEvent(clientLogEvent.State);
                 return;
+            case UiPackLiveStateEvent packLiveStateEvent:
+                _snapshot = _snapshot with { PackLiveState = packLiveStateEvent.State };
+                _live.ApplyPackLiveState(packLiveStateEvent.State);
+                return;
             case UiTokenEvent tokenEvent:
                 if (!_live.ApplyToken(tokenEvent.TurnId, tokenEvent.Text))
                 {

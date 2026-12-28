@@ -1016,7 +1016,7 @@ public sealed class OnboardingViewStaTests
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")))
+            if (File.Exists(Path.Combine(dir.FullName, "dotnet", "Backseat.sln")))
             {
                 return dir.FullName;
             }

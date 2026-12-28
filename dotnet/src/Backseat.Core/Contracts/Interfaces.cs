@@ -1,4 +1,5 @@
 using Backseat.Core.Memory;
+using Backseat.Core.Packs;
 using Backseat.Core.Poe2;
 
 namespace Backseat.Core.Contracts;
@@ -488,6 +489,8 @@ public interface IUiEventSink
     void EmitConversation(bool active, string reason = "") { }
 
     void EmitPob2Build(Pob2BuildSummary? build) { }
+
+    void EmitPackLiveState(PackLiveState? state) { }
 }
 
 /// <summary>
@@ -595,6 +598,17 @@ public interface IOrchestrator : IAsyncDisposable
         Task.FromResult(StageClipboardText(text));
 
     /// <summary>
+    /// Stage clipboard text matched by a Game Pack clipboard rule with its
+    /// resolved display label and detail.
+    /// </summary>
+    Task<int> AutoStageClipboardTextAsync(
+        string text,
+        string? label,
+        string? detail,
+        CancellationToken ct = default) =>
+        AutoStageClipboardTextAsync(text, ct);
+
+    /// <summary>
     /// Update the live PoB2 build snapshot context injected into the active PoE2 session.
     /// Passing null clears any pending snapshot update and notifies the model on the next turn.
     /// </summary>
@@ -654,6 +668,8 @@ public interface IStagingManager
     int AddImage(CapturedImage image, string? label) => AddImage(image);
 
     int AddClipboard(string? text);
+
+    int AddClipboard(string? text, string? label, string? detail) => AddClipboard(text);
 
     bool RemoveItem(string itemId);
 

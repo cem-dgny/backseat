@@ -45,6 +45,21 @@
             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
+        <Style x:Key="PackStatusDotStyle" TargetType="{x:Type Ellipse}">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Fill" Value="{StaticResource FillTrackBrush}" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding PackCompanion.HasLogWatcher}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding PackCompanion.IsLogConnected}" Value="True">
+                    <Setter Property="Fill" Value="{StaticResource StateReadyBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="StatusDotStyle" TargetType="{x:Type Ellipse}">
             <Setter Property="Width" Value="8" />
             <Setter Property="Height" Value="8" />
@@ -132,6 +147,20 @@
                                                   AutomationProperties.HelpText="Tracks your current zone, act, and game log automatically. Read-only.">
                             <common:GroupedRowControl.ValueBadgeContent>
                                 <Ellipse Style="{StaticResource StatusDotStyle}" />
+                            </common:GroupedRowControl.ValueBadgeContent>
+                        </common:GroupedRowControl>
+                        <common:GroupedRowControl IconKey="{Binding PackCompanion.OverviewIconKey}"
+                                                  Title="{Binding PackCompanion.OverviewTitle}"
+                                                  Subtitle="{Binding PackCompanion.OverviewSubtitle}"
+                                                  ShowTopDivider="True"
+                                                  ShowChevron="{Binding PackCompanion.HasCards}"
+                                                  IsClickable="{Binding PackCompanion.HasCards}"
+                                                  Command="{Binding PackOverviewCommand}"
+                                                  CommandParameter="{x:Static vm:CompanionSubView.PackStatus}"
+                                                  Visibility="{Binding ShowPackOverviewRow, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                  AutomationProperties.Name="{Binding PackCompanion.OverviewTitle}">
+                            <common:GroupedRowControl.ValueBadgeContent>
+                                <Ellipse Style="{StaticResource PackStatusDotStyle}" />
                             </common:GroupedRowControl.ValueBadgeContent>
                         </common:GroupedRowControl>
                         <common:GroupedRowControl IconKey="IconBook"
@@ -912,6 +941,13 @@
                                 Visibility="{Binding IsTrustedLinksSubView, Converter={StaticResource BoolToVisibilityConverter}}">
                         <local:TrustedResourceLinksPanelControl x:Name="CompanionTrustedLinksPanel"
                                                                 DataContext="{Binding TrustedLinks}" />
+                    </StackPanel>
+
+                    <!-- 8. Game Pack Status Sub-View -->
+                    <StackPanel x:Name="PackStatusSubView"
+                                Visibility="{Binding IsPackStatusSubView, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <local:PackCompanionCardsControl x:Name="PackCompanionCards"
+                                                         DataContext="{Binding PackCompanion}" />
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>

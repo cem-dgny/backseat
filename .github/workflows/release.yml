@@ -101,6 +101,8 @@ jobs:
 
           $stageName = "Backseat-$tag-win-x64"
           $zipName = "$stageName.zip"
+          $installerBaseName = "Backseat-$tag-Setup"
+          $installerName = "$installerBaseName.exe"
 
           Write-Host "Release tag:           $tag"
           Write-Host "SemVer:                $semVer"
@@ -108,6 +110,7 @@ jobs:
           Write-Host "InformationalVersion:  $infoVer"
           Write-Host "Prerelease:            $isPrerelease"
           Write-Host "Package archive:       $zipName"
+          Write-Host "Windows installer:     $installerName"
 
           @(
             "tag=$tag"
@@ -119,6 +122,8 @@ jobs:
             "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())"
             "stage_name=$stageName"
             "zip_name=$zipName"
+            "installer_base_name=$installerBaseName"
+            "installer_name=$installerName"
           ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Run .NET verification gate (Release)
@@ -404,8 +409,8 @@ jobs:
 
           Write-Host "[PASS] Clean-room audit verified $($stagedFiles.Count) files: 0 .pdb, 0 leaked user/secret/path/email patterns, 0 U+2014 em dashes."
 
-      - name: Create ZIP archive and SHA256SUMS.txt
-        id: package
+      - name: Create portable ZIP archive
+        id: package_zip
         env:
           STAGE_NAME: ${{ steps.meta.outputs.stage_name }}
           ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
@@ -419,7 +424,6 @@ jobs:
           $distRoot = Join-Path $repoRoot "dist"
           $stageDir = Join-Path $distRoot $env:STAGE_NAME
           $zipPath = Join-Path $distRoot $env:ZIP_NAME
-          $sumsPath = Join-Path $distRoot "SHA256SUMS.txt"
 
           $files = @(Get-ChildItem -LiteralPath $stageDir -Recurse -File | Sort-Object -Property FullName)
           $fileCount = $files.Count
@@ -472,9 +476,6 @@ jobs:
           $zipSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $exeSha = (Get-FileHash -LiteralPath (Join-Path $stageDir "Backseat.App.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
 
-          $sumsContent = "$zipSha  $env:ZIP_NAME`n"
-          [System.IO.File]::WriteAllText($sumsPath, $sumsContent, [System.Text.UTF8Encoding]::new($false))
-
           $zipBytes = (Get-Item -LiteralPath $zipPath).Length
           Write-Host "Archive:       $env:ZIP_NAME ($zipBytes bytes, $fileCount files)"
           Write-Host "ZIP SHA-256:   $zipSha"
@@ -485,10 +486,126 @@ jobs:
             "exe_sha256=$exeSha"
           ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      - name: Build Windows Installer (Inno Setup)
+        id: package_installer
+        env:
+          STAGE_NAME: ${{ steps.meta.outputs.stage_name }}
+          SEMVER: ${{ steps.meta.outputs.semver }}
+          FILE_VERSION: ${{ steps.meta.outputs.file_version }}
+          INSTALLER_BASE_NAME: ${{ steps.meta.outputs.installer_base_name }}
+          INSTALLER_NAME: ${{ steps.meta.outputs.installer_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          function Resolve-IsccPath {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($null -ne $cmd -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) {
+              return $cmd.Source
+            }
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )
+            foreach ($candidate in $candidates) {
+              if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                return $candidate
+              }
+            }
+            $regKeys = @(
+              "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1"
+              "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1"
+              "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1"
+            )
+            foreach ($regKey in $regKeys) {
+              if (Test-Path -LiteralPath $regKey) {
+                $props = Get-ItemProperty -LiteralPath $regKey -ErrorAction SilentlyContinue
+                if ($null -ne $props -and -not [string]::IsNullOrWhiteSpace($props.InstallLocation)) {
+                  $regIscc = Join-Path $props.InstallLocation "ISCC.exe"
+                  if (Test-Path -LiteralPath $regIscc -PathType Leaf) {
+                    return $regIscc
+                  }
+                }
+              }
+            }
+            return $null
+          }
+
+          $isccPath = Resolve-IsccPath
+          if ([string]::IsNullOrWhiteSpace($isccPath)) {
+            Write-Host "--> ISCC.exe not found on runner; installing Inno Setup 6 via Chocolatey"
+            & choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) {
+              throw "choco install innosetup failed with exit code $LASTEXITCODE."
+            }
+            $isccPath = Resolve-IsccPath
+          }
+          if ([string]::IsNullOrWhiteSpace($isccPath)) {
+            throw "Unable to locate Inno Setup compiler (ISCC.exe)."
+          }
+
+          $repoRoot = (Get-Location).Path
+          $distRoot = Join-Path $repoRoot "dist"
+          $stageDir = Join-Path $distRoot $env:STAGE_NAME
+          $issPath = Join-Path $repoRoot "installer\Backseat.iss"
+          $installerPath = Join-Path $distRoot $env:INSTALLER_NAME
+
+          if (-not (Test-Path -LiteralPath $issPath -PathType Leaf)) {
+            throw "Missing Inno Setup script: installer\Backseat.iss"
+          }
+
+          Write-Host "--> Compiling Inno Setup installer using $isccPath"
+          $isccArgs = @(
+            "/DMyAppVersion=$env:SEMVER"
+            "/DMyAppFileVersion=$env:FILE_VERSION"
+            "/DSourceDir=$stageDir"
+            "/DOutputDir=$distRoot"
+            "/DOutputBaseFilename=$env:INSTALLER_BASE_NAME"
+            $issPath
+          )
+          & $isccPath @isccArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE."
+          }
+
+          if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+            throw "Expected installer was not created: $installerPath"
+          }
+          $installerBytes = (Get-Item -LiteralPath $installerPath).Length
+          if ($installerBytes -le 0) {
+            throw "Generated installer is empty: $installerPath"
+          }
+
+          $installerSha = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Installer:     $env:INSTALLER_NAME ($installerBytes bytes)"
+          Write-Host "Setup SHA-256: $installerSha"
+
+          @(
+            "installer_sha256=$installerSha"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Generate SHA256SUMS.txt
+        env:
+          INSTALLER_NAME: ${{ steps.meta.outputs.installer_name }}
+          INSTALLER_SHA256: ${{ steps.package_installer.outputs.installer_sha256 }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          ZIP_SHA256: ${{ steps.package_zip.outputs.zip_sha256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $distRoot = Join-Path (Get-Location).Path "dist"
+          $sumsPath = Join-Path $distRoot "SHA256SUMS.txt"
+
+          $sumsContent = "$env:INSTALLER_SHA256  $env:INSTALLER_NAME`n$env:ZIP_SHA256  $env:ZIP_NAME`n"
+          [System.IO.File]::WriteAllText($sumsPath, $sumsContent, [System.Text.UTF8Encoding]::new($false))
+
+          Write-Host "--> Generated dist/SHA256SUMS.txt:"
+          Get-Content -LiteralPath $sumsPath
+
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
+            dist/${{ steps.meta.outputs.installer_name }}
             dist/${{ steps.meta.outputs.zip_name }}
             dist/SHA256SUMS.txt
 
@@ -501,47 +618,56 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
           IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          INSTALLER_NAME: ${{ steps.meta.outputs.installer_name }}
+          INSTALLER_SHA256: ${{ steps.package_installer.outputs.installer_sha256 }}
           ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
-          ZIP_SHA256: ${{ steps.package.outputs.zip_sha256 }}
-          EXE_SHA256: ${{ steps.package.outputs.exe_sha256 }}
+          ZIP_SHA256: ${{ steps.package_zip.outputs.zip_sha256 }}
+          EXE_SHA256: ${{ steps.package_zip.outputs.exe_sha256 }}
         run: |
           $ErrorActionPreference = "Stop"
 
           $distRoot = Join-Path (Get-Location).Path "dist"
+          $installerPath = Join-Path $distRoot $env:INSTALLER_NAME
           $zipPath = Join-Path $distRoot $env:ZIP_NAME
           $sumsPath = Join-Path $distRoot "SHA256SUMS.txt"
           $notesPath = Join-Path $distRoot "RELEASE_NOTES.md"
 
           $notes = @"
-          ## Backseat $env:RELEASE_TAG (Windows x64 Portable)
+          ## Backseat $env:RELEASE_TAG (Windows x64)
 
           - Built directly from source on GitHub Actions (commit ``$env:SHORT_SHA``) with verifiable build provenance (``gh attestation verify``).
           - Strictly read-only toward games: no overlays, no memory reading, no DLL injection, no gameplay automation.
-          - Self-contained Windows x64 portable ZIP (no separate .NET runtime installation required).
+          - Self-contained Windows x64 build (no separate .NET runtime installation required).
 
           ### Quick Start
-          1. Download ``$env:ZIP_NAME`` and extract it to a folder of your choice.
-          2. Run ``Backseat.App.exe`` (on first launch, ``config.example.toml`` is copied to ``config.toml`` automatically).
-          3. Make sure your subscription CLI backend (for example ``agy``) is installed and signed in on ``PATH``. See ``USER_MANUAL.md`` inside the folder for full setup details.
+
+          - **Recommended (1-Click Installer):** Download and run ``$env:INSTALLER_NAME`` (per-user install, no admin rights; preserves your config, memory, and customized profiles on upgrade).
+            - *Unsigned open-source alpha: if Windows SmartScreen says "Windows protected your PC", click **More info** -> **Run anyway**, or verify build provenance with ``gh attestation verify`` below.*
+          - **Portable:** Download ``$env:ZIP_NAME``, extract it anywhere, and launch ``Backseat.App.exe``.
+          - On first launch, ``config.example.toml`` is copied to ``config.toml`` automatically and the First-Run Setup Wizard guides you through connecting an AI provider. See ``USER_MANUAL.md`` for full setup details.
 
           ### Verify Your Download
 
           **SHA-256 checksums:**
+          - ``$env:INSTALLER_NAME``: ``$env:INSTALLER_SHA256`` (also in ``SHA256SUMS.txt``)
           - ``$env:ZIP_NAME``: ``$env:ZIP_SHA256`` (also in ``SHA256SUMS.txt`` for ``sha256sum -c SHA256SUMS.txt``)
-          - ``Backseat.App.exe`` (inside archive): ``$env:EXE_SHA256``
+          - ``Backseat.App.exe`` (inside package): ``$env:EXE_SHA256``
 
           **Command Prompt:**
           ``````bat
+          certutil -hashfile $env:INSTALLER_NAME SHA256
           certutil -hashfile $env:ZIP_NAME SHA256
           ``````
 
           **PowerShell:**
           ``````powershell
+          Get-FileHash $env:INSTALLER_NAME -Algorithm SHA256
           Get-FileHash $env:ZIP_NAME -Algorithm SHA256
           ``````
 
           **Verify GitHub Build Provenance:**
           ``````sh
+          gh attestation verify $env:INSTALLER_NAME --repo $env:GITHUB_REPO
           gh attestation verify $env:ZIP_NAME --repo $env:GITHUB_REPO
           ``````
           "@
@@ -554,7 +680,7 @@ jobs:
 
           $ghArgs = @(
             "release", "create", $env:RELEASE_TAG,
-            $zipPath, $sumsPath,
+            $installerPath, $zipPath, $sumsPath,
             "--title", "Backseat $env:RELEASE_TAG",
             "--notes-file", $notesPath
           )

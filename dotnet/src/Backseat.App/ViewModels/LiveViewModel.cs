@@ -5,6 +5,8 @@ using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
+using Backseat.Core.Packs;
+using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Poe2;
 using Backseat.Core.State;
 
@@ -17,6 +19,8 @@ namespace Backseat.App.ViewModels;
 public sealed class LiveViewModel : ObservableObject, IDisposable
 {
     public const int MaxDropImageBytes = ImageImportLimits.MaxStageImageBytes;
+    public const int DefaultVisibleTurnWindow = 40;
+    public const int LoadEarlierBatchSize = 40;
     public const double CompanionDefaultOpenBreakpoint = 1200;
     public const double ChatStreamMinWidth = 420;
     public const double CompanionDrawerMaxWidth = 340;
@@ -31,6 +35,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private readonly IOrchestrator _orchestrator;
     private readonly IMemoryService? _memory;
     private readonly SoulStore? _soulStore;
+    private readonly IGamePackStore? _packStore;
+    private readonly GamePackRuntimeCoordinator? _packRuntime;
     private readonly IClipboard _clipboard;
     private readonly Action? _onNavigateCharacterNotes;
     private readonly Action<string>? _onNavigateCharacterGearSlot;
@@ -111,6 +117,10 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private string? _replayingTurnId;
     private UiSessionRestoredInfo? _sessionRestored;
     private int _restoreScrollRevision;
+    private int _earlierLoadScrollRevision;
+    private int _visibleTurnLimit = DefaultVisibleTurnWindow;
+    private List<TurnRecord> _allTurnRecords = [];
+    private int _earlierMessagesCount;
     private bool _firstRunHintsDismissed;
     private IReadOnlyList<string> _starterPrompts = [];
 
@@ -140,7 +150,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         TrustedResourceLinksStore? resourceLinksStore = null,
         bool firstRunHintsDismissed = false,
         Action? onFirstRunHintsDismissed = null,
-        SoulStore? soulStore = null)
+        SoulStore? soulStore = null,
+        IGamePackStore? packStore = null,
+        GamePackRuntimeCoordinator? packRuntime = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -152,6 +164,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _orchestrator = orchestrator;
         _memory = memory;
         _soulStore = soulStore;
+        _packStore = packStore;
+        _packRuntime = packRuntime;
         _clipboard = clipboard;
         _onNavigateCharacterNotes = onNavigateCharacterNotes;
         _onNavigateCharacterGearSlot = onNavigateCharacterGearSlot;
@@ -194,7 +208,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             onStartInterview: () => _ = StartPlayerProfileInterviewAsync(),
             canStartInterview: () => State != UiState.Starting && SupportsMemory,
             createQuickGame: resolvedQuickAdd,
-            resourceLinksStore: resourceLinksStore);
+            resourceLinksStore: resourceLinksStore,
+            packStore: packStore);
         GearDiff = new GearDiffViewModel(orchestrator, toasts, gearDiffCalculator);
 
         Staging = new StagingViewModel();
@@ -224,6 +239,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             },
             turnId => !string.IsNullOrEmpty(turnId)
                 && Turns.Any(turn => turn.TurnId == turnId && turn.CanCopy));
+        LoadEarlierMessagesCommand = new RelayCommand(LoadEarlierMessages, () => HasEarlierMessages);
         UndoChangeCommand = new RelayCommand<int>(
             UndoChange,
             rev => _memory is not null && !_pendingUndos.Contains((false, rev)));
@@ -324,6 +340,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     public ICommand ToggleConversationCommand { get; }
 
     public ICommand CopyAnswerCommand { get; }
+
+    public ICommand LoadEarlierMessagesCommand { get; }
 
     public ICommand UndoChangeCommand { get; }
 
@@ -1056,6 +1074,16 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public int RestoreScrollRevision => _restoreScrollRevision;
 
+    public int EarlierLoadScrollRevision => _earlierLoadScrollRevision;
+
+    public int EarlierMessagesCount => _earlierMessagesCount;
+
+    public bool HasEarlierMessages => _earlierMessagesCount > 0;
+
+    public string EarlierMessagesLabel => _earlierMessagesCount > 0
+        ? $"Load earlier messages ({_earlierMessagesCount} more)"
+        : string.Empty;
+
     public bool IsVisionPressed => _activePressMode == PttMode.Vision;
 
     public bool IsClipboardPressed => _activePressMode == PttMode.Clipboard;
@@ -1098,9 +1126,12 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _lastSnapshot = snapshot;
+        UiSnapshot effectiveSnapshot = snapshot.PackLiveState is null && _packRuntime?.CurrentLiveState is { } runtimeState
+            ? snapshot with { PackLiveState = runtimeState }
+            : snapshot;
+        _lastSnapshot = effectiveSnapshot;
 
-        State = snapshot.State;
+        State = effectiveSnapshot.State;
         Mode = snapshot.Mode;
         Detail = snapshot.Detail ?? string.Empty;
         _isConversationActive = snapshot.ConversationActive;
@@ -1113,10 +1144,13 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
 
         string activeKey = string.IsNullOrWhiteSpace(snapshot.ActiveProfile) ? "poe2" : snapshot.ActiveProfile;
-        if (!string.Equals(_activeProfileKey, activeKey, StringComparison.Ordinal))
+        bool profileChanged = !string.Equals(_activeProfileKey, activeKey, StringComparison.Ordinal);
+        if (profileChanged)
         {
             ClearReplayTracking();
             QuickAddGame.Clear();
+            ResetTurnWindow();
+            _sessionRestored = null;
         }
         ProfileSummary? profile = snapshot.Profiles?.FirstOrDefault(item =>
             string.Equals(item.Key, activeKey, StringComparison.Ordinal));
@@ -1129,7 +1163,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         ActiveProfileDisplayName = displayName;
         _profileSubtitleName = string.IsNullOrWhiteSpace(profile?.DisplayName) ? string.Empty : profile.DisplayName;
         ProfileIcon = ProfileIconFor(activeKey);
-        UpdateStarterPrompts(activeKey, displayName);
+        UpdateStarterPrompts(activeKey, displayName, profile);
 
         HotkeysConfigView keys = snapshot.Hotkeys ?? new HotkeysConfigView();
         VisionKey = string.IsNullOrWhiteSpace(keys.PttVision) ? "F9" : keys.PttVision;
@@ -1171,8 +1205,14 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
 
         _contextUsage = snapshot.ContextUsage;
-        if (snapshot.SessionRestored is not null
-            && !SameRestoredSession(_sessionRestored, snapshot.SessionRestored))
+        bool sessionRestoredChanged = snapshot.SessionRestored is not null
+            && !SameRestoredSession(_sessionRestored, snapshot.SessionRestored);
+        if (sessionRestoredChanged)
+        {
+            ResetTurnWindow();
+        }
+
+        if (profileChanged || sessionRestoredChanged)
         {
             _restoreScrollRevision++;
             OnPropertyChanged(nameof(RestoreScrollRevision));
@@ -1182,7 +1222,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
         ApplyCompaction(snapshot);
         ApplyEngine(snapshot);
-        ApplyTurns(snapshot);
+        ApplyTurns(snapshot, resetWindow: profileChanged || sessionRestoredChanged);
         Staging.ApplyStaging(snapshot.Staging);
         NotifyClearStagingCommand();
 
@@ -1205,11 +1245,41 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
         UpdateTurnCounterProperties();
 
-        RebuildStream(snapshot);
-        Companion.ApplySnapshot(snapshot);
-        GearDiff.Update(snapshot.Staging, snapshot.GearSlots);
+        RebuildStream(effectiveSnapshot);
+        Companion.ApplySnapshot(effectiveSnapshot);
+        GearDiff.Update(effectiveSnapshot.Staging, effectiveSnapshot.GearSlots);
 
         NotifySnapshotDerived();
+    }
+
+    public void RefreshActivePack()
+    {
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(RefreshActivePack);
+            return;
+        }
+
+        if (_lastSnapshot is null)
+        {
+            return;
+        }
+
+        UiSnapshot refreshed = _lastSnapshot;
+        if (_packRuntime?.CurrentLiveState is { } runtimeState)
+        {
+            refreshed = refreshed with { PackLiveState = runtimeState };
+        }
+
+        _lastSnapshot = refreshed;
+        string activeKey = string.IsNullOrWhiteSpace(refreshed.ActiveProfile) ? "poe2" : refreshed.ActiveProfile;
+        ProfileSummary? profile = refreshed.Profiles?.FirstOrDefault(item =>
+            string.Equals(item.Key, activeKey, StringComparison.Ordinal));
+        string displayName = !string.IsNullOrWhiteSpace(profile?.DisplayName)
+            ? profile.DisplayName
+            : activeKey;
+        UpdateStarterPrompts(activeKey, displayName, profile);
+        Companion.ApplySnapshot(refreshed);
     }
 
     public bool HandleEscape()
@@ -1359,6 +1429,22 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         Companion.UpdateClientLog(state);
     }
 
+    public void ApplyPackLiveState(PackLiveState? state)
+    {
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => ApplyPackLiveState(state));
+            return;
+        }
+
+        if (_lastSnapshot is not null)
+        {
+            _lastSnapshot = _lastSnapshot with { PackLiveState = state };
+        }
+
+        Companion.UpdatePackLiveState(state);
+    }
+
     public void ApplyGearSlots(IReadOnlyList<GearSlotInfo> slots)
     {
         ArgumentNullException.ThrowIfNull(slots);
@@ -1391,6 +1477,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
 
         Staging.ApplyStaging(staging);
+        Companion.UpdatePackStaging(staging);
         NotifyClearStagingCommand();
         GearDiff.Update(staging ?? new StagingState(), _lastSnapshot?.GearSlots ?? []);
     }
@@ -1411,6 +1498,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
 
         turn.AppendToken(text);
+        SyncAllTurnRecord(turnId, record => record with
+        {
+            Answer = turn.Answer,
+            Status = turn.Status,
+        });
         return true;
     }
 
@@ -1438,6 +1530,17 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         {
             turn.MarkDone(evt.Answer, evt.Timings, evt.Model);
         }
+
+        SyncAllTurnRecord(evt.TurnId, record => record with
+        {
+            Answer = turn.Answer,
+            Status = turn.Status,
+            Model = turn.Model,
+            SttMs = turn.SttMs,
+            TtftMs = turn.TtftMs,
+            TtsMs = turn.TtsMs,
+            TotalMs = turn.TotalMs,
+        });
         TurnCount = evt.TurnCount;
         if (evt.MaxTurns > 0)
         {
@@ -2436,6 +2539,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _activePressMode = null;
         ClearReplayTracking();
         _sessionRestored = null;
+        ResetTurnWindow();
         Turns.Clear();
         _markers = [];
         Staging.ClearLocal();
@@ -2705,10 +2809,167 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ApplyTurns(UiSnapshot snapshot)
+    public void LoadEarlierMessages()
+    {
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(LoadEarlierMessages);
+            return;
+        }
+
+        if (_earlierMessagesCount <= 0 || _allTurnRecords.Count == 0)
+        {
+            return;
+        }
+
+        int previousStart = _earlierMessagesCount;
+        int nextLimit = Math.Min(_allTurnRecords.Count, _visibleTurnLimit + LoadEarlierBatchSize);
+        if (nextLimit <= _visibleTurnLimit)
+        {
+            return;
+        }
+
+        _visibleTurnLimit = nextLimit;
+        int visibleCount = Math.Min(_allTurnRecords.Count, _visibleTurnLimit);
+        int startIndex = _allTurnRecords.Count - visibleCount;
+        if (startIndex >= previousStart)
+        {
+            return;
+        }
+
+        _earlierLoadScrollRevision++;
+        OnPropertyChanged(nameof(EarlierLoadScrollRevision));
+
+        _earlierMessagesCount = startIndex;
+        UiSnapshot snapshot = _lastSnapshot ?? new UiSnapshot { State = State, Mode = Mode, Detail = Detail };
+        bool hadTurns = Turns.Count > 0;
+        int prependCount = previousStart - startIndex;
+        for (int offset = 0; offset < prependCount; offset++)
+        {
+            TurnRecord record = _allTurnRecords[startIndex + offset];
+            string turnId = record.TurnId ?? string.Empty;
+            var item = new TurnItemViewModel(
+                turnId,
+                UndoChange,
+                CopyAnswer,
+                RequestStopSpeaking,
+                ReplayAnswer,
+                CopyQuestion,
+                RaiseOpenImage,
+                HandleChipUndo);
+            item.Apply(record, snapshot, isLast: false, isPending: false, _pendingUndos);
+            Turns.Insert(offset, item);
+        }
+
+        if (!hadTurns && Turns.Count > 0)
+        {
+            DismissFirstRunHints();
+        }
+
+        RebuildStream(snapshot);
+        NotifyEarlierMessagesChanged();
+    }
+
+    private void SyncAllTurnRecord(string turnId, Func<TurnRecord, TurnRecord> update)
+    {
+        if (string.IsNullOrEmpty(turnId) || _allTurnRecords.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = _allTurnRecords.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_allTurnRecords[i].TurnId, turnId, StringComparison.Ordinal))
+            {
+                _allTurnRecords[i] = update(_allTurnRecords[i]);
+                return;
+            }
+        }
+    }
+
+    private void ResetTurnWindow()
+    {
+        _allTurnRecords.Clear();
+        _visibleTurnLimit = DefaultVisibleTurnWindow;
+        _earlierMessagesCount = 0;
+        NotifyEarlierMessagesChanged();
+    }
+
+    private void NotifyEarlierMessagesChanged()
+    {
+        OnPropertyChanged(nameof(EarlierMessagesCount));
+        OnPropertyChanged(nameof(HasEarlierMessages));
+        OnPropertyChanged(nameof(EarlierMessagesLabel));
+        if (LoadEarlierMessagesCommand is RelayCommand loadEarlier)
+        {
+            loadEarlier.NotifyCanExecuteChanged();
+        }
+    }
+
+    private void ApplyTurns(UiSnapshot snapshot, bool resetWindow)
+    {
+        IReadOnlyList<TurnRecord> incoming = snapshot.Turns ?? [];
+        if (incoming.Count == 0)
+        {
+            bool hadEarlier = _earlierMessagesCount > 0;
+            _allTurnRecords.Clear();
+            _visibleTurnLimit = DefaultVisibleTurnWindow;
+            _earlierMessagesCount = 0;
+            MaterializeVisibleTurns(snapshot, []);
+            if (hadEarlier)
+            {
+                NotifyEarlierMessagesChanged();
+            }
+
+            return;
+        }
+
+        if (resetWindow)
+        {
+            _visibleTurnLimit = DefaultVisibleTurnWindow;
+        }
+        else if (_allTurnRecords.Count > 0)
+        {
+            string lastKnownId = _allTurnRecords[^1].TurnId ?? string.Empty;
+            if (!string.IsNullOrEmpty(lastKnownId))
+            {
+                int foundIndex = -1;
+                for (int i = incoming.Count - 1; i >= 0; i--)
+                {
+                    if (string.Equals(incoming[i].TurnId ?? string.Empty, lastKnownId, StringComparison.Ordinal))
+                    {
+                        foundIndex = i;
+                        break;
+                    }
+                }
+
+                if (foundIndex >= 0 && foundIndex < incoming.Count - 1)
+                {
+                    int appended = (incoming.Count - 1) - foundIndex;
+                    _visibleTurnLimit += appended;
+                }
+            }
+        }
+
+        _allTurnRecords = [.. incoming];
+        int visibleCount = Math.Min(_allTurnRecords.Count, _visibleTurnLimit);
+        int startIndex = _allTurnRecords.Count - visibleCount;
+        bool earlierChanged = _earlierMessagesCount != startIndex;
+        _earlierMessagesCount = startIndex;
+
+        IReadOnlyList<TurnRecord> visible = startIndex == 0
+            ? _allTurnRecords
+            : _allTurnRecords.GetRange(startIndex, visibleCount);
+        MaterializeVisibleTurns(snapshot, visible);
+        if (earlierChanged)
+        {
+            NotifyEarlierMessagesChanged();
+        }
+    }
+
+    private void MaterializeVisibleTurns(UiSnapshot snapshot, IReadOnlyList<TurnRecord> records)
     {
         bool hadTurns = Turns.Count > 0;
-        IReadOnlyList<TurnRecord> records = snapshot.Turns ?? [];
         var existingById = new Dictionary<string, TurnItemViewModel>(StringComparer.Ordinal);
         foreach (TurnItemViewModel item in Turns)
         {
@@ -3266,6 +3527,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             nameof(StatusHeadline),
             nameof(StatusDetail),
             nameof(HasStagedItems),
+            nameof(EarlierMessagesCount),
+            nameof(HasEarlierMessages),
+            nameof(EarlierMessagesLabel),
             nameof(SaveGearHint),
             nameof(VisionButtonName),
             nameof(VisionButtonTooltip),
@@ -3303,6 +3567,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         if (StartPlayerProfileInterviewCommand is { } startInterview)
         {
             startInterview.NotifyCanExecuteChanged();
+        }
+
+        if (LoadEarlierMessagesCommand is RelayCommand loadEarlier)
+        {
+            loadEarlier.NotifyCanExecuteChanged();
         }
 
         NotifyComposerDerived();
@@ -3380,9 +3649,26 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _onFirstRunHintsDismissed?.Invoke();
     }
 
-    private void UpdateStarterPrompts(string profileKey, string displayName)
+    private void UpdateStarterPrompts(string profileKey, string displayName, ProfileSummary? profile = null)
     {
-        IReadOnlyList<string> next = BuildStarterPrompts(profileKey, displayName);
+        IReadOnlyList<string>? customStarters = null;
+        bool resolvedFromPackStore = false;
+        if (_packStore is not null
+            && !string.IsNullOrWhiteSpace(profile?.PackId)
+            && _packStore.TryGetInstalled(profile!.PackId, out InstalledGamePack? pack))
+        {
+            resolvedFromPackStore = true;
+            customStarters = pack.Manifest.StarterPrompts is { Count: > 0 }
+                ? pack.Manifest.StarterPrompts
+                : null;
+        }
+
+        if (!resolvedFromPackStore)
+        {
+            customStarters = profile?.StarterPrompts;
+        }
+
+        IReadOnlyList<string> next = BuildStarterPrompts(profileKey, displayName, customStarters);
         if (_starterPrompts.SequenceEqual(next, StringComparer.Ordinal))
         {
             return;
@@ -3392,8 +3678,24 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(StarterPrompts));
     }
 
-    private static IReadOnlyList<string> BuildStarterPrompts(string? profileKey, string? displayName)
+    private static IReadOnlyList<string> BuildStarterPrompts(
+        string? profileKey,
+        string? displayName,
+        IReadOnlyList<string>? customStarterPrompts = null)
     {
+        if (customStarterPrompts is { Count: > 0 })
+        {
+            var filtered = customStarterPrompts
+                .Where(static prompt => !string.IsNullOrWhiteSpace(prompt))
+                .Select(static prompt => prompt.Trim())
+                .Take(4)
+                .ToList();
+            if (filtered.Count > 0)
+            {
+                return filtered;
+            }
+        }
+
         if (string.Equals(profileKey, "poe2", StringComparison.OrdinalIgnoreCase))
         {
             return

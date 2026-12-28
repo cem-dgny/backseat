@@ -7,6 +7,7 @@ using Backseat.Core.Contracts;
 using Backseat.Core.Events;
 using Backseat.Core.Imaging;
 using Backseat.Core.Memory;
+using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Poe2;
 using Backseat.Core.Sessions;
 using Microsoft.Extensions.Logging;
@@ -54,6 +55,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
     private readonly TrustedResourceLinksStore? _resourceLinksStore;
     private readonly IUiEventSink? _eventSink;
     private readonly ClientLogTracker? _clientLog;
+    private readonly GamePackRuntimeCoordinator? _packRuntime;
     private readonly GearLocker? _gearLocker;
     private readonly Func<string, GearLocker>? _gearLockerFactory;
     private readonly Dictionary<string, GearLocker> _gearLockers = new(StringComparer.Ordinal);
@@ -142,7 +144,8 @@ public sealed class CopilotOrchestrator : IOrchestrator
         IChatSessionStore? sessions = null,
         IPob2BuildService? pob2BuildService = null,
         SoulStore? soulStore = null,
-        TrustedResourceLinksStore? resourceLinksStore = null)
+        TrustedResourceLinksStore? resourceLinksStore = null,
+        GamePackRuntimeCoordinator? packRuntime = null)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         ArgumentNullException.ThrowIfNull(stt);
@@ -174,6 +177,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
         _resourceLinksStore = resourceLinksStore;
         _eventSink = eventSink;
         _clientLog = clientLog;
+        _packRuntime = packRuntime;
         _gearLocker = gearLocker;
         _gearLockerFactory = gearLockerFactory;
         _compactionRequestProvider = compactionRequestProvider;
@@ -425,6 +429,22 @@ public sealed class CopilotOrchestrator : IOrchestrator
         }
 
         RestoreActiveSession(_cfg.ActiveProfileKey);
+        if (_packRuntime is not null)
+        {
+            try
+            {
+                GameProfile active = _cfg.ActiveProfile();
+                await _packRuntime.ActivateProfileAsync(active.Key, active.PackId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Failed to activate game pack runtime on start");
+            }
+        }
     }
 
     public void MarkReady()
@@ -967,6 +987,34 @@ public sealed class CopilotOrchestrator : IOrchestrator
         return Task.FromResult(count);
     }
 
+    public Task<int> AutoStageClipboardTextAsync(
+        string text,
+        string? label,
+        string? detail,
+        CancellationToken ct = default)
+    {
+        if (Closed || ct.IsCancellationRequested || string.IsNullOrWhiteSpace(text))
+        {
+            return Task.FromResult(-1);
+        }
+
+        int count = _staging.AddClipboard(text, label, detail);
+        if (count >= _cfg.Screen.MaxStagedClips)
+        {
+            _logger.LogDebug(
+                "Auto-staged pack clipboard item at cap ({Cap}); oldest clip evicted",
+                _cfg.Screen.MaxStagedClips);
+        }
+
+        if (_cfg.Audio.ChimesEnabled && !_cfg.Audio.TtsMuted && !ConversationActive)
+        {
+            PlaySnapChime(count);
+        }
+
+        EmitStagingState();
+        return Task.FromResult(count);
+    }
+
     public void NotifyPob2BuildChanged(Pob2BuildSnapshot? snapshot)
     {
         if (!ActiveProfileIsPoe2())
@@ -1401,6 +1449,18 @@ public sealed class CopilotOrchestrator : IOrchestrator
             _cfg.ActiveProfileKey = key;
             GameProfile profile = _cfg.ActiveProfile();
             EmitProfileChanged(profile);
+            if (_packRuntime is not null)
+            {
+                try
+                {
+                    await _packRuntime.ActivateProfileAsync(profile.Key, profile.PackId).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _logger.LogWarning(ex, "Failed to activate game pack runtime for profile '{Key}'", profile.Key);
+                }
+            }
+
             RestoreActiveSession(profile.Key);
             EmitProfileMemoryState(profile.Key);
             EmitGearUpdated();
@@ -1730,6 +1790,18 @@ public sealed class CopilotOrchestrator : IOrchestrator
             _conversationPhase = ConversationPhase.Off;
             _conversationIdleDeadlineMono = 0;
             _consecutiveEmptyStt = 0;
+        }
+
+        if (_packRuntime is not null)
+        {
+            try
+            {
+                await _packRuntime.StopAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Failed to stop game pack runtime during close");
+            }
         }
 
         if (_soulStore is not null)
@@ -4824,12 +4896,38 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
     private async Task<string> LiveGameStateAsync(GameProfile profile, CancellationToken token)
     {
+        bool isPoe2Profile = string.Equals(profile.Key, "poe2", StringComparison.Ordinal)
+            || string.Equals(profile.MemorySchema, "poe2", StringComparison.OrdinalIgnoreCase);
+        if (!isPoe2Profile
+            && !string.IsNullOrWhiteSpace(profile.PackId)
+            && _packRuntime is not null)
+        {
+            try
+            {
+                string? packState = await RunCancellableAsync(
+                        () => _packRuntime.FormatLiveContext() ?? "",
+                        token,
+                        "pack live game state")
+                    .ConfigureAwait(false);
+                return string.IsNullOrEmpty(packState) ? "" : packState.Trim();
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Capture via game pack live state failed");
+                return "";
+            }
+        }
+
         if (_clientLog is null || !_cfg.Poe2.Enabled)
         {
             return "";
         }
 
-        if (!string.Equals(profile.Key, "poe2", StringComparison.Ordinal)
+        if (!isPoe2Profile
             && string.IsNullOrWhiteSpace(profile.GearFile))
         {
             return "";

@@ -100,7 +100,7 @@
     <SolidColorBrush x:Key="StateErrorPressedBgBrush" Color="{Binding Path=[StateErrorPressedBg], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
     <SolidColorBrush x:Key="StateErrorBorderBrush" Color="{Binding Path=[StateErrorBorder], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
-    <!-- PoE2 rarity tints -->
+    <!-- PoE2 rarity tints (WCAG AA text readability) -->
     <Color x:Key="RarityNormal">#e0e1e6</Color>
     <Color x:Key="RarityMagic">#85b8ff</Color>
     <Color x:Key="RarityRare">#ecd379</Color>
@@ -110,6 +110,21 @@
     <SolidColorBrush x:Key="RarityMagicBrush" Color="{Binding Path=[RarityMagic], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
     <SolidColorBrush x:Key="RarityRareBrush" Color="{Binding Path=[RarityRare], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
     <SolidColorBrush x:Key="RarityUniqueBrush" Color="{Binding Path=[RarityUnique], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+
+    <!-- Muted dark-mode rarity and flask accent tints for paper-doll bars and slot icons -->
+    <Color x:Key="RarityNormalAccent">#6e7a8d</Color>
+    <Color x:Key="RarityMagicAccent">#5c92f0</Color>
+    <Color x:Key="RarityRareAccent">#cca654</Color>
+    <Color x:Key="RarityUniqueAccent">#cf7d46</Color>
+    <Color x:Key="FlaskLife">#d95353</Color>
+    <Color x:Key="FlaskMana">#4b8bf5</Color>
+
+    <SolidColorBrush x:Key="RarityNormalAccentBrush" Color="{Binding Path=[RarityNormalAccent], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="RarityMagicAccentBrush" Color="{Binding Path=[RarityMagicAccent], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="RarityRareAccentBrush" Color="{Binding Path=[RarityRareAccent], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="RarityUniqueAccentBrush" Color="{Binding Path=[RarityUniqueAccent], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="FlaskLifeBrush" Color="{Binding Path=[FlaskLife], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="FlaskManaBrush" Color="{Binding Path=[FlaskMana], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
     <!-- Native Windows typography -->
     <FontFamily x:Key="FontUi">Segoe UI Variable Text, Segoe UI</FontFamily>

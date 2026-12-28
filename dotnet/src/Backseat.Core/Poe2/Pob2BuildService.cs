@@ -25,6 +25,7 @@ public sealed class Pob2BuildService : IPob2BuildService
     private readonly Pob2SnapshotStore _store;
     private readonly IClock _clock;
     private readonly ILogger _logger;
+    private readonly IPob2LinkFetcher? _linkFetcher;
     private readonly object _gate = new();
     private readonly object _watchGate = new();
     private readonly SemaphoreSlim _importGate = new(1, 1);
@@ -38,11 +39,13 @@ public sealed class Pob2BuildService : IPob2BuildService
         string profilesDirectory,
         IAtomicFileStore? fileStore = null,
         ILogger? logger = null,
-        IClock? clock = null)
+        IClock? clock = null,
+        IPob2LinkFetcher? linkFetcher = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(profilesDirectory);
         _logger = logger ?? NullLogger.Instance;
         _clock = clock ?? new SystemClock();
+        _linkFetcher = linkFetcher;
         _store = new Pob2SnapshotStore(profilesDirectory, fileStore, _logger);
     }
 
@@ -99,10 +102,35 @@ public sealed class Pob2BuildService : IPob2BuildService
         string key = Pob2SnapshotStore.NormalizeProfileKey(profileKey);
         ct.ThrowIfCancellationRequested();
 
+        string trimmed = (shareCode ?? string.Empty).Trim();
+        string effectiveShareCode = trimmed;
+        string sourceKind = "share_code";
+        string sourceLabel = "Shared code";
+
+        if (_linkFetcher is not null && Pob2LinkFetcher.IsUrlLike(trimmed))
+        {
+            if (!Pob2LinkFetcher.TryParsePobbInSlug(trimmed, out string slug))
+            {
+                return Failure(Pob2LinkFetcher.GetRejectedUrlMessage(trimmed));
+            }
+
+            try
+            {
+                effectiveShareCode = await _linkFetcher.FetchShareCodeAsync(trimmed, ct).ConfigureAwait(false);
+            }
+            catch (Pob2LinkFetchException ex)
+            {
+                return Failure(ex.Message);
+            }
+
+            sourceKind = "pobb_in";
+            sourceLabel = $"pobb.in/{slug}";
+        }
+
         byte[] xmlBytes;
         try
         {
-            xmlBytes = Pob2ShareCodeDecoder.DecodeToBytes(shareCode);
+            xmlBytes = Pob2ShareCodeDecoder.DecodeToBytes(effectiveShareCode);
         }
         catch (FormatException ex)
         {
@@ -129,9 +157,9 @@ public sealed class Pob2BuildService : IPob2BuildService
             key,
             xml,
             hash,
-            "share_code",
+            sourceKind,
             "",
-            "Shared code",
+            sourceLabel,
             ct).ConfigureAwait(false);
     }
 

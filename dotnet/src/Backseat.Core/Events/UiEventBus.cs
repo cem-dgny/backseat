@@ -1,5 +1,6 @@
 using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
+using Backseat.Core.Packs;
 using Backseat.Core.Poe2;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -246,6 +247,20 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         {
             _snapshot = _snapshot with { Pob2Build = stored };
             BroadcastLocked(new UiPob2BuildEvent(payload), starts);
+        }
+
+        StartSubscribers(starts);
+    }
+
+    public void EmitPackLiveState(PackLiveState? state)
+    {
+        PackLiveState? stored = SnapshotBuilder.ClonePackLiveState(state);
+        PackLiveState? payload = SnapshotBuilder.ClonePackLiveState(state);
+        List<Subscriber> starts = [];
+        lock (_lock)
+        {
+            _snapshot = _snapshot with { PackLiveState = stored };
+            BroadcastLocked(new UiPackLiveStateEvent(payload), starts);
         }
 
         StartSubscribers(starts);
@@ -725,6 +740,7 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
                 ContextUsage = null,
                 Warmup = null,
                 SessionRestored = null,
+                PackLiveState = null,
             };
             BroadcastLocked(
                 new UiProfileChangedEvent(activeKey, payload, turnCount, maxTurns),

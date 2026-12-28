@@ -1,5 +1,6 @@
 using System.Text;
 using Backseat.Core.Contracts;
+using Backseat.Core.Packs;
 using Backseat.Core.Sessions;
 using Backseat.Core.Storage;
 using Microsoft.Extensions.Logging;
@@ -78,11 +79,13 @@ public sealed class TrustedResourceLinksStore
     private readonly IAtomicFileStore _fileStore;
     private readonly ILogger _logger;
     private readonly string _memoryRoot;
+    private readonly Func<string, string?>? _customDefaultTemplateProvider;
 
     public TrustedResourceLinksStore(
         string memoryRoot,
         IAtomicFileStore? fileStore = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        Func<string, string?>? customDefaultTemplateProvider = null)
     {
         if (string.IsNullOrWhiteSpace(memoryRoot))
         {
@@ -92,6 +95,7 @@ public sealed class TrustedResourceLinksStore
         _memoryRoot = Path.GetFullPath(memoryRoot);
         _fileStore = fileStore ?? new AtomicFileStore();
         _logger = logger ?? NullLogger.Instance;
+        _customDefaultTemplateProvider = customDefaultTemplateProvider;
     }
 
     public event Action<TrustedResourceLinksDocument>? ResourceLinksChanged;
@@ -154,6 +158,49 @@ public sealed class TrustedResourceLinksStore
     public static bool HasShippedDefaultLinks(string profileKey) =>
         ExtractActiveLines(GetDefaultTemplate(profileKey)).Count > 0;
 
+    /// <summary>
+    /// Formats a pack's trusted sites using the same heading and active-line
+    /// grammar parsed by <see cref="ExtractActiveLines"/>.
+    /// </summary>
+    public static string FormatPackTrustedSitesMarkdown(
+        string packName,
+        IReadOnlyList<PackTrustedSite>? sites)
+    {
+        string name = SanitizeSingleLine(packName);
+        if (name.Length == 0)
+        {
+            name = "Game Pack";
+        }
+
+        var lines = new List<string>
+        {
+            $"# Trusted Resource Links ({name})",
+            "# One link per line. Backseat prefers these sources when checking mechanics, builds, or items online.",
+        };
+
+        if (sites is not null)
+        {
+            foreach (PackTrustedSite site in sites)
+            {
+                if (site is null)
+                {
+                    continue;
+                }
+
+                string url = SanitizeSingleLine(site.Url);
+                if (url.Length == 0)
+                {
+                    continue;
+                }
+
+                string label = SanitizeSingleLine(site.Label);
+                lines.Add(label.Length > 0 ? $"- {url} - {label}" : $"- {url}");
+            }
+        }
+
+        return NormalizeLineEndings(string.Join("\n", lines) + "\n");
+    }
+
     public static IReadOnlyList<string> ExtractActiveLines(string? content)
     {
         if (string.IsNullOrWhiteSpace(content))
@@ -191,7 +238,7 @@ public sealed class TrustedResourceLinksStore
                 return false;
             }
 
-            string template = GetDefaultTemplate(profileKey, displayName);
+            string template = GetEffectiveDefaultTemplate(profileKey, displayName);
             if (template.Length == 0)
             {
                 return false;
@@ -232,7 +279,7 @@ public sealed class TrustedResourceLinksStore
         {
             if (!File.Exists(path))
             {
-                string template = GetDefaultTemplate(profileKey, displayName);
+                string template = GetEffectiveDefaultTemplate(profileKey, displayName);
                 return BuildDocument(profileKey, path, template, exists: false, displayName);
             }
 
@@ -249,7 +296,7 @@ public sealed class TrustedResourceLinksStore
             catch (Exception ex) when (IsFileAccessException(ex) || ex is DecoderFallbackException)
             {
                 _logger.LogWarning("Could not read {FileName}: {Reason}", FileName, ex.Message);
-                string template = GetDefaultTemplate(profileKey, displayName);
+                string template = GetEffectiveDefaultTemplate(profileKey, displayName);
                 return BuildDocument(profileKey, path, template, exists: false, displayName);
             }
 
@@ -314,7 +361,7 @@ public sealed class TrustedResourceLinksStore
         string profileKey,
         string? displayName = null)
     {
-        return Save(profileKey, GetDefaultTemplate(profileKey, displayName), displayName);
+        return Save(profileKey, GetEffectiveDefaultTemplate(profileKey, displayName), displayName);
     }
 
     private TrustedResourceLinksDocument BuildDocument(
@@ -327,7 +374,7 @@ public sealed class TrustedResourceLinksStore
         (long MtimeTicks, long Size)? stat = exists ? FileStat(path) : null;
         long lastWriteTicks = stat?.MtimeTicks ?? 0;
         long sizeBytes = stat?.Size ?? Encoding.UTF8.GetByteCount(normalizedContent);
-        string template = NormalizeLineEndings(GetDefaultTemplate(profileKey, displayName));
+        string template = NormalizeLineEndings(GetEffectiveDefaultTemplate(profileKey, displayName));
         bool isDefault = string.Equals(
             normalizedContent.Trim(),
             template.Trim(),
@@ -340,7 +387,38 @@ public sealed class TrustedResourceLinksStore
             sizeBytes,
             exists,
             isDefault,
-            HasShippedDefaultTemplate(profileKey));
+            HasEffectiveShippedDefaults(profileKey, template));
+    }
+
+    private string GetEffectiveDefaultTemplate(string profileKey, string? displayName = null)
+    {
+        if (_customDefaultTemplateProvider is not null)
+        {
+            try
+            {
+                string? custom = _customDefaultTemplateProvider(profileKey);
+                if (!string.IsNullOrWhiteSpace(custom))
+                {
+                    return NormalizeLineEndings(custom);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Custom RESOURCES.md default template provider failed");
+            }
+        }
+
+        return GetDefaultTemplate(profileKey, displayName);
+    }
+
+    private static bool HasEffectiveShippedDefaults(string? profileKey, string template)
+    {
+        if (ExtractActiveLines(template).Count > 0)
+        {
+            return true;
+        }
+
+        return HasShippedDefaultTemplate(profileKey);
     }
 
     private static bool HasShippedDefaultTemplate(string? profileKey)
@@ -355,6 +433,24 @@ public sealed class TrustedResourceLinksStore
     private static string NormalizeLineEndings(string content) =>
         content.Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace('\r', '\n');
+
+    private static string SanitizeSingleLine(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(value.Length);
+        foreach (char ch in value)
+        {
+            builder.Append(char.IsControl(ch) ? ' ' : ch);
+        }
+
+        return string.Join(
+            ' ',
+            builder.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim();
+    }
 
     private static (long MtimeTicks, long Size)? FileStat(string path)
     {

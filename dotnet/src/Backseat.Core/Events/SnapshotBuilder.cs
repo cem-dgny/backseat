@@ -1,5 +1,6 @@
 using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
+using Backseat.Core.Packs;
 using Backseat.Core.Poe2;
 
 namespace Backseat.Core.Events;
@@ -10,18 +11,32 @@ namespace Backseat.Core.Events;
 /// </summary>
 public static class SnapshotBuilder
 {
-    public static IReadOnlyList<ProfileSummary> ProfileSummaries(AppConfig config)
+    public static IReadOnlyList<ProfileSummary> ProfileSummaries(
+        AppConfig config,
+        IGamePackStore? packStore = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         var summaries = new List<ProfileSummary>(config.Profiles.Count);
         foreach (GameProfile profile in config.Profiles.Values)
         {
+            IReadOnlyList<string>? starterPrompts = null;
+            string packId = (profile.PackId ?? "").Trim();
+            if (packStore is not null
+                && packId.Length > 0
+                && packStore.TryGetInstalled(packId, out InstalledGamePack? pack)
+                && pack.Manifest.StarterPrompts is { Count: > 0 })
+            {
+                starterPrompts = [.. pack.Manifest.StarterPrompts];
+            }
+
             summaries.Add(new ProfileSummary
             {
                 Key = profile.Key,
                 DisplayName = profile.DisplayName,
                 PromptFile = profile.PromptFile,
                 GearFile = profile.GearFile,
+                PackId = packId,
+                StarterPrompts = starterPrompts,
             });
         }
 
@@ -252,6 +267,7 @@ public static class SnapshotBuilder
             Warmup = CloneWarmup(snapshot.Warmup),
             SessionRestored = CloneSessionRestored(snapshot.SessionRestored),
             Pob2Build = ClonePob2Build(snapshot.Pob2Build),
+            PackLiveState = ClonePackLiveState(snapshot.PackLiveState),
         };
     }
 
@@ -498,7 +514,40 @@ public static class SnapshotBuilder
         DisplayName = profile.DisplayName,
         PromptFile = profile.PromptFile,
         GearFile = profile.GearFile,
+        PackId = profile.PackId,
+        StarterPrompts = profile.StarterPrompts is null ? null : [.. profile.StarterPrompts],
     };
+
+    public static PackLiveState? ClonePackLiveState(PackLiveState? state)
+    {
+        if (state is null)
+        {
+            return null;
+        }
+
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (state.State is not null)
+        {
+            foreach (KeyValuePair<string, string> pair in state.State)
+            {
+                values[pair.Key] = pair.Value;
+            }
+        }
+
+        return new PackLiveState
+        {
+            PackId = state.PackId,
+            PackName = state.PackName,
+            IsLogConnected = state.IsLogConnected,
+            ResolvedLogPath = state.ResolvedLogPath,
+            ContextSummary = state.ContextSummary,
+            State = values,
+            LastClipboardLabel = state.LastClipboardLabel,
+            LastClipboardDetail = state.LastClipboardDetail,
+            ClipboardStagedCount = state.ClipboardStagedCount,
+            UpdatedAtUtc = state.UpdatedAtUtc,
+        };
+    }
 
     public static IReadOnlyList<ProfileSummary> CloneProfiles(IReadOnlyList<ProfileSummary>? profiles)
     {

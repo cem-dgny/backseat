@@ -92,7 +92,7 @@ public static partial class ClientLogDiscovery
             "Client.txt");
     }
 
-    private static List<string> LibraryPathsFromVdf(string vdfPath)
+    internal static List<string> LibraryPathsFromVdf(string vdfPath)
     {
         string text;
         try
