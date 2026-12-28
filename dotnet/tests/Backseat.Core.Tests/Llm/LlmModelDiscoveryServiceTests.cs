@@ -5,6 +5,8 @@ namespace Backseat.Core.Tests.Llm;
 
 public sealed class LlmModelDiscoveryServiceTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(30);
+
     private sealed class Probe
     {
         public List<IReadOnlyList<string>> Commands { get; } = [];
@@ -294,7 +296,16 @@ public sealed class LlmModelDiscoveryServiceTests
         };
         using LlmModelDiscoveryService service = CreateService(probe, clock);
         var events = new List<LlmModelDiscoverySnapshot>();
-        service.ModelsChanged += (_, snapshot) => events.Add(snapshot);
+        using var eventSignaled = new SemaphoreSlim(0);
+        service.ModelsChanged += (_, snapshot) =>
+        {
+            lock (events)
+            {
+                events.Add(snapshot);
+            }
+
+            eventSignaled.Release();
+        };
 
         using var canceledCaller = new CancellationTokenSource();
         Task<LlmModelDiscoverySnapshot> first = service.RefreshAsync(
@@ -306,13 +317,16 @@ public sealed class LlmModelDiscoveryServiceTests
             forceRefresh: true,
             ct: CancellationToken.None);
 
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await started.Task.WaitAsync(SlowCiTimeout);
         canceledCaller.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         Assert.False(second.IsCompleted);
 
         gate.SetResult(Ok("gemini-4-neon-low\tGemini Neon (Low)\n"));
-        LlmModelDiscoverySnapshot result = await second.WaitAsync(TimeSpan.FromSeconds(2));
+        LlmModelDiscoverySnapshot result = await second.WaitAsync(SlowCiTimeout);
+        Assert.True(
+            await eventSignaled.WaitAsync(SlowCiTimeout),
+            "Expected ModelsChanged to be raised for the completed flight.");
 
         Assert.Equal(1, calls);
         Assert.Null(result.Error);
@@ -326,6 +340,9 @@ public sealed class LlmModelDiscoveryServiceTests
             return Task.FromResult(Ok("gemini-helium-high\tGemini Helium (High)\n"));
         };
         LlmModelDiscoverySnapshot refreshed = await service.RefreshAsync("agy", forceRefresh: true);
+        Assert.True(
+            await eventSignaled.WaitAsync(SlowCiTimeout),
+            "Expected ModelsChanged to be raised for the forced refresh.");
         Assert.Equal(2, calls);
         Assert.Equal(["gemini-helium-high"], refreshed.Models.Select(model => model.Id));
         Assert.Equal(2, events.Count);

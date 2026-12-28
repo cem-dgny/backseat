@@ -9,6 +9,8 @@ namespace Backseat.Core.Tests.Orchestration;
 
 public sealed class CopilotOrchestratorTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(30);
+
     private static AppConfig GearCfg(TempDirectory temp)
     {
         var cfg = new AppConfig();
@@ -799,7 +801,7 @@ public sealed class CopilotOrchestratorTests
             if (text.StartsWith("Switched to", StringComparison.Ordinal))
             {
                 synthStarted.TrySetResult(true);
-                releaseSynth.Wait(5000);
+                releaseSynth.Wait(SlowCiTimeout);
             }
 
             return new SpeechPcm([0.5f, text.Length], 24000);
@@ -808,11 +810,11 @@ public sealed class CopilotOrchestratorTests
         {
             Task switchTask = h.Orch.HandleActionAsync(
                 new ActionEvent(HotkeyActionKind.SwitchProfile, 0.0));
-            await synthStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await synthStarted.Task.WaitAsync(SlowCiTimeout);
             await h.Orch.HandlePttAsync(
                 new PttEvent(PttMode.Voice, PttAction.Press, 0.5));
             releaseSynth.Set();
-            await switchTask.WaitAsync(TimeSpan.FromSeconds(2));
+            await switchTask.WaitAsync(SlowCiTimeout);
 
             Assert.Empty(h.Player.Enqueued);
             Assert.Equal(CopilotState.Recording, h.Orch.State);

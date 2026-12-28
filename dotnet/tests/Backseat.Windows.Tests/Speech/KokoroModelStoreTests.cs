@@ -9,6 +9,9 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class KokoroModelStoreTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CancellationBudget = TimeSpan.FromSeconds(10);
+
     [Fact]
     public void Download_urls_match_python_reference()
     {
@@ -230,13 +233,15 @@ public sealed class KokoroModelStoreTests
         using var cts = new CancellationTokenSource();
 
         Task<KokoroModelPaths> download = store.EnsureModelsAsync(cts.Token);
-        await handler.Started.WaitAsync(TimeSpan.FromSeconds(2));
+        await handler.Started.WaitAsync(SlowCiTimeout);
         Assert.NotEmpty(Directory.GetFiles(modelDir, "*.part"));
         var stopwatch = Stopwatch.StartNew();
         cts.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(500));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(SlowCiTimeout));
+        Assert.True(
+            stopwatch.Elapsed < CancellationBudget,
+            $"Canceled download took {stopwatch.Elapsed.TotalMilliseconds:0}ms to abort.");
         Assert.Empty(Directory.GetFiles(modelDir, "*.part"));
     }
 

@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "id": "factorio",
+  "name": "Factorio",
+  "version": "1.0.0",
+  "author": "Backseat Community",
+  "description": "Factory ratios, throughput math, train signaling, Space Age logistics, and blueprint review for Factorio.",
+  "tags": ["automation", "factory", "strategy", "sandbox"],
+  "gameAliases": ["Factorio", "Factorio Space Age"],
+  "minBackseatVersion": "0.1.0",
+  "homepage": "https://wiki.factorio.com/",
+  "license": "MIT",
+  "icon": "IconCpu",
+  "promptFile": "prompt.md",
+  "whisperPrompt": "Factorio, Space Age, Nauvis, Vulcanus, Fulgora, Gleba, Aquilo, inserter, belt, splitter, combinator, circuit network, rail signal, chain signal, beacon, module, blueprint, assembler, foundry, electromagnetic plant, SPM",
+  "starterPrompts": [
+    "Check the ratios on this production block",
+    "Why is my train intersection deadlocking?",
+    "Review the blueprint string I just copied",
+    "What science pack or planet should I tackle next?"
+  ],
+  "trustedSites": [
+    {
+      "url": "https://wiki.factorio.com/",
+      "label": "Official Factorio Wiki (recipes, ratios, circuit network, Space Age)"
+    },
+    {
+      "url": "https://factoriocheatsheet.com/",
+      "label": "Factorio Cheat Sheet (belt throughput, nuclear ratios, common builds)"
+    }
+  ],
+  "buildGuideHint": "Keep your target SPM, bus lanes, or planet progression checklist here.",
+  "capabilities": {
+    "readsGameLog": true,
+    "watchesClipboard": true
+  },
+  "logWatcher": {
+    "displayName": "Factorio Log",
+    "encoding": "utf-8",
+    "tailBytes": 131072,
+    "pollIntervalSeconds": 2.0,
+    "candidatePaths": [
+      "%APPDATA%/Factorio/factorio-current.log",
+      "{STEAM_COMMON}/Factorio/factorio-current.log"
+    ],
+    "stateSchema": {
+      "version": { "type": "string", "label": "Version" },
+      "saveName": { "type": "string", "label": "Current Save" },
+      "recentEvent": { "type": "string", "label": "Last Event" }
+    },
+    "rules": [
+      {
+        "id": "factorio-version",
+        "pattern": "Factorio ([0-9]+\\.[0-9]+\\.[0-9]+)",
+        "ignoreCase": false,
+        "sets": {
+          "version": "$1"
+        }
+      },
+      {
+        "id": "loading-save",
+        "pattern": "Loading map .*[/\\\\]([^/\\\\]+\\.zip)",
+        "ignoreCase": false,
+        "sets": {
+          "saveName": "$1",
+          "recentEvent": "Loaded $1"
+        }
+      },
+      {
+        "id": "saving-map",
+        "pattern": "Saving to _autosave([0-9]+)",
+        "ignoreCase": false,
+        "sets": {
+          "recentEvent": "Autosave $1"
+        }
+      }
+    ],
+    "contextSummary": {
+      "header": "LIVE FACTORIO STATE",
+      "fields": [
+        { "key": "saveName", "label": "Save" },
+        { "key": "version", "label": "Version" },
+        { "key": "recentEvent", "label": "Last Event" }
+      ]
+    }
+  },
+  "clipboardMatcher": {
+    "displayName": "Factorio Blueprints",
+    "maxBytes": 16384,
+    "rules": [
+      {
+        "id": "blueprint-string",
+        "kind": "blueprint",
+        "startsWith": "0eN",
+        "pattern": "\\A0eN[A-Za-z0-9+/=]{24,}\\z",
+        "minLength": 28,
+        "maxLength": 16384,
+        "labelTemplate": "Factorio Blueprint",
+        "detailTemplate": "{length} chars",
+        "llmPrefix": "[COPIED FACTORIO BLUEPRINT]"
+      }
+    ]
+  },
+  "companionCards": [
+    {
+      "id": "factorio-live",
+      "title": "Factorio",
+      "icon": "IconActivity",
+      "layout": "keyValueGrid",
+      "showInOverview": true,
+      "overviewSubtitleTemplate": "{state.saveName|Waiting for Factorio log}",
+      "emptyText": "Launch Factorio to track your active save and version automatically.",
+      "rows": [
+        { "label": "Status", "bind": "state.connected", "fallback": "Waiting for log", "tone": "default" },
+        { "label": "Save", "bind": "state.saveName", "fallback": "None loaded" },
+        { "label": "Version", "bind": "state.version", "fallback": "Unknown" },
+        { "label": "Last event", "bind": "state.recentEvent", "fallback": "None yet" },
+        { "label": "Staged blueprint", "bind": "clipboard.lastLabel", "fallback": "None staged", "tone": "accent" }
+      ]
+    },
+    {
+      "id": "factorio-shortcuts",
+      "title": "Tips",
+      "icon": "IconInfo",
+      "layout": "bulletList",
+      "items": [
+        "Press F9 over belts or rail junctions to diagnose bottlenecks or signal loops.",
+        "Copy a blueprint string to stage it, then ask F8 how to improve it."
+      ]
+    }
+  ]
+}

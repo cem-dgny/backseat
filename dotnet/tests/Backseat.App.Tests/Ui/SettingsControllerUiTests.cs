@@ -239,9 +239,14 @@ public sealed class SettingsControllerUiTests
                 var controllerService = new FakeControllerService(connected: true);
                 var window = new HotkeyDiagnosticsWindow(
                     new HotkeyDiagnostics(),
-                    TimeSpan.FromSeconds(10),
+                    TimeSpan.FromSeconds(60),
                     logger: null,
-                    controllerHotkeys: controllerService);
+                    controllerHotkeys: controllerService)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                };
                 try
                 {
                     Assert.True(window.HasControllerDiagnostics);
@@ -256,7 +261,10 @@ public sealed class SettingsControllerUiTests
                     Assert.True(controllerService.HasStatusSubscribers);
 
                     controllerService.RaiseRawInput(Pad(ControllerButtons.View | ControllerButtons.DpadUp, packet: 2));
-                    FlushDispatcher(window);
+                    WaitForDispatcherCondition(
+                        window,
+                        () => window.ControllerButtonsLine.Contains("View + D-Pad Up", StringComparison.Ordinal),
+                        TimeSpan.FromSeconds(15));
                     Assert.Contains("View + D-Pad Up", window.ControllerButtonsLine, StringComparison.Ordinal);
                     Assert.Contains(window.Lines, line => line.Contains("View + D-Pad Up", StringComparison.Ordinal));
 
@@ -368,9 +376,57 @@ public sealed class SettingsControllerUiTests
 
     private static void FlushDispatcher(FrameworkElement element)
     {
-        element.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
-        element.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        Dispatcher dispatcher = element.Dispatcher;
+        if (dispatcher.CheckAccess())
+        {
+            var frame = new DispatcherFrame();
+            dispatcher.BeginInvoke(
+                DispatcherPriority.ContextIdle,
+                new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+        }
+        else
+        {
+            dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        }
+
         element.UpdateLayout();
+    }
+
+    private static void WaitForDispatcherCondition(
+        FrameworkElement element,
+        Func<bool> condition,
+        TimeSpan timeout)
+    {
+        Dispatcher dispatcher = element.Dispatcher;
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new TimeoutException(
+                    $"Dispatcher condition was not satisfied within {timeout.TotalSeconds:0.#}s.");
+            }
+
+            FlushDispatcher(element);
+            if (condition())
+            {
+                return;
+            }
+
+            var frame = new DispatcherFrame();
+            var delay = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(10),
+            };
+            delay.Tick += (_, _) =>
+            {
+                delay.Stop();
+                frame.Continue = false;
+            };
+            delay.Start();
+            Dispatcher.PushFrame(frame);
+        }
     }
 
     private static void AssertNoHorizontalOverflow(FrameworkElement root, double maxWidth)

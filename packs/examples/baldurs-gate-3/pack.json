@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "baldurs-gate-3",
+  "name": "Baldur's Gate 3",
+  "version": "1.0.0",
+  "author": "Backseat Community",
+  "description": "Class builds, multiclass breakpoints, Honour Mode boss tactics, and spoiler-safe quest coaching for Baldur's Gate 3.",
+  "tags": ["crpg", "rpg", "turn-based", "dnd5e"],
+  "gameAliases": ["BG3", "Baldurs Gate 3", "Baldur's Gate III"],
+  "minBackseatVersion": "0.1.0",
+  "homepage": "https://bg3.wiki/",
+  "license": "MIT",
+  "icon": "IconBook",
+  "promptFile": "prompt.md",
+  "whisperPrompt": "Baldur's Gate 3, BG3, Honour Mode, Tactician, Tavern Brawler, Alert, Great Weapon Master, Sharpshooter, Illithid, Eldritch Blast, Concentration, Advantage, Initiative, Short Rest, Long Rest, Act 1, Act 2, Act 3",
+  "starterPrompts": [
+    "Should I multiclass my main character at this level?",
+    "Give me spoiler-free prep tips for the next boss",
+    "Compare the two items on my screen",
+    "What party comp covers my missing utility?"
+  ],
+  "trustedSites": [
+    {
+      "url": "https://bg3.wiki/",
+      "label": "Baldur's Gate 3 Community Wiki (quests, items, spells, mechanics)"
+    },
+    {
+      "url": "https://gamestegy.com/bg3",
+      "label": "Gamestegy BG3 (Honour Mode builds and party guides)"
+    }
+  ],
+  "buildGuideHint": "Paste your party plan, leveling breakpoints, or Honour Mode checklist into Build Guide.",
+  "capabilities": {
+    "readsGameLog": false,
+    "watchesClipboard": false
+  },
+  "companionCards": [
+    {
+      "id": "bg3-tips",
+      "title": "BG3 Coaching",
+      "icon": "IconBook",
+      "layout": "bulletList",
+      "showInOverview": true,
+      "overviewSubtitleTemplate": "Spoiler-aware CRPG coach",
+      "items": [
+        "Press F9 over a spellbook, combat log, or item tooltip for fast advice.",
+        "Tell Backseat your difficulty (Balanced, Tactician, or Honour Mode) to save it in notes.",
+        "Adjust spoiler guard anytime in Settings -> Soul."
+      ]
+    }
+  ]
+}
