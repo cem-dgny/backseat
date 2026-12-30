@@ -48,20 +48,12 @@
                         <StackPanel Orientation="Horizontal"
                                     VerticalAlignment="Center"
                                     Margin="12,0">
-                            <Border Width="24"
-                                    Height="24"
-                                    Background="{StaticResource AccentCtaBrush}"
-                                    BorderBrush="{StaticResource AccentRimBrush}"
-                                    BorderThickness="0,1,0,0"
-                                    CornerRadius="{StaticResource RSm}"
-                                    VerticalAlignment="Center"
-                                    SnapsToDevicePixels="True">
-                                <common:IconView Icon="IconMark"
-                                                 Size="14"
-                                                 Foreground="{StaticResource AccentCtaFgBrush}"
-                                                 HorizontalAlignment="Center"
-                                                 VerticalAlignment="Center" />
-                            </Border>
+                            <Image Width="24"
+                                   Height="24"
+                                   Source="pack://application:,,,/Backseat.App;component/Assets/BackseatMark.png"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   VerticalAlignment="Center" />
                             <TextBlock x:Name="BrandText"
                                        Text="Backseat"
                                        Margin="9,0,0,0"
@@ -327,9 +319,9 @@
                                 HorizontalContentAlignment="{Binding SidebarContentAlignment}"
                                 Margin="0,0,0,4"
                                 Visibility="{Binding ShowCharacterNav, Converter={StaticResource BoolToVisibilityConverter}}"
-                                ToolTip="Character"
+                                ToolTip="My Build"
                                 AutomationProperties.AutomationId="NavCharacter"
-                                AutomationProperties.Name="Character">
+                                AutomationProperties.Name="My Build">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -341,7 +333,7 @@
                                                  Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
                                                  VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1"
-                                           Text="Character"
+                                           Text="My Build"
                                            Margin="12,0,0,0"
                                            FontFamily="{StaticResource FontUi}"
                                            FontSize="{StaticResource FsSm}"

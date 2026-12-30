@@ -903,6 +903,56 @@ public sealed class OrchestratorCompactionTests
     }
 
     [Fact]
+    public async Task Handle_backend_recycle_emits_zero_auto_at_turns_when_auto_compact_off()
+    {
+        var cfg = new AppConfig();
+        cfg.Llm.AutoCompact = false;
+        cfg.Llm.CompactAtTurns = 16;
+        cfg.Llm.CompactIdleSeconds = 0;
+        var h = new CompactionHarness(cfg: cfg);
+        try
+        {
+            await h.TwoTurnsAsync();
+            h.Orch.HandleBackendRecycle("reached max_turns=20");
+
+            (CompactionState state, _, _, _, _) = h.Sink.LastCompaction;
+            Assert.Equal("idle", state.Status);
+            Assert.Equal(0, state.AutoAtTurns);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Manual_compaction_with_auto_compact_off_emits_zero_auto_at_turns()
+    {
+        var cfg = new AppConfig();
+        cfg.Llm.AutoCompact = false;
+        cfg.Llm.CompactAtTurns = 16;
+        cfg.Llm.CompactIdleSeconds = 0;
+        var h = new CompactionHarness(cfg: cfg);
+        try
+        {
+            await h.TwoTurnsAsync();
+            Assert.Equal(
+                "started",
+                await h.Orch.RequestCompactionAsync(CompactionReason.Manual, "now"));
+            await h.WaitCompactionIdleAsync();
+
+            (CompactionState state, _, _, _, _) = h.Sink.LastCompaction;
+            Assert.Equal("idle", state.Status);
+            Assert.Equal("done", state.LastOutcome);
+            Assert.Equal(0, state.AutoAtTurns);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
     public async Task Compact_session_action_triggers_manual_compaction()
     {
         var h = new CompactionHarness();

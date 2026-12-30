@@ -137,7 +137,7 @@ public static partial class CliBinaryResolver
             }
 
             string baseCandidate = Path.Combine(dir, command);
-            if (File.Exists(baseCandidate))
+            if (!isWindows && File.Exists(baseCandidate))
             {
                 return Path.GetFullPath(baseCandidate);
             }
@@ -150,9 +150,33 @@ public static partial class CliBinaryResolver
                     return Path.GetFullPath(candidate);
                 }
             }
+
+            // Windows PATHEXT executables (.exe, .cmd, .bat) must win over an
+            // extensionless POSIX shell shim such as %APPDATA%\npm\pi.
+            if (isWindows
+                && File.Exists(baseCandidate)
+                && !IsPosixShellShim(baseCandidate))
+            {
+                return Path.GetFullPath(baseCandidate);
+            }
         }
 
         return null;
+    }
+
+    private static bool IsPosixShellShim(string path)
+    {
+        try
+        {
+            using FileStream stream = File.OpenRead(path);
+            int first = stream.ReadByte();
+            int second = stream.ReadByte();
+            return first == '#' && second == '!';
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static string? FindWindowsInstallCandidate(
@@ -191,11 +215,12 @@ public static partial class CliBinaryResolver
                 AddCandidate(candidates, localAppData, "Programs", "Claude", "claude.exe");
                 AddCandidate(candidates, localAppData, "Programs", "claude", "claude.exe");
                 break;
-            case "omp":
-                AddCandidate(candidates, localAppData, "omp", "omp.exe");
-                AddCandidate(candidates, userProfile, ".local", "bin", "omp.exe");
-                AddCandidate(candidates, appData, "npm", "omp.cmd");
-                AddCandidate(candidates, userProfile, ".bun", "bin", "omp.exe");
+            case "pi":
+                AddCandidate(candidates, appData, "npm", "pi.cmd");
+                AddCandidate(candidates, localAppData, "pi", "pi.exe");
+                AddCandidate(candidates, userProfile, ".local", "bin", "pi.exe");
+                AddCandidate(candidates, userProfile, ".bun", "bin", "pi.exe");
+                AddCandidate(candidates, localAppData, "Programs", "pi", "pi.exe");
                 break;
             case "codex":
                 AddCandidate(candidates, localAppData, "game-copilot", "runtimes", "codex", "codex.exe");

@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:common="clr-namespace:Backseat.App.Controls.Common"
              xmlns:character="clr-namespace:Backseat.App.Controls.Character"
+             xmlns:infra="clr-namespace:Backseat.App.Infrastructure"
              xmlns:settings="clr-namespace:Backseat.App.Controls.Settings"
              xmlns:vm="clr-namespace:Backseat.App.ViewModels"
              Focusable="False"
@@ -566,6 +567,10 @@
                 </Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate>
+
+        <infra:BoolToStyleConverter x:Key="ModelRefreshButtonStyleConverter"
+                                    TrueStyle="{StaticResource SecondaryButtonStyle}"
+                                    FalseStyle="{StaticResource PillButtonStyle}" />
     </UserControl.Resources>
 
     <Grid>
@@ -793,7 +798,7 @@
                         <!-- ================= OVERVIEW HOME ================= -->
                         <StackPanel x:Name="OverviewPanel"
                                     Visibility="{Binding IsOverview, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <common:GroupedSectionControl Title="Coach &amp; model" Margin="0,0,0,16">
+                            <common:GroupedSectionControl Title="Companion &amp; model" Margin="0,0,0,16">
                                 <StackPanel>
                                     <common:GroupedRowControl IconKey="IconCpu"
                                                               Title="AI &amp; Model"
@@ -870,9 +875,9 @@
                                         <settings:SettingRowControl x:Name="ProviderRow"
                                                                     Title="Provider"
                                                                     Description="{Binding ProviderRowDescription}">
-                                            <StackPanel Width="200">
+                                            <StackPanel Width="280">
                                                 <ComboBox Style="{StaticResource DarkComboBoxStyle}"
-                                                          Width="200"
+                                                          Width="280"
                                                           ItemsSource="{Binding ProviderOptions}"
                                                           SelectedValuePath="Value"
                                                           DisplayMemberPath="Label"
@@ -931,6 +936,13 @@
                                                                 Command="{Binding CodexSignInOrOutCommand}"
                                                                 AutomationProperties.AutomationId="SettingsCodexSignInButton"
                                                                 AutomationProperties.Name="{Binding CodexPrimaryButtonText}" />
+                                                        <Button Style="{StaticResource QuietButtonStyle}"
+                                                                Content="Cancel"
+                                                                Command="{Binding CodexCancelAuthCommand}"
+                                                                Margin="8,0,0,0"
+                                                                Visibility="{Binding CodexIsBusy, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                AutomationProperties.AutomationId="SettingsCodexCancelAuthButton"
+                                                                AutomationProperties.Name="Cancel ChatGPT sign-in" />
                                                     </WrapPanel>
                                                     <TextBlock Text="{Binding CodexAuthSummaryText}"
                                                                Margin="0,4,0,0"
@@ -942,13 +954,79 @@
                                                                Visibility="{Binding CodexAuthSummaryText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
                                                 </StackPanel>
                                             </settings:SettingRowControl>
+                                            <WrapPanel x:Name="CodexUseDeviceCodePanel"
+                                                       Margin="0,0,0,10"
+                                                       Visibility="{Binding ShowCodexUseDeviceCode, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <Button x:Name="CodexUseDeviceCodeButton"
+                                                        Style="{StaticResource QuietButtonStyle}"
+                                                        Content="Use one-time code"
+                                                        Command="{Binding CodexUseDeviceCodeCommand}"
+                                                        AutomationProperties.AutomationId="SettingsCodexUseDeviceCodeButton"
+                                                        AutomationProperties.Name="Use one-time code to sign in with ChatGPT" />
+                                            </WrapPanel>
+                                            <Border x:Name="CodexDeviceCodePanel"
+                                                    Style="{StaticResource InsetWellStyle}"
+                                                    Margin="0,0,0,10"
+                                                    Visibility="{Binding ShowCodexDeviceCodePanel, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Sign in with a one-time code"
+                                                               FontFamily="{StaticResource FontUi}"
+                                                               FontSize="{StaticResource FsSm}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding CodexDeviceCodeStatusText}"
+                                                               FontFamily="{StaticResource FontUi}"
+                                                               FontSize="{StaticResource FsXs}"
+                                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,2,0,0" />
+                                                    <Grid Margin="0,8,0,0"
+                                                          Visibility="{Binding HasCodexDeviceCode, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="CodexDeviceCodeText"
+                                                                   Grid.Column="0"
+                                                                   Text="{Binding CodexDeviceCode}"
+                                                                   FontFamily="{StaticResource FontMono}"
+                                                                   FontSize="{StaticResource FsLg}"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                                   VerticalAlignment="Center" />
+                                                        <Button x:Name="CodexCopyDeviceCodeButton"
+                                                                Grid.Column="1"
+                                                                Style="{StaticResource QuietButtonStyle}"
+                                                                Content="{Binding CodexCopyDeviceCodeButtonText}"
+                                                                Command="{Binding CodexCopyDeviceCodeCommand}"
+                                                                Margin="12,0,0,0"
+                                                                VerticalAlignment="Center"
+                                                                AutomationProperties.AutomationId="SettingsCodexCopyDeviceCodeButton"
+                                                                AutomationProperties.Name="Copy one-time code" />
+                                                    </Grid>
+                                                    <Button x:Name="CodexOpenDeviceUrlButton"
+                                                            Style="{StaticResource SettingsLinkButtonStyle}"
+                                                            Command="{Binding CodexOpenDeviceVerificationUrlCommand}"
+                                                            HorizontalAlignment="Left"
+                                                            HorizontalContentAlignment="Left"
+                                                            Margin="0,6,0,0"
+                                                            Visibility="{Binding HasCodexDeviceVerificationUrl, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                        <TextBlock Text="{Binding CodexDeviceVerificationUrl}"
+                                                                   TextWrapping="Wrap"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource AccentBrush}" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </Border>
                                             <TextBlock Text="{Binding CodexErrorText}"
                                                        Style="{StaticResource SettingsRowErrorStyle}"
                                                        Margin="0,0,0,10"
                                                        Visibility="{Binding HasCodexError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         </StackPanel>
 
-                                        <!-- HTTP API key row (Gemini / OpenAI / OpenRouter) -->
+                                        <!-- API key row (Gemini / OpenAI / OpenRouter, or optional Local LLM token) -->
                                         <Border Style="{StaticResource SettingsRowDividerStyle}"
                                                 Visibility="{Binding ShowHttpApiKeySection, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <StackPanel x:Name="ApiKeyRow"
@@ -960,7 +1038,8 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0"
-                                                           Text="API key"
+                                                           x:Name="ApiKeyTitleText"
+                                                           Text="{Binding ApiKeyTitle}"
                                                            Style="{StaticResource SettingsRowTitleStyle}"
                                                            VerticalAlignment="Center" />
                                                 <Button x:Name="GetApiKeyLinkButton"
@@ -970,7 +1049,8 @@
                                                         Command="{Binding OpenApiKeyUrlCommand}"
                                                         AutomationProperties.AutomationId="SettingsGetApiKeyLink"
                                                         AutomationProperties.Name="Get an API key"
-                                                        ToolTip="{Binding ApiKeyGetKeyUrl}" />
+                                                        ToolTip="{Binding ApiKeyGetKeyUrl}"
+                                                        Visibility="{Binding ShowApiKeyGetKeyLink, Converter={StaticResource BoolToVisibilityConverter}}" />
                                             </Grid>
 
                                             <TextBlock Text="{Binding ApiKeyPrivacyNote}"
@@ -978,12 +1058,25 @@
                                                        Margin="0,0,0,8"
                                                        Visibility="{Binding HasApiKeyPrivacyNote, Converter={StaticResource BoolToVisibilityConverter}}" />
 
-                                            <PasswordBox x:Name="ApiKeyPasswordBox"
-                                                         Style="{StaticResource DarkPasswordBoxStyle}"
-                                                         KeyDown="OnApiKeyPasswordBoxKeyDown"
-                                                         Margin="0,0,0,8"
-                                                         AutomationProperties.AutomationId="SettingsApiKeyPasswordBox"
-                                                         AutomationProperties.Name="API key" />
+                                            <Grid Margin="0,0,0,8">
+                                                <PasswordBox x:Name="ApiKeyPasswordBox"
+                                                             Style="{StaticResource DarkPasswordBoxStyle}"
+                                                             KeyDown="OnApiKeyPasswordBoxKeyDown"
+                                                             AutomationProperties.AutomationId="SettingsApiKeyPasswordBox"
+                                                             AutomationProperties.Name="API key" />
+                                                <TextBlock x:Name="ApiKeyPlaceholderText"
+                                                           Text="{Binding ApiKeyPlaceholder}"
+                                                           IsHitTestVisible="False"
+                                                           VerticalAlignment="Center"
+                                                           HorizontalAlignment="Left"
+                                                           Margin="14,0,12,0"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Visibility="Collapsed"
+                                                           AutomationProperties.AutomationId="SettingsApiKeyPlaceholder" />
+                                            </Grid>
 
                                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Button x:Name="SaveApiKeyButton"
@@ -1056,12 +1149,12 @@
 
                                         <!-- Optional OpenAI/OpenRouter custom endpoint override -->
                                         <Border Style="{StaticResource SettingsRowDividerStyle}"
-                                                Visibility="{Binding ShowApiBaseUrl, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                Visibility="{Binding ShowRemoteApiBaseUrlRow, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <settings:SettingRowControl x:Name="ApiBaseUrlRow"
                                                                     Title="API base URL"
                                                                     Description="Optional custom endpoint override (https:// or localhost)."
                                                                     Error="{Binding ApiBaseUrlError}"
-                                                                    Visibility="{Binding ShowApiBaseUrl, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    Visibility="{Binding ShowRemoteApiBaseUrlRow, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                     IsCompactStacked="{Binding IsCompactStacked, ElementName=ProviderRow}">
                                             <TextBox Style="{StaticResource DarkTextBoxStyle}"
                                                      Width="220"
@@ -1070,9 +1163,78 @@
                                                      AutomationProperties.Name="API base URL"
                                                      ToolTip="Leave blank to use the default provider endpoint" />
                                         </settings:SettingRowControl>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel x:Name="LocalServerGroup"
+                                        Margin="0,0,0,16"
+                                        Visibility="{Binding ShowLocalServerSection, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock x:Name="LocalServerGroupHeader"
+                                           Text="Local server"
+                                           Style="{StaticResource SettingsGroupHeaderStyle}" />
+                                <Border Style="{StaticResource GroupedCardBorderStyle}">
+                                    <StackPanel>
+                                        <settings:SettingRowControl x:Name="LocalPresetRow"
+                                                                    Title="Server preset"
+                                                                    Description="Choose the local app running on this PC, or Custom local to type another loopback address."
+                                                                    IsCompactStacked="{Binding IsCompactStacked, ElementName=ProviderRow}">
+                                            <ComboBox Width="220"
+                                                      HorizontalAlignment="Stretch"
+                                                      Style="{StaticResource DarkComboBoxStyle}"
+                                                      ItemsSource="{Binding LocalServerPresets}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Key"
+                                                      SelectedValue="{Binding SelectedLocalPreset, Mode=TwoWay}"
+                                                      AutomationProperties.AutomationId="SettingsLocalServerPresetCombo"
+                                                      AutomationProperties.Name="Local server preset"
+                                                      ToolTip="Pick Ollama, LM Studio, or a custom loopback server" />
+                                        </settings:SettingRowControl>
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />
 
+                                        <settings:SettingRowControl x:Name="LocalServerUrlRow"
+                                                                    Title="Server URL"
+                                                                    Description="Loopback only (localhost, 127.0.0.1, or [::1]). Leave blank to use http://localhost:11434/v1."
+                                                                    Error="{Binding ApiBaseUrlError}"
+                                                                    StretchRowContent="True"
+                                                                    IsCompactStacked="{Binding IsCompactStacked, ElementName=ProviderRow}">
+                                            <Grid>
+                                                <TextBox Style="{StaticResource DarkTextBoxStyle}"
+                                                         Text="{Binding ApiBaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.AutomationId="SettingsLocalServerUrlTextBox"
+                                                         AutomationProperties.Name="Local server URL"
+                                                         ToolTip="Loopback server address for Ollama, LM Studio, or another local OpenAI-compatible server" />
+                                                <TextBlock Text="http://localhost:11434/v1"
+                                                           IsHitTestVisible="False"
+                                                           VerticalAlignment="Center"
+                                                           HorizontalAlignment="Left"
+                                                           Margin="12,0,8,0"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="{x:Type TextBlock}">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding ApiBaseUrl}" Value="">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Grid>
+                                        </settings:SettingRowControl>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel x:Name="ModelGroup" Margin="0,0,0,16">
+                                <TextBlock Text="Model" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                                <Border Style="{StaticResource GroupedCardBorderStyle}">
+                                    <StackPanel>
                                         <Grid x:Name="ModelRow">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
@@ -1120,12 +1282,13 @@
                                                     </ComboBox>
                                                     <Button x:Name="RefreshModelsButton"
                                                             Grid.Column="1"
-                                                            Content="Refresh"
-                                                            Style="{StaticResource PillButtonStyle}"
+                                                            Content="{Binding ModelRefreshButtonText}"
+                                                            Style="{Binding ModelRefreshButtonUsesSecondaryStyle, Converter={StaticResource ModelRefreshButtonStyleConverter}}"
                                                             Command="{Binding RefreshModelsCommand}"
                                                             VerticalAlignment="Center"
-                                                            AutomationProperties.Name="Refresh models"
-                                                            ToolTip="Probe the selected provider CLI for live model IDs" />
+                                                            AutomationProperties.AutomationId="SettingsRefreshModelsButton"
+                                                            AutomationProperties.Name="{Binding ModelRefreshButtonAccessibleName}"
+                                                            ToolTip="{Binding ModelRefreshToolTip}" />
                                                 </Grid>
                                                 <TextBlock Text="{Binding ModelDiscoveryStatusText}"
                                                            FontFamily="{StaticResource FontUi}"
@@ -1137,6 +1300,16 @@
                                                            Visibility="{Binding ModelDiscoveryStatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
                                             </StackPanel>
                                         </Grid>
+
+                                        <TextBlock x:Name="LocalModelCaptionText"
+                                                   Text="{Binding LocalModelCaption}"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,12"
+                                                   AutomationProperties.AutomationId="SettingsLocalModelCaption"
+                                                   Visibility="{Binding IsLocalProvider, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />
 
@@ -3128,6 +3301,113 @@
                             <settings:UpdateSectionControl x:Name="UpdatesSection"
                                                            DataContext="{Binding Updates}"
                                                            Margin="0,16,0,0" />
+
+                            <common:GroupedSectionControl x:Name="FeedbackSection"
+                                                          Title="Feedback &amp; Support"
+                                                          Margin="0,16,0,0"
+                                                          AutomationProperties.AutomationId="SettingsFeedbackSection">
+                                <StackPanel Margin="14,4">
+                                    <TextBlock Text="Spot a bug or have an idea? Copy safe system info first (no API keys, chat logs, or personal paths), then open a report."
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsSm}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               LineHeight="19.5"
+                                               LineStackingStrategy="BlockLineHeight"
+                                               Margin="0,12,16,12"
+                                               AutomationProperties.AutomationId="FeedbackExplainerText"
+                                               AutomationProperties.Name="Feedback privacy note" />
+
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <Button Style="{StaticResource PrimaryButtonStyle}"
+                                                Content="Copy debug info"
+                                                Command="{Binding CopyFeedbackDebugInfoCommand}"
+                                                Margin="0,0,8,8"
+                                                AutomationProperties.AutomationId="FeedbackCopyDebugInfoButton"
+                                                AutomationProperties.Name="Copy debug info"
+                                                ToolTip="Copy sanitized system info with no API keys, chat logs, or personal paths" />
+                                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                                Content="Report on GitHub"
+                                                Command="{Binding OpenFeedbackGitHubCommand}"
+                                                Margin="0,0,8,8"
+                                                AutomationProperties.AutomationId="FeedbackReportOnGitHubButton"
+                                                AutomationProperties.Name="Report on GitHub" />
+                                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                                Content="Web feedback form"
+                                                Command="{Binding OpenFeedbackWebFormCommand}"
+                                                Margin="0,0,8,8"
+                                                Visibility="{Binding HasWebFormUrl, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                AutomationProperties.AutomationId="FeedbackWebFormButton"
+                                                AutomationProperties.Name="Web feedback form" />
+                                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                                Content="Join Discord"
+                                                Command="{Binding OpenFeedbackDiscordCommand}"
+                                                Margin="0,0,8,8"
+                                                Visibility="{Binding HasDiscordInviteUrl, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                AutomationProperties.AutomationId="FeedbackDiscordButton"
+                                                AutomationProperties.Name="Join Discord" />
+                                    </WrapPanel>
+
+                                    <TextBlock Text="{Binding FeedbackStatusText}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsSm}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,8"
+                                               Visibility="{Binding HasFeedbackStatus, Converter={StaticResource BoolToVisibilityConverter}}"
+                                               AutomationProperties.AutomationId="FeedbackStatusText"
+                                               AutomationProperties.LiveSetting="Polite">
+                                        <TextBlock.Style>
+                                            <Style TargetType="{x:Type TextBlock}">
+                                                <Setter Property="Foreground" Value="{StaticResource StateReadyBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding FeedbackStatusIsError}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource StateErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+
+                                    <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                    <Expander Style="{StaticResource DarkExpanderStyle}"
+                                              IsExpanded="{Binding IsFeedbackPreviewOpen, Mode=TwoWay}"
+                                              Margin="0,4,0,0"
+                                              AutomationProperties.AutomationId="FeedbackPreviewExpander"
+                                              AutomationProperties.Name="Preview debug info">
+                                        <Expander.Header>
+                                            <TextBlock Text="{Binding FeedbackPreviewToggleLabel}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </Expander.Header>
+                                        <Border Background="{StaticResource BgInsetBrush}"
+                                                BorderBrush="{StaticResource DividerBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="{StaticResource RSm}"
+                                                Padding="10,8"
+                                                Margin="0,8,0,12">
+                                            <TextBox Style="{StaticResource DarkMultilineTextBoxStyle}"
+                                                     Text="{Binding FeedbackDebugInfoPreview, Mode=OneWay}"
+                                                     IsReadOnly="True"
+                                                     IsReadOnlyCaretVisible="False"
+                                                     TextWrapping="Wrap"
+                                                     FontFamily="{StaticResource FontMono}"
+                                                     FontSize="{StaticResource FsXs}"
+                                                     Foreground="{StaticResource TextSecondaryBrush}"
+                                                     Background="Transparent"
+                                                     BorderThickness="0"
+                                                     MinHeight="160"
+                                                     MaxHeight="260"
+                                                     VerticalScrollBarVisibility="Auto"
+                                                     AutomationProperties.AutomationId="FeedbackDebugInfoPreviewText"
+                                                     AutomationProperties.Name="Sanitized debug info preview" />
+                                        </Border>
+                                    </Expander>
+                                </StackPanel>
+                            </common:GroupedSectionControl>
 
                             <Grid Margin="4,16,4,0">
                                 <Grid.ColumnDefinitions>

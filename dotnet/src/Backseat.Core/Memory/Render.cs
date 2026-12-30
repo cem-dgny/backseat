@@ -322,6 +322,12 @@ public static class MemoryRender
                 string text = FormatNodes(GetArray(passivesObject, key));
                 if (text.Length > 0)
                 {
+                    if (BuildProvenance.HasProvenance(passivesObject)
+                        && !PassiveNodesHaveProvenance(passivesObject, key))
+                    {
+                        text += " " + BuildProvenance.ConfidenceMarker(BuildProvenance.ReadConfidence(passivesObject));
+                    }
+
                     blocks[key] = $"{label}: {text}";
                     order.Add(key);
                 }
@@ -352,6 +358,42 @@ public static class MemoryRender
         if (blocks.Count == 0)
         {
             return "";
+        }
+
+        bool enhanced = HasBuildProvenance(data);
+        if (enhanced)
+        {
+            blocks["build_label"] =
+                "My Build (actual current setup; Build Guide is target reference only):";
+            order.Insert(0, "build_label");
+
+            List<string> deviations = DeviationLines(data);
+            if (deviations.Count > 0)
+            {
+                blocks["deviations"] = $"Deviations: {string.Join("; ", deviations)}";
+                order.Add("deviations");
+            }
+
+            List<string> preferences = PreferenceLines(data);
+            if (preferences.Count > 0)
+            {
+                blocks["preferences"] = $"Preferences: {string.Join("; ", preferences)}";
+                order.Add("preferences");
+            }
+
+            if (blocks.ContainsKey("notes"))
+            {
+                List<string> plainNotes = NoteTexts(data, includeClassified: false);
+                if (plainNotes.Count > 0)
+                {
+                    blocks["notes"] = $"Notes: {string.Join("; ", plainNotes)}";
+                }
+                else
+                {
+                    blocks.Remove("notes");
+                    order.Remove("notes");
+                }
+            }
         }
 
         string rev = data.TryGetPropertyValue("rev", out JsonNode? revNode)
@@ -584,6 +626,13 @@ public static class MemoryRender
                 string text = FormatNodes(GetArray(passives, key));
                 if (text.Length > 0)
                 {
+                    if (BuildProvenance.HasProvenance(passives)
+                        && !PassiveNodesHaveProvenance(passives, key))
+                    {
+                        text += " " + BuildProvenance.ConfidenceMarker(
+                            BuildProvenance.ReadConfidence(passives));
+                    }
+
                     selected.Add($"{label}: {text}");
                 }
             }
@@ -613,6 +662,20 @@ public static class MemoryRender
             if (loadout.Length > 0)
             {
                 selected.Add($"Loadout: {loadout}");
+            }
+        }
+
+        if (selected.Count > 0
+            && HasBuildProvenance(data)
+            && (kinds.Contains("skills")
+                || kinds.Contains("passives")
+                || kinds.Contains("notes")))
+        {
+            selected.Insert(0, "My Build (actual current setup; Build Guide is target reference only):");
+            List<string> deviations = DeviationLines(data);
+            if (deviations.Count > 0)
+            {
+                selected.Add($"Deviations: {string.Join("; ", deviations)}");
             }
         }
 
@@ -677,7 +740,11 @@ public static class MemoryRender
             {
                 if (JsonHelpers.TryGetString(item, out string? text) && text is not null)
                 {
-                    result.Add(text);
+                    string cleaned = CleanText(text, 160);
+                    if (cleaned.Length > 0)
+                    {
+                        result.Add(cleaned);
+                    }
                 }
             }
         }
@@ -699,19 +766,19 @@ public static class MemoryRender
     private static string FormatCharacter(JsonObject character)
     {
         var parts = new List<string>();
-        string summary = TruthyTrimmedString(character, "summary");
+        string summary = CleanText(TruthyTrimmedString(character, "summary"), 280);
         if (summary.Length > 0)
         {
             parts.Add(summary);
         }
 
-        string charClass = TruthyTrimmedString(character, "class");
+        string charClass = CleanText(TruthyTrimmedString(character, "class"), 80);
         if (charClass.Length > 0)
         {
             parts.Add(charClass);
         }
 
-        string ascendancy = TruthyTrimmedString(character, "ascendancy");
+        string ascendancy = CleanText(TruthyTrimmedString(character, "ascendancy"), 80);
         if (ascendancy.Length > 0)
         {
             parts.Add(ascendancy);
@@ -724,7 +791,7 @@ public static class MemoryRender
                 "level " + level.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        string name = TruthyTrimmedString(character, "name");
+        string name = CleanText(TruthyTrimmedString(character, "name"), 80);
         if (parts.Count == 0 && name.Length > 0)
         {
             parts.Add(name);
@@ -758,7 +825,7 @@ public static class MemoryRender
                 continue;
             }
 
-            string name = PyStrWithDefault(skill, "name", "").Trim();
+            string name = CleanText(PyStrWithDefault(skill, "name", ""), 80);
             if (name.Length == 0)
             {
                 continue;
@@ -786,7 +853,7 @@ public static class MemoryRender
             {
                 foreach (JsonNode? support in supportArray)
                 {
-                    string value = Normalization.PythonStr(support);
+                    string value = CleanText(Normalization.PythonStr(support), 80);
                     if (value.Length > 0)
                     {
                         supports.Add(value);
@@ -797,6 +864,17 @@ public static class MemoryRender
             if (supports.Count > 0)
             {
                 label += $" ({string.Join(", ", supports)})";
+            }
+
+            if (BuildProvenance.HasProvenance(skill))
+            {
+                label += " " + BuildProvenance.ConfidenceMarker(BuildProvenance.ReadConfidence(skill));
+            }
+
+            string skillNote = CleanText(BuildProvenance.ReadNote(skill), 280);
+            if (skillNote.Length > 0)
+            {
+                label += $" (note: {skillNote})";
             }
 
             rendered.Add(label);
@@ -824,7 +902,7 @@ public static class MemoryRender
             int? weaponSet = null;
             if (node is JsonObject mapping)
             {
-                name = PyStrWithDefault(mapping, "name", "");
+                name = CleanText(PyStrWithDefault(mapping, "name", ""), 80);
                 if (mapping.TryGetPropertyValue("weapon_set", out JsonNode? setNode)
                     && JsonHelpers.TryGetInt(setNode, out int parsedSet)
                     && parsedSet is 1 or 2)
@@ -834,7 +912,7 @@ public static class MemoryRender
             }
             else
             {
-                name = Normalization.PythonStr(node);
+                name = CleanText(Normalization.PythonStr(node), 80);
             }
 
             if (name.Length == 0)
@@ -844,11 +922,11 @@ public static class MemoryRender
 
             if (weaponSet is null)
             {
-                plain.Add(name);
+                plain.Add(FormatNodeName(name, node));
             }
             else
             {
-                bySet[weaponSet.Value].Add(name);
+                bySet[weaponSet.Value].Add(FormatNodeName(name, node));
             }
         }
 
@@ -869,7 +947,17 @@ public static class MemoryRender
         return string.Join("; ", parts);
     }
 
-    private static List<string> NoteTexts(JsonObject data)
+    private static string FormatNodeName(string name, JsonNode? node)
+    {
+        if (node is JsonObject mapping && BuildProvenance.HasProvenance(mapping))
+        {
+            return name + " " + BuildProvenance.ConfidenceMarker(BuildProvenance.ReadConfidence(mapping));
+        }
+
+        return name;
+    }
+
+    private static List<string> NoteTexts(JsonObject data, bool includeClassified = true)
     {
         var result = new List<string>();
         foreach (JsonNode? node in GetArray(data, "notes"))
@@ -879,11 +967,230 @@ public static class MemoryRender
                 continue;
             }
 
-            string text = PyStrWithDefault(note, "text", "").Trim();
+            string kind = PyStrWithDefault(note, "kind", "note").Trim().ToLowerInvariant();
+            if (!includeClassified && kind is "preference" or "deviation")
+            {
+                continue;
+            }
+
+            string text = CleanText(PyStrWithDefault(note, "text", ""), 280);
             if (text.Length > 0)
             {
+                if (BuildProvenance.HasProvenance(note))
+                {
+                    text += " " + BuildProvenance.ConfidenceMarker(BuildProvenance.ReadConfidence(note));
+                }
+
                 result.Add(text);
             }
+        }
+
+        return result;
+    }
+
+    private static bool HasBuildProvenance(JsonObject data)
+    {
+        foreach (JsonNode? node in GetArray(data, "skills"))
+        {
+            if (node is JsonObject skill && BuildProvenance.HasProvenance(skill))
+            {
+                return true;
+            }
+        }
+
+        if (data["passives"] is JsonObject passives)
+        {
+            if (BuildProvenance.HasProvenance(passives))
+            {
+                return true;
+            }
+
+            foreach (string key in new[] { "keystones", "notables", "ascendancy" })
+            {
+                foreach (JsonNode? node in GetArray(passives, key))
+                {
+                    if (node is JsonObject passive && BuildProvenance.HasProvenance(passive))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        foreach (JsonNode? node in GetArray(data, "notes"))
+        {
+            if (node is not JsonObject note)
+            {
+                continue;
+            }
+
+            if (BuildProvenance.HasProvenance(note))
+            {
+                return true;
+            }
+
+            string kind = PyStrWithDefault(note, "kind", "note").Trim().ToLowerInvariant();
+            if (kind is "preference" or "deviation")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<string> DeviationLines(JsonObject data)
+    {
+        var result = new List<string>();
+        foreach (JsonNode? node in GetArray(data, "skills"))
+        {
+            if (node is not JsonObject skill)
+            {
+                continue;
+            }
+
+            string reason = CleanText(BuildProvenance.ReadDeviationReason(skill), 280);
+            if (reason.Length == 0)
+            {
+                continue;
+            }
+
+            string name = CleanText(PyStrWithDefault(skill, "name", ""), 80);
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            result.Add(FormatDeviation(
+                name,
+                reason,
+                BuildProvenance.ReadIntentOrigin(skill),
+                BuildProvenance.ReadConfidence(skill)));
+        }
+
+        if (data["passives"] is JsonObject passives)
+        {
+            string passivesReason = CleanText(BuildProvenance.ReadDeviationReason(passives), 280);
+            if (passivesReason.Length > 0)
+            {
+                result.Add(FormatDeviation(
+                    "Passives",
+                    passivesReason,
+                    BuildProvenance.ReadIntentOrigin(passives),
+                    BuildProvenance.ReadConfidence(passives)));
+            }
+
+            foreach (string key in new[] { "keystones", "notables", "ascendancy" })
+            {
+                foreach (JsonNode? node in GetArray(passives, key))
+                {
+                    if (node is not JsonObject passive)
+                    {
+                        continue;
+                    }
+
+                    string reason = CleanText(BuildProvenance.ReadDeviationReason(passive), 280);
+                    if (reason.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    string name = CleanText(PyStrWithDefault(passive, "name", ""), 80);
+                    if (name.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    result.Add(FormatDeviation(
+                        name,
+                        reason,
+                        BuildProvenance.ReadIntentOrigin(passive),
+                        BuildProvenance.ReadConfidence(passive)));
+                }
+            }
+        }
+
+        foreach (JsonNode? node in GetArray(data, "notes"))
+        {
+            if (node is not JsonObject note)
+            {
+                continue;
+            }
+
+            string reason = CleanText(BuildProvenance.ReadDeviationReason(note), 280);
+            string kind = PyStrWithDefault(note, "kind", "note").Trim().ToLowerInvariant();
+            if (reason.Length == 0 && !string.Equals(kind, "deviation", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string text = CleanText(PyStrWithDefault(note, "text", ""), 280);
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            string origin = BuildProvenance.IntentOriginLabel(BuildProvenance.ReadIntentOrigin(note));
+            string marker = BuildProvenance.ConfidenceMarker(BuildProvenance.ReadConfidence(note));
+            string baseLine;
+            if (reason.Length == 0 || string.Equals(reason, text, StringComparison.OrdinalIgnoreCase))
+            {
+                baseLine = origin.Length > 0 ? $"{text} ({origin})" : text;
+            }
+            else
+            {
+                baseLine = origin.Length > 0 ? $"{text}: {reason} ({origin})" : $"{text}: {reason}";
+            }
+
+            result.Add($"{baseLine} {marker}");
+        }
+
+        return result;
+    }
+
+    private static string FormatDeviation(
+        string target,
+        string reason,
+        IntentOrigin origin,
+        FactConfidence confidence)
+    {
+        string safeTarget = CleanText(target, 80);
+        string safeReason = CleanText(reason, 280);
+        string label = BuildProvenance.IntentOriginLabel(origin);
+        string line = label.Length > 0
+            ? $"{safeTarget}: {safeReason} ({label})"
+            : $"{safeTarget}: {safeReason}";
+        return $"{line} {BuildProvenance.ConfidenceMarker(confidence)}";
+    }
+
+    private static List<string> PreferenceLines(JsonObject data)
+    {
+        var result = new List<string>();
+        foreach (JsonNode? node in GetArray(data, "notes"))
+        {
+            if (node is not JsonObject note)
+            {
+                continue;
+            }
+
+            string kind = PyStrWithDefault(note, "kind", "note").Trim().ToLowerInvariant();
+            if (!string.Equals(kind, "preference", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string text = CleanText(PyStrWithDefault(note, "text", ""), 280);
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            if (BuildProvenance.HasProvenance(note))
+            {
+                text += " " + BuildProvenance.ConfidenceMarker(BuildProvenance.ReadConfidence(note));
+            }
+
+            result.Add(text);
         }
 
         return result;
@@ -905,7 +1212,7 @@ public static class MemoryRender
                 continue;
             }
 
-            string text = PyStrWithDefault(goal, "text", "").Trim();
+            string text = CleanText(PyStrWithDefault(goal, "text", ""), 280);
             if (text.Length > 0)
             {
                 result.Add(text);
@@ -931,9 +1238,9 @@ public static class MemoryRender
                 continue;
             }
 
-            string label = Normalization.PythonStr(labelNode);
+            string label = CleanText(Normalization.PythonStr(labelNode), 80);
             string value = entry.TryGetPropertyValue("value", out JsonNode? valueNode)
-                ? Normalization.PythonStr(valueNode)
+                ? CleanText(Normalization.PythonStr(valueNode), 280)
                 : "";
             parts.Add($"{label}: {value}");
         }
@@ -970,5 +1277,21 @@ public static class MemoryRender
         }
 
         return null;
+    }
+
+    private static string CleanText(string? value, int maxChars) =>
+        BuildProvenance.SanitizeUntrustedDisplay(value, maxChars);
+
+    private static bool PassiveNodesHaveProvenance(JsonObject passives, string field)
+    {
+        foreach (JsonNode? node in GetArray(passives, field))
+        {
+            if (node is JsonObject mapping && BuildProvenance.HasProvenance(mapping))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

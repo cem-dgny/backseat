@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an idea or improvement for Backseat
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: games
+    attributes:
+      label: Game(s) you play
+      description: Which game or games would this feature help with?
+    validations:
+      required: true
+
+  - type: textarea
+    id: request
+    attributes:
+      label: What you want Backseat to do
+      description: Describe the feature or change you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: session-value
+    attributes:
+      label: Why it helps during a session
+      description: Explain how this would improve your gameplay or voice sessions.
+    validations:
+      required: true

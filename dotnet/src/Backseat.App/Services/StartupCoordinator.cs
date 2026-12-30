@@ -384,20 +384,32 @@ public sealed class StartupCoordinator
                     ? "Warming agy session"
                     : $"Warming {provider} session");
             bool httpApiProvider = LlmProviderCatalog.IsHttpApiProvider(provider);
-            string model = string.IsNullOrWhiteSpace(_config.Llm.Model)
-                ? (provider == LlmProviderCatalog.Agy
-                    ? "agy default"
-                    : LlmProviderCatalog.IsKnown(provider)
-                        ? LlmProviderCatalog.DefaultModelFor(provider)
-                        : "agy default")
-                : _config.Llm.Model.Trim();
+            bool localProvider = LlmProviderCatalog.IsLocalProvider(provider);
+            string configuredModel = (_config.Llm.Model ?? string.Empty).Trim();
+            string model;
+            if (configuredModel.Length > 0)
+            {
+                model = configuredModel;
+            }
+            else if (provider == LlmProviderCatalog.Agy || !LlmProviderCatalog.IsKnown(provider))
+            {
+                model = "agy default";
+            }
+            else
+            {
+                string providerDefault = LlmProviderCatalog.DefaultModelFor(provider);
+                model = providerDefault.Length > 0
+                    ? providerDefault
+                    : provider == LlmProviderCatalog.Codex ? "Codex default" : "default";
+            }
+
             string effort = (_config.Llm.Effort ?? string.Empty).Trim().ToLowerInvariant();
             string agyDetail = effort.Length > 0 ? $"{model} \u00b7 effort {effort}" : model;
             warmup.SetRunning(WarmupStepIds.Agy, agyDetail);
             bool llmReady = false;
             bool httpApiKeyMissing = false;
             ISecretStore? secretStore = _secretStore;
-            if (httpApiProvider && secretStore is not null)
+            if (httpApiProvider && !localProvider && secretStore is not null)
             {
                 string? storedKey;
                 try
@@ -465,11 +477,13 @@ public sealed class StartupCoordinator
                     Code = "llm_startup_failed",
                     Title = "LLM backend failed to start",
                     Message = ErrorMessage(ex),
-                    Hint = httpApiProvider
-                        ? $"Open Settings -> AI & Model or run the setup wizard to check the {provider} API key, then retry."
-                        : provider == LlmProviderCatalog.Agy
-                            ? "Check agy installation and login, then retry."
-                            : $"Check {provider} installation and login, then retry.",
+                    Hint = localProvider
+                        ? "Start Ollama or LM Studio and check your Local server URL in Settings -> AI & Model, then retry."
+                        : httpApiProvider
+                            ? $"Open Settings -> AI & Model or run the setup wizard to check the {provider} API key, then retry."
+                            : provider == LlmProviderCatalog.Agy
+                                ? "Check agy installation and login, then retry."
+                                : $"Check {provider} installation and login, then retry.",
                     Recoverable = true,
                 });
                 warmup.SetFailed(WarmupStepIds.Agy, ErrorMessage(ex));

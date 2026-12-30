@@ -1024,7 +1024,7 @@ public sealed class ServiceTests
         Assert.Equal(MemoryErrorCodes.OwnerLocked, error.Code);
         Assert.Equal(ExitCodes.OwnerLocked, error.ExitCode);
         Assert.Equal(
-            "Backseat is currently running; edit in the Character view.",
+            "Backseat is currently running; edit in My Build.",
             error.Message);
 
         using (var relaxed = new MemoryService(cfg, acquireLock: true, strictLock: false))
@@ -1629,6 +1629,105 @@ public sealed class ServiceTests
         ApplyResult forgotten = service.ForgetMemoryFact("poe2", "spoiler-free");
         Assert.Equal("Forgot memory", forgotten.Summary);
         Assert.DoesNotContain("spoiler-free", service.ReadMemoryFile("poe2", "MEMORY.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Memory_fact_replace_accepts_date_prefixed_and_normalized_matches()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, _) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+        service.AddMemoryFact("poe2", "Goal: beat Count Geonor", "2026-01-05");
+        service.AddMemoryFact("poe2", "Doesn\u2019t want spoilers", "2026-01-06");
+
+        ApplyResult replaced = service.ReplaceMemoryFact(
+            "poe2",
+            "- 2026-01-05 Goal: beat Count Geonor",
+            "Goal: beat Jamanra in Act 2",
+            "2026-12-30");
+        Assert.Equal("Updated memory -> Goal: beat Jamanra in Act 2", replaced.Summary);
+        string index = service.ReadMemoryFile("poe2", "MEMORY.md");
+        Assert.DoesNotContain("Count Geonor", index, StringComparison.Ordinal);
+        Assert.Contains("Goal: beat Jamanra in Act 2", index, StringComparison.Ordinal);
+
+        ApplyResult normalized = service.ReplaceMemoryFact(
+            "poe2",
+            "Doesn't want spoilers",
+            "Prefers short replies",
+            "2026-12-31");
+        Assert.Equal("Updated memory -> Prefers short replies", normalized.Summary);
+        Assert.Contains("Prefers short replies", service.ReadMemoryFile("poe2", "MEMORY.md"), StringComparison.Ordinal);
+        Assert.DoesNotContain("want spoilers", service.ReadMemoryFile("poe2", "MEMORY.md"), StringComparison.Ordinal);
+
+        MemoryOpError missing = Assert.Throws<MemoryOpError>(() =>
+            service.ReplaceMemoryFact("poe2", "Goal: beat Doryani", "Missing target"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, missing.Code);
+        Assert.Contains("no memory line matches", missing.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Memory_fact_replace_and_forget_preserve_numeric_signs()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, _) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+        service.AddMemoryFact("poe2", "Fire resistance is -10%", "2026-12-01");
+        service.AddMemoryFact("poe2", "Saving for a +3 wand", "2026-12-02");
+        string before = service.ReadMemoryFile("poe2", "MEMORY.md");
+
+        MemoryOpError replaceMinus = Assert.Throws<MemoryOpError>(() =>
+            service.ReplaceMemoryFact(
+                "poe2",
+                "Fire resistance is 10%",
+                "Fire resistance is 20%",
+                "2026-12-03"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, replaceMinus.Code);
+        Assert.Contains("no memory line matches", replaceMinus.Message, StringComparison.OrdinalIgnoreCase);
+
+        MemoryOpError forgetMinus = Assert.Throws<MemoryOpError>(() =>
+            service.ForgetMemoryFact("poe2", "Fire resistance is 10%"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, forgetMinus.Code);
+
+        MemoryOpError replacePlus = Assert.Throws<MemoryOpError>(() =>
+            service.ReplaceMemoryFact(
+                "poe2",
+                "Saving for a 3 wand",
+                "Saving for a 4 wand",
+                "2026-12-03"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, replacePlus.Code);
+
+        MemoryOpError forgetPlus = Assert.Throws<MemoryOpError>(() =>
+            service.ForgetMemoryFact("poe2", "Saving for a 3 wand"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, forgetPlus.Code);
+
+        MemoryOpError replacePartialMinus = Assert.Throws<MemoryOpError>(() =>
+            service.ReplaceMemoryFact(
+                "poe2",
+                "10%",
+                "Fire resistance is 20%",
+                "2026-12-03"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, replacePartialMinus.Code);
+
+        MemoryOpError forgetPartialMinus = Assert.Throws<MemoryOpError>(() =>
+            service.ForgetMemoryFact("poe2", "10%"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, forgetPartialMinus.Code);
+
+        MemoryOpError replacePartialPlus = Assert.Throws<MemoryOpError>(() =>
+            service.ReplaceMemoryFact(
+                "poe2",
+                "3",
+                "Saving for a +4 wand",
+                "2026-12-03"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, replacePartialPlus.Code);
+
+        MemoryOpError forgetPartialPlus = Assert.Throws<MemoryOpError>(() =>
+            service.ForgetMemoryFact("poe2", "3"));
+        Assert.Equal(MemoryErrorCodes.ValidationError, forgetPartialPlus.Code);
+
+        string after = service.ReadMemoryFile("poe2", "MEMORY.md");
+        Assert.Equal(before, after);
+        Assert.Contains("Fire resistance is -10%", after, StringComparison.Ordinal);
+        Assert.Contains("Saving for a +3 wand", after, StringComparison.Ordinal);
     }
 
     [Fact]

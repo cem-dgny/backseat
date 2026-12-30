@@ -170,7 +170,7 @@
                             Visibility="{Binding IsAiStageCompleted, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
                     <Button x:Name="ConnectCoachButton"
                             Style="{StaticResource PrimaryButtonStyle}"
-                            Content="Connect coach"
+                            Content="Connect AI provider"
                             Command="{Binding GoToStageCommand}"
                             CommandParameter="Ai"
                             Visibility="{Binding IsAiStageCompleted, Converter={StaticResource InverseBoolToVisibilityConverter}}" />

@@ -1,10 +1,37 @@
+using Backseat.Core.Config;
 using Backseat.Core.Llm;
 
 namespace Backseat.App.ViewModels;
 
+public sealed record LocalServerPresetOption(string Key, string Label, string BaseUrl)
+{
+    public override string ToString() => Label;
+}
+
 public static class LlmModelCatalog
 {
     public const string DefaultModel = "gemini-4-neon-low";
+    public const string LocalPresetOllama = "ollama";
+    public const string LocalPresetLmStudio = "lmstudio";
+    public const string LocalPresetCustom = "custom";
+    public const string LocalVisionCaption =
+        "Use a vision-capable model for screenshots; text-only models answer without them.";
+
+    public static IReadOnlyList<LocalServerPresetOption> LocalServerPresets { get; } =
+    [
+        new(
+            LocalPresetOllama,
+            "Ollama",
+            LlmProviderCatalog.LocalDefaultBaseEndpoint),
+        new(
+            LocalPresetLmStudio,
+            "LM Studio",
+            LlmProviderCatalog.LocalStudioBaseEndpoint),
+        new(
+            LocalPresetCustom,
+            "Custom local",
+            string.Empty),
+    ];
 
     private static readonly Dictionary<string, IReadOnlyList<SettingOption>> OptionsByProvider =
         new(StringComparer.OrdinalIgnoreCase);
@@ -148,6 +175,55 @@ public static class LlmModelCatalog
         }
 
         return "Model default";
+    }
+
+    public static LocalServerPresetOption? FindLocalServerPreset(string? key)
+    {
+        string normalized = (key ?? string.Empty).Trim();
+        foreach (LocalServerPresetOption preset in LocalServerPresets)
+        {
+            if (string.Equals(preset.Key, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return preset;
+            }
+        }
+
+        return null;
+    }
+
+    public static string ResolveLocalServerPresetKey(string? apiBaseUrl)
+    {
+        string normalized = (apiBaseUrl ?? string.Empty).Trim().TrimEnd('/');
+        if (normalized.Length == 0
+            || string.Equals(
+                normalized,
+                LlmProviderCatalog.LocalDefaultBaseEndpoint,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return LocalPresetOllama;
+        }
+
+        if (string.Equals(
+            normalized,
+            LlmProviderCatalog.LocalStudioBaseEndpoint,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return LocalPresetLmStudio;
+        }
+
+        return LocalPresetCustom;
+    }
+
+    public static bool IsLocalLoopbackBaseUrl(string? apiBaseUrl)
+    {
+        try
+        {
+            return ConfigValidator.ValidateLocalApiBaseUrlValue(apiBaseUrl).Length > 0;
+        }
+        catch (ConfigValidationException)
+        {
+            return false;
+        }
     }
 
     private static string NormalizeProvider(string? provider)

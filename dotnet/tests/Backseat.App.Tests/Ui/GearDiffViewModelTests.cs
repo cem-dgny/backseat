@@ -284,7 +284,7 @@ public sealed class GearDiffViewModelTests
         Assert.Equal(5, vm.InlineDeltas.Count);
         Assert.Equal(2, vm.HiddenDeltaCount);
         Assert.False(vm.ShowCompactOverflow);
-        Assert.Equal("+2 more in Character", vm.CompactOverflowText);
+        Assert.Equal("+2 more in My Build", vm.CompactOverflowText);
         Assert.True(vm.ShowAddedMods);
         Assert.True(vm.ShowRemovedMods);
 
@@ -302,7 +302,7 @@ public sealed class GearDiffViewModelTests
         Assert.Equal(["Life", "Fire Resistance", "Cold Resistance"], vm.InlineDeltas.Select(row => row.Label));
         Assert.Equal(2, vm.HiddenDeltaCount);
         Assert.True(vm.ShowCompactOverflow);
-        Assert.Equal("+2 more in Character", vm.CompactOverflowText);
+        Assert.Equal("+2 more in My Build", vm.CompactOverflowText);
         Assert.False(vm.ShowAddedMods);
         Assert.False(vm.ShowRemovedMods);
         Assert.Contains(nameof(GearDiffViewModel.IsCompact), changed);

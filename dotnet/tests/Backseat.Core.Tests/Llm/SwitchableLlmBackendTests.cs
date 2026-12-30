@@ -204,20 +204,20 @@ public sealed class SwitchableLlmBackendTests
         });
 
         await switchable.StartAsync(Profile);
-        config.Provider = "omp";
+        config.Provider = "pi";
         await switchable.ResetAsync(Profile);
 
-        Assert.Equal(["claude", "omp"], factoryKeys);
-        Assert.Equal(["start:claude", "start:omp", "close:claude"], events);
-        Assert.Equal("omp", switchable.ActiveProvider);
+        Assert.Equal(["claude", "pi"], factoryKeys);
+        Assert.Equal(["start:claude", "start:pi", "close:claude"], events);
+        Assert.Equal("pi", switchable.ActiveProvider);
         Assert.Equal(1, created["claude"].CloseCalls);
-        Assert.Equal(0, created["omp"].CloseCalls);
+        Assert.Equal(0, created["pi"].CloseCalls);
         Assert.Equal(1, created["claude"].StartCalls);
-        Assert.Equal(1, created["omp"].StartCalls);
+        Assert.Equal(1, created["pi"].StartCalls);
 
         string answer = await FakeCliTestSupport.AskAsync(switchable, FakeCliTestSupport.Voice("q"));
-        Assert.Equal("omp:q", answer);
-        Assert.Equal(1, created["omp"].AskCalls);
+        Assert.Equal("pi:q", answer);
+        Assert.Equal(1, created["pi"].AskCalls);
         Assert.Equal(0, created["claude"].AskCalls);
     }
 
@@ -226,25 +226,25 @@ public sealed class SwitchableLlmBackendTests
     {
         var events = new List<string>();
         var oldBackend = new FakeBackend("claude", events);
-        var candidate = new FakeBackend("omp", events)
+        var candidate = new FakeBackend("pi", events)
         {
-            StartFailure = new InvalidOperationException("omp missing"),
+            StartFailure = new InvalidOperationException("pi missing"),
         };
         var config = new LlmConfig { Provider = "claude" };
         await using var switchable = new SwitchableLlmBackend(config, key => key == "claude" ? oldBackend : candidate);
 
         await switchable.StartAsync(Profile);
-        config.Provider = "omp";
+        config.Provider = "pi";
 
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => switchable.ResetAsync(Profile));
 
-        Assert.Equal("omp missing", error.Message);
+        Assert.Equal("pi missing", error.Message);
         Assert.Equal(1, candidate.StartCalls);
         Assert.Equal(1, candidate.CloseCalls);
         Assert.Equal(0, oldBackend.CloseCalls);
         Assert.Equal("claude", switchable.ActiveProvider);
-        Assert.Equal(["start:claude", "start:omp", "close:omp"], events);
+        Assert.Equal(["start:claude", "start:pi", "close:pi"], events);
 
         string answer = await FakeCliTestSupport.AskAsync(switchable, FakeCliTestSupport.Voice("still-here"));
         Assert.Equal("claude:still-here", answer);
@@ -264,15 +264,15 @@ public sealed class SwitchableLlmBackendTests
         {
             CloseFailure = new InvalidOperationException("close boom"),
         };
-        var nextBackend = new FakeBackend("omp", events);
+        var nextBackend = new FakeBackend("pi", events);
         var config = new LlmConfig { Provider = "claude" };
         await using var switchable = new SwitchableLlmBackend(config, key => key == "claude" ? oldBackend : nextBackend);
 
         await switchable.StartAsync(Profile);
-        config.Provider = "omp";
+        config.Provider = "pi";
         await switchable.ResetAsync(Profile);
 
-        Assert.Equal("omp", switchable.ActiveProvider);
+        Assert.Equal("pi", switchable.ActiveProvider);
         Assert.Equal(1, oldBackend.CloseCalls);
         Assert.Equal(0, nextBackend.CloseCalls);
     }
@@ -331,8 +331,8 @@ public sealed class SwitchableLlmBackendTests
     public async Task Dispose_closes_active_backend_once_and_rejects_start()
     {
         var events = new List<string>();
-        var backend = new FakeBackend("omp", events);
-        var switchable = new SwitchableLlmBackend(new LlmConfig { Provider = "omp" }, _ => backend);
+        var backend = new FakeBackend("pi", events);
+        var switchable = new SwitchableLlmBackend(new LlmConfig { Provider = "pi" }, _ => backend);
 
         await switchable.StartAsync(Profile);
         await switchable.DisposeAsync();

@@ -338,7 +338,7 @@ public sealed class LlmModelEffortConfigTests
     [Theory]
     [InlineData("claude")]
     [InlineData("codex")]
-    [InlineData("omp")]
+    [InlineData("pi")]
     public void ValidateLlmConfig_allows_effort_with_suffixed_model_for_non_agy_providers(string provider)
     {
         var llm = new LlmConfig

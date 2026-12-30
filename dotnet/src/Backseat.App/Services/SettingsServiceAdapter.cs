@@ -87,7 +87,7 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         string previousEffort = before.Llm.Effort;
         bool previousGeminiSearchGrounding = before.Llm.GeminiSearchGrounding;
         string previousApiBaseUrl = before.Llm.ApiBaseUrl ?? string.Empty;
-        int previousAutoAtTurns = before.Llm.CompactAtTurns;
+        int previousAutoAtTurns = SnapshotBuilder.EffectiveAutoAtTurns(before.Llm);
         string previousTtsVoice = before.Tts.Voice;
         string previousTtsEngine = TtsEngineCatalog.NormalizeKey(before.Tts.Engine);
         double previousTtsVolume = before.Tts.Volume;
@@ -190,9 +190,10 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
             }
         }
 
-        if (config.Llm.CompactAtTurns != previousAutoAtTurns)
+        int nextAutoAtTurns = SnapshotBuilder.EffectiveAutoAtTurns(config.Llm);
+        if (nextAutoAtTurns != previousAutoAtTurns)
         {
-            _bus?.SetCompactionAutoAtTurns(config.Llm.CompactAtTurns);
+            _bus?.SetCompactionAutoAtTurns(nextAutoAtTurns);
         }
 
         string? changedInputDevice = DeviceChange(previousInputDevice, config.Audio.InputDevice);
@@ -318,7 +319,8 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
 
         bool llmChanged = !string.Equals(previousProvider, config.Llm.Provider, StringComparison.Ordinal)
             || !string.Equals(previousModel, config.Llm.Model, StringComparison.Ordinal)
-            || !string.Equals(previousEffort, config.Llm.Effort, StringComparison.Ordinal);
+            || !string.Equals(previousEffort, config.Llm.Effort, StringComparison.Ordinal)
+            || apiBaseUrlChanged;
         if (llmChanged)
         {
             if (_orchestrator is not null)
@@ -351,13 +353,15 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
                     _bus?.EmitError(new UiErrorInfo
                     {
                         Code = "llm_reload_failed",
-                        Title = "Could not switch Copilot model",
+                        Title = "Could not switch models",
                         Message = string.IsNullOrWhiteSpace(safeMessage)
                             ? ex.GetType().Name
                             : safeMessage,
-                        Hint = LlmProviderCatalog.IsHttpApiProvider(failedProvider)
-                            ? $"Check the {failedProvider} API key in Settings -> AI & Model, test the connection, then retry."
-                            : "Check the selected provider CLI (agy, claude, codex, or omp) and its login, then retry or reset the session.",
+                        Hint = LlmProviderCatalog.IsLocalProvider(failedProvider)
+                            ? "Start Ollama or LM Studio and check your Local server URL in Settings -> AI & Model, then retry."
+                            : LlmProviderCatalog.IsHttpApiProvider(failedProvider)
+                                ? $"Check the {failedProvider} API key in Settings -> AI & Model, test the connection, then retry."
+                                : "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
                         Recoverable = true,
                     });
                     throw;

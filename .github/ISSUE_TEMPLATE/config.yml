@@ -1,0 +1,10 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Backseat Releases
+    url: https://github.com/cem-dgny/backseat/releases
+    about: Download the latest version and check release notes.
+  - name: Backseat README
+    url: https://github.com/cem-dgny/backseat#readme
+    about: Read setup and usage information for Backseat.
+  # When the public web feedback form URL is ready, add its real HTTPS URL here.
+  # When the permanent Discord invite URL is ready, add its real HTTPS URL here.

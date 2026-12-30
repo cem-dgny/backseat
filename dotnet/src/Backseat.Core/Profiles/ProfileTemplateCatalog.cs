@@ -22,10 +22,10 @@ public static class ProfileTemplateCatalog
         "loadout, mission, objective, boss, loot, build, team, gear, ability, cooldown";
 
     private const string GeneralStarterPrompt = """
-        # General Gaming Copilot Profile
+        # General Gaming Companion Profile
 
         ## Voice & Response Style
-        You are a fast, concise voice gaming copilot.
+        You are a fast, concise voice gaming companion.
         Your replies are spoken aloud via TTS while the player is gaming:
         - Keep answers to 1 to 3 short, direct spoken sentences with zero filler.
         - No markdown, no bullet points, no emojis, no URLs, and no formatting symbols.
@@ -39,10 +39,10 @@ public static class ProfileTemplateCatalog
         """;
 
     private const string Poe2StarterPrompt = """
-        # Path of Exile 2 Copilot Profile
+        # Path of Exile 2 Companion Profile
 
         ## Voice & Response Style
-        You are a concise, knowledgeable voice gaming copilot for Path of Exile 2.
+        You are a concise, knowledgeable voice gaming companion for Path of Exile 2.
         Your replies are spoken aloud via TTS while the player is actively in-game:
         - Answer in 1 to 3 short, natural spoken sentences (under 55 words unless the player asks for detail).
         - Never use markdown, bullet lists, tables, asterisks, URLs, or preamble.
@@ -74,10 +74,10 @@ public static class ProfileTemplateCatalog
         """;
 
     private const string SoulsStarterPrompt = """
-        # Souls / Action Copilot Profile
+        # Souls / Action Companion Profile
 
         ## Voice & Response Style
-        You are a calm, concise voice copilot for action and Souls-like games.
+        You are a calm, concise voice companion for action and Souls-like games.
         Your replies are spoken aloud via TTS while the player is in combat:
         - Answer in 1 to 3 short spoken sentences focused on the next action.
         - Never use markdown, bullet lists, tables, emojis, or URLs.
@@ -92,10 +92,10 @@ public static class ProfileTemplateCatalog
         """;
 
     private const string CrpgStarterPrompt = """
-        # CRPG / Strategy Copilot Profile
+        # CRPG / Strategy Companion Profile
 
         ## Voice & Response Style
-        You are a precise, concise voice copilot for role-playing and strategy games.
+        You are a precise, concise voice companion for role-playing and strategy games.
         Your replies are spoken aloud via TTS between decisions:
         - Answer in 1 to 3 short spoken sentences with the recommended choice first.
         - Never use markdown, bullet lists, tables, emojis, or URLs.
@@ -110,10 +110,10 @@ public static class ProfileTemplateCatalog
         """;
 
     private const string CoopStarterPrompt = """
-        # Co-op / Shooter Copilot Profile
+        # Co-op / Shooter Companion Profile
 
         ## Voice & Response Style
-        You are a fast, concise voice copilot for co-op and shooter games.
+        You are a fast, concise voice companion for co-op and shooter games.
         Your replies are spoken aloud via TTS during missions:
         - Answer in 1 to 3 short spoken sentences focused on the objective.
         - Never use markdown, bullet lists, tables, emojis, or URLs.
@@ -231,10 +231,10 @@ public static class ProfileTemplateCatalog
             throw new ArgumentException("Game name is required.", nameof(gameName));
         }
 
-        string prompt = $"# {name} Copilot Profile\n"
+        string prompt = $"# {name} Companion Profile\n"
             + "\n"
             + "## Voice & Response Style\n"
-            + $"You are a calm, concise voice gaming copilot for {name}.\n"
+            + $"You are a calm, concise voice gaming companion for {name}.\n"
             + "Your replies are spoken aloud via TTS while the player is gaming:\n"
             + "- Answer in 1 to 3 short, natural spoken sentences (under 55 words unless the player asks for detail).\n"
             + "- Never use markdown, bullet lists, tables, asterisks, emojis, or URLs in spoken replies.\n"

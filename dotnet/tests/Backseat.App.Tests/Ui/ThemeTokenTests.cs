@@ -69,6 +69,10 @@ public sealed class ThemeTokenTests
         ("RarityMagic", "#85b8ff"),
         ("RarityRare", "#ecd379"),
         ("RarityUnique", "#ea9a5d"),
+
+        // Warm gold semantic pair for Ascendancy accents
+        ("AscendancyAccent", "#e8be6c"),
+        ("AscendancyTint", "#26e8be6c"),
     ];
 
     private static readonly (string Key, string Expected)[] FontTokens =
@@ -114,7 +118,6 @@ public sealed class ThemeTokenTests
 
     private static readonly string[] RequiredIcons =
     [
-        "IconMark",
         "IconLive",
         "IconMic",
         "IconCharacter",

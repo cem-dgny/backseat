@@ -4,7 +4,7 @@ using Backseat.Core.Contracts;
 namespace Backseat.Core.Llm;
 
 /// <summary>
-/// Shared read-only token/context parser for Claude, Codex, and omp CLI JSON
+/// Shared read-only token/context parser for Claude, Codex, and pi CLI JSON
 /// output. Mirrors <see cref="AgyContextUsage"/> conventions.
 /// </summary>
 internal static class CliContextUsage
@@ -19,13 +19,13 @@ internal static class CliContextUsage
     private static readonly string[] ContextWindowAliases =
         ["contextWindow", "context_window", "context_window_tokens", "contextWindowTokens"];
 
-    private static readonly string[] OmpInputAliases = ["input", "input_tokens", "inputTokens"];
-    private static readonly string[] OmpOutputAliases = ["output", "output_tokens", "outputTokens"];
-    private static readonly string[] OmpCacheReadAliases =
+    private static readonly string[] PiInputAliases = ["input", "input_tokens", "inputTokens"];
+    private static readonly string[] PiOutputAliases = ["output", "output_tokens", "outputTokens"];
+    private static readonly string[] PiCacheReadAliases =
         ["cacheRead", "cache_read", "cache_read_tokens", "cacheReadTokens", "cache_read_input_tokens"];
-    private static readonly string[] OmpCacheWriteAliases =
+    private static readonly string[] PiCacheWriteAliases =
         ["cacheWrite", "cache_write", "cache_write_tokens", "cacheWriteTokens", "cache_creation_input_tokens"];
-    private static readonly string[] OmpReasoningAliases =
+    private static readonly string[] PiReasoningAliases =
         ["reasoningTokens", "reasoning_tokens", "thinking_tokens", "thinkingTokens"];
     private static readonly string[] TotalAliases = ["totalTokens", "total_tokens"];
 
@@ -152,7 +152,7 @@ internal static class CliContextUsage
         };
     }
 
-    public static ContextUsageInfo? FromOmpAssistant(JsonElement message, string fallbackModel)
+    public static ContextUsageInfo? FromPiAssistant(JsonElement message, string fallbackModel)
     {
         if (message.ValueKind != JsonValueKind.Object)
         {
@@ -174,7 +174,7 @@ internal static class CliContextUsage
             return null;
         }
 
-        bool hasTokens = ReadOmpUsageFields(
+        bool hasTokens = ReadPiUsageFields(
             usageObject,
             out long input,
             out long output,
@@ -451,7 +451,7 @@ internal static class CliContextUsage
         return string.Empty;
     }
 
-    private static bool ReadOmpUsageFields(
+    private static bool ReadPiUsageFields(
         JsonElement usage,
         out long input,
         out long output,
@@ -462,11 +462,11 @@ internal static class CliContextUsage
         out bool hasTotal)
     {
         bool any = false;
-        input = ReadField(usage, OmpInputAliases, ref any);
-        output = ReadField(usage, OmpOutputAliases, ref any);
-        cacheRead = ReadField(usage, OmpCacheReadAliases, ref any);
-        cacheWrite = ReadField(usage, OmpCacheWriteAliases, ref any);
-        reasoning = ReadField(usage, OmpReasoningAliases, ref any);
+        input = ReadField(usage, PiInputAliases, ref any);
+        output = ReadField(usage, PiOutputAliases, ref any);
+        cacheRead = ReadField(usage, PiCacheReadAliases, ref any);
+        cacheWrite = ReadField(usage, PiCacheWriteAliases, ref any);
+        reasoning = ReadField(usage, PiReasoningAliases, ref any);
         hasTotal = TryReadAlias(usage, TotalAliases, out double totalValue);
         total = hasTotal ? ClampToken(totalValue) : 0;
         if (hasTotal)

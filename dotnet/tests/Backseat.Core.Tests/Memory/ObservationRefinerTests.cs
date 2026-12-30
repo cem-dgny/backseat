@@ -222,6 +222,76 @@ public sealed class ObservationRefinerTests
     }
 
     [Fact]
+    public void Boss_target_updates_supersede_stale_targets_without_erasing_boss_notes()
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Goal: beat Count Geonor"),
+            Fact("2026-12-02", "Count Geonor in Act 1 is weak to cold damage"),
+            Fact("2026-12-03", "Defeated Count Geonor in Act 1"),
+            Fact("2026-12-04", "Beat Count Geonor with cold damage"),
+            Fact("2026-12-05", "Boss notes: Count Geonor slams the arena with cold"),
+            Fact("2026-12-10", "Targeting Jamanra next"),
+            Fact("2026-12-12", "Boss target: Doryani"),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(7, plan.Report.OriginalCount);
+        Assert.Equal(5, plan.Report.KeptCount);
+        Assert.Equal(2, plan.Report.SupersededCount);
+        Assert.Equal(0, plan.Report.MergedDuplicateCount);
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "Boss target: Doryani");
+        Assert.DoesNotContain(plan.KeptFacts, fact => fact.Text == "Goal: beat Count Geonor");
+        Assert.DoesNotContain(plan.KeptFacts, fact => fact.Text == "Targeting Jamanra next");
+        foreach (string preserved in new[]
+                 {
+                     "Count Geonor in Act 1 is weak to cold damage",
+                     "Defeated Count Geonor in Act 1",
+                     "Beat Count Geonor with cold damage",
+                     "Boss notes: Count Geonor slams the arena with cold",
+                 })
+        {
+            Assert.Contains(plan.KeptFacts, fact => fact.Text == preserved);
+        }
+
+        Assert.Equal(
+            2,
+            plan.Report.Changes.Count(change => change.Kind == RefinementChangeKinds.Superseded));
+        Assert.All(
+            plan.Report.Changes.Where(change => change.Kind == RefinementChangeKinds.Superseded),
+            change => Assert.Equal("Boss target: Doryani", change.After!.Text));
+    }
+
+    [Fact]
+    public void Boss_target_supersession_matches_all_supported_shapes_and_protects_pins()
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Target boss: Count Geonor"),
+            Fact("2026-12-03", "Next boss is Jamanra"),
+            Fact("2026-12-05", "My new goal is to beat Doryani in Act 3"),
+            Fact("2026-12-07", "[PIN] Boss target: never spoil Doryani"),
+            Fact("2026-12-08", "Boss is weak to cold damage"),
+            Fact("2026-12-09", "Boss in Act 1 drops a unique ring"),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(6, plan.Report.OriginalCount);
+        Assert.Equal(4, plan.Report.KeptCount);
+        Assert.Equal(2, plan.Report.SupersededCount);
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "My new goal is to beat Doryani in Act 3");
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "[PIN] Boss target: never spoil Doryani");
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "Boss is weak to cold damage");
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "Boss in Act 1 drops a unique ring");
+        Assert.DoesNotContain(plan.KeptFacts, fact => fact.Text == "Target boss: Count Geonor");
+        Assert.DoesNotContain(plan.KeptFacts, fact => fact.Text == "Next boss is Jamanra");
+    }
+
+    [Fact]
     public void Preview_is_dry_run_and_refine_commits_history_that_undo_restores()
     {
         var refiner = MakeRefiner();
@@ -693,5 +763,227 @@ public sealed class ObservationRefinerTests
         Assert.Single(events);
         Assert.Equal(journalLines, File.ReadAllLines(journalPath).Length);
         Assert.Equal(3, service.GetMemoryFacts("poe2").Count);
+    }
+
+    [Theory]
+    [InlineData("Next boss target: Jamanra in Act 2")]
+    [InlineData("Boss target: Jamanra in Act 2")]
+    [InlineData("Working on Jamanra in Act 2")]
+    [InlineData("Stuck on Doryani")]
+    [InlineData("Moving on to Jamanra in Act 2")]
+    [InlineData("Goal: beat Jamanra in Act 2")]
+    [InlineData("Goal: defeat Jamanra in Act 2")]
+    [InlineData("Goal: kill Jamanra")]
+    [InlineData("Goal: fight Jamanra")]
+    [InlineData("My new goal is to defeat Jamanra in Act 2")]
+    [InlineData("Next goal: beat Jamanra in Act 2")]
+    [InlineData("- Boss target: Jamanra in Act 2")]
+    [InlineData("Boss: Jamanra")]
+    [InlineData("Act 2 boss: Jamanra")]
+    public void Boss_target_natural_phrasings_supersede_the_older_active_target(string newTarget)
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Goal: beat Count Geonor"),
+            Fact("2026-12-02", "Beat Count Geonor in Act 1"),
+            Fact("2026-12-03", "Count Geonor in Act 1 is weak to cold damage"),
+            Fact("2026-12-04", "Dodge lightning storm"),
+            Fact("2026-12-05", "Watch out for frost slam"),
+            Fact("2026-12-06", "[PIN] Never spoil the final boss"),
+            Fact("2026-12-10", newTarget),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(1, plan.Report.SupersededCount);
+        Assert.DoesNotContain(plan.KeptFacts, fact => fact.Text == "Goal: beat Count Geonor");
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == newTarget);
+        foreach (string preserved in new[]
+                 {
+                     "Beat Count Geonor in Act 1",
+                     "Count Geonor in Act 1 is weak to cold damage",
+                     "Dodge lightning storm",
+                     "Watch out for frost slam",
+                     "[PIN] Never spoil the final boss",
+                 })
+        {
+            Assert.Contains(plan.KeptFacts, fact => fact.Text == preserved);
+        }
+    }
+
+    [Fact]
+    public void Boss_target_supersession_keeps_non_boss_goals_kills_tips_and_pins()
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Goal: beat Count Geonor"),
+            Fact("2026-12-02", "Goal: reach maps"),
+            Fact("2026-12-03", "Goal: defeat Trial of the Sekhemas"),
+            Fact("2026-12-04", "Goal: farm currency"),
+            Fact("2026-12-05", "Beat Count Geonor in Act 1"),
+            Fact("2026-12-06", "Killed Jamanra"),
+            Fact("2026-12-07", "Defeated Count Geonor in Act 1"),
+            Fact("2026-12-08", "Dodge lightning storm"),
+            Fact("2026-12-09", "Watch out for frost slam"),
+            Fact("2026-12-10", "Boss notes: Count Geonor slams the arena with cold"),
+            Fact("2026-12-11", "[PIN] Boss target: never spoil Doryani"),
+            Fact("2026-12-12", "Boss target: Jamanra in Act 2"),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(1, plan.Report.SupersededCount);
+        Assert.DoesNotContain(plan.KeptFacts, fact => fact.Text == "Goal: beat Count Geonor");
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "Boss target: Jamanra in Act 2");
+        foreach (string preserved in new[]
+                 {
+                     "Goal: reach maps",
+                     "Goal: defeat Trial of the Sekhemas",
+                     "Goal: farm currency",
+                     "Beat Count Geonor in Act 1",
+                     "Killed Jamanra",
+                     "Defeated Count Geonor in Act 1",
+                     "Dodge lightning storm",
+                     "Watch out for frost slam",
+                     "Boss notes: Count Geonor slams the arena with cold",
+                     "[PIN] Boss target: never spoil Doryani",
+                 })
+        {
+            Assert.Contains(plan.KeptFacts, fact => fact.Text == preserved);
+        }
+    }
+
+    [Fact]
+    public void Vague_progress_phrases_not_naming_a_boss_are_not_boss_targets()
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Working on my build"),
+            Fact("2026-12-02", "Moving on to maps"),
+            Fact("2026-12-03", "Stuck on the campaign"),
+            Fact("2026-12-04", "Working on getting resistances capped"),
+            Fact("2026-12-05", "Goal: defeat Trial of the Sekhemas"),
+            Fact("2026-12-06", "Goal: defeat Trial of Chaos"),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(6, plan.Report.KeptCount);
+        Assert.Equal(0, plan.Report.SupersededCount);
+        Assert.All(facts, fact => Assert.Contains(plan.KeptFacts, kept => kept.Text == fact.Text));
+    }
+
+    [Fact]
+    public void Lowercase_progress_notes_coexist_without_superseding_boss_targets()
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Next boss target: Count Geonor"),
+            Fact("2026-12-02", "Working on my DPS"),
+            Fact("2026-12-03", "Working on defenses"),
+            Fact("2026-12-04", "Working on reaching maps"),
+            Fact("2026-12-05", "Stuck on the campaign"),
+            Fact("2026-12-06", "Moving on to maps"),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(6, plan.Report.KeptCount);
+        Assert.Equal(0, plan.Report.SupersededCount);
+        Assert.All(facts, fact => Assert.Contains(plan.KeptFacts, kept => kept.Text == fact.Text));
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "Next boss target: Count Geonor");
+
+        IReadOnlyList<MemoryFactLine> promptFacts = ObservationRefiner.RefineForPrompt(facts);
+        Assert.Contains(promptFacts, fact => fact.Text == "Next boss target: Count Geonor");
+        Assert.Contains(promptFacts, fact => fact.Text == "Working on my DPS");
+        Assert.Contains(promptFacts, fact => fact.Text == "Working on defenses");
+        Assert.Contains(promptFacts, fact => fact.Text == "Working on reaching maps");
+    }
+
+    [Fact]
+    public void Build_progress_notes_with_capitalized_class_names_do_not_supersede_boss_targets()
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Next boss target: Count Geonor"),
+            Fact("2026-12-02", "Working on my Sorceress build"),
+            Fact("2026-12-03", "Working on Sorceress tree"),
+            Fact("2026-12-04", "Stuck on my Sorceress gear"),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(4, plan.Report.KeptCount);
+        Assert.Equal(0, plan.Report.SupersededCount);
+        Assert.All(facts, fact => Assert.Contains(plan.KeptFacts, kept => kept.Text == fact.Text));
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "Next boss target: Count Geonor");
+    }
+
+    [Theory]
+    [InlineData("Moving on to Jamanra")]
+    [InlineData("Next boss target: Jamanra")]
+    [InlineData("Working on Jamanra")]
+    [InlineData("Stuck on Doryani")]
+    public void Progress_target_phrases_supersede_older_boss_target_only_when_proper_noun_or_boss_cue(
+        string newTarget)
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Next boss target: Count Geonor"),
+            Fact("2026-12-02", "Beat Count Geonor in Act 1"),
+            Fact("2026-12-03", "[PIN] Never spoil the final boss"),
+            Fact("2026-12-10", newTarget),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(1, plan.Report.SupersededCount);
+        Assert.DoesNotContain(plan.KeptFacts, fact => fact.Text == "Next boss target: Count Geonor");
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == newTarget);
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "Beat Count Geonor in Act 1");
+        Assert.Contains(plan.KeptFacts, fact => fact.Text == "[PIN] Never spoil the final boss");
+    }
+
+    [Fact]
+    public void Boss_weakness_and_location_notes_are_not_targets()
+    {
+        var refiner = MakeRefiner();
+        var facts = new[]
+        {
+            Fact("2026-12-01", "Next boss target: Count Geonor"),
+            Fact("2026-12-02", "Next boss is weak to cold damage"),
+            Fact("2026-12-03", "Act 2 boss is weak to lightning"),
+            Fact("2026-12-04", "Boss in Act 1 drops a unique ring"),
+        };
+
+        MemoryRefinementPlan plan = refiner.BuildPlan(facts);
+
+        Assert.Equal(0, plan.Report.SupersededCount);
+        Assert.All(facts, fact => Assert.Contains(plan.KeptFacts, kept => kept.Text == fact.Text));
+    }
+
+    [Fact]
+    public void Refine_for_prompt_prunes_stale_targets_without_mutating_input()
+    {
+        MemoryFactLine[] facts =
+        [
+            Fact("2026-12-01", "Goal: beat Count Geonor"),
+            Fact("2026-12-02", "Beat Count Geonor in Act 1"),
+            Fact("2026-12-10", "Next boss target: Jamanra in Act 2"),
+        ];
+
+        IReadOnlyList<MemoryFactLine> promptFacts = ObservationRefiner.RefineForPrompt(facts);
+
+        Assert.Equal(2, promptFacts.Count);
+        Assert.DoesNotContain(promptFacts, fact => fact.Text == "Goal: beat Count Geonor");
+        Assert.Contains(promptFacts, fact => fact.Text == "Beat Count Geonor in Act 1");
+        Assert.Contains(promptFacts, fact => fact.Text == "Next boss target: Jamanra in Act 2");
+        Assert.Equal(3, facts.Length);
     }
 }

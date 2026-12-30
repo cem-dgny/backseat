@@ -12,10 +12,14 @@ namespace Backseat.Core.Llm;
 
 /// <summary>
 /// Direct OpenAI-compatible <c>/chat/completions</c> backend covering OpenAI
-/// and OpenRouter, plus optional validated <c>llm.api_base_url</c> gateways.
+/// and OpenRouter, plus optional validated <c>llm.api_base_url</c> gateways
+/// and the loopback-only Local LLM provider (Ollama / LM Studio).
 /// </summary>
 public sealed class OpenAiCompatibleBackend : HttpConversationBackendBase
 {
+    public const string LocalModelMissingMessage =
+        "No model selected for Local LLM. Open Settings -> AI & Model and detect models.";
+
     private readonly string _providerKey;
 
     public OpenAiCompatibleBackend(
@@ -42,37 +46,41 @@ public sealed class OpenAiCompatibleBackend : HttpConversationBackendBase
             resourceLinksStore,
             clock,
             redactor,
-            coachingStore)
+            coachingStore,
+            loopbackOnlyHttp: ResolveProviderKey(cfg, providerKey) == LlmProviderCatalog.Local)
     {
-        if (string.IsNullOrWhiteSpace(providerKey))
-        {
-            string configured = LlmProviderCatalog.NormalizeKey(cfg.Provider);
-            _providerKey = string.Equals(configured, LlmProviderCatalog.OpenRouter, StringComparison.Ordinal)
-                ? LlmProviderCatalog.OpenRouter
-                : LlmProviderCatalog.OpenAi;
-        }
-        else
-        {
-            string resolved = LlmProviderCatalog.NormalizeKey(providerKey);
-            if (resolved is not (LlmProviderCatalog.OpenAi or LlmProviderCatalog.OpenRouter))
-            {
-                throw new ArgumentOutOfRangeException(
-                    nameof(providerKey),
-                    providerKey,
-                    "OpenAiCompatibleBackend supports only 'openai' and 'openrouter'.");
-            }
-
-            _providerKey = resolved;
-        }
+        _providerKey = ResolveProviderKey(cfg, providerKey);
     }
 
     public override string ProviderKey => _providerKey;
 
-    protected override string ProviderDisplayName => _providerKey == LlmProviderCatalog.OpenRouter
-        ? "OpenRouter"
-        : "OpenAI";
+    protected override string ProviderDisplayName => _providerKey switch
+    {
+        LlmProviderCatalog.OpenRouter => "OpenRouter",
+        LlmProviderCatalog.Local => "Local LLM",
+        _ => "OpenAI",
+    };
 
     protected override bool SearchGroundingEnabled => false;
+
+    protected override bool RequiresApiKey => _providerKey != LlmProviderCatalog.Local;
+
+    protected override bool TextOnlyVisionFallbackEnabled => _providerKey == LlmProviderCatalog.Local;
+
+    protected override string TextOnlyVisionEndpoint => ResolveBaseUrl();
+
+    protected override string ResolveModelForRequest()
+    {
+        string model = base.ResolveModelForRequest();
+        if (_providerKey == LlmProviderCatalog.Local && model.Trim().Length == 0)
+        {
+            throw new HttpLlmException(
+                HttpLlmErrorCodes.BadRequest,
+                LocalModelMissingMessage);
+        }
+
+        return model;
+    }
 
     protected override HttpRequestMessage BuildModelListRequest(string apiKey)
     {
@@ -120,104 +128,12 @@ public sealed class OpenAiCompatibleBackend : HttpConversationBackendBase
         => string.Equals(data.Trim(), "[DONE]", StringComparison.Ordinal);
 
     protected override IReadOnlyList<DiscoveredLlmModel> ParseModelsResponse(string body, string? apiKey)
-    {
-        using JsonDocument doc = JsonDocument.Parse(body);
-        JsonElement root = doc.RootElement;
-        if (root.ValueKind == JsonValueKind.Object
-            && root.TryGetProperty("error", out JsonElement errorElement)
-            && errorElement.ValueKind != JsonValueKind.Null)
-        {
-            throw HttpLlmErrors.FromOpenAiErrorObject(
-                ProviderKey,
-                errorElement,
-                model: null,
-                SearchGroundingEnabled,
-                Redactor);
-        }
-
-        JsonElement modelsArray;
-        if (root.ValueKind == JsonValueKind.Array)
-        {
-            modelsArray = root;
-        }
-        else if (root.ValueKind == JsonValueKind.Object
-            && root.TryGetProperty("data", out JsonElement dataProperty)
-            && dataProperty.ValueKind == JsonValueKind.Array)
-        {
-            modelsArray = dataProperty;
-        }
-        else if (root.ValueKind == JsonValueKind.Object
-            && root.TryGetProperty("models", out JsonElement modelsProperty)
-            && modelsProperty.ValueKind == JsonValueKind.Array)
-        {
-            modelsArray = modelsProperty;
-        }
-        else
-        {
-            return [];
-        }
-
-        var models = new List<DiscoveredLlmModel>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonElement item in modelsArray.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            string id = (ReadString(item, "id") ?? ReadString(item, "name") ?? string.Empty).Trim();
-            if (id.Length == 0 || !seen.Add(id))
-            {
-                continue;
-            }
-
-            bool hasModalityMetadata = false;
-            if (item.TryGetProperty("architecture", out JsonElement architecture)
-                && architecture.ValueKind == JsonValueKind.Object
-                && architecture.TryGetProperty("input_modalities", out JsonElement modalities)
-                && modalities.ValueKind == JsonValueKind.Array)
-            {
-                hasModalityMetadata = true;
-                bool acceptsImage = false;
-                foreach (JsonElement modality in modalities.EnumerateArray())
-                {
-                    if (modality.ValueKind == JsonValueKind.String
-                        && string.Equals(
-                            modality.GetString(),
-                            "image",
-                            StringComparison.OrdinalIgnoreCase))
-                    {
-                        acceptsImage = true;
-                        break;
-                    }
-                }
-
-                if (!acceptsImage)
-                {
-                    continue;
-                }
-            }
-
-            if (!hasModalityMetadata && IsNonChatModelId(id))
-            {
-                continue;
-            }
-
-            string label = ReadString(item, "name") is { Length: > 0 } displayName
-                ? displayName.Trim()
-                : id;
-            long? contextWindow = ReadContextWindow(
-                item,
-                "context_length",
-                "context_window",
-                "max_context_length",
-                "inputTokenLimit");
-            models.Add(new DiscoveredLlmModel(ProviderKey, id, label, contextWindow));
-        }
-
-        return models;
-    }
+        => OpenAiModelListParser.Parse(
+            ProviderKey,
+            body,
+            includeTextOnly: _providerKey == LlmProviderCatalog.Local,
+            Redactor,
+            SearchGroundingEnabled);
 
     protected override HttpStreamChunk ParseStreamChunk(string data, string model)
     {
@@ -316,6 +232,26 @@ public sealed class OpenAiCompatibleBackend : HttpConversationBackendBase
 
     private string ResolveBaseUrl()
     {
+        if (_providerKey == LlmProviderCatalog.Local)
+        {
+            string localConfigured;
+            try
+            {
+                localConfigured = ConfigValidator.ValidateLocalApiBaseUrlValue(Config.ApiBaseUrl);
+            }
+            catch (ConfigValidationException ex)
+            {
+                throw new HttpLlmException(HttpLlmErrorCodes.BadRequest, ex.Message);
+            }
+
+            if (localConfigured.Length > 0)
+            {
+                return localConfigured.TrimEnd('/');
+            }
+
+            return LlmProviderCatalog.LocalDefaultBaseEndpoint;
+        }
+
         string configured = ConfigValidator.ValidateApiBaseUrlValue(Config.ApiBaseUrl);
         if (configured.Length > 0)
         {
@@ -329,7 +265,11 @@ public sealed class OpenAiCompatibleBackend : HttpConversationBackendBase
 
     private void ApplyAuthHeaders(HttpRequestMessage request, string apiKey)
     {
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+        }
+
         if (_providerKey == LlmProviderCatalog.OpenRouter)
         {
             request.Headers.TryAddWithoutValidation("HTTP-Referer", LlmProviderCatalog.OpenRouterReferer);
@@ -578,22 +518,35 @@ public sealed class OpenAiCompatibleBackend : HttpConversationBackendBase
         return (usage, raw);
     }
 
-    private static bool IsNonChatModelId(string id)
+    private static string ResolveProviderKey(LlmConfig? cfg, string? providerKey)
     {
-        string lower = id.ToLowerInvariant();
-        return lower.Contains("embedding", StringComparison.Ordinal)
-            || lower.Contains("embed", StringComparison.Ordinal)
-            || lower.Contains("whisper", StringComparison.Ordinal)
-            || lower.Contains("transcribe", StringComparison.Ordinal)
-            || lower.Contains("moderation", StringComparison.Ordinal)
-            || lower.Contains("dall-e", StringComparison.Ordinal)
-            || lower.Contains("tts", StringComparison.Ordinal)
-            || lower.Contains("audio", StringComparison.Ordinal)
-            || lower.Contains("realtime", StringComparison.Ordinal)
-            || lower.Contains("image", StringComparison.Ordinal)
-            || lower.Contains("davinci", StringComparison.Ordinal)
-            || lower.Contains("babbage", StringComparison.Ordinal)
-            || lower.Contains("curie", StringComparison.Ordinal)
-            || string.Equals(lower, "ada", StringComparison.Ordinal);
+        if (string.IsNullOrWhiteSpace(providerKey))
+        {
+            string configured = LlmProviderCatalog.NormalizeKey(cfg?.Provider);
+            if (configured == LlmProviderCatalog.OpenRouter)
+            {
+                return LlmProviderCatalog.OpenRouter;
+            }
+
+            if (configured == LlmProviderCatalog.Local)
+            {
+                return LlmProviderCatalog.Local;
+            }
+
+            return LlmProviderCatalog.OpenAi;
+        }
+
+        string resolved = LlmProviderCatalog.NormalizeKey(providerKey);
+        if (resolved is not (LlmProviderCatalog.OpenAi
+            or LlmProviderCatalog.OpenRouter
+            or LlmProviderCatalog.Local))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(providerKey),
+                providerKey,
+                "OpenAiCompatibleBackend supports only 'openai', 'openrouter', and 'local'.");
+        }
+
+        return resolved;
     }
 }

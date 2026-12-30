@@ -19,7 +19,7 @@ public sealed class CompanionViewModelTests
                      LlmProviderCatalog.Agy,
                      LlmProviderCatalog.Claude,
                      LlmProviderCatalog.Codex,
-                     LlmProviderCatalog.Omp,
+                     LlmProviderCatalog.Pi,
                  })
         {
             detector.Map[key] = new ProviderAvailability(key, key, true, "path", "Installed");
@@ -164,6 +164,8 @@ public sealed class CompanionViewModelTests
         Assert.Equal(
             "Your active leveling or endgame guide that Backseat checks before giving build advice.",
             vm.BuildGuideRowTooltip);
+        Assert.Equal("Open full guide", vm.BuildGuideActionLabel);
+        Assert.Equal("Open Build Guide", vm.BuildGuideActionToolTip);
         Assert.Equal("No build notes in this profile. Open Build Guide to add notes.", vm.BuildEmptyText);
         Assert.Equal("e.g. poe2db.tw", vm.TrustedLinks.NewSiteUrlPlaceholder);
 
@@ -178,17 +180,25 @@ public sealed class CompanionViewModelTests
         Assert.False(vm.IsPoe2Profile);
         Assert.Contains("Strategy notes", vm.BuildGuideIntroText, StringComparison.Ordinal);
         Assert.Contains("Strategy notes", vm.BuildGuideRowTooltip, StringComparison.Ordinal);
-        Assert.Contains("Strategy notes", vm.BuildEmptyText, StringComparison.Ordinal);
+        Assert.Equal("Open profile notes", vm.BuildGuideActionLabel);
+        Assert.Equal("Open profile notes", vm.BuildGuideActionToolTip);
+        Assert.Equal(
+            "Strategy notes are not saved in this profile yet. Open profile notes to add notes.",
+            vm.BuildEmptyText);
         Assert.Equal("e.g. wiki.example.com", vm.TrustedLinks.NewSiteUrlPlaceholder);
         Assert.Contains(nameof(CompanionViewModel.IsPoe2Profile), changed);
         Assert.Contains(nameof(CompanionViewModel.BuildGuideIntroText), changed);
         Assert.Contains(nameof(CompanionViewModel.BuildGuideRowTooltip), changed);
+        Assert.Contains(nameof(CompanionViewModel.BuildGuideActionLabel), changed);
+        Assert.Contains(nameof(CompanionViewModel.BuildGuideActionToolTip), changed);
         Assert.Contains(nameof(CompanionViewModel.BuildEmptyText), changed);
         Assert.Contains(nameof(TrustedResourceLinksViewModel.NewSiteUrlPlaceholder), trustedChanged);
         foreach (string text in new[]
                  {
                      vm.BuildGuideIntroText,
                      vm.BuildGuideRowTooltip,
+                     vm.BuildGuideActionLabel,
+                     vm.BuildGuideActionToolTip,
                      vm.BuildEmptyText,
                      vm.TrustedLinks.NewSiteUrlPlaceholder,
                  })
@@ -601,6 +611,48 @@ public sealed class CompanionViewModelTests
     }
 
     [Fact]
+    public void Session_intro_tracks_auto_compact_threshold_and_off_state()
+    {
+        (CompanionViewModel vm, _, _, _) = CreateHarness();
+
+        vm.ApplySnapshot(LiveTestData.Ready() with { MaxTurns = 20 });
+        Assert.Equal(16, vm.AutoAtTurns);
+        Assert.Equal(
+            "Your active chat with Backseat. After 16 turns (or when you click Compact), Backseat summarizes older messages so replies stay fast.",
+            vm.SessionIntroText);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            MaxTurns = 20,
+            Compaction = LiveTestData.Compaction() with { AutoAtTurns = 24 },
+        });
+        Assert.Equal(24, vm.AutoAtTurns);
+        Assert.Equal(
+            "Your active chat with Backseat. After 24 turns (or when you click Compact), Backseat summarizes older messages so replies stay fast.",
+            vm.SessionIntroText);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            MaxTurns = 20,
+            Compaction = LiveTestData.Compaction() with { AutoAtTurns = 0 },
+        });
+        Assert.Equal(0, vm.AutoAtTurns);
+        Assert.Equal(
+            "Your active chat with Backseat. After 20 turns, Backseat starts a fresh chat. You can also click Compact to summarize manually.",
+            vm.SessionIntroText);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            MaxTurns = 0,
+            Compaction = LiveTestData.Compaction() with { AutoAtTurns = 0 },
+        });
+        Assert.Equal(0, vm.AutoAtTurns);
+        Assert.Equal(
+            "Your active chat with Backseat. Start a fresh chat anytime, or click Compact to summarize older messages.",
+            vm.SessionIntroText);
+    }
+
+    [Fact]
     public void Model_options_include_curated_presets_and_synthetic_custom_value()
     {
         (CompanionViewModel vm, _, _, _) = CreateHarness();
@@ -915,12 +967,12 @@ public sealed class CompanionViewModelTests
             LlmModelCatalog.ProviderOptions.Select(option => option.Value),
             vm.ProviderOptions.Select(option => option.Value));
         Assert.Equal(
-            ["agy", "claude", "codex", "omp", "gemini", "openai", "openrouter"],
+            ["agy", "claude", "codex", "pi", "gemini", "openai", "openrouter", "local"],
             vm.ProviderOptions.Select(option => option.Value));
         Assert.Equal("agy", vm.ActiveProvider);
         Assert.Equal("agy", vm.SelectedProvider);
         Assert.Equal(
-            "Switch Copilot provider live (active: Antigravity (agy))",
+            "Switch Backseat provider live (active: Antigravity (agy))",
             vm.ProviderSwitcherTooltip);
 
         vm.ApplySnapshot(LiveTestData.Ready() with
@@ -931,9 +983,133 @@ public sealed class CompanionViewModelTests
         Assert.Equal("claude", vm.ActiveProvider);
         Assert.Equal("claude", vm.SelectedProvider);
         Assert.Equal(
-            "Switch Copilot provider live (active: Claude Code (claude))",
+            "Switch Backseat provider live (active: Claude Code (claude))",
             vm.ProviderSwitcherTooltip);
         Assert.Equal(["sonnet", "opus", "fable"], vm.ModelOptions.Select(option => option.Value));
+        Assert.Equal("Sonnet (latest) \u00b7 effort: High", vm.ModelSwitcherTooltip);
+        Assert.EndsWith("\u00b7 Sonnet (latest)", vm.SessionRowValueText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Provider_aware_model_labels_use_each_provider_catalog()
+    {
+        var discovery = new FakeLlmModelDiscoveryService();
+        discovery.SetCached(SettingsHarness.CreateDiscoverySnapshot(
+            LlmProviderCatalog.Local,
+            ("llama3.2:latest", "Llama 3.2")));
+        var vm = new CompanionViewModel(
+            new ImmediateUiDispatcher(),
+            new FakeProfileDocumentService(),
+            modelDiscovery: discovery);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            Engine = LiveTestData.ReadyEngine("opencode-go/deepseek-v4.1-flash", "") with
+            {
+                LlmProvider = LlmProviderCatalog.Pi,
+            },
+        });
+        Assert.Equal("DeepSeek V4.1 Flash \u00b7 effort: Model default", vm.ModelSwitcherTooltip);
+        Assert.EndsWith("\u00b7 DeepSeek V4.1 Flash", vm.SessionRowValueText, StringComparison.Ordinal);
+        Assert.False(vm.HasLocalModelHint);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            Engine = LiveTestData.ReadyEngine("llama3.2:latest", "") with
+            {
+                LlmProvider = LlmProviderCatalog.Local,
+            },
+        });
+        Assert.Equal("Llama 3.2 \u00b7 effort: Model default", vm.ModelSwitcherTooltip);
+        Assert.EndsWith("\u00b7 Llama 3.2", vm.SessionRowValueText, StringComparison.Ordinal);
+        Assert.False(vm.HasLocalModelHint);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public void Companion_local_provider_with_missing_empty_or_errored_discovery_shows_settings_hint()
+    {
+        var discovery = new FakeLlmModelDiscoveryService();
+        var companion = new CompanionViewModel(
+            new ImmediateUiDispatcher(),
+            new FakeProfileDocumentService(),
+            modelDiscovery: discovery);
+        UiSnapshot localSnapshot = LiveTestData.Ready() with
+        {
+            Engine = LiveTestData.ReadyEngine("", "") with
+            {
+                LlmProvider = LlmProviderCatalog.Local,
+            },
+        };
+
+        // Already on Local with no discovery snapshot cached at all.
+        companion.ApplySnapshot(localSnapshot);
+        Assert.True(companion.HasLocalModelHint);
+        Assert.Contains("Settings -> AI & Model", companion.LocalModelHint, StringComparison.Ordinal);
+        Assert.Contains("Ollama or LM Studio", companion.LocalModelHint, StringComparison.Ordinal);
+
+        // Live discovery results clear the hint.
+        discovery.RaiseModelsChanged(SettingsHarness.CreateDiscoverySnapshot(
+            LlmProviderCatalog.Local,
+            ("llama3.2:latest", "Llama 3.2")));
+        Assert.False(companion.HasLocalModelHint);
+        Assert.Equal(["llama3.2:latest"], companion.ModelOptions.Select(option => option.Value));
+
+        // Empty discovery results restore the hint.
+        discovery.RaiseModelsChanged(new LlmModelDiscoverySnapshot(
+            LlmProviderCatalog.Local,
+            [],
+            DateTimeOffset.UtcNow,
+            FromCache: false,
+            Stale: false,
+            Error: null));
+        Assert.True(companion.HasLocalModelHint);
+
+        // Errored discovery results restore the hint too.
+        discovery.RaiseModelsChanged(new LlmModelDiscoverySnapshot(
+            LlmProviderCatalog.Local,
+            [],
+            DateTimeOffset.UtcNow,
+            FromCache: false,
+            Stale: false,
+            Error: "Couldn't reach Local LLM at http://localhost:11434/v1."));
+        Assert.True(companion.HasLocalModelHint);
+
+        // Switching away from Local clears the hint.
+        companion.ApplySnapshot(LiveTestData.Ready());
+        Assert.False(companion.HasLocalModelHint);
+
+        // A cached empty/errored local snapshot also surfaces the hint on apply.
+        var cachedDiscovery = new FakeLlmModelDiscoveryService();
+        cachedDiscovery.SetCached(new LlmModelDiscoverySnapshot(
+            LlmProviderCatalog.Local,
+            [],
+            DateTimeOffset.UtcNow,
+            FromCache: false,
+            Stale: false,
+            Error: "Local server not reachable."));
+        var cachedCompanion = new CompanionViewModel(
+            new ImmediateUiDispatcher(),
+            new FakeProfileDocumentService(),
+            modelDiscovery: cachedDiscovery);
+        cachedCompanion.ApplySnapshot(localSnapshot);
+        Assert.True(cachedCompanion.HasLocalModelHint);
+
+        // An empty cached snapshot without an error is also treated as unavailable.
+        var emptyDiscovery = new FakeLlmModelDiscoveryService();
+        emptyDiscovery.SetCached(new LlmModelDiscoverySnapshot(
+            LlmProviderCatalog.Local,
+            [],
+            DateTimeOffset.UtcNow,
+            FromCache: false,
+            Stale: false,
+            Error: null));
+        var emptyCompanion = new CompanionViewModel(
+            new ImmediateUiDispatcher(),
+            new FakeProfileDocumentService(),
+            modelDiscovery: emptyDiscovery);
+        emptyCompanion.ApplySnapshot(localSnapshot);
+        Assert.True(emptyCompanion.HasLocalModelHint);
     }
 
     [Fact]
@@ -987,9 +1163,9 @@ public sealed class CompanionViewModelTests
             Assert.Equal("sonnet", vm.SelectedModel);
             Assert.Equal("high", vm.ActiveEffort);
             Assert.Equal(["sonnet", "opus", "fable"], vm.ModelOptions.Select(option => option.Value));
-            Assert.Equal("sonnet \u00b7 effort: High", vm.ModelSwitcherTooltip);
+            Assert.Equal("Sonnet (latest) \u00b7 effort: High", vm.ModelSwitcherTooltip);
             Assert.Equal(
-                "Switch Copilot provider live (active: Claude Code (claude))",
+                "Switch Backseat provider live (active: Claude Code (claude))",
                 vm.ProviderSwitcherTooltip);
             Assert.Empty(toasts.Toasts);
         }
@@ -1098,6 +1274,314 @@ public sealed class CompanionViewModelTests
 
         Assert.Equal("agy", vm.ActiveProvider);
         Assert.Equal("agy", vm.SelectedProvider);
+    }
+
+    [Fact]
+    public async Task Companion_switching_to_local_sets_loopback_url_discovers_and_selects_first_model()
+    {
+        ConfigView initial = SettingsHarness.CreateConfig(view =>
+        {
+            view.Llm.Provider = LlmProviderCatalog.OpenAi;
+            view.Llm.Model = LlmProviderCatalog.OpenAiDefaultModel;
+            view.Llm.ApiBaseUrl = "https://proxy.example.com/v1";
+        });
+        var config = new FakeConfigService(initial);
+        var discovery = new FakeLlmModelDiscoveryService
+        {
+            Handler = (provider, _, _) => Task.FromResult(SettingsHarness.CreateDiscoverySnapshot(
+                provider,
+                ("llama3.2:latest", "Llama 3.2"),
+                ("qwen2.5vl:7b", "Qwen 2.5 VL 7B"))),
+        };
+        ToastService toasts = SettingsHarness.CreateToasts();
+        try
+        {
+            var companion = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                config: config,
+                toasts: toasts,
+                modelDiscovery: discovery);
+            companion.ApplySnapshot(LiveTestData.Ready() with
+            {
+                Engine = LiveTestData.ReadyEngine(LlmProviderCatalog.OpenAiDefaultModel, "") with
+                {
+                    LlmProvider = LlmProviderCatalog.OpenAi,
+                },
+            });
+
+            companion.SelectedProvider = LlmProviderCatalog.Local;
+            await WaitUntilAsync(() =>
+                config.Patches.Count >= 2
+                && companion.ActiveProvider == LlmProviderCatalog.Local
+                && companion.ActiveModel == "llama3.2:latest");
+
+            Assert.Equal(LlmProviderCatalog.Local, config.Patches[0].Llm!.Provider);
+            Assert.Equal(LlmProviderCatalog.LocalDefaultBaseEndpoint, config.Patches[0].Llm!.ApiBaseUrl);
+            Assert.Equal(string.Empty, config.Patches[0].Llm!.Model);
+            Assert.Equal("llama3.2:latest", config.Patches[1].Llm!.Model);
+            Assert.Null(config.Patches[1].Llm!.Provider);
+            Assert.Contains((LlmProviderCatalog.Local, true), discovery.RefreshCalls);
+            Assert.Equal(LlmProviderCatalog.Local, companion.ActiveProvider);
+            Assert.Equal(LlmProviderCatalog.Local, companion.SelectedProvider);
+            Assert.Equal("llama3.2:latest", companion.ActiveModel);
+            Assert.Equal("llama3.2:latest", companion.SelectedModel);
+            Assert.Equal(
+                ["llama3.2:latest", "qwen2.5vl:7b"],
+                companion.ModelOptions.Select(option => option.Value));
+            Assert.False(companion.HasLocalModelHint);
+            Assert.Empty(toasts.Toasts);
+            Assert.Equal(LlmProviderCatalog.LocalDefaultBaseEndpoint, config.View.Llm.ApiBaseUrl);
+        }
+        finally
+        {
+            toasts.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Companion_switching_to_local_keeps_confirmed_current_local_model_without_second_patch()
+    {
+        ConfigView initial = SettingsHarness.CreateConfig(view =>
+        {
+            view.Llm.Provider = LlmProviderCatalog.OpenAi;
+            view.Llm.Model = LlmProviderCatalog.OpenAiDefaultModel;
+        });
+        var discovery = new FakeLlmModelDiscoveryService
+        {
+            Handler = (provider, _, _) => Task.FromResult(SettingsHarness.CreateDiscoverySnapshot(
+                provider,
+                ("llama3.2:latest", "Llama 3.2"),
+                ("qwen2.5vl:7b", "Qwen 2.5 VL 7B"))),
+        };
+        var config = new FakeConfigService(initial)
+        {
+            PatchHandler = _ => Task.FromResult(new ConfigPatchResult
+            {
+                Config = SettingsHarness.CreateConfig(view =>
+                {
+                    view.Llm.Provider = LlmProviderCatalog.Local;
+                    view.Llm.Model = "llama3.2:latest";
+                    view.Llm.ApiBaseUrl = LlmProviderCatalog.LocalDefaultBaseEndpoint;
+                }),
+                RestartRequired = [],
+            }),
+        };
+        ToastService toasts = SettingsHarness.CreateToasts();
+        try
+        {
+            var companion = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                config: config,
+                toasts: toasts,
+                modelDiscovery: discovery);
+            companion.ApplySnapshot(LiveTestData.Ready());
+
+            companion.SelectedProvider = LlmProviderCatalog.Local;
+            await WaitUntilAsync(() =>
+                companion.ActiveProvider == LlmProviderCatalog.Local
+                && companion.ActiveModel == "llama3.2:latest");
+
+            Assert.Single(config.Patches);
+            Assert.Equal("llama3.2:latest", companion.ActiveModel);
+            Assert.Equal("llama3.2:latest", companion.SelectedModel);
+            Assert.False(companion.HasLocalModelHint);
+            Assert.Equal(
+                ["llama3.2:latest", "qwen2.5vl:7b"],
+                companion.ModelOptions.Select(option => option.Value));
+        }
+        finally
+        {
+            toasts.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Companion_local_switch_without_models_rolls_back_and_shows_settings_hint()
+    {
+        const string remoteBase = "https://proxy.example.com/v1";
+        ConfigView initial = SettingsHarness.CreateConfig(view =>
+        {
+            view.Llm.Provider = LlmProviderCatalog.OpenAi;
+            view.Llm.Model = LlmProviderCatalog.OpenAiDefaultModel;
+            view.Llm.ApiBaseUrl = remoteBase;
+        });
+        var config = new FakeConfigService(initial);
+        var discovery = new FakeLlmModelDiscoveryService
+        {
+            Handler = (provider, _, _) => Task.FromResult(new LlmModelDiscoverySnapshot(
+                provider,
+                [],
+                DateTimeOffset.UtcNow,
+                FromCache: false,
+                Stale: false,
+                Error: "Couldn't reach Local LLM at http://localhost:11434/v1: No connection could be made.")),
+        };
+        ToastService toasts = SettingsHarness.CreateToasts();
+        try
+        {
+            var companion = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                config: config,
+                toasts: toasts,
+                modelDiscovery: discovery);
+            companion.ApplySnapshot(LiveTestData.Ready() with
+            {
+                Engine = LiveTestData.ReadyEngine(LlmProviderCatalog.OpenAiDefaultModel, "") with
+                {
+                    LlmProvider = LlmProviderCatalog.OpenAi,
+                },
+            });
+
+            companion.SelectedProvider = LlmProviderCatalog.Local;
+            await WaitUntilAsync(() =>
+                companion.HasLocalModelHint
+                && companion.SelectedProvider == LlmProviderCatalog.OpenAi);
+
+            Assert.Equal(2, config.Patches.Count);
+            Assert.Equal(LlmProviderCatalog.Local, config.Patches[0].Llm!.Provider);
+            Assert.Equal(LlmProviderCatalog.LocalDefaultBaseEndpoint, config.Patches[0].Llm!.ApiBaseUrl);
+            Assert.Equal(LlmProviderCatalog.OpenAi, config.Patches[1].Llm!.Provider);
+            Assert.Equal(LlmProviderCatalog.OpenAiDefaultModel, config.Patches[1].Llm!.Model);
+            Assert.Equal(remoteBase, config.Patches[1].Llm!.ApiBaseUrl);
+            Assert.Equal(LlmProviderCatalog.OpenAi, companion.ActiveProvider);
+            Assert.Equal(LlmProviderCatalog.OpenAi, companion.SelectedProvider);
+            Assert.Equal(LlmProviderCatalog.OpenAiDefaultModel, companion.ActiveModel);
+            Assert.Equal(LlmProviderCatalog.OpenAiDefaultModel, companion.SelectedModel);
+            Assert.Equal(remoteBase, config.View.Llm.ApiBaseUrl);
+            Assert.Contains("Settings -> AI & Model", companion.LocalModelHint, StringComparison.Ordinal);
+            Assert.Contains("Ollama or LM Studio", companion.LocalModelHint, StringComparison.Ordinal);
+            Assert.Contains((LlmProviderCatalog.Local, true), discovery.RefreshCalls);
+            Assert.Empty(toasts.Toasts);
+        }
+        finally
+        {
+            toasts.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Companion_switching_from_local_to_remote_clears_loopback_url_and_local_model()
+    {
+        ConfigView initial = SettingsHarness.CreateConfig(view =>
+        {
+            view.Llm.Provider = LlmProviderCatalog.Local;
+            view.Llm.Model = "my-custom-local-model";
+            view.Llm.ApiBaseUrl = LlmProviderCatalog.LocalStudioBaseEndpoint;
+        });
+        var config = new FakeConfigService(initial);
+        ToastService toasts = SettingsHarness.CreateToasts();
+        try
+        {
+            var companion = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                config: config,
+                toasts: toasts);
+            companion.ApplySnapshot(LiveTestData.Ready() with
+            {
+                Engine = LiveTestData.ReadyEngine("my-custom-local-model", "") with
+                {
+                    LlmProvider = LlmProviderCatalog.Local,
+                },
+            });
+
+            companion.SelectedProvider = LlmProviderCatalog.OpenAi;
+            await WaitUntilAsync(() =>
+                config.Patches.Count == 1
+                && companion.ActiveProvider == LlmProviderCatalog.OpenAi);
+
+            ConfigPatch patch = Assert.Single(config.Patches);
+            Assert.Equal(LlmProviderCatalog.OpenAi, patch.Llm!.Provider);
+            Assert.Equal(LlmProviderCatalog.OpenAiDefaultModel, patch.Llm!.Model);
+            Assert.Equal(string.Empty, patch.Llm!.ApiBaseUrl);
+            Assert.Equal(string.Empty, config.View.Llm.ApiBaseUrl);
+            Assert.Equal(LlmProviderCatalog.OpenAiDefaultModel, companion.ActiveModel);
+            Assert.Equal(LlmProviderCatalog.OpenAiDefaultModel, companion.SelectedModel);
+            Assert.False(companion.HasLocalModelHint);
+            Assert.Empty(toasts.Toasts);
+        }
+        finally
+        {
+            toasts.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Companion_switching_away_during_local_discovery_discards_stale_result_and_unblocks()
+    {
+        var localDiscoveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var localDiscoveryGate = new TaskCompletionSource<LlmModelDiscoverySnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var discovery = new FakeLlmModelDiscoveryService
+        {
+            Handler = (provider, _, _) =>
+            {
+                if (provider == LlmProviderCatalog.Local)
+                {
+                    localDiscoveryStarted.TrySetResult();
+                    return localDiscoveryGate.Task;
+                }
+
+                return Task.FromResult(SettingsHarness.CreateDiscoverySnapshot(
+                    provider,
+                    ("unused-model", "Unused")));
+            },
+        };
+        var config = new FakeConfigService(SettingsHarness.CreateConfig());
+        ToastService toasts = SettingsHarness.CreateToasts();
+        try
+        {
+            var companion = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                config: config,
+                toasts: toasts,
+                modelDiscovery: discovery);
+            companion.ApplySnapshot(LiveTestData.Ready());
+
+            companion.SelectedProvider = LlmProviderCatalog.Local;
+            await localDiscoveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Task localSwitchCompletion = companion.ProviderSwitchCompletion;
+            Assert.Equal(LlmProviderCatalog.Local, companion.ActiveProvider);
+            Assert.Single(config.Patches);
+
+            // The first patch applied Local; discovery is still in flight. Switch away now.
+            companion.SelectedProvider = LlmProviderCatalog.Claude;
+            await companion.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(LlmProviderCatalog.Claude, companion.ActiveProvider);
+            Assert.Equal("sonnet", companion.ActiveModel);
+            Assert.Equal(LlmProviderCatalog.Claude, companion.SelectedProvider);
+            Assert.True(config.Patches.Count >= 2);
+
+            localDiscoveryGate.SetResult(SettingsHarness.CreateDiscoverySnapshot(
+                LlmProviderCatalog.Local,
+                ("stale-local-model", "Stale Local Model")));
+            await localSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(LlmProviderCatalog.Claude, companion.ActiveProvider);
+            Assert.Equal(LlmProviderCatalog.Claude, companion.SelectedProvider);
+            Assert.Equal("sonnet", companion.ActiveModel);
+            Assert.Equal("sonnet", companion.SelectedModel);
+            Assert.DoesNotContain(
+                "stale-local-model",
+                companion.ModelOptions.Select(option => option.Value));
+            Assert.False(companion.HasLocalModelHint);
+
+            // The in-flight local switch did not leave the provider selector stuck.
+            companion.SelectedProvider = LlmProviderCatalog.Agy;
+            await companion.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(LlmProviderCatalog.Agy, companion.ActiveProvider);
+            Assert.Equal(LlmProviderCatalog.Agy, companion.SelectedProvider);
+            Assert.Equal(LlmProviderCatalog.AgyDefaultModel, companion.ActiveModel);
+            Assert.Empty(toasts.Toasts);
+        }
+        finally
+        {
+            toasts.Dispose();
+        }
     }
 
     [Fact]
@@ -1292,7 +1776,7 @@ public sealed class CompanionViewModelTests
             (CompanionSubView.GameStatus, "Path of Exile 2"),
             (CompanionSubView.BuildGuide, "Build Guide"),
             (CompanionSubView.EquippedGear, "Equipped Gear"),
-            (CompanionSubView.Memory, "Saved Notes"),
+            (CompanionSubView.Memory, "Memory"),
             (CompanionSubView.Handoff, "Session Handoff"),
             (CompanionSubView.TrustedLinks, "Trusted Sites"),
         ];

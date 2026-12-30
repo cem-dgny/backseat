@@ -99,6 +99,7 @@ internal static class HttpLlmErrors
         LlmProviderCatalog.Gemini => "Google Gemini",
         LlmProviderCatalog.OpenRouter => "OpenRouter",
         LlmProviderCatalog.OpenAi => "OpenAI",
+        LlmProviderCatalog.Local => "Local LLM",
         _ => "the provider",
     };
 
@@ -219,6 +220,16 @@ internal static class HttpLlmErrors
                 redactor.Redact(
                     $"{displayName} returned a temporary error ({status}). Try again in a moment."),
                 detail.Length > 0 ? detail : null,
+                httpStatus: status);
+        }
+
+        if (status is >= 300 and < 400)
+        {
+            return new HttpLlmException(
+                HttpLlmErrorCodes.InvalidResponse,
+                redactor.Redact(
+                    $"{displayName} returned a redirect ({status}). Redirects are not allowed for LLM API requests."),
+                "Check the API base URL in Settings.",
                 httpStatus: status);
         }
 
@@ -581,5 +592,175 @@ internal static class HttpLlmErrors
         }
 
         return parts.Count > 0 ? string.Join(" ", parts) : fallback;
+    }
+}
+
+/// <summary>
+/// Shared OpenAI-compatible <c>/models</c> response parser used by direct HTTP
+/// backends and Local LLM model discovery.
+/// </summary>
+internal static class OpenAiModelListParser
+{
+    public static IReadOnlyList<DiscoveredLlmModel> Parse(
+        string providerKey,
+        string body,
+        bool includeTextOnly,
+        SecretRedactor redactor,
+        bool searchGrounding = false)
+    {
+        using JsonDocument doc = JsonDocument.Parse(body);
+        JsonElement root = doc.RootElement;
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("error", out JsonElement errorElement)
+            && errorElement.ValueKind != JsonValueKind.Null)
+        {
+            throw HttpLlmErrors.FromOpenAiErrorObject(
+                providerKey,
+                errorElement,
+                model: null,
+                searchGrounding,
+                redactor);
+        }
+
+        JsonElement modelsArray;
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            modelsArray = root;
+        }
+        else if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("data", out JsonElement dataProperty)
+            && dataProperty.ValueKind == JsonValueKind.Array)
+        {
+            modelsArray = dataProperty;
+        }
+        else if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("models", out JsonElement modelsProperty)
+            && modelsProperty.ValueKind == JsonValueKind.Array)
+        {
+            modelsArray = modelsProperty;
+        }
+        else
+        {
+            return [];
+        }
+
+        var models = new List<DiscoveredLlmModel>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement item in modelsArray.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            string id = (ReadString(item, "id") ?? ReadString(item, "name") ?? string.Empty).Trim();
+            if (id.Length == 0 || !seen.Add(id))
+            {
+                continue;
+            }
+
+            bool hasModalityMetadata = false;
+            bool acceptsImage = false;
+            if (item.TryGetProperty("architecture", out JsonElement architecture)
+                && architecture.ValueKind == JsonValueKind.Object
+                && architecture.TryGetProperty("input_modalities", out JsonElement modalities)
+                && modalities.ValueKind == JsonValueKind.Array)
+            {
+                hasModalityMetadata = true;
+                foreach (JsonElement modality in modalities.EnumerateArray())
+                {
+                    if (modality.ValueKind == JsonValueKind.String
+                        && string.Equals(
+                            modality.GetString(),
+                            "image",
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        acceptsImage = true;
+                        break;
+                    }
+                }
+            }
+
+            if (includeTextOnly)
+            {
+                if (IsNonChatModelId(id))
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                if (hasModalityMetadata && !acceptsImage)
+                {
+                    continue;
+                }
+
+                if (!hasModalityMetadata && IsNonChatModelId(id))
+                {
+                    continue;
+                }
+            }
+
+            string label = ReadString(item, "name") is { Length: > 0 } displayName
+                ? displayName.Trim()
+                : id;
+            long? contextWindow = ReadContextWindow(
+                item,
+                "context_length",
+                "context_window",
+                "max_context_length",
+                "inputTokenLimit");
+            models.Add(new DiscoveredLlmModel(providerKey, id, label, contextWindow));
+        }
+
+        return models;
+    }
+
+    private static string? ReadString(JsonElement element, string property)
+    {
+        if (element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty(property, out JsonElement value)
+            && value.ValueKind == JsonValueKind.String)
+        {
+            return value.GetString();
+        }
+
+        return null;
+    }
+
+    private static long? ReadContextWindow(JsonElement item, params string[] propertyNames)
+    {
+        foreach (string propertyName in propertyNames)
+        {
+            if (item.ValueKind == JsonValueKind.Object
+                && item.TryGetProperty(propertyName, out JsonElement value)
+                && value.ValueKind == JsonValueKind.Number
+                && value.TryGetInt64(out long parsed)
+                && parsed > 0)
+            {
+                return parsed;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsNonChatModelId(string id)
+    {
+        string lower = id.ToLowerInvariant();
+        return lower.Contains("embedding", StringComparison.Ordinal)
+            || lower.Contains("embed", StringComparison.Ordinal)
+            || lower.Contains("whisper", StringComparison.Ordinal)
+            || lower.Contains("transcribe", StringComparison.Ordinal)
+            || lower.Contains("moderation", StringComparison.Ordinal)
+            || lower.Contains("dall-e", StringComparison.Ordinal)
+            || lower.Contains("tts", StringComparison.Ordinal)
+            || lower.Contains("audio", StringComparison.Ordinal)
+            || lower.Contains("realtime", StringComparison.Ordinal)
+            || lower.Contains("image", StringComparison.Ordinal)
+            || lower.Contains("davinci", StringComparison.Ordinal)
+            || lower.Contains("babbage", StringComparison.Ordinal)
+            || lower.Contains("curie", StringComparison.Ordinal)
+            || string.Equals(lower, "ada", StringComparison.Ordinal);
     }
 }

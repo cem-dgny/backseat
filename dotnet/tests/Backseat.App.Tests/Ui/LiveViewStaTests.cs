@@ -675,7 +675,7 @@ public sealed class LiveViewStaTests
             Assert.Contains("Client.txt", texts);
             Assert.Contains("Speech to text", texts);
             Assert.Contains("Text to speech", texts);
-            Assert.Contains("Copilot model", texts);
+            Assert.Contains("Backseat model", texts);
             Assert.Contains("Ready", texts);
             Assert.Contains("Loading", texts);
             Assert.Contains("Waiting", texts);
@@ -816,7 +816,7 @@ public sealed class LiveViewStaTests
             Assert.Contains("Act 1", overviewTexts);
             Assert.Contains("Equipped Gear", overviewTexts);
             Assert.Contains("1 of 2 saved", overviewTexts);
-            Assert.Contains("Saved Notes", overviewTexts);
+            Assert.Contains("Memory", overviewTexts);
             Assert.Contains("Session Handoff", overviewTexts);
 
             vm.Companion.NavigateTo(CompanionSubView.GameStatus);

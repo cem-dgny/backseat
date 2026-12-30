@@ -423,7 +423,7 @@ if ($Cli -ceq 'claude') {
     exit 0
 }
 
-if ($Cli -ceq 'omp') {
+if ($Cli -ceq 'pi') {
     $sessionId = ''
     for ($i = 0; $i -lt $Argv.Count - 1; $i++) {
         if ($Argv[$i] -ceq '--session-id' -or $Argv[$i] -ceq '-r') {
@@ -432,6 +432,9 @@ if ($Cli -ceq 'omp') {
     }
     if (-not $sessionId) {
         $sessionId = '01a2895b-098b-732b-9072-39018328110b'
+    }
+    if ($Mode -ceq 'malicious_session_id') {
+        $sessionId = '../escape'
     }
 
     $imageProbe = @()
@@ -445,7 +448,7 @@ if ($Cli -ceq 'omp') {
 
     LogEntry ([ordered]@{
         pid = $PID
-        cli = 'omp'
+        cli = 'pi'
         mode = $Mode
         argv = $Argv
         raw = $ParentCmd
@@ -475,7 +478,7 @@ if ($Cli -ceq 'omp') {
     if ($Mode -ceq 'nonzero_exit') {
         Emit ([ordered]@{ type = 'session'; version = 3; id = $sessionId; cwd = (Get-Location).Path })
         Emit ([ordered]@{ type = 'agent_start' })
-        [Console]::Error.WriteLine('omp fatal failure')
+        [Console]::Error.WriteLine('pi fatal failure')
         exit 3
     }
 
@@ -489,18 +492,29 @@ if ($Cli -ceq 'omp') {
     Emit ([ordered]@{ type = 'message_start'; message = $userMsg })
     Emit ([ordered]@{ type = 'message_end'; message = $userMsg })
 
+    $assistant = [ordered]@{
+        role = 'assistant'
+        model = 'deepseek-v4.1-flash'
+        provider = 'opencode-go'
+        content = @([ordered]@{ type = 'text'; text = 'Hello world' })
+        usage = $usageData
+        stopReason = 'stop'
+    }
+
     if ($Mode -ceq 'compact_error') {
         $joinedArgs = ($Argv -join ' ')
         if ($joinedArgs.Contains('COMPACT REQUEST')) {
             Emit ([ordered]@{ type = 'error'; error = [ordered]@{ message = 'compaction failed' } })
             Emit ([ordered]@{ type = 'agent_end'; messages = @(); isTerminal = $true })
+            Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
             exit 0
         }
     }
 
     if ($Mode -ceq 'error_event') {
-        Emit ([ordered]@{ type = 'error'; error = [ordered]@{ message = 'omp exploded' } })
+        Emit ([ordered]@{ type = 'error'; error = [ordered]@{ message = 'pi exploded' } })
         Emit ([ordered]@{ type = 'agent_end'; messages = @(); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
         exit 0
     }
 
@@ -511,6 +525,7 @@ if ($Cli -ceq 'omp') {
             toolResults = @()
         })
         Emit ([ordered]@{ type = 'agent_end'; messages = @(); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
         exit 0
     }
 
@@ -533,26 +548,112 @@ if ($Cli -ceq 'omp') {
         exit 0
     }
 
-    if ($Mode -ceq 'fallback') {
-        $assistant = [ordered]@{
+    if ($Mode -ceq 'retry_then_success') {
+        Emit ([ordered]@{
+            type = 'agent_end'
+            messages = @($userMsg, [ordered]@{ role = 'assistant'; content = @([ordered]@{ type = 'text'; text = 'Failed attempt' }) })
+            willRetry = $true
+        })
+        Emit ([ordered]@{ type = 'auto_retry_start'; attempt = 1; maxAttempts = 3 })
+        Emit ([ordered]@{ type = 'auto_retry_end'; success = $true; attempt = 1 })
+        Emit ([ordered]@{ type = 'turn_start' })
+        Emit ([ordered]@{
+            type = 'message_update'
+            assistantMessageEvent = [ordered]@{ type = 'text_delta'; contentIndex = 0; delta = 'Recovered' }
+        })
+        $recovered = [ordered]@{
             role = 'assistant'
             model = 'deepseek-v4.1-flash'
             provider = 'opencode-go'
-            content = @([ordered]@{ type = 'text'; text = 'Fallback omp' })
+            content = @([ordered]@{ type = 'text'; text = 'Recovered' })
             usage = $usageData
+            stopReason = 'stop'
         }
+        Emit ([ordered]@{ type = 'message_end'; message = $recovered })
+        Emit ([ordered]@{ type = 'turn_end'; message = $recovered; toolResults = @() })
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $recovered); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
+        exit 0
+    }
+
+    if ($Mode -ceq 'retry_failed') {
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg); willRetry = $true })
+        Emit ([ordered]@{ type = 'auto_retry_end'; success = $false; errorMessage = 'retry boom' })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
+        exit 0
+    }
+
+    if ($Mode -ceq 'retry_failed_final_error') {
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg); willRetry = $true })
+        Emit ([ordered]@{ type = 'auto_retry_end'; success = $false; finalError = 'retry boom final' })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
+        exit 0
+    }
+
+    if ($Mode -ceq 'retry_real_success') {
+        $failedAssistant = [ordered]@{
+            role = 'assistant'
+            content = @()
+            usage = $usageData
+            stopReason = 'error'
+            errorMessage = 'temporary failure'
+        }
+        Emit ([ordered]@{ type = 'message_start'; message = $failedAssistant })
+        Emit ([ordered]@{ type = 'message_end'; message = $failedAssistant })
+        Emit ([ordered]@{ type = 'turn_end'; message = $failedAssistant; toolResults = @() })
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $failedAssistant); willRetry = $true })
+        Emit ([ordered]@{ type = 'auto_retry_start'; attempt = 1; maxAttempts = 3 })
+        Emit ([ordered]@{ type = 'auto_retry_end'; success = $true; attempt = 1 })
+        Emit ([ordered]@{ type = 'turn_start' })
+        Emit ([ordered]@{
+            type = 'message_update'
+            assistantMessageEvent = [ordered]@{ type = 'text_delta'; contentIndex = 0; delta = 'Recovered after retry' }
+        })
+        $recovered = [ordered]@{
+            role = 'assistant'
+            model = 'deepseek-v4.1-flash'
+            provider = 'opencode-go'
+            content = @([ordered]@{ type = 'text'; text = 'Recovered after retry' })
+            usage = $usageData
+            stopReason = 'stop'
+        }
+        Emit ([ordered]@{ type = 'message_end'; message = $recovered })
+        Emit ([ordered]@{ type = 'turn_end'; message = $recovered; toolResults = @() })
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $recovered); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
+        exit 0
+    }
+
+    if ($Mode -ceq 'aborted') {
         Emit ([ordered]@{ type = 'message_end'; message = $assistant })
         Emit ([ordered]@{ type = 'turn_end'; message = $assistant; toolResults = @() })
-        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $assistant); isTerminal = $true; yielded = $true })
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $assistant); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $true })
+        exit 0
+    }
+
+    if ($Mode -ceq 'fallback') {
+        $fallbackAssistant = [ordered]@{
+            role = 'assistant'
+            model = 'deepseek-v4.1-flash'
+            provider = 'opencode-go'
+            content = @([ordered]@{ type = 'text'; text = 'Fallback pi' })
+            usage = $usageData
+        }
+        Emit ([ordered]@{ type = 'message_end'; message = $fallbackAssistant })
+        Emit ([ordered]@{ type = 'turn_end'; message = $fallbackAssistant; toolResults = @() })
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $fallbackAssistant); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
         exit 0
     }
 
     if ($Mode -ceq 'agent_end_only') {
-        $assistant = [ordered]@{
+        $fallbackAssistant = [ordered]@{
             role = 'assistant'
             content = @([ordered]@{ type = 'text'; text = 'Agent end fallback' })
         }
-        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $assistant); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $fallbackAssistant); isTerminal = $true })
+        Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
         exit 0
     }
 
@@ -583,9 +684,9 @@ if ($Cli -ceq 'omp') {
     Emit ([ordered]@{ type = 'message_end'; message = $assistant })
     Emit ([ordered]@{ type = 'turn_end'; message = $assistant; toolResults = @() })
     Emit ([ordered]@{ type = 'agent_end'; messages = @($userMsg, $assistant); isTerminal = $true; yielded = $true })
+    Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
     exit 0
 }
-
 if ($Cli -ceq 'codex') {
     $threadId = ''
     for ($i = 0; $i -lt $Argv.Count - 1; $i++) {
@@ -633,6 +734,20 @@ if ($Cli -ceq 'codex') {
     Emit ([ordered]@{ type = 'thread.started'; thread_id = $threadId })
     Emit ([ordered]@{ type = 'turn.started' })
 
+    $isResume = ($Argv -contains 'resume')
+    if ($Mode -ceq 'model_unsupported_error_event' -and ($Argv -contains '-m')) {
+        Emit ([ordered]@{ type = 'error'; message = "The configured model is not supported when using Codex with a ChatGPT account." })
+        exit 0
+    }
+
+    if ($Mode -ceq 'model_unsupported_always' -or ($Mode -ceq 'model_unsupported_retry' -and ($Argv -contains '-m')) -or ($Mode -ceq 'model_unsupported_on_resume' -and $isResume -and ($Argv -contains '-m'))) {
+        Emit ([ordered]@{
+            type = 'turn.failed'
+            error = [ordered]@{ message = "The configured model is not supported when using Codex with a ChatGPT account." }
+        })
+        exit 0
+    }
+
     if ($Mode -ceq 'compact_error') {
         $joinedCodexArgs = ($Argv -join ' ')
         if ($joinedCodexArgs.Contains('COMPACT REQUEST')) {
@@ -664,7 +779,12 @@ if ($Cli -ceq 'codex') {
         exit 0
     }
 
-    if ($Mode -ceq 'text_only_completed') {
+    if ($Mode -ceq 'unicode_apostrophe') {
+        $apostrophe = [char]0x2019
+        $unicodeText = "I don$($apostrophe)t have any record of that."
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; text = $unicodeText } })
+    }
+    elseif ($Mode -ceq 'text_only_completed') {
         Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; text = 'Codex answer' } })
     }
     elseif ($Mode -ceq 'delta_mode') {

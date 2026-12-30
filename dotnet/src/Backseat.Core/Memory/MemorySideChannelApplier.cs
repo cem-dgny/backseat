@@ -357,6 +357,7 @@ public static class MemorySideChannelApplier
             }
         }
 
+        mergedOps = FilterMissingStructuredTargets(memoryService, profileKey, mergedOps);
         if (mergedOps.Count == 0)
         {
             return new SideChannelApplyResult
@@ -431,6 +432,180 @@ public static class MemorySideChannelApplier
             };
         }
     }
+
+    private static List<JsonObject> FilterMissingStructuredTargets(
+        IMemoryService memoryService,
+        string profileKey,
+        List<JsonObject> ops)
+    {
+        if (ops.Count == 0)
+        {
+            return ops;
+        }
+
+        MemoryView view;
+        try
+        {
+            view = memoryService.View(profileKey);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return ops;
+        }
+
+        var goals = view.Goals
+            .Select(goal => new StructuredEntry(goal.Id.Trim(), Normalization.NormalizeKey(goal.Text)))
+            .ToList();
+        var notes = view.Notes
+            .Select(note => new StructuredEntry(note.Id.Trim(), Normalization.NormalizeKey(note.Text)))
+            .ToList();
+        bool dynamicGoalAdd = false;
+        bool dynamicNoteAdd = false;
+        var filtered = new List<JsonObject>(ops.Count);
+        foreach (JsonObject op in ops)
+        {
+            if (!TryGetOpName(op, out string opName))
+            {
+                filtered.Add(op);
+                continue;
+            }
+
+            if (opName is "goals.add" or "notes.add")
+            {
+                bool isNoteAdd = opName == "notes.add";
+                string? explicitId = TryGetTrimmedField(op, "id");
+                string addedTextKey = TryGetTextKey(op);
+                List<StructuredEntry> target = isNoteAdd ? notes : goals;
+                bool duplicateText = addedTextKey.Length > 0
+                    && target.Any(entry => string.Equals(entry.TextKey, addedTextKey, StringComparison.Ordinal));
+                if (!duplicateText)
+                {
+                    if (explicitId is null)
+                    {
+                        if (isNoteAdd)
+                        {
+                            dynamicNoteAdd = true;
+                        }
+                        else
+                        {
+                            dynamicGoalAdd = true;
+                        }
+                    }
+
+                    target.Add(new StructuredEntry(explicitId ?? "", addedTextKey));
+                }
+
+                filtered.Add(op);
+                continue;
+            }
+
+            if (opName is not ("goals.done" or "goals.remove" or "notes.remove"))
+            {
+                filtered.Add(op);
+                continue;
+            }
+
+            // Leave malformed or extra-key payloads to normal schema validation.
+            if (op.Count != 2)
+            {
+                filtered.Add(op);
+                continue;
+            }
+
+            bool notesTarget = opName == "notes.remove";
+            bool isRemoval = opName is "goals.remove" or "notes.remove";
+            List<StructuredEntry> entries = notesTarget ? notes : goals;
+            string? id = TryGetTrimmedField(op, "id");
+            if (id is not null)
+            {
+                int matchIndex = entries.FindIndex(entry =>
+                    entry.Id.Length > 0
+                    && string.Equals(entry.Id, id, StringComparison.Ordinal));
+                if (matchIndex < 0)
+                {
+                    bool dynamicAdd = notesTarget ? dynamicNoteAdd : dynamicGoalAdd;
+                    if (dynamicAdd)
+                    {
+                        // A dynamic add may generate an ID only known at apply time;
+                        // keep the follow-up intact rather than dropping a valid op.
+                        filtered.Add(op);
+                    }
+
+                    continue;
+                }
+
+                filtered.Add(op);
+                if (isRemoval)
+                {
+                    entries.RemoveAt(matchIndex);
+                }
+
+                continue;
+            }
+
+            string textKey = TryGetTextKey(op);
+            if (textKey.Length == 0)
+            {
+                filtered.Add(op);
+                continue;
+            }
+
+            int textIndex = entries.FindIndex(entry =>
+                string.Equals(entry.TextKey, textKey, StringComparison.Ordinal));
+            if (textIndex < 0)
+            {
+                continue;
+            }
+
+            filtered.Add(op);
+            if (isRemoval)
+            {
+                entries.RemoveAt(textIndex);
+            }
+        }
+
+        return filtered;
+    }
+
+    private static bool TryGetOpName(JsonObject op, out string opName)
+    {
+        opName = "";
+        if (!op.TryGetPropertyValue("op", out JsonNode? opNode)
+            || !JsonHelpers.TryGetString(opNode, out string? parsed)
+            || string.IsNullOrEmpty(parsed))
+        {
+            return false;
+        }
+
+        opName = parsed;
+        return true;
+    }
+
+    private static string? TryGetTrimmedField(JsonObject op, string name)
+    {
+        if (!op.TryGetPropertyValue(name, out JsonNode? node)
+            || !JsonHelpers.TryGetString(node, out string? text)
+            || string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        return text.Trim();
+    }
+
+    private static string TryGetTextKey(JsonObject op)
+    {
+        if (!op.TryGetPropertyValue("text", out JsonNode? node)
+            || !JsonHelpers.TryGetString(node, out string? text)
+            || string.IsNullOrWhiteSpace(text))
+        {
+            return "";
+        }
+
+        return Normalization.NormalizeKey(text);
+    }
+
+    private sealed record StructuredEntry(string Id, string TextKey);
 
     private static bool TryAppendOps(JsonArray array, List<JsonObject> target, out string? error)
     {

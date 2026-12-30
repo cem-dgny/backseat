@@ -190,11 +190,11 @@ public sealed class ModelSwitcherTests
                 Assert.Equal(52, FindNamed<Border>(view, "HeaderBorder").ActualHeight);
                 AssertNoHorizontalOverflow(view, width);
 
-                bus.EmitLlmConfig("opencode-go/deepseek-v4.1-flash", "high", 0, 20, "omp");
+                bus.EmitLlmConfig("opencode-go/deepseek-v4.1-flash", "high", 0, 20, "pi");
                 vm.ApplySnapshot(bus.GetSnapshot());
                 Layout(view, width, height);
 
-                Assert.Equal("Path of Exile 2 \u00b7 omp/opencode-go/deepseek-v4.1-flash", vm.HeaderSubtitle);
+                Assert.Equal("Path of Exile 2 \u00b7 pi/opencode-go/deepseek-v4.1-flash", vm.HeaderSubtitle);
                 AssertNoHorizontalOverflow(view, width);
 
                 bus.EmitLlmConfig("", "", 0, 20, "codex");
@@ -269,7 +269,7 @@ public sealed class ModelSwitcherTests
                     Assert.Equal("Value", providerCombo.SelectedValuePath);
                     Assert.Equal("Label", providerCombo.DisplayMemberPath);
                     Assert.Equal("agy", providerCombo.SelectedValue);
-                    Assert.Equal("Switch Copilot provider live (active: Antigravity (agy))", providerCombo.ToolTip);
+                    Assert.Equal("Switch Backseat provider live (active: Antigravity (agy))", providerCombo.ToolTip);
                     TextBlock selectedText = FindVisualChildren<TextBlock>(providerCombo)
                         .First(block => block.Text == "Antigravity (agy)");
                     Assert.Equal(Visibility.Visible, selectedText.Visibility);
@@ -521,6 +521,105 @@ public sealed class ModelSwitcherTests
         {
             toasts.Dispose();
         }
+    }
+
+    [Fact]
+    public void Companion_panel_renders_local_model_hint_at_232_256_288_without_overflow_or_new_controls()
+    {
+        RunWithBindingTrace(() =>
+        {
+            var discovery = new FakeLlmModelDiscoveryService
+            {
+                Handler = (provider, _, _) => Task.FromResult(new LlmModelDiscoverySnapshot(
+                    provider,
+                    [],
+                    DateTimeOffset.UtcNow,
+                    FromCache: false,
+                    Stale: false,
+                    Error: "Couldn't reach Local LLM at http://localhost:11434/v1: No connection could be made.")),
+            };
+            var config = new FakeConfigService(SettingsHarness.CreateConfig());
+            ToastService toasts = SettingsHarness.CreateToasts();
+            try
+            {
+                var companion = new CompanionViewModel(
+                    new ImmediateUiDispatcher(),
+                    new FakeProfileDocumentService(),
+                    config: config,
+                    toasts: toasts,
+                    modelDiscovery: discovery,
+                    providerDetector: MultiProviderDetector());
+                companion.ApplySnapshot(LiveTestData.Ready());
+                companion.NavigateTo(CompanionSubView.Session);
+                var panel = new CompanionPanelControl { ViewModel = companion };
+                Layout(panel, 288, 700);
+                int baselineControls = CountVisibleInteractiveControls(panel);
+
+                companion.SelectedProvider = "local";
+                DateTime deadline = DateTime.UtcNow.AddSeconds(2);
+                while (!companion.HasLocalModelHint && DateTime.UtcNow < deadline)
+                {
+                    FlushDispatcher();
+                    Thread.Sleep(10);
+                }
+
+                Assert.True(companion.HasLocalModelHint);
+                Assert.Equal("agy", companion.ActiveProvider);
+                Assert.Equal("agy", companion.SelectedProvider);
+
+                foreach (int width in new[] { 232, 256, 288 })
+                {
+                    Layout(panel, width, 700);
+                    AssertNoHorizontalOverflow(panel, width);
+                    Assert.Contains(
+                        FindVisualChildren<TextBlock>(panel),
+                        block => block.Visibility == Visibility.Visible
+                            && block.Text.Contains("Settings -> AI & Model", StringComparison.Ordinal));
+                    Assert.Equal(baselineControls, CountVisibleInteractiveControls(panel));
+                }
+            }
+            finally
+            {
+                toasts.Dispose();
+            }
+        });
+    }
+
+    private static int CountVisibleInteractiveControls(FrameworkElement root)
+    {
+        int count = 0;
+        foreach (Control control in FindVisualChildren<Control>(root))
+        {
+            if (control is not (Button or TextBox or ComboBox))
+            {
+                continue;
+            }
+
+            DependencyObject? current = control;
+            bool visible = true;
+            while (current is not null)
+            {
+                if (current is UIElement ui && ui.Visibility != Visibility.Visible)
+                {
+                    visible = false;
+                    break;
+                }
+
+                if (ReferenceEquals(current, root))
+                {
+                    break;
+                }
+
+                current = VisualTreeHelper.GetParent(current);
+            }
+
+            if (visible)
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private static void Layout(FrameworkElement element, double width, double height)

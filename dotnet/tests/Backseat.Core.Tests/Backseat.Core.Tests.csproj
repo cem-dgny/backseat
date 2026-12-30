@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Backseat.Core\Backseat.Core.csproj" />
+    <ProjectReference Include="..\..\tools\Backseat.MemoryEval\Backseat.MemoryEval.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

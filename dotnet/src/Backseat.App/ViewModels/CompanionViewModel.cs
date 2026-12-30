@@ -59,6 +59,9 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 {
     public const int MaxFallbackBullets = 4;
 
+    private const string LocalModelUnavailableHint =
+        "No local model is available. Start Ollama or LM Studio, then open Settings -> AI & Model to choose a local model.";
+
     private const int FallbackGearTotal = 17;
     private static readonly Regex UrlRegex = new(
         @"https?://[^\s\)\]>""']+",
@@ -123,16 +126,19 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private ICommand? _compactCommand;
     private int _turnCount;
     private int _maxTurns;
+    private int _autoAtTurns;
     private ContextUsageInfo? _contextUsage;
     private string _activeProvider = LlmProviderCatalog.Agy;
     private string _activeModel = string.Empty;
     private string _activeEffort = string.Empty;
+    private string _localModelHint = string.Empty;
     private string _selectedProvider = LlmProviderCatalog.Agy;
     private string _selectedModel = string.Empty;
     private bool _modelSwitchInFlight;
     private int _modelSwitchVersion;
     private bool _providerSwitchInFlight;
     private int _providerSwitchVersion;
+    private Task _providerSwitchTask = Task.CompletedTask;
     private ActiveBuildStageInfo? _activeBuildStage;
 
     public CompanionViewModel(
@@ -309,6 +315,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
         _modelDiscoverySnapshot = snapshot;
         SyncModelOptions();
+        UpdateLocalModelHint();
         OnPropertyChanged(nameof(ModelOptions));
         OnPropertyChanged(nameof(SelectedModelOption));
         OnPropertyChanged(nameof(ModelSwitcherTooltip));
@@ -501,7 +508,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         CompanionSubView.GameStatus => "Path of Exile 2",
         CompanionSubView.BuildGuide => "Build Guide",
         CompanionSubView.EquippedGear => "Equipped Gear",
-        CompanionSubView.Memory => "Saved Notes",
+        CompanionSubView.Memory => "Memory",
         CompanionSubView.Handoff => "Session Handoff",
         CompanionSubView.TrustedLinks => "Trusted Sites",
         CompanionSubView.PackStatus => !string.IsNullOrWhiteSpace(_packCompanion.OverviewTitle)
@@ -635,11 +642,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 next = _activeProvider;
             }
 
-            if (_providerSwitchInFlight)
-            {
-                return;
-            }
-
             if (string.Equals(next, _activeProvider, StringComparison.Ordinal))
             {
                 if (!string.Equals(_selectedProvider, _activeProvider, StringComparison.Ordinal))
@@ -662,13 +664,15 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             _providerSwitchInFlight = true;
             int version = ++_providerSwitchVersion;
             OnPropertyChanged();
-            _ = SwitchProviderAsync(next, version);
+            _providerSwitchTask = SwitchProviderAsync(next, version);
         }
     }
 
+    internal Task ProviderSwitchCompletion => _providerSwitchTask;
+
     public string ProviderSwitcherTooltip => _activeProvider.Length == 0
-        ? "Switch Copilot provider live"
-        : $"Switch Copilot provider live (active: {LlmModelCatalog.ProviderLabel(_activeProvider)})";
+        ? "Switch Backseat provider live"
+        : $"Switch Backseat provider live (active: {LlmModelCatalog.ProviderLabel(_activeProvider)})";
 
     public string? SelectedModel
     {
@@ -769,8 +773,12 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     }
 
     public string ModelSwitcherTooltip => _activeModel.Length == 0
-        ? "Switch Copilot model live"
-        : $"{LlmModelCatalog.LabelFor(_activeModel, _modelDiscoverySnapshot)} \u00b7 effort: {LlmModelCatalog.EffortLabel(_activeEffort)}";
+        ? "Switch Backseat model live"
+        : $"{LlmModelCatalog.LabelFor(_activeProvider, _activeModel, _modelDiscoverySnapshot)} \u00b7 effort: {LlmModelCatalog.EffortLabel(_activeEffort)}";
+
+    public string LocalModelHint => _localModelHint;
+
+    public bool HasLocalModelHint => !string.IsNullOrWhiteSpace(_localModelHint);
 
     public string ActiveProfileKey
     {
@@ -851,9 +859,17 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         ? "Your active leveling or endgame guide that Backseat checks before giving build advice."
         : "Strategy notes that Backseat checks before answering questions about your plan.";
 
+    public string BuildGuideActionLabel => _isPoe2Profile
+        ? "Open full guide"
+        : "Open profile notes";
+
+    public string BuildGuideActionToolTip => _isPoe2Profile
+        ? "Open Build Guide"
+        : "Open profile notes";
+
     public string BuildEmptyText => _isPoe2Profile
         ? "No build notes in this profile. Open Build Guide to add notes."
-        : "Strategy notes are not saved in this profile yet. Open Build Guide to add notes.";
+        : "Strategy notes are not saved in this profile yet. Open profile notes to add notes.";
 
     public string BuildLoadingText => "Loading build notes...";
 
@@ -885,7 +901,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 ? $"{TurnCount}/{MaxTurns}"
                 : TurnCount.ToString(CultureInfo.InvariantCulture);
             string model = _activeModel.Length > 0
-                ? LlmModelCatalog.LabelFor(_activeModel, _modelDiscoverySnapshot)
+                ? LlmModelCatalog.LabelFor(_activeProvider, _activeModel, _modelDiscoverySnapshot)
                 : LlmModelCatalog.ProviderLabel(_activeProvider);
             return model.Length > 0 ? $"{turns} \u00b7 {model}" : turns;
         }
@@ -1151,6 +1167,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsPoe2Profile));
             OnPropertyChanged(nameof(BuildGuideIntroText));
             OnPropertyChanged(nameof(BuildGuideRowTooltip));
+            OnPropertyChanged(nameof(BuildGuideActionLabel));
+            OnPropertyChanged(nameof(BuildGuideActionToolTip));
             OnPropertyChanged(nameof(BuildEmptyText));
         }
 
@@ -1199,6 +1217,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(_activeProvider);
 
         SyncModelOptions();
+        UpdateLocalModelHint();
 
         if (!_modelSwitchInFlight)
         {
@@ -1312,14 +1331,41 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         // Defer out of the TwoWay binding setter so a synchronous PatchAsync failure
         // can roll back the ComboBox target after the binding update completes.
         await Task.Yield();
+        string previousProvider = _activeProvider;
+        string previousModel = _activeModel;
+        string previousEffort = _activeEffort;
+        string previousBaseUrl = string.Empty;
+        bool baseUrlPatched = false;
         try
         {
+            SetLocalModelHint(string.Empty);
             string model = LlmProviderCatalog.ResolveModelAfterProviderSwitch(
-                _activeProvider,
+                previousProvider,
                 provider,
-                _activeModel,
+                previousModel,
                 keepCustomModel: false);
-            string effort = LlmProviderCatalog.ResolveEffortAfterModelSwitch(provider, model, _activeEffort);
+            string effort = LlmProviderCatalog.ResolveEffortAfterModelSwitch(provider, model, previousEffort);
+            bool targetLocal = LlmProviderCatalog.IsLocalProvider(provider);
+            string? apiBaseUrlPatch = null;
+            if (_config is not null)
+            {
+                string currentBase = (_config.GetView().Llm.ApiBaseUrl ?? string.Empty).Trim();
+                previousBaseUrl = currentBase;
+                if (targetLocal)
+                {
+                    if (currentBase.Length == 0 || !LlmModelCatalog.IsLocalLoopbackBaseUrl(currentBase))
+                    {
+                        apiBaseUrlPatch = LlmProviderCatalog.LocalDefaultBaseEndpoint;
+                        baseUrlPatched = true;
+                    }
+                }
+                else if (LlmModelCatalog.IsLocalLoopbackBaseUrl(currentBase))
+                {
+                    apiBaseUrlPatch = string.Empty;
+                    baseUrlPatched = true;
+                }
+            }
+
             ConfigPatchResult result = await _config!.PatchAsync(new ConfigPatch
             {
                 Llm = new LlmConfigPatch
@@ -1327,6 +1373,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                     Provider = provider,
                     Model = model,
                     Effort = effort,
+                    ApiBaseUrl = apiBaseUrlPatch,
                 },
             }).ConfigureAwait(true);
             if (version != _providerSwitchVersion)
@@ -1335,26 +1382,26 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             }
 
             string nextProvider = LlmProviderCatalog.NormalizeKey(result.Config.Llm.Provider);
-            _activeProvider = LlmProviderCatalog.IsKnown(nextProvider)
-                ? nextProvider
-                : provider;
-            _activeModel = (result.Config.Llm.Model ?? string.Empty).Trim();
-            _activeEffort = (result.Config.Llm.Effort ?? string.Empty).Trim().ToLowerInvariant();
-            _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(_activeProvider);
-            SyncModelOptions();
-            _selectedProvider = _activeProvider;
-            _selectedModel = _activeModel;
-            OnPropertyChanged(nameof(ActiveProvider));
-            OnPropertyChanged(nameof(SelectedProvider));
-            OnPropertyChanged(nameof(ShowProviderSwitcher));
-            OnPropertyChanged(nameof(ProviderSwitcherTooltip));
-            OnPropertyChanged(nameof(ActiveModel));
-            OnPropertyChanged(nameof(ActiveEffort));
-            OnPropertyChanged(nameof(SelectedModel));
-            OnPropertyChanged(nameof(SelectedModelOption));
-            OnPropertyChanged(nameof(ModelOptions));
-            OnPropertyChanged(nameof(ModelSwitcherTooltip));
-            OnPropertyChanged(nameof(SessionRowValueText));
+            if (!LlmProviderCatalog.IsKnown(nextProvider))
+            {
+                nextProvider = provider;
+            }
+
+            string nextModel = (result.Config.Llm.Model ?? string.Empty).Trim();
+            string nextEffort = (result.Config.Llm.Effort ?? string.Empty).Trim().ToLowerInvariant();
+            ApplyProviderSelectionState(nextProvider, nextModel, nextEffort);
+            if (targetLocal)
+            {
+                await ResolveLocalModelAfterProviderSwitchAsync(
+                    nextProvider,
+                    nextModel,
+                    nextEffort,
+                    version,
+                    previousProvider,
+                    previousModel,
+                    previousEffort,
+                    baseUrlPatched ? previousBaseUrl : null).ConfigureAwait(true);
+            }
         }
         catch (Exception ex)
         {
@@ -1379,6 +1426,233 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(ProviderSwitcherTooltip));
             }
         }
+    }
+
+    private async Task ResolveLocalModelAfterProviderSwitchAsync(
+        string localProvider,
+        string currentModel,
+        string currentEffort,
+        int version,
+        string previousProvider,
+        string previousModel,
+        string previousEffort,
+        string? restoreBaseUrl)
+    {
+        LlmModelDiscoverySnapshot? snapshot = null;
+        if (_modelDiscovery is not null)
+        {
+            try
+            {
+                snapshot = await _modelDiscovery
+                    .RefreshAsync(LlmProviderCatalog.Local, forceRefresh: true, CancellationToken.None)
+                    .ConfigureAwait(true);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Trace.TraceWarning($"Local model discovery failed during provider switch: {ex.Message}");
+                snapshot = null;
+            }
+        }
+
+        if (_disposed || version != _providerSwitchVersion)
+        {
+            return;
+        }
+
+        string current = (currentModel ?? string.Empty).Trim();
+        string discovered = snapshot?.Models
+            .Select(static candidate => (candidate?.Id ?? string.Empty).Trim())
+            .FirstOrDefault(static id => id.Length > 0)
+            ?? string.Empty;
+        bool currentValid = current.Length > 0
+            && (snapshot is null
+                || (snapshot.Models is { Count: > 0 }
+                    && snapshot.Models.Any(candidate => string.Equals(
+                        (candidate?.Id ?? string.Empty).Trim(),
+                        current,
+                        StringComparison.Ordinal))));
+        string chosen = currentValid ? current : discovered;
+
+        if (chosen.Length == 0)
+        {
+            await RollBackLocalProviderAsync(
+                version,
+                previousProvider,
+                previousModel,
+                previousEffort,
+                restoreBaseUrl).ConfigureAwait(true);
+            return;
+        }
+
+        if (snapshot is not null)
+        {
+            _modelDiscoverySnapshot = snapshot;
+        }
+
+        if (!string.Equals(chosen, current, StringComparison.Ordinal))
+        {
+            try
+            {
+                ConfigPatchResult modelResult = await _config!.PatchAsync(new ConfigPatch
+                {
+                    Llm = new LlmConfigPatch { Model = chosen },
+                }).ConfigureAwait(true);
+                if (_disposed || version != _providerSwitchVersion)
+                {
+                    return;
+                }
+
+                string finalProvider = LlmProviderCatalog.NormalizeKey(modelResult.Config.Llm.Provider);
+                if (!LlmProviderCatalog.IsKnown(finalProvider))
+                {
+                    finalProvider = localProvider;
+                }
+
+                ApplyProviderSelectionState(
+                    finalProvider,
+                    (modelResult.Config.Llm.Model ?? chosen).Trim(),
+                    (modelResult.Config.Llm.Effort ?? currentEffort).Trim().ToLowerInvariant());
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (_disposed || version != _providerSwitchVersion)
+                {
+                    return;
+                }
+
+                Trace.TraceWarning($"Local model selection failed: {ex.Message}");
+                await RollBackLocalProviderAsync(
+                    version,
+                    previousProvider,
+                    previousModel,
+                    previousEffort,
+                    restoreBaseUrl).ConfigureAwait(true);
+                return;
+            }
+        }
+        else
+        {
+            _modelDiscoverySnapshot = snapshot ?? ResolveModelDiscoverySnapshot(localProvider);
+            ApplyProviderSelectionState(localProvider, chosen, currentEffort);
+        }
+
+        if (_disposed || version != _providerSwitchVersion)
+        {
+            return;
+        }
+
+        SetLocalModelHint(string.Empty);
+    }
+
+    private async Task RollBackLocalProviderAsync(
+        int version,
+        string previousProvider,
+        string previousModel,
+        string previousEffort,
+        string? restoreBaseUrl)
+    {
+        if (_config is null)
+        {
+            return;
+        }
+
+        try
+        {
+            ConfigPatchResult rollback = await _config.PatchAsync(new ConfigPatch
+            {
+                Llm = new LlmConfigPatch
+                {
+                    Provider = previousProvider,
+                    Model = previousModel,
+                    Effort = previousEffort,
+                    ApiBaseUrl = restoreBaseUrl,
+                },
+            }).ConfigureAwait(true);
+            if (_disposed || version != _providerSwitchVersion)
+            {
+                return;
+            }
+
+            string backProvider = LlmProviderCatalog.NormalizeKey(rollback.Config.Llm.Provider);
+            if (!LlmProviderCatalog.IsKnown(backProvider))
+            {
+                backProvider = previousProvider;
+            }
+
+            ApplyProviderSelectionState(
+                backProvider,
+                (rollback.Config.Llm.Model ?? previousModel).Trim(),
+                (rollback.Config.Llm.Effort ?? previousEffort).Trim().ToLowerInvariant());
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (_disposed || version != _providerSwitchVersion)
+            {
+                return;
+            }
+
+            Trace.TraceWarning($"Local provider rollback failed: {ex.Message}");
+            ApplyProviderSelectionState(previousProvider, previousModel, previousEffort);
+        }
+
+        if (_disposed || version != _providerSwitchVersion)
+        {
+            return;
+        }
+
+        SetLocalModelHint(LocalModelUnavailableHint);
+    }
+
+    private void ApplyProviderSelectionState(string provider, string model, string effort)
+    {
+        _activeProvider = provider;
+        _activeModel = (model ?? string.Empty).Trim();
+        _activeEffort = (effort ?? string.Empty).Trim().ToLowerInvariant();
+        _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(_activeProvider);
+        SyncModelOptions();
+        UpdateLocalModelHint();
+        _selectedProvider = _activeProvider;
+        _selectedModel = _activeModel;
+        OnPropertyChanged(nameof(ActiveProvider));
+        OnPropertyChanged(nameof(SelectedProvider));
+        OnPropertyChanged(nameof(ShowProviderSwitcher));
+        OnPropertyChanged(nameof(ProviderSwitcherTooltip));
+        OnPropertyChanged(nameof(ActiveModel));
+        OnPropertyChanged(nameof(ActiveEffort));
+        OnPropertyChanged(nameof(SelectedModel));
+        OnPropertyChanged(nameof(SelectedModelOption));
+        OnPropertyChanged(nameof(ModelOptions));
+        OnPropertyChanged(nameof(ModelSwitcherTooltip));
+        OnPropertyChanged(nameof(SessionRowValueText));
+    }
+
+    private void SetLocalModelHint(string text)
+    {
+        string next = (text ?? string.Empty).Trim();
+        if (string.Equals(_localModelHint, next, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _localModelHint = next;
+        OnPropertyChanged(nameof(LocalModelHint));
+        OnPropertyChanged(nameof(HasLocalModelHint));
+    }
+
+    private void UpdateLocalModelHint()
+    {
+        if (!LlmProviderCatalog.IsLocalProvider(_activeProvider))
+        {
+            SetLocalModelHint(string.Empty);
+            return;
+        }
+
+        LlmModelDiscoverySnapshot? snapshot = _modelDiscoverySnapshot
+            ?? _modelDiscovery?.GetCached(LlmProviderCatalog.Local);
+        bool unavailable = snapshot is null
+            || snapshot.Models is not { Count: > 0 }
+            || !string.IsNullOrWhiteSpace(snapshot.Error);
+        SetLocalModelHint(unavailable ? LocalModelUnavailableHint : string.Empty);
     }
 
     private async Task SwitchModelAsync(string model, int version)
@@ -1458,6 +1732,19 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(SessionTurnsText));
                 OnPropertyChanged(nameof(SessionRowValueText));
+                OnPropertyChanged(nameof(SessionIntroText));
+            }
+        }
+    }
+
+    public int AutoAtTurns
+    {
+        get => _autoAtTurns;
+        private set
+        {
+            if (SetProperty(ref _autoAtTurns, value))
+            {
+                OnPropertyChanged(nameof(SessionIntroText));
             }
         }
     }
@@ -1476,6 +1763,12 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     public string SessionTurnsText => MaxTurns > 0 ? $"{TurnCount} / {MaxTurns} turns" : $"{TurnCount} turns";
 
+    public string SessionIntroText => AutoAtTurns > 0
+        ? $"Your active chat with Backseat. After {AutoAtTurns} turns (or when you click Compact), Backseat summarizes older messages so replies stay fast."
+        : MaxTurns > 0
+            ? $"Your active chat with Backseat. After {MaxTurns} turns, Backseat starts a fresh chat. You can also click Compact to summarize manually."
+            : "Your active chat with Backseat. Start a fresh chat anytime, or click Compact to summarize older messages.";
+
     public bool HasContextUsage => ContextUsage is not null;
 
     public string ContextUsageText => ContextUsageFormatter.FormatCompanion(ContextUsage);
@@ -1492,6 +1785,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     {
         TurnCount = snapshot.TurnCount;
         MaxTurns = snapshot.MaxTurns;
+        AutoAtTurns = snapshot.Compaction?.AutoAtTurns ?? 0;
         ContextUsage = snapshot.ContextUsage;
     }
 

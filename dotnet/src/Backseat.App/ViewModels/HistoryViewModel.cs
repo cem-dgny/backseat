@@ -198,7 +198,7 @@ public sealed class HistoryEntryViewModel : ObservableObject
         return origin switch
         {
             MemoryOrigin.Agent => "Backseat in chat",
-            MemoryOrigin.Ui => "You, Character view",
+            MemoryOrigin.Ui => "You, Backseat",
             MemoryOrigin.Hotkey => "Ctrl+Shift+G",
             MemoryOrigin.Cli => "Command line",
             MemoryOrigin.Undo => "Undo",

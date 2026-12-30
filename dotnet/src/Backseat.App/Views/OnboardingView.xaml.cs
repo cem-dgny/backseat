@@ -70,6 +70,14 @@ public partial class OnboardingView : UserControl
         await SubmitApiKeyAsync().ConfigureAwait(true);
     }
 
+    private async void OnTestLocalServerClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is OnboardingViewModel vm)
+        {
+            await vm.TestAndConnectLocalServerAsync().ConfigureAwait(true);
+        }
+    }
+
     private async void OnApiKeyPasswordBoxKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)

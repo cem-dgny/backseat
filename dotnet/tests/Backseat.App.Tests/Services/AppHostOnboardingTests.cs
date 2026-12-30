@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
@@ -152,7 +153,7 @@ memory_schema = "generic"
             Assert.True(await onboarding.GameStep.ImportGuideFileAsync(localGuidePath));
             Assert.Contains(
                 host.Guides.List("poe2"),
-                guide => string.Equals(guide.Source, localGuidePath, StringComparison.Ordinal));
+                guide => string.Equals(guide.Source, "Imported file", StringComparison.Ordinal));
             onboarding.GameStep.MobalyticsUrl = mobalyticsUrl;
             Assert.True(await onboarding.GameStep.DownloadMobalyticsAsync());
             Assert.Equal(mobalyticsUrl, Assert.Single(fx.Fetcher.RequestedUrls));
@@ -294,6 +295,49 @@ memory_schema = "generic"
             UiWindowState state = host.WindowStateStore.Load().State;
             Assert.True(state.OnboardingCompleted);
             Assert.Equal(2, state.OnboardingVersion);
+        }
+        finally
+        {
+            await host.ShutdownAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Local_llm_onboarding_tests_server_persists_loopback_url_and_first_model()
+    {
+        using var fx = new OnboardingFixture();
+        fx.Handler.Responder = request =>
+        {
+            Assert.Equal("http://localhost:1234/v1/models", request.RequestUri!.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"data\":[{\"id\":\"llama3.2:latest\"},{\"id\":\"qwen2.5vl:7b\"}]}",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+        };
+        AppHost host = CreateHost(fx, freshOnboarding: true);
+        try
+        {
+            OnboardingViewModel onboarding = host.Onboarding;
+            onboarding.OpenLocalLlmPath();
+            onboarding.SelectedLocalPreset = LlmModelCatalog.LocalPresetLmStudio;
+            Assert.Equal(LlmProviderCatalog.LocalStudioBaseEndpoint, onboarding.LocalBaseUrl);
+
+            Assert.True(await onboarding.TestAndConnectLocalServerAsync());
+
+            Assert.Equal(OnboardingStep.Connected, onboarding.CurrentStep);
+            Assert.Equal("Connected to Local LLM", onboarding.ConnectedTitle);
+            Assert.Equal(LlmProviderCatalog.Local, onboarding.SelectedProviderKey);
+            Assert.Equal("llama3.2:latest", onboarding.SelectedModel);
+            Assert.Equal(LlmProviderCatalog.LocalStudioBaseEndpoint, onboarding.SelectedLocalBaseUrl);
+            Assert.Equal(LlmProviderCatalog.Local, host.Config.Llm.Provider);
+            Assert.Equal("llama3.2:latest", host.Config.Llm.Model);
+            Assert.Equal(LlmProviderCatalog.LocalStudioBaseEndpoint, host.Config.Llm.ApiBaseUrl);
+            Assert.Contains("Local LLM", onboarding.LaunchSummaryText, StringComparison.Ordinal);
+            Assert.Contains("llama3.2:latest", onboarding.LaunchSummaryText, StringComparison.Ordinal);
+            Assert.DoesNotContain(EmDash, onboarding.LaunchSummaryText);
         }
         finally
         {
@@ -665,10 +709,17 @@ memory_schema = "generic"
 
     private sealed class FakeApiHttpHandler : HttpMessageHandler
     {
+        public Func<HttpRequestMessage, HttpResponseMessage>? Responder { get; set; }
+
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
+            if (Responder is not null)
+            {
+                return Task.FromResult(Responder(request));
+            }
+
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
             {
                 Content = new StringContent("{}", Encoding.UTF8, "application/json"),

@@ -32,6 +32,7 @@ public partial class SettingsView : UserControl
         ModelCombo.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(OnModelFilterTextChanged));
         ModelCombo.DropDownClosed += OnModelFilterDropDownClosed;
         ModelCombo.LostKeyboardFocus += OnModelComboLostKeyboardFocus;
+        ApiKeyPasswordBox.PasswordChanged += OnApiKeyPasswordChanged;
         LostKeyboardFocus += OnLostKeyboardFocus;
         SizeChanged += OnSizeChanged;
     }
@@ -51,6 +52,7 @@ public partial class SettingsView : UserControl
         AttachWindow();
         AttachViewModel(DataContext as SettingsViewModel);
         UpdateResponsiveRows(ActualWidth);
+        UpdateApiKeyPlaceholder();
         UpdateMarkerPosition();
         UpdateSpeechMarkerPosition();
         if (DataContext is SettingsViewModel viewModel && viewModel.HasPendingProfilesScroll)
@@ -122,6 +124,7 @@ public partial class SettingsView : UserControl
         AttachViewModel(e.NewValue as SettingsViewModel);
         _modelFilterQuery = null;
         RefreshModelFilter();
+        UpdateApiKeyPlaceholder();
         UpdateMarkerPosition();
         UpdateSpeechMarkerPosition();
 
@@ -160,11 +163,33 @@ public partial class SettingsView : UserControl
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.Invoke(ApiKeyPasswordBox.Clear);
+            Dispatcher.Invoke(() =>
+            {
+                ApiKeyPasswordBox.Clear();
+                UpdateApiKeyPlaceholder();
+            });
             return;
         }
 
         ApiKeyPasswordBox.Clear();
+        UpdateApiKeyPlaceholder();
+    }
+
+    private void OnApiKeyPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        UpdateApiKeyPlaceholder();
+    }
+
+    private void UpdateApiKeyPlaceholder()
+    {
+        if (ApiKeyPlaceholderText is null || ApiKeyPasswordBox is null)
+        {
+            return;
+        }
+
+        bool show = _viewModel is { IsLocalProvider: true }
+            && ApiKeyPasswordBox.Password.Length == 0;
+        ApiKeyPlaceholderText.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnSaveApiKeyClick(object sender, RoutedEventArgs e)
@@ -205,6 +230,14 @@ public partial class SettingsView : UserControl
             UpdateMarkerPosition();
             UpdateSpeechMarkerPosition();
             return;
+        }
+
+        if (e.PropertyName is nameof(SettingsViewModel.IsLocalProvider)
+            or nameof(SettingsViewModel.ApiKeyPlaceholder)
+            or null
+            or "")
+        {
+            UpdateApiKeyPlaceholder();
         }
 
         if (e.PropertyName is nameof(SettingsViewModel.SilenceThresholdMarkerFraction)
@@ -256,6 +289,8 @@ public partial class SettingsView : UserControl
         CodexAccountRow.IsCompactStacked = stacked;
         GeminiSearchGroundingRow.IsCompactStacked = stacked;
         ApiBaseUrlRow.IsCompactStacked = stacked;
+        LocalPresetRow.IsCompactStacked = stacked;
+        LocalServerUrlRow.IsCompactStacked = stacked;
         EffortRow.IsCompactStacked = stacked;
         MaxTurnsRow.IsCompactStacked = stacked;
         IdleResetRow.IsCompactStacked = stacked;

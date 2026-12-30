@@ -395,7 +395,7 @@ memory_schema = "generic"
             string profilesDeny = $"write_file({NormalizeToolPath(Path.Combine(temp.Root, "profiles"))})";
             string memoryDeny = $"write_file({NormalizeToolPath(Path.Combine(temp.Root, "profiles", "memory"))})";
 
-            foreach (string provider in new[] { "agy", "claude", "codex", "omp" })
+            foreach (string provider in new[] { "agy", "claude", "codex", "pi" })
             {
                 ILlmBackend backend = factory(provider);
                 created.Add(backend);

@@ -114,6 +114,10 @@ public static class ThemePaletteService
             ["RarityUniqueAccent"] = Parse("#cf7d46"),
             ["FlaskLife"] = Parse("#d95353"),
             ["FlaskMana"] = Parse("#4b8bf5"),
+
+            // Warm gold semantic pair for Ascendancy accents
+            ["AscendancyAccent"] = Parse("#e8be6c"),
+            ["AscendancyTint"] = Parse("#26e8be6c"),
         });
 
     private static readonly IReadOnlyDictionary<string, Color> ObsidianAzurePalette =
@@ -182,6 +186,10 @@ public static class ThemePaletteService
             ["RarityUniqueAccent"] = Parse("#d4824b"),
             ["FlaskLife"] = Parse("#de5b5b"),
             ["FlaskMana"] = Parse("#5694f7"),
+
+            // Warm gold semantic pair for Ascendancy accents
+            ["AscendancyAccent"] = Parse("#efd08a"),
+            ["AscendancyTint"] = Parse("#26efd08a"),
         });
 
     private static readonly ConditionalWeakTable<ResourceDictionary, ThemePaletteState> ScopedStates = new();

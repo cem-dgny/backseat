@@ -4,6 +4,7 @@ public enum LlmProviderKind
 {
     Cli,
     HttpApi,
+    Local,
 }
 
 public enum LlmProviderId
@@ -11,10 +12,11 @@ public enum LlmProviderId
     Agy,
     Claude,
     Codex,
-    Omp,
+    Pi,
     Gemini,
     OpenAi,
     OpenRouter,
+    Local,
 }
 
 public sealed record LlmModelOption(string Value, string Label)
@@ -39,20 +41,27 @@ public static class LlmProviderCatalog
     public const string Agy = "agy";
     public const string Claude = "claude";
     public const string Codex = "codex";
-    public const string Omp = "omp";
+    public const string Pi = "pi";
     public const string Gemini = "gemini";
     public const string OpenAi = "openai";
     public const string OpenRouter = "openrouter";
+    public const string Local = "local";
+    public const string LegacyOmp = "omp";
+    public const string ProviderListText =
+        "agy, claude, codex, pi, gemini, openai, openrouter, local";
     public const string AgyDefaultModel = "gemini-4-neon-low";
     public const string ClaudeDefaultModel = "sonnet";
-    public const string CodexDefaultModel = "gpt-5.4";
-    public const string OmpDefaultModel = "opencode-go/deepseek-v4.1-flash";
+    public const string CodexDefaultModel = "";
+    public const string PiDefaultModel = "opencode-go/deepseek-v4.1-flash";
     public const string GeminiDefaultModel = "gemini-2.5-flash";
     public const string OpenAiDefaultModel = "gpt-5.4-mini";
     public const string OpenRouterDefaultModel = "google/gemini-2.5-flash";
+    public const string LocalDefaultModel = "";
     public const string GeminiBaseEndpoint = "https://generativelanguage.googleapis.com/v1beta";
     public const string OpenAiBaseEndpoint = "https://api.openai.com/v1";
     public const string OpenRouterBaseEndpoint = "https://openrouter.ai/api/v1";
+    public const string LocalDefaultBaseEndpoint = "http://localhost:11434/v1";
+    public const string LocalStudioBaseEndpoint = "http://localhost:1234/v1";
     public const string OpenRouterReferer = "https://github.com/cem-dgny/backseat";
     public const string OpenRouterTitle = "Backseat";
     public const string EffortChoices = "none, low, medium, high, xhigh, max";
@@ -108,17 +117,16 @@ public static class LlmProviderCatalog
             "codex",
             CodexDefaultModel,
             [
-                new LlmModelOption("gpt-5.4", "GPT-5.4"),
-                new LlmModelOption("gpt-5.4-mini", "GPT-5.4 Mini"),
-                new LlmModelOption("gpt-5.3-codex", "GPT-5.3 Codex"),
-                new LlmModelOption("gpt-5.5", "GPT-5.5"),
+                new LlmModelOption("gpt-6.3-astra", "GPT-6.3 Astra"),
+                new LlmModelOption("gpt-6-luna", "GPT-6 Luna"),
+                new LlmModelOption("gpt-5.6-luna", "GPT-5.6 Luna"),
             ]),
         new LlmProviderProfile(
-            LlmProviderId.Omp,
-            Omp,
-            "Oh My Pi (omp)",
-            "omp",
-            OmpDefaultModel,
+            LlmProviderId.Pi,
+            Pi,
+            "pi",
+            "pi",
+            PiDefaultModel,
             [
                 new LlmModelOption("opencode-go/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"),
                 new LlmModelOption("opencode-go/glm-5.4", "GLM-5.4"),
@@ -170,6 +178,16 @@ public static class LlmProviderCatalog
             LlmProviderKind.HttpApi,
             RequiresApiKey: true,
             BaseEndpoint: OpenRouterBaseEndpoint),
+        new LlmProviderProfile(
+            LlmProviderId.Local,
+            Local,
+            "Local LLM (Ollama / LM Studio)",
+            "",
+            LocalDefaultModel,
+            [],
+            LlmProviderKind.Local,
+            RequiresApiKey: false,
+            BaseEndpoint: LocalDefaultBaseEndpoint),
     ];
 
     public static IReadOnlyList<LlmProviderProfile> CliProviders { get; } =
@@ -205,6 +223,17 @@ public static class LlmProviderCatalog
         return TryGetProfile(raw, out LlmProviderProfile? profile) && profile.RequiresApiKey;
     }
 
+    public static bool IsLocalProvider(string? raw)
+    {
+        return TryGetProfile(raw, out LlmProviderProfile? profile)
+            && profile.Kind == LlmProviderKind.Local;
+    }
+
+    public static bool IsApiKeyOptionalFor(string? raw)
+    {
+        return TryGetProfile(raw, out LlmProviderProfile? profile) && !profile.RequiresApiKey;
+    }
+
     public static string NormalizeKey(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -212,7 +241,13 @@ public static class LlmProviderCatalog
             return DefaultProviderKey;
         }
 
-        return raw.Trim().ToLowerInvariant();
+        string normalized = raw.Trim().ToLowerInvariant();
+        if (string.Equals(normalized, LegacyOmp, StringComparison.Ordinal))
+        {
+            return Pi;
+        }
+
+        return normalized;
     }
 
     public static LlmProviderId ParseId(string? raw) => ProfileFor(raw).Id;
@@ -282,20 +317,22 @@ public static class LlmProviderCatalog
         string? currentModel,
         bool keepCustomModel)
     {
-        _ = previousProviderKey;
         string model = (currentModel ?? string.Empty).Trim();
-        string nextDefault = DefaultModelFor(nextProviderKey);
+        string previous = NormalizeKey(previousProviderKey);
+        string next = NormalizeKey(nextProviderKey);
+        string nextDefault = DefaultModelFor(next);
         if (model.Length == 0)
         {
             return nextDefault;
         }
 
-        if (IsCuratedModel(nextProviderKey, model))
+        if (IsCuratedModel(next, model))
         {
             return model;
         }
 
-        if (keepCustomModel && !IsCuratedForAnyProvider(model))
+        bool leavingLocalForRemote = previous == Local && next != Local;
+        if (keepCustomModel && !leavingLocalForRemote && !IsCuratedForAnyProvider(model))
         {
             return model;
         }
@@ -342,10 +379,10 @@ public static class LlmProviderCatalog
             return false;
         }
 
-        string key = raw.Trim();
+        string key = NormalizeKey(raw);
         foreach (LlmProviderProfile candidate in Providers)
         {
-            if (string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(candidate.Key, key, StringComparison.Ordinal))
             {
                 profile = candidate;
                 return true;

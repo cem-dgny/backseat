@@ -85,7 +85,7 @@
                                      VerticalAlignment="Center"
                                      Margin="0,0,12,0" />
                     <TextBlock Grid.Column="1"
-                               Text="Character"
+                               Text="My Build"
                                FontFamily="{StaticResource FontDisplay}"
                                FontSize="{StaticResource FsLg}"
                                FontWeight="SemiBold"
@@ -224,11 +224,8 @@
                         <Grid Visibility="{Binding IsGearTabActive, Converter={StaticResource BoolToVisibilityConverter}}">
                             <character:GearTabControl DataContext="{Binding Gear}" />
                         </Grid>
-                        <Grid Visibility="{Binding IsSkillsTabActive, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <character:SkillsTabControl />
-                        </Grid>
-                        <Grid Visibility="{Binding IsPassivesTabActive, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <character:PassivesTabControl />
+                        <Grid Visibility="{Binding IsMyBuildTabActive, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <character:MyBuildTabControl />
                         </Grid>
                         <Grid Visibility="{Binding IsLoadoutTabActive, Converter={StaticResource BoolToVisibilityConverter}}">
                             <character:LoadoutTabControl />

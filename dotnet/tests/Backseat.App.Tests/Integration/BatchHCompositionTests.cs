@@ -448,7 +448,7 @@ Item Level: 68
             GameProfile poe2Profile = host.Config.Profiles["poe2"];
             GameProfile generalProfile = host.Config.Profiles["general"];
 
-            foreach (string provider in new[] { "agy", "claude", "codex", "omp" })
+            foreach (string provider in new[] { "agy", "claude", "codex", "pi" })
             {
                 ILlmBackend backend = factory(provider);
                 created.Add(backend);
@@ -536,7 +536,7 @@ Item Level: 68
             SwitchableLlmBackend switchable = Assert.IsType<SwitchableLlmBackend>(host.LlmBackend);
             Func<string, ILlmBackend> factory = GetBackendFactory(switchable);
             GameProfile poe2Profile = host.Config.Profiles["poe2"];
-            foreach (string provider in new[] { "agy", "claude", "codex", "omp" })
+            foreach (string provider in new[] { "agy", "claude", "codex", "pi" })
             {
                 ILlmBackend backend = factory(provider);
                 created.Add(backend);

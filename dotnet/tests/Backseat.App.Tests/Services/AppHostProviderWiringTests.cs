@@ -143,13 +143,18 @@ memory_schema = "generic"
                 codexBackend.Workdir);
             Assert.IsType<CliSessionSetup>(ReadPrivateField(codexBackend, "_sessionSetup"));
 
-            ILlmBackend omp = factory("omp");
-            created.Add(omp);
-            OmpCliBackend ompBackend = Assert.IsType<OmpCliBackend>(omp);
+            ILlmBackend pi = factory("pi");
+            created.Add(pi);
+            PiCliBackend piBackend = Assert.IsType<PiCliBackend>(pi);
             Assert.Equal(
-                Path.GetFullPath(Path.Combine(host.SessionWorkdir, "omp")),
-                ompBackend.Workdir);
-            Assert.IsType<CliSessionSetup>(ReadPrivateField(ompBackend, "_sessionSetup"));
+                Path.GetFullPath(Path.Combine(host.SessionWorkdir, "pi")),
+                piBackend.Workdir);
+            Assert.IsType<CliSessionSetup>(ReadPrivateField(piBackend, "_sessionSetup"));
+
+            ILlmBackend local = factory("local");
+            created.Add(local);
+            OpenAiCompatibleBackend localBackend = Assert.IsType<OpenAiCompatibleBackend>(local);
+            Assert.Equal("local", localBackend.ProviderKey);
         }
         finally
         {

@@ -568,6 +568,62 @@ public sealed class SchemaTests
     }
 
     [Fact]
+    public void Apply_ops_generic_character_accepts_class_ascendancy_and_level()
+    {
+        JsonObject state = MemSchema.InitialState("generic", "last_epoch");
+        IReadOnlyList<JsonObject> ops = MemSchema.ValidateOpsPayload(
+            Parse(
+                """
+                {
+                  "op": "character.set",
+                  "class": "Void Knight Sentinel",
+                  "ascendancy": "Void Knight",
+                  "level": 34
+                }
+                """),
+            "generic");
+
+        OpApplyResult applied = MemSchema.ApplyOps(state, ops, "generic", Now);
+
+        Assert.Equal("Void Knight Sentinel", Str(applied.State["character"], "class"));
+        Assert.Equal("Void Knight", Str(applied.State["character"], "ascendancy"));
+        Assert.Equal(34, IntValue(applied.State["character"], "level"));
+        string rendered = MemoryRender.RenderCharacterMemory(applied.State);
+        Assert.Contains("Void Knight Sentinel", rendered, StringComparison.Ordinal);
+        Assert.Contains("level 34", rendered, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Apply_ops_text_add_supports_explicit_unique_ids()
+    {
+        JsonObject state = MemSchema.InitialState("generic", "general");
+        IReadOnlyList<JsonObject> ops = MemSchema.ValidateOpsPayload(
+            Parse(
+                """
+                {
+                  "ops": [
+                    {"op": "goals.add", "id": " g-custom ", "text": "Clear Act 2"},
+                    {"op": "notes.add", "id": "n-custom", "text": "Keep flasks topped up"}
+                  ]
+                }
+                """),
+            "generic");
+
+        OpApplyResult applied = MemSchema.ApplyOps(state, ops, "generic", Now);
+
+        Assert.Equal("g-custom", Str(applied.State["goals"]!.AsArray()[0], "id"));
+        Assert.Equal("n-custom", Str(applied.State["notes"]!.AsArray()[0], "id"));
+
+        IReadOnlyList<JsonObject> duplicate = MemSchema.ValidateOpsPayload(
+            Parse("""{"op":"goals.add","id":"g-custom","text":"Another goal"}"""),
+            "generic");
+        MemoryOpError error = Assert.Throws<MemoryOpError>(() =>
+            MemSchema.ApplyOps(applied.State, duplicate, "generic", Now));
+        Assert.Equal(MemoryErrorCodes.ValidationError, error.Code);
+        Assert.Contains("already exists", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Apply_ops_enforces_goal_capacity_limits()
     {
         JsonObject state = MemSchema.InitialState("generic", "general");

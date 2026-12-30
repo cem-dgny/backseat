@@ -1,4 +1,6 @@
+using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
+using Backseat.Core.Security;
 using Xunit;
 
 namespace Backseat.Core.Tests.Llm;
@@ -47,7 +49,7 @@ public sealed class LlmModelDiscoveryServiceTests
         TimeSpan? commandTimeout = null,
         Func<string, string?>? resolveBinary = null)
     {
-        resolveBinary ??= provider => provider == "agy" ? "C:/fake/agy.exe" : "C:/fake/omp.exe";
+        resolveBinary ??= provider => provider == "agy" ? "C:/fake/agy.exe" : "C:/fake/pi.exe";
         return new LlmModelDiscoveryService(
             config: null,
             logger: null,
@@ -107,79 +109,48 @@ public sealed class LlmModelDiscoveryServiceTests
     }
 
     [Fact]
-    public async Task Refresh_omp_parses_json_filters_chat_and_maps_metadata()
+    public async Task Refresh_pi_parses_offline_list_models_table_and_dedupes()
     {
-        const string json = """
-            {
-              "models": [
-                {
-                  "provider": "opencode-go",
-                  "kind": "chat",
-                  "id": "deepseek-v4.1-flash",
-                  "selector": "opencode-go/deepseek-v4.1-flash",
-                  "name": "DeepSeek V4.1 Flash",
-                  "contextWindow": 1000000,
-                  "thinking": ["low", "high", "max"],
-                  "input": ["text", "image"]
-                },
-                {
-                  "provider": "llama-local",
-                  "kind": "chat",
-                  "id": "qwen4-35b-a3b",
-                  "name": "",
-                  "contextWindow": 131072,
-                  "thinking": []
-                },
-                {
-                  "provider": "opencode-go",
-                  "kind": "embedding",
-                  "id": "gemini-embedding-2",
-                  "selector": "opencode-go/gemini-embedding-2",
-                  "name": "Gemini Embedding 2"
-                },
-                {
-                  "provider": "opencode-go",
-                  "kind": "chat",
-                  "id": "duplicate",
-                  "selector": "opencode-go/deepseek-v4.1-flash",
-                  "name": "Duplicate"
-                },
-                {
-                  "provider": "opencode-go",
-                  "kind": "chat",
-                  "id": "no-selector",
-                  "name": "No Selector"
-                }
-              ]
-            }
+        const string table = """
+            provider      model                      context  max-out  thinking  images
+            anthropic     claude-sonnet-5             1M       128K     yes       yes
+            opencode-go   deepseek-v4.1-flash         1M       64K      yes       yes
+            basalt        qwen4-35b-a3b               128K     8K       no        no
+            anthropic     claude-sonnet-5             1M       128K     yes       yes
             """;
         var clock = new FakeClock { MonotonicSeconds = 1000 };
         var probe = new Probe
         {
-            Handler = (_, _) => Task.FromResult(Ok(json)),
+            Handler = (_, _) => Task.FromResult(Ok(table)),
         };
         using LlmModelDiscoveryService service = CreateService(probe, clock);
 
-        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("omp");
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("pi");
 
         Assert.Null(snapshot.Error);
-        Assert.Equal(["C:/fake/omp.exe", "models", "--json"], probe.Commands[0]);
+        Assert.Equal(["C:/fake/pi.exe", "--offline", "--list-models"], probe.Commands[0]);
         Assert.Equal(
             [
+                "anthropic/claude-sonnet-5",
                 "opencode-go/deepseek-v4.1-flash",
-                "llama-local/qwen4-35b-a3b",
-                "opencode-go/no-selector",
+                "basalt/qwen4-35b-a3b",
             ],
             snapshot.Models.Select(model => model.Id));
         Assert.Equal(
-            ["DeepSeek V4.1 Flash", "qwen4-35b-a3b", "No Selector"],
+            [
+                "anthropic/claude-sonnet-5",
+                "opencode-go/deepseek-v4.1-flash",
+                "basalt/qwen4-35b-a3b",
+            ],
             snapshot.Models.Select(model => model.Label));
         Assert.Equal(1_000_000, snapshot.Models[0].ContextWindowTokens);
-        Assert.Equal(["low", "high", "max"], snapshot.Models[0].ThinkingEfforts);
-        Assert.Equal(131_072, snapshot.Models[1].ContextWindowTokens);
-        Assert.Null(snapshot.Models[1].ThinkingEfforts);
-        Assert.Null(snapshot.Models[2].ContextWindowTokens);
-        Assert.All(snapshot.Models, model => Assert.Equal("omp", model.Provider));
+        Assert.Equal(1_000_000, snapshot.Models[1].ContextWindowTokens);
+        Assert.Equal(128_000, snapshot.Models[2].ContextWindowTokens);
+        Assert.All(snapshot.Models, model => Assert.Equal("pi", model.Provider));
+
+        LlmModelDiscoverySnapshot legacyAlias = await service.RefreshAsync("omp", forceRefresh: true);
+        Assert.Equal("pi", legacyAlias.Provider);
+        Assert.Null(legacyAlias.Error);
     }
 
     [Fact]
@@ -224,11 +195,11 @@ public sealed class LlmModelDiscoveryServiceTests
         Assert.True(malformed.Stale);
         Assert.Equal(["gemini-4-neon-low"], malformed.Models.Select(model => model.Id));
 
-        probe.Handler = (_, _) => Task.FromResult(Ok("{not-json"));
-        LlmModelDiscoverySnapshot brokenJson = await service.RefreshAsync("omp");
-        Assert.Contains("Malformed", brokenJson.Error, StringComparison.Ordinal);
-        Assert.False(brokenJson.FromCache);
-        Assert.Empty(brokenJson.Models);
+        probe.Handler = (_, _) => Task.FromResult(Ok("not-a-table-line\n"));
+        LlmModelDiscoverySnapshot brokenTable = await service.RefreshAsync("pi");
+        Assert.Contains("Malformed", brokenTable.Error, StringComparison.Ordinal);
+        Assert.False(brokenTable.FromCache);
+        Assert.Empty(brokenTable.Models);
     }
 
     [Fact]
@@ -275,6 +246,243 @@ public sealed class LlmModelDiscoveryServiceTests
         Assert.Empty(snapshot.Models);
         Assert.Empty(probe.Commands);
         Assert.Null(service.GetCached("bogus"));
+    }
+
+    [Fact]
+    public async Task Refresh_local_uses_default_ollama_endpoint_and_retains_text_only_models()
+    {
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            System.Net.HttpStatusCode.OK,
+            """
+            {
+              "data": [
+                {
+                  "id": "llama3.2:latest",
+                  "name": "Llama 3.2",
+                  "context_length": 131072,
+                  "architecture": { "input_modalities": ["text"] }
+                },
+                { "id": "text-embedding-nomic-embed-text-v1.5", "name": "Embedding" },
+                { "id": "whisper-large-v3", "name": "Whisper" }
+              ]
+            }
+            """);
+        var cfg = new LlmConfig { Provider = LlmProviderCatalog.Local };
+        using var service = new LlmModelDiscoveryService(
+            config: cfg,
+            clock: clock,
+            secretStore: store,
+            httpMessageHandler: handler);
+
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("local");
+
+        Assert.Null(snapshot.Error);
+        Assert.Equal("local", snapshot.Provider);
+        DiscoveredLlmModel model = Assert.Single(snapshot.Models);
+        Assert.Equal("llama3.2:latest", model.Id);
+        Assert.Equal("Llama 3.2", model.Label);
+        Assert.Equal(131_072, model.ContextWindowTokens);
+        Assert.Equal("local", model.Provider);
+        CapturedHttpRequest request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("http://localhost:11434/v1/models", request.Uri.ToString());
+        Assert.Null(request.Header("Authorization"));
+    }
+
+    [Fact]
+    public async Task Refresh_local_uses_configured_loopback_url_and_optional_bearer_key()
+    {
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var store = new InMemorySecretStore();
+        store.SetSecret(SecretKeys.LocalApiKey, "local-secret-key");
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            System.Net.HttpStatusCode.OK,
+            """{"data":[{"id":"qwen2.5-vl-7b","name":"Qwen VL"}]}""");
+        var cfg = new LlmConfig
+        {
+            Provider = LlmProviderCatalog.Local,
+            ApiBaseUrl = " http://127.0.0.1:1234/v1/ ",
+        };
+        using var service = new LlmModelDiscoveryService(
+            config: cfg,
+            clock: clock,
+            secretStore: store,
+            httpMessageHandler: handler);
+
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("local");
+
+        Assert.Null(snapshot.Error);
+        Assert.Equal("qwen2.5-vl-7b", Assert.Single(snapshot.Models).Id);
+        CapturedHttpRequest request = Assert.Single(handler.Requests);
+        Assert.Equal("http://127.0.0.1:1234/v1/models", request.Uri.ToString());
+        Assert.Equal("Bearer local-secret-key", request.Header("Authorization"));
+    }
+
+    [Fact]
+    public async Task Refresh_local_errors_return_snapshot_errors_without_throwing()
+    {
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var handler = new StubHttpHandler();
+        using (var service = new LlmModelDiscoveryService(
+            config: new LlmConfig { Provider = LlmProviderCatalog.Local },
+            clock: clock,
+            httpMessageHandler: handler))
+        {
+            handler.EnqueueJson(System.Net.HttpStatusCode.InternalServerError, "server down");
+            LlmModelDiscoverySnapshot failed = await service.RefreshAsync("local");
+            Assert.Contains("HTTP 500", failed.Error, StringComparison.Ordinal);
+            Assert.Empty(failed.Models);
+
+            handler.EnqueueResponse(new HttpResponseMessage(System.Net.HttpStatusCode.Found)
+            {
+                Headers = { Location = new Uri("https://api.openai.com/v1/models") },
+            });
+            LlmModelDiscoverySnapshot redirect = await service.RefreshAsync("local", forceRefresh: true);
+            Assert.Contains("redirect", redirect.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(redirect.Models);
+
+            handler.EnqueueJson(System.Net.HttpStatusCode.OK, """{"data":[]}""");
+            LlmModelDiscoverySnapshot empty = await service.RefreshAsync("local", forceRefresh: true);
+            Assert.Contains("no models", empty.Error, StringComparison.Ordinal);
+
+            handler.Enqueue((_, _) => Task.FromException<HttpResponseMessage>(
+                new HttpRequestException("connection refused")));
+            LlmModelDiscoverySnapshot network = await service.RefreshAsync("local", forceRefresh: true);
+            Assert.Contains("Couldn't reach Local LLM", network.Error, StringComparison.Ordinal);
+        }
+
+        var badConfig = new LlmConfig
+        {
+            Provider = LlmProviderCatalog.Local,
+            ApiBaseUrl = "https://api.openai.com/v1",
+        };
+        var unusedHandler = new StubHttpHandler();
+        using (var service = new LlmModelDiscoveryService(
+            config: badConfig,
+            clock: clock,
+            httpMessageHandler: unusedHandler))
+        {
+            LlmModelDiscoverySnapshot rejected = await service.RefreshAsync("local");
+            Assert.Contains("llm.api_base_url", rejected.Error, StringComparison.Ordinal);
+            Assert.Empty(unusedHandler.Requests);
+        }
+    }
+
+    [Fact]
+    public async Task Refresh_local_times_out_after_command_timeout()
+    {
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var handler = new StubHttpHandler();
+        handler.Enqueue(async (_, _) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        });
+        using var service = new LlmModelDiscoveryService(
+            config: new LlmConfig { Provider = LlmProviderCatalog.Local },
+            clock: clock,
+            commandTimeout: TimeSpan.FromMilliseconds(100),
+            httpMessageHandler: handler);
+
+        LlmModelDiscoverySnapshot timedOut = await service.RefreshAsync("local");
+
+        Assert.Contains("timed out", timedOut.Error, StringComparison.Ordinal);
+        Assert.Empty(timedOut.Models);
+    }
+
+    [Fact]
+    public async Task Refresh_local_redacts_optional_api_key_from_error_body()
+    {
+        const string secret = "local-super-secret-key-123456";
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var store = new InMemorySecretStore();
+        store.SetSecret(SecretKeys.LocalApiKey, secret);
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            System.Net.HttpStatusCode.Unauthorized,
+            $"{{\"error\":{{\"message\":\"invalid key {secret}\"}}}}");
+        using var service = new LlmModelDiscoveryService(
+            config: new LlmConfig { Provider = LlmProviderCatalog.Local },
+            clock: clock,
+            secretStore: store,
+            httpMessageHandler: handler);
+
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("local");
+
+        Assert.NotNull(snapshot.Error);
+        Assert.DoesNotContain(secret, snapshot.Error!, StringComparison.Ordinal);
+        Assert.Contains(SecretRedactor.RedactedPlaceholder, snapshot.Error!, StringComparison.Ordinal);
+        Assert.Contains("HTTP 401", snapshot.Error!, StringComparison.Ordinal);
+        Assert.Empty(snapshot.Models);
+    }
+
+    [Theory]
+    [InlineData("No models available. Use /login to add models or configure models.json.\nSee C:\\Users\\Test User\\docs\\models.md\n")]
+    [InlineData("No models matching \"qwen\".\nNo models matching the current filter.\n")]
+    public async Task Refresh_pi_empty_and_informational_output_reports_no_models_cleanly(string stdout)
+    {
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var probe = new Probe
+        {
+            Handler = (_, _) => Task.FromResult(Ok(stdout)),
+        };
+        using LlmModelDiscoveryService service = CreateService(probe, clock);
+
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("pi");
+
+        Assert.Contains("returned no models", snapshot.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Malformed", snapshot.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("No/models", snapshot.Models.Select(model => model.Id));
+        Assert.Empty(snapshot.Models);
+    }
+
+    [Fact]
+    public async Task Refresh_local_cache_is_scoped_by_endpoint()
+    {
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            System.Net.HttpStatusCode.OK,
+            """{"data":[{"id":"model-a"}]}""");
+        handler.EnqueueJson(
+            System.Net.HttpStatusCode.OK,
+            """{"data":[{"id":"model-b"}]}""");
+        var cfg = new LlmConfig
+        {
+            Provider = LlmProviderCatalog.Local,
+            ApiBaseUrl = "http://127.0.0.1:11434/v1",
+        };
+        using var service = new LlmModelDiscoveryService(
+            config: cfg,
+            clock: clock,
+            httpMessageHandler: handler);
+
+        LlmModelDiscoverySnapshot first = await service.RefreshAsync("local");
+        Assert.False(first.FromCache);
+        Assert.Equal("model-a", Assert.Single(first.Models).Id);
+        Assert.Equal("http://127.0.0.1:11434/v1/models", handler.Requests[0].Uri.ToString());
+
+        cfg.ApiBaseUrl = "http://127.0.0.1:11434/v1/";
+        LlmModelDiscoverySnapshot sameEndpoint = Assert.IsType<LlmModelDiscoverySnapshot>(
+            service.GetCached("local"));
+        Assert.True(sameEndpoint.FromCache);
+        Assert.Equal("model-a", Assert.Single(sameEndpoint.Models).Id);
+
+        cfg.ApiBaseUrl = "http://127.0.0.1:1234/v1";
+        Assert.Null(service.GetCached("local"));
+        LlmModelDiscoverySnapshot second = await service.RefreshAsync("local");
+        Assert.False(second.FromCache);
+        Assert.Equal("model-b", Assert.Single(second.Models).Id);
+        Assert.Equal("http://127.0.0.1:1234/v1/models", handler.Requests[1].Uri.ToString());
+
+        LlmModelDiscoverySnapshot secondCached = Assert.IsType<LlmModelDiscoverySnapshot>(
+            service.GetCached("local"));
+        Assert.True(secondCached.FromCache);
+        Assert.Equal("model-b", Assert.Single(secondCached.Models).Id);
     }
 
     [Fact]
@@ -393,10 +601,8 @@ public sealed class LlmModelDiscoveryServiceTests
         Assert.Equal(3, calls);
     }
 
-    [Theory]
-    [InlineData("claude")]
-    [InlineData("codex")]
-    public async Task Refresh_claude_and_codex_do_not_spawn_and_return_empty(string provider)
+    [Fact]
+    public async Task Refresh_claude_does_not_spawn_and_returns_empty()
     {
         var clock = new FakeClock { MonotonicSeconds = 1000 };
         var probe = new Probe();
@@ -404,16 +610,83 @@ public sealed class LlmModelDiscoveryServiceTests
         int events = 0;
         service.ModelsChanged += (_, _) => events++;
 
-        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync(provider);
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("claude");
 
-        Assert.Equal(provider, snapshot.Provider);
+        Assert.Equal("claude", snapshot.Provider);
         Assert.Empty(snapshot.Models);
         Assert.Null(snapshot.Error);
         Assert.False(snapshot.FromCache);
         Assert.False(snapshot.Stale);
         Assert.Empty(probe.Commands);
-        Assert.Null(service.GetCached(provider));
+        Assert.Null(service.GetCached("claude"));
         Assert.Equal(0, events);
+    }
+
+    [Fact]
+    public async Task Refresh_codex_parses_debug_models_json_filters_hidden_and_uses_visible_slugs()
+    {
+        const string catalog = """
+            {
+              "models": [
+                { "slug": "gpt-6.3-astra", "display_name": "GPT-6.3-Astra", "visibility": "list", "context_window": 272000 },
+                { "slug": "gpt-reserve", "display_name": "GPT-Reserve", "visibility": "hide", "context_window": 272000 },
+                { "slug": "gpt-6-luna", "display_name": "GPT-6-Luna", "visibility": "list", "context_window": 272000 },
+                { "slug": "gpt-6-luna", "display_name": "Duplicate", "visibility": "list" },
+                { "slug": "gpt-5.6-luna", "visibility": "list" },
+                { "slug": "codex-auto-review", "display_name": "Codex Auto Review", "visibility": "hide" },
+                { "slug": "", "display_name": "Empty", "visibility": "list" }
+              ]
+            }
+            """;
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var probe = new Probe
+        {
+            Handler = (_, _) => Task.FromResult(Ok(catalog)),
+        };
+        using LlmModelDiscoveryService service = CreateService(
+            probe,
+            clock,
+            resolveBinary: provider => provider == "codex" ? "C:/fake/codex.exe" : "C:/fake/pi.exe");
+
+        LlmModelDiscoverySnapshot snapshot = await service.RefreshAsync("codex");
+
+        Assert.Null(snapshot.Error);
+        Assert.Equal("codex", snapshot.Provider);
+        Assert.Equal(
+            ["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"],
+            snapshot.Models.Select(model => model.Id));
+        Assert.Equal(
+            ["GPT-6.3-Astra", "GPT-6-Luna", "gpt-5.6-luna"],
+            snapshot.Models.Select(model => model.Label));
+        Assert.All(snapshot.Models, model => Assert.Equal("codex", model.Provider));
+        Assert.Equal(272000, snapshot.Models[0].ContextWindowTokens);
+        Assert.Equal(["C:/fake/codex.exe", "debug", "models"], probe.Commands[0]);
+    }
+
+    [Fact]
+    public async Task Refresh_codex_malformed_or_only_hidden_models_returns_error_without_throwing()
+    {
+        var clock = new FakeClock { MonotonicSeconds = 1000 };
+        var probe = new Probe
+        {
+            Handler = (_, _) => Task.FromResult(Ok("not-json")),
+        };
+        using LlmModelDiscoveryService service = CreateService(
+            probe,
+            clock,
+            resolveBinary: _ => "C:/fake/codex.exe");
+
+        LlmModelDiscoverySnapshot malformed = await service.RefreshAsync("codex");
+        Assert.Contains("Malformed", malformed.Error, StringComparison.Ordinal);
+        Assert.Empty(malformed.Models);
+        Assert.False(malformed.FromCache);
+
+        probe.Handler = (_, _) => Task.FromResult(Ok(
+            """{ "models": [ { "slug": "codex-auto-review", "visibility": "hide" } ] }"""));
+        LlmModelDiscoverySnapshot hidden = await service.RefreshAsync("codex", forceRefresh: true);
+        Assert.Contains("returned no models", hidden.Error, StringComparison.Ordinal);
+        Assert.Empty(hidden.Models);
+        Assert.Null(service.GetCached("codex"));
     }
 
     [Theory]

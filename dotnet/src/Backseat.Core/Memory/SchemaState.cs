@@ -53,6 +53,10 @@ public static class SchemaState
             character = new JsonObject
             {
                 ["name"] = "",
+                ["class"] = "",
+                ["ascendancy"] = "",
+                ["level"] = null,
+                ["league"] = "",
                 ["summary"] = "",
             };
             state = new JsonObject

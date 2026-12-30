@@ -5,13 +5,16 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Guides;
 using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Themes;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.Core.Contracts;
 using Backseat.Core.Guides;
+using Backseat.Core.Memory;
 using Xunit;
 
 namespace Backseat.App.Tests.Ui;
@@ -197,6 +200,163 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
             viewModel.OpenAddGuideCommand.Execute(null);
             VisualFixture.RenderPng(view, 560, 800);
             Assert.True(HasVisibleText(view, "Paste skills, gear priorities, or leveling tips here..."));
+        });
+    }
+
+    [Fact]
+    public void GuidesView_build_comparison_emphasizes_missing_and_quiets_matches_with_a_bright_active_guide_pill()
+    {
+        RunOnStaWithBindingTrace(() =>
+        {
+            const string markdown = MyBuildViewModelTests.ComparisonGuideMarkdown;
+            using var toasts = CreateToastService();
+            var profiles = new StaticProfileService(key => new ProfileDocument
+            {
+                Key = key,
+                DisplayName = "Path of Exile 2",
+                PromptFile = $"profiles/{key}.md",
+                Content = markdown,
+            });
+            var guides = new StaticGuideService(
+            [
+                MakeGuide("g1", "Act 1 Starter", active: true, source: "profiles/poe2.md", size: markdown.Length),
+                MakeGuide("g2", "Endgame", active: false),
+            ]);
+            var viewModel = new GuidesViewModel(
+                new ImmediateUiDispatcher(),
+                toasts,
+                profiles,
+                guides);
+            viewModel.SetActiveProfile("poe2", "Path of Exile 2");
+            viewModel.BuildComparisonInputProvider = () => new BuildComparisonInput
+            {
+                Skills =
+                [
+                    TestData.Skill("Spark", supports: ["Arcane Tempo", "Controlled Destruction"], source: "pob2"),
+                    TestData.Skill("Lightning Warp", supports: ["Faster Casting"], source: "pob2"),
+                ],
+                Keystones = [new PassiveNodeView { Name = "Mind Over Matter" }],
+                Deviations =
+                [
+                    new BuildDeviationView
+                    {
+                        Target = "Skipping flasks",
+                        TargetKind = "preference",
+                        Reason = "Skipping flasks",
+                        IntentOrigin = IntentOrigin.Inferred,
+                        Confidence = FactConfidence.Observed,
+                    },
+                ],
+            };
+            viewModel.EnsureLoadedAsync().GetAwaiter().GetResult();
+            viewModel.RefreshBuildComparison();
+            Assert.True(viewModel.BuildComparison.HasComparison);
+
+            var view = new GuidesView { DataContext = viewModel };
+            string? previousTheme = ThemePaletteService.CurrentThemeKey;
+            string? exportDir = Environment.GetEnvironmentVariable("BACKSEAT_EXPORT_BACK60_PNGS");
+            Application app = Application.Current
+                ?? throw new InvalidOperationException("Application not initialised.");
+            try
+            {
+                foreach (string theme in new[] { ThemeCatalog.CarbonCobalt, ThemeCatalog.ObsidianAzure })
+                {
+                    ThemePaletteService.ApplyTheme(theme, app.Resources);
+                    IReadOnlyDictionary<string, Color> palette = ThemePaletteService.GetPaletteColors(theme);
+                    byte[] png = VisualFixture.RenderPng(view, 560, 560);
+                    Assert.True(png.Length > 200);
+                    if (!string.IsNullOrWhiteSpace(exportDir))
+                    {
+                        Directory.CreateDirectory(exportDir);
+                        File.WriteAllBytes(
+                            Path.Combine(exportDir, $"guides-comparison-{theme}-560x560.png"),
+                            png);
+                    }
+
+                    AssertNoHorizontalOverflow(view, 560);
+                    AssertNoLegacyMarkdownJargon(view, $"comparison@{theme}");
+                    Assert.True(HasVisibleText(view, "Build guide comparison"));
+                    Assert.True(HasVisibleText(view, "Read-only"));
+
+                    Border comparisonCard = Assert.IsType<Border>(GetRequired(view, "BuildComparisonCard"));
+                    Assert.True(IsEffectivelyVisible(comparisonCard));
+
+                    TextBlock missingStatus = Descendants(comparisonCard)
+                        .OfType<TextBlock>()
+                        .First(block => IsEffectivelyVisible(block)
+                            && string.Equals(block.Text, "Missing", StringComparison.Ordinal));
+                    TextBlock matchesStatus = Descendants(comparisonCard)
+                        .OfType<TextBlock>()
+                        .First(block => IsEffectivelyVisible(block)
+                            && string.Equals(block.Text, "Matches", StringComparison.Ordinal));
+
+                    Assert.Equal(palette["StateThinking"], Assert.IsType<SolidColorBrush>(missingStatus.Foreground).Color);
+                    Assert.Equal(FontWeights.SemiBold, missingStatus.FontWeight);
+                    Assert.Equal(palette["TextSecondary"], Assert.IsType<SolidColorBrush>(matchesStatus.Foreground).Color);
+                    Assert.NotEqual(FontWeights.SemiBold, matchesStatus.FontWeight);
+
+                    Border missingBadge = Assert.IsType<Border>(FindFirstAncestor<Border>(missingStatus));
+                    Assert.Equal(palette["AscendancyTint"], Assert.IsType<SolidColorBrush>(missingBadge.Background).Color);
+                    IconView missingMarker = Descendants(missingBadge)
+                        .OfType<IconView>()
+                        .Single(icon => IsEffectivelyVisible(icon));
+                    Assert.Equal("IconWarning", missingMarker.Icon);
+                    Assert.Equal(
+                        palette["StateThinking"],
+                        Assert.IsType<SolidColorBrush>(missingMarker.Foreground).Color);
+
+                    Border matchesBadge = Assert.IsType<Border>(FindFirstAncestor<Border>(matchesStatus));
+                    Assert.Equal(palette["FillKey"], Assert.IsType<SolidColorBrush>(matchesBadge.Background).Color);
+
+                    Button[] guidePills = Descendants(view)
+                        .OfType<Button>()
+                        .Where(button => button.DataContext is GuidePillViewModel && IsEffectivelyVisible(button))
+                        .ToArray();
+                    Assert.Equal(2, guidePills.Length);
+                    Button activePill = guidePills.Single(button => ((GuidePillViewModel)button.DataContext).IsActive);
+                    Button inactivePill = guidePills.Single(button => !((GuidePillViewModel)button.DataContext).IsActive);
+                    Assert.True(activePill.IsEnabled);
+                    Assert.Equal(1.0, activePill.Opacity);
+                    Assert.True(activePill.Command!.CanExecute(null));
+                    activePill.Command.Execute(null);
+                    Assert.True(((GuidePillViewModel)activePill.DataContext).IsActive);
+                    Assert.Empty(guides.ActivateCalls);
+                    Assert.Equal(
+                        palette["TextPrimary"],
+                        Assert.IsType<SolidColorBrush>(activePill.Foreground).Color);
+                    Assert.Equal(
+                        palette["AccentBorder"],
+                        Assert.IsType<SolidColorBrush>(activePill.BorderBrush).Color);
+                    Assert.Equal(FontWeights.SemiBold, activePill.FontWeight);
+                    Assert.Equal(
+                        palette["TextSecondary"],
+                        Assert.IsType<SolidColorBrush>(inactivePill.Foreground).Color);
+                    TextBlock activeName = Descendants(activePill)
+                        .OfType<TextBlock>()
+                        .Single(block => string.Equals(block.Text, "Act 1 Starter", StringComparison.Ordinal));
+                    TextBlock inactiveName = Descendants(inactivePill)
+                        .OfType<TextBlock>()
+                        .Single(block => string.Equals(block.Text, "Endgame", StringComparison.Ordinal));
+                    Color activeNameColor = Assert.IsType<SolidColorBrush>(activeName.Foreground).Color;
+                    Color inactiveNameColor = Assert.IsType<SolidColorBrush>(inactiveName.Foreground).Color;
+                    Assert.Equal(palette["TextPrimary"], activeNameColor);
+                    Assert.Equal(palette["TextSecondary"], inactiveNameColor);
+                    Assert.True(
+                        RelativeLuminance(activeNameColor) > RelativeLuminance(inactiveNameColor),
+                        $"Active guide name luminance {RelativeLuminance(activeNameColor):F3} was not brighter than inactive {RelativeLuminance(inactiveNameColor):F3}.");
+                    IconView activeCheck = Descendants(activePill)
+                        .OfType<IconView>()
+                        .Single(icon => IsEffectivelyVisible(icon));
+                    Assert.Equal("IconCheck", activeCheck.Icon);
+                    Assert.Equal(
+                        palette["AccentInk"],
+                        Assert.IsType<SolidColorBrush>(activeCheck.Foreground).Color);
+                }
+            }
+            finally
+            {
+                ThemePaletteService.ApplyTheme(previousTheme, app.Resources);
+            }
         });
     }
 
@@ -664,6 +824,38 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
         return false;
     }
 
+    private static T? FindFirstAncestor<T>(DependencyObject? node)
+        where T : DependencyObject
+    {
+        DependencyObject? current = node;
+        while (current is not null)
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linearize(byte channel)
+        {
+            double srgb = channel / 255.0;
+            return srgb <= 0.03928
+                ? srgb / 12.92
+                : Math.Pow((srgb + 0.055) / 1.055, 2.4);
+        }
+
+        return (0.2126 * Linearize(color.R))
+            + (0.7152 * Linearize(color.G))
+            + (0.0722 * Linearize(color.B));
+    }
+
     private static string CollectVisibleText(DependencyObject root)
     {
         var sb = new StringBuilder();
@@ -867,6 +1059,8 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
 
         public Exception? ListException { get; set; }
 
+        public List<(string ProfileKey, string GuideId)> ActivateCalls { get; } = [];
+
         public IReadOnlyList<GuideSummary> List(string profileKey)
         {
             if (ListException is not null)
@@ -901,6 +1095,7 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
 
         public Task<GuideMutation> ActivateAsync(string profileKey, string guideId)
         {
+            ActivateCalls.Add((profileKey, guideId));
             return Task.FromResult(new GuideMutation
             {
                 Guides = _guides,

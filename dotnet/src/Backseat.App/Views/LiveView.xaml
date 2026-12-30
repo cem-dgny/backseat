@@ -494,10 +494,12 @@
                                 MaxWidth="480"
                                 Margin="24"
                                 Visibility="{Binding ShowWelcome, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <common:IconView Icon="IconMark"
-                                        Size="28"
-                                        Foreground="{StaticResource TextMutedBrush}"
-                                        HorizontalAlignment="Center" />
+                        <Image Width="28"
+                               Height="28"
+                               Source="pack://application:,,,/Backseat.App;component/Assets/BackseatMark.png"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               HorizontalAlignment="Center" />
                         <TextBlock Text="{Binding WelcomeTitle}"
                                    Margin="0,12,0,0"
                                    FontFamily="{StaticResource FontDisplay}"
@@ -752,10 +754,12 @@
                                 MaxWidth="480"
                                 Margin="24"
                                 Visibility="{Binding ShowStarting, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <common:IconView Icon="IconMark"
-                                        Size="28"
-                                        Foreground="{StaticResource TextMutedBrush}"
-                                        HorizontalAlignment="Center" />
+                        <Image Width="28"
+                               Height="28"
+                               Source="pack://application:,,,/Backseat.App;component/Assets/BackseatMark.png"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               HorizontalAlignment="Center" />
                         <TextBlock Text="{Binding StartingTitle}"
                                    Margin="0,12,0,0"
                                    FontFamily="{StaticResource FontDisplay}"

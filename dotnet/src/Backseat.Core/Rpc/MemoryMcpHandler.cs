@@ -31,6 +31,7 @@ public sealed class MemoryMcpHandler
     public const string SessionCompactTool = "backseat_session_compact";
     public const string SoulUpdateTool = "backseat_soul_update";
     public const string SoulUndoTool = "backseat_soul_undo";
+    public const string MutateSkillSupportTool = "backseat_mutate_skill_support";
 
     private static readonly UTF8Encoding StrictUtf8 =
         new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -48,6 +49,15 @@ public sealed class MemoryMcpHandler
 
     private static readonly string[] SoulSpoilerGuardValues =
         ["no_spoilers", "light_hints", "full_info"];
+
+    private static readonly string[] SkillSupportActionValues =
+        ["add", "remove", "swap"];
+
+    private static readonly string[] ConfidenceValues =
+        [BuildProvenance.WireConfirmed, BuildProvenance.WireObserved, BuildProvenance.WireUnsure];
+
+    private static readonly string[] IntentOriginValues =
+        [BuildProvenance.WireExplicitPlayer, BuildProvenance.WireInferred, BuildProvenance.WireUnspecified];
 
     private readonly MemoryRpcApp _app;
     private readonly ILogger _logger;
@@ -260,6 +270,67 @@ public sealed class MemoryMcpHandler
                         ["description"] = "Soul revision to undo. Omit to undo the latest Soul change.",
                     },
                 })),
+        Tool(
+            MutateSkillSupportTool,
+            "Mutate one support gem on ONE named active skill in My Build: add, remove, or swap. Removes and swaps leave every other skill untouched and create a single undoable revision. Omit skill only to auto-resolve; if the support gem is socketed on multiple skills the tool refuses to guess and returns ambiguous_skill_matches so you can ask one short clarifying question. Optionally record the player's intentional deviation reason.",
+            ObjectSchema(
+                new JsonObject
+                {
+                    ["action"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = StringArray(SkillSupportActionValues),
+                        ["description"] = "Mutation to apply to the named skill: add, remove, or swap.",
+                    },
+                    ["support"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["minLength"] = 1,
+                        ["description"] = "Support gem name to add, remove, or swap.",
+                    },
+                    ["skill"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["description"] = "Exact active skill name. Omit to auto-resolve when unambiguous; ambiguous matches are returned without mutating.",
+                    },
+                    ["replacement"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["description"] = "Replacement support gem name. Required when action is swap.",
+                    },
+                    ["reason"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["maxLength"] = 280,
+                        ["description"] = "Optional player-stated reason or intentional deviation, for example dropped for survivability.",
+                    },
+                    ["confidence"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = StringArray(ConfidenceValues),
+                        ["default"] = BuildProvenance.WireConfirmed,
+                        ["description"] = "Provenance confidence for the mutated skill. Defaults to confirmed for explicit player edits.",
+                    },
+                    ["intent_origin"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = StringArray(IntentOriginValues),
+                        ["description"] = "Whether the recorded reason was stated by the player or inferred. Never mark an inferred reason as explicit.",
+                    },
+                    ["source"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["description"] = "Update origin such as chat, manual, or pob2. Defaults to chat.",
+                    },
+                    ["dry_run"] = new JsonObject
+                    {
+                        ["type"] = "boolean",
+                        ["default"] = false,
+                        ["description"] = "Preview the mutation without writing history.",
+                    },
+                },
+                "action",
+                "support")),
     ];
 
     /// <summary>
@@ -596,6 +667,51 @@ public sealed class MemoryMcpHandler
                 return MemoryJson.ApplyResultJson(result, richChanges: true);
             }
 
+            case MutateSkillSupportTool:
+            {
+                EnabledMemory(memory);
+                string action = RequireNonEmptyString(args, "action").Trim().ToLowerInvariant();
+                if (!SkillSupportMutations.TryParseKind(action, out SkillSupportMutationKind kind))
+                {
+                    throw new McpInvalidParamsException(
+                        $"action must be one of: {string.Join(", ", SkillSupportActionValues)}");
+                }
+
+                string support = RequireNonEmptyString(args, "support");
+                string? skill = OptionalString(args, "skill");
+                string? replacement = OptionalString(args, "replacement");
+                string? reason = OptionalString(args, "reason");
+                string confidenceRaw = OptionalEnum(args, "confidence", ConfidenceValues, BuildProvenance.WireConfirmed);
+                FactConfidence confidence = BuildProvenance.ParseConfidence(confidenceRaw);
+                string source = OptionalString(args, "source") ?? BuildProvenance.SourceChat;
+                IntentOrigin? reasonOrigin = null;
+                if (args.TryGetPropertyValue("intent_origin", out JsonNode? intentNode) && intentNode is not null)
+                {
+                    string intentRaw = OptionalEnum(
+                        args,
+                        "intent_origin",
+                        IntentOriginValues,
+                        BuildProvenance.WireUnspecified);
+                    reasonOrigin = BuildProvenance.ParseIntentOrigin(intentRaw);
+                }
+
+                bool dryRun = OptionalBool(args, "dry_run", defaultValue: false);
+                SkillSupportMutationResult result = memory.MutateSkillSupport(
+                    profile,
+                    skill,
+                    kind,
+                    support,
+                    replacement,
+                    reason,
+                    confidence,
+                    source,
+                    reasonOrigin,
+                    MemoryOrigin.Agent,
+                    sessionId,
+                    dryRun);
+                return MemoryJson.SkillSupportMutationJson(result);
+            }
+
             case SessionCompactTool:
                 return await CompactAsync(args).ConfigureAwait(false);
 
@@ -768,7 +884,7 @@ public sealed class MemoryMcpHandler
 
     private static bool IsKnownTool(string toolName) => toolName is
         ListTool or ReadTool or SearchTool or HistoryTool or CharacterShowTool or ApplyTool or UndoTool or SessionCompactTool
-        or SoulUpdateTool or SoulUndoTool;
+        or SoulUpdateTool or SoulUndoTool or MutateSkillSupportTool;
 
     private static string SanitizeToolName(string name)
     {
@@ -838,6 +954,36 @@ public sealed class MemoryMcpHandler
         }
 
         return text;
+    }
+
+    private static string? OptionalString(JsonObject args, string name)
+    {
+        if (!args.TryGetPropertyValue(name, out JsonNode? node) || node is null)
+        {
+            return null;
+        }
+
+        if (node is not JsonValue value || !value.TryGetValue<string>(out string? text))
+        {
+            throw new McpInvalidParamsException($"{name} must be a string");
+        }
+
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    private static bool OptionalBool(JsonObject args, string name, bool defaultValue)
+    {
+        if (!args.TryGetPropertyValue(name, out JsonNode? node) || node is null)
+        {
+            return defaultValue;
+        }
+
+        if (node is not JsonValue value || !value.TryGetValue<bool>(out bool parsed))
+        {
+            throw new McpInvalidParamsException($"{name} must be a boolean");
+        }
+
+        return parsed;
     }
 
     private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()

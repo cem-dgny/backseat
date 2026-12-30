@@ -37,6 +37,12 @@ public partial class SettingRowControl : UserControl
         typeof(SettingRowControl),
         new PropertyMetadata(false, OnIsCompactStackedChanged));
 
+    public static readonly DependencyProperty StretchRowContentProperty = DependencyProperty.Register(
+        nameof(StretchRowContent),
+        typeof(bool),
+        typeof(SettingRowControl),
+        new PropertyMetadata(false, OnStretchRowContentChanged));
+
     public SettingRowControl()
     {
         InitializeComponent();
@@ -74,7 +80,18 @@ public partial class SettingRowControl : UserControl
         set => SetValue(IsCompactStackedProperty, value);
     }
 
+    public bool StretchRowContent
+    {
+        get => (bool)GetValue(StretchRowContentProperty);
+        set => SetValue(StretchRowContentProperty, value);
+    }
+
     private static void OnIsCompactStackedChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((SettingRowControl)d).ApplyLayout();
+    }
+
+    private static void OnStretchRowContentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         ((SettingRowControl)d).ApplyLayout();
     }
@@ -86,12 +103,14 @@ public partial class SettingRowControl : UserControl
             return;
         }
 
-        if (IsCompactStacked)
+        if (IsCompactStacked || StretchRowContent)
         {
             Grid.SetRow(ContentHost, 1);
             Grid.SetColumn(ContentHost, 0);
             Grid.SetColumnSpan(ContentHost, 2);
-            ContentHost.HorizontalAlignment = HorizontalAlignment.Left;
+            ContentHost.HorizontalAlignment = StretchRowContent
+                ? HorizontalAlignment.Stretch
+                : HorizontalAlignment.Left;
             ContentHost.Margin = new Thickness(0, 0, 0, 12);
             HeaderStack.Margin = new Thickness(0, 12, 0, 4);
         }

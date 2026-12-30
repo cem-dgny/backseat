@@ -537,4 +537,209 @@ public sealed class MemorySideChannelApplierTests
         Assert.Equal(MemoryErrorCodes.InvalidJson, blank.ErrorCode);
         Assert.Empty(service.History("poe2"));
     }
+
+    [Fact]
+    public async Task Missing_structured_goal_op_does_not_discard_memory_updates()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, string profiles) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+        service.AddMemoryFact("poe2", "Goal: beat Count Geonor", "2026-01-05");
+        int historyBefore = service.History("poe2").Count;
+
+        string payload =
+            """{"reason":"Boss target changed","ops":[{"op":"goals.done","text":"Beat Count Geonor"},{"op":"memory.replace","match":"- 2026-01-05 Goal: beat Count Geonor","fact":"Goal: beat Jamanra in Act 2"},{"op":"memory.journal_add","entry":"Defeated Count Geonor in Act 1","date":"2026-12-30"}]}""";
+
+        SideChannelApplyResult result = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-1",
+            [payload]);
+
+        Assert.Equal(SideChannelApplyStatus.Applied, result.Status);
+        Assert.Equal(2, result.OpsCount);
+        Assert.Equal(historyBefore + 1, service.History("poe2").Count);
+        IReadOnlyList<MemoryFactLine> facts = service.GetMemoryFacts("poe2");
+        MemoryFactLine fact = Assert.Single(facts);
+        Assert.Equal("Goal: beat Jamanra in Act 2", fact.Text);
+        string journal = File.ReadAllText(
+            Path.Combine(profiles, "memory", "poe2", "journal", "2026-12.md"));
+        Assert.Contains("Defeated Count Geonor in Act 1", journal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Only_missing_structured_target_op_returns_noop_instead_of_rejection()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, _) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+        int historyBefore = service.History("poe2").Count;
+
+        string payload =
+            """{"reason":"Boss done","ops":[{"op":"goals.done","text":"Beat Count Geonor"}]}""";
+
+        SideChannelApplyResult result = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-1",
+            [payload]);
+
+        Assert.Equal(SideChannelApplyStatus.NoOp, result.Status);
+        Assert.Equal(0, result.OpsCount);
+        Assert.Equal(historyBefore, service.History("poe2").Count);
+        Assert.Empty(service.GetMemoryFacts("poe2"));
+    }
+
+    [Fact]
+    public async Task Existing_structured_goal_target_is_not_filtered()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, _) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+        service.Apply(
+            "poe2",
+            new OpsRequest
+            {
+                Ops =
+                [
+                    new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["op"] = "goals.add",
+                        ["text"] = "Clear Act 2",
+                    },
+                ],
+                Reason = "seed goal",
+            },
+            MemoryOrigin.Ui);
+        string goalId = Assert.Single(service.View("poe2").Goals).Id;
+
+        string payload =
+            $"{{\"reason\":\"Goal done\",\"ops\":[{{\"op\":\"goals.done\",\"id\":\"{goalId}\"}}]}}";
+        SideChannelApplyResult result = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-1",
+            [payload]);
+
+        Assert.Equal(SideChannelApplyStatus.Applied, result.Status);
+        Assert.Equal(1, result.OpsCount);
+        Assert.True(Assert.Single(service.View("poe2").Goals).Done);
+    }
+
+    [Fact]
+    public async Task Same_batch_goal_add_and_done_or_remove_ops_are_preserved()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, _) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+
+        string addDone =
+            """{"reason":"Add and complete","ops":[{"op":"goals.add","text":"Clear Act 2"},{"op":"goals.done","text":"Clear Act 2"}]}""";
+        SideChannelApplyResult doneResult = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-1",
+            [addDone]);
+        Assert.Equal(SideChannelApplyStatus.Applied, doneResult.Status);
+        Assert.Equal(2, doneResult.OpsCount);
+        GoalView goal = Assert.Single(service.View("poe2").Goals);
+        Assert.Equal("Clear Act 2", goal.Text);
+        Assert.True(goal.Done);
+
+        string addRemove =
+            """{"reason":"Add and remove note","ops":[{"op":"notes.add","text":"Watch for frost"},{"op":"notes.remove","text":"watch for FROST"}]}""";
+        SideChannelApplyResult removeResult = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-2",
+            [addRemove]);
+        Assert.Equal(SideChannelApplyStatus.Applied, removeResult.Status);
+        Assert.Equal(2, removeResult.OpsCount);
+        Assert.Empty(service.View("poe2").Notes);
+    }
+
+    [Fact]
+    public async Task Same_batch_explicit_add_id_supports_followup_done_and_remove()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, _) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+
+        string goalPayload =
+            """{"reason":"Add and complete","ops":[{"op":"goals.add","id":" g-custom ","text":"Clear Act 3"},{"op":"goals.done","id":"g-custom"}]}""";
+        SideChannelApplyResult goalResult = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-1",
+            [goalPayload]);
+        Assert.Equal(SideChannelApplyStatus.Applied, goalResult.Status);
+        Assert.Equal(2, goalResult.OpsCount);
+        GoalView goal = Assert.Single(service.View("poe2").Goals);
+        Assert.Equal("g-custom", goal.Id);
+        Assert.True(goal.Done);
+
+        string notePayload =
+            """{"reason":"Add and remove note","ops":[{"op":"notes.add","id":" n-custom ","text":"Dodge frost"},{"op":"notes.remove","id":" n-custom "}]}""";
+        SideChannelApplyResult noteResult = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-2",
+            [notePayload]);
+        Assert.Equal(SideChannelApplyStatus.Applied, noteResult.Status);
+        Assert.Equal(2, noteResult.OpsCount);
+        Assert.Empty(service.View("poe2").Notes);
+    }
+
+    [Fact]
+    public async Task Existing_goal_and_note_ids_are_trimmed_before_existence_checks()
+    {
+        using var temp = new TempDirectory();
+        (AppConfig cfg, _) = MakeCfg(temp);
+        using var service = new MemoryService(cfg);
+        service.Apply(
+            "poe2",
+            new OpsRequest
+            {
+                Ops =
+                [
+                    new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["op"] = "goals.add",
+                        ["text"] = "Clear Act 4",
+                    },
+                    new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["op"] = "notes.add",
+                        ["text"] = "Keep flasks topped up",
+                    },
+                ],
+                Reason = "seed structured state",
+            },
+            MemoryOrigin.Ui);
+        string goalId = Assert.Single(service.View("poe2").Goals).Id;
+        string noteId = Assert.Single(service.View("poe2").Notes).Id;
+
+        string payload =
+            $"{{\"reason\":\"Complete and remove\",\"ops\":[{{\"op\":\"goals.done\",\"id\":\"  {goalId}  \"}},{{\"op\":\"notes.remove\",\"id\":\"  {noteId}  \"}}]}}";
+        SideChannelApplyResult result = await MemorySideChannelApplier.ApplyCapturedAsync(
+            service,
+            "poe2",
+            "sess-1",
+            "turn-1",
+            [payload]);
+
+        Assert.True(
+            result.Status == SideChannelApplyStatus.Applied,
+            $"Expected Applied but got {result.Status}: {result.ErrorCode} {result.ErrorMessage}");
+        Assert.Equal(2, result.OpsCount);
+        Assert.True(Assert.Single(service.View("poe2").Goals).Done);
+        Assert.Empty(service.View("poe2").Notes);
+    }
 }

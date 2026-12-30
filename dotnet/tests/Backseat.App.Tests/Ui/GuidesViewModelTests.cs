@@ -67,8 +67,8 @@ Keep it simple.
         Assert.Equal("Act 1 Starter", harness.Vm.ActiveGuide?.Name);
         Assert.True(harness.Vm.Guides[0].IsActive);
         Assert.False(harness.Vm.Guides[1].IsActive);
-        Assert.Equal("Act 1 Starter (profiles/poe2.md, 512 bytes)", harness.Vm.Guides[0].Tooltip);
-        Assert.Equal("Endgame", harness.Vm.Guides[1].Tooltip);
+        Assert.Equal("Act 1 Starter (Saved in this profile, 512 bytes)", harness.Vm.Guides[0].Tooltip);
+        Assert.Equal("Endgame (Build guide)", harness.Vm.Guides[1].Tooltip);
         Assert.True(harness.Vm.ShowGuideStrip);
         Assert.True(harness.Vm.ShowStagePreview);
         Assert.True(harness.Vm.GuidesSupported);
@@ -92,6 +92,41 @@ Keep it simple.
         Assert.False(harness.Vm.IsCurrentStageEmpty);
         Assert.True(harness.Vm.CanActivateGuide(harness.Vm.Guides[1]));
         Assert.False(harness.Vm.CanActivateGuide(harness.Vm.Guides[0]));
+    }
+
+    [Fact]
+    public async Task Guide_tooltips_scrub_paths_md_filenames_and_map_friendly_sources()
+    {
+        using var harness = new Harness();
+        harness.Guides.ListResult =
+        [
+            MakeGuide("g-path", "Spark Guide", active: true, source: @"C:\Users\player\Desktop\Spark Guide.md", size: 256),
+            MakeGuide("g-file", "File Guide", source: "Spark Guide.md"),
+            MakeGuide("g-profile", "Profile Guide", source: "profiles/poe2.md", size: 512),
+            MakeGuide("g-pobb", "Pobb Guide", source: "https://pobb.in/abc123"),
+            MakeGuide("g-blank", "Blank Guide"),
+        ];
+
+        harness.Vm.SetActiveProfile("poe2");
+        await harness.Vm.EnsureLoadedAsync();
+
+        Assert.Equal("Spark Guide (Imported file, 256 bytes)", harness.Vm.Guides[0].Tooltip);
+        Assert.Equal("File Guide (Imported file)", harness.Vm.Guides[1].Tooltip);
+        Assert.Equal("Profile Guide (Saved in this profile, 512 bytes)", harness.Vm.Guides[2].Tooltip);
+        Assert.Equal("Pobb Guide (Imported from pobb.in)", harness.Vm.Guides[3].Tooltip);
+        Assert.Equal("Blank Guide (Build guide)", harness.Vm.Guides[4].Tooltip);
+        Assert.Equal("Imported file", harness.Vm.Guides[0].Source);
+        Assert.Equal("Saved in this profile", harness.Vm.Guides[2].Source);
+        Assert.Equal("Imported from pobb.in", harness.Vm.Guides[3].Source);
+        Assert.Equal("Build guide", harness.Vm.Guides[4].Source);
+
+        foreach (GuidePillViewModel pill in harness.Vm.Guides)
+        {
+            Assert.DoesNotContain(".md", pill.Tooltip, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(@"C:\", pill.Tooltip, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Users", pill.Tooltip, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("profiles/", pill.Tooltip, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]

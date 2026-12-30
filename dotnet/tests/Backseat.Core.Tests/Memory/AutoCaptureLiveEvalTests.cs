@@ -562,13 +562,14 @@ public sealed class AutoCaptureLiveEvalTests
             .ToLowerInvariant();
         if (!string.IsNullOrEmpty(requested))
         {
-            if (requested is not (LlmProviderCatalog.Agy or LlmProviderCatalog.Omp))
+            string normalized = LlmProviderCatalog.NormalizeKey(requested);
+            if (normalized is not (LlmProviderCatalog.Agy or LlmProviderCatalog.Pi))
             {
                 throw new InvalidOperationException(
-                    "BACKSEAT_LIVE_EVAL_PROVIDER must be 'agy' or 'omp'.");
+                    "BACKSEAT_LIVE_EVAL_PROVIDER must be 'agy' or 'pi'.");
             }
 
-            return LiveBinaryAvailable(requested) ? requested : string.Empty;
+            return LiveBinaryAvailable(normalized) ? normalized : string.Empty;
         }
 
         if (LiveBinaryAvailable(LlmProviderCatalog.Agy))
@@ -576,8 +577,8 @@ public sealed class AutoCaptureLiveEvalTests
             return LlmProviderCatalog.Agy;
         }
 
-        return LiveBinaryAvailable(LlmProviderCatalog.Omp)
-            ? LlmProviderCatalog.Omp
+        return LiveBinaryAvailable(LlmProviderCatalog.Pi)
+            ? LlmProviderCatalog.Pi
             : string.Empty;
     }
 
@@ -587,7 +588,7 @@ public sealed class AutoCaptureLiveEvalTests
         {
             string resolved = provider == LlmProviderCatalog.Agy
                 ? CliBinaryResolver.Resolve("agy")
-                : CliBinaryResolver.Resolve("omp");
+                : CliBinaryResolver.Resolve("pi");
             return !string.IsNullOrWhiteSpace(resolved) && File.Exists(resolved);
         }
         catch (Exception)
@@ -662,7 +663,7 @@ public sealed class AutoCaptureLiveEvalTests
 
         await using ILlmBackend backend = provider == LlmProviderCatalog.Agy
             ? new AgyBackend(cfg.Llm, workdir: workdir, sessionSetup: setup)
-            : new OmpCliBackend(cfg.Llm, workdir: workdir, sessionSetup: setup);
+            : new PiCliBackend(cfg.Llm, workdir: workdir, sessionSetup: setup);
         await backend.StartAsync(profile);
 
         int positiveTotal = EvalScenarios.Count(scenario => scenario.Kind == ScenarioKind.Positive);

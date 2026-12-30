@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+<title>Backseat</title>
+<defs>
+<linearGradient id="shell" x1="36" y1="7" x2="84" y2="116" gradientUnits="userSpaceOnUse">
+<stop stop-color="#72daff"/><stop offset=".48" stop-color="#358cff"/><stop offset="1" stop-color="#3444ee"/>
+</linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2="0.24" y2="1">
+<stop stop-color="#070e2e"/><stop offset="1" stop-color="#112c64"/>
+</linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0.18" y2="1">
+<stop stop-color="#d2faff"/><stop offset=".42" stop-color="#67adff"/><stop offset="1" stop-color="#4d61ff"/>
+</linearGradient>
+</defs>
+<path fill="#1c32b4" stroke="#1c32b4" stroke-width="1.8" d="M14 84H116V84.5C116 100.5 103 111.5 85 111.5H54L23 125C18 127.2 14 124.5 14 119.5Z"/>
+<path fill="url(#shell)" stroke="url(#rim)" stroke-width="1.8" d="M14 31C14 17 24 7 38 7H77C97 7 110 19 110 36C110 47 104 51 104 57C104 64 116 67 116 81C116 97 103 108 85 108H54L23 121.5C18 123.7 14 121 14 116Z"/>
+<rect x="34" y="24" width="58" height="34" rx="17" fill="#a3f5ff" opacity=".35"/>
+<rect x="34" y="23" width="58" height="34" rx="17" fill="url(#glass)"/>
+<path fill="none" stroke="#deffff" stroke-linecap="round" stroke-width="10" d="M55 36V44M75 36V44"/>
+<path fill="none" stroke="url(#glass)" stroke-width="9" stroke-linecap="round" d="M46 75Q63 84 81 73"/></svg>

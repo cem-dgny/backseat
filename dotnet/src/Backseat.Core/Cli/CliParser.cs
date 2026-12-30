@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 
 namespace Backseat.Core.Cli;
@@ -78,10 +79,51 @@ public sealed class CliParseResult
 /// </summary>
 public static class CliParser
 {
-    public const string VersionText = "backseat-mem 0.1.0\n";
+    public static string VersionText => $"backseat-mem {ResolveVersion()}\n";
+
+    public static string ResolveVersion(Assembly? assembly = null)
+    {
+        Assembly target = assembly ?? typeof(CliParser).Assembly;
+        return ResolveVersionFrom(
+            target.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+            target.GetName().Version?.ToString());
+    }
+
+    internal static string ResolveVersionFrom(string? informationalVersion, string? assemblyVersion)
+    {
+        string normalized = NormalizeInformationalVersion(informationalVersion);
+        if (normalized.Length > 0)
+        {
+            return normalized;
+        }
+
+        if (!string.IsNullOrWhiteSpace(assemblyVersion))
+        {
+            return assemblyVersion.Trim();
+        }
+
+        return "0.1.0";
+    }
+
+    public static string NormalizeInformationalVersion(string? informationalVersion)
+    {
+        if (string.IsNullOrWhiteSpace(informationalVersion))
+        {
+            return string.Empty;
+        }
+
+        string text = informationalVersion.Trim();
+        int metadata = text.IndexOf('+');
+        if (metadata >= 0)
+        {
+            text = text[..metadata].Trim();
+        }
+
+        return text;
+    }
 
     public const string UsageText =
-        "usage: backseat-mem [-h] [--version] [--profile PROFILE] [--offline] [--config CONFIG]\n"
+        "usage: backseat-mem [-h] [-V|--version] [--profile PROFILE] [--offline] [--config CONFIG]\n"
         + "                    {show,apply,validate,undo,history,session,memory,soul} ...\n";
 
     public const string HelpText =
@@ -94,7 +136,7 @@ public static class CliParser
         + "\n"
         + "options:\n"
         + "  -h, --help            show this help message and exit\n"
-        + "  --version             show program version and exit\n"
+        + "  --version, -V         show program version and exit\n"
         + "  --profile PROFILE     Profile key for offline mode or validation.\n"
         + "  --offline             Force direct-file mode instead of the loopback RPC.\n"
         + "  --config CONFIG       Path to config.toml for offline mode (default ./config.toml).\n"
@@ -197,7 +239,7 @@ public static class CliParser
                     continue;
                 }
 
-                if (name == "--version")
+                if (name is "--version" or "-V")
                 {
                     if (hasInline)
                     {

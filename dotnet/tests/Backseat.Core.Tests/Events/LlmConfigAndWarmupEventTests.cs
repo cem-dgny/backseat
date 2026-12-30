@@ -314,17 +314,17 @@ public sealed class LlmConfigAndWarmupEventTests
         var cfg = new AppConfig();
         cfg.Llm.Model = "gemini-4-hydrogen";
         cfg.Llm.Effort = "xhigh";
-        cfg.Llm.Provider = "  OMP  ";
+        cfg.Llm.Provider = "  PI  ";
 
         EngineStatus engine = SnapshotBuilder.DefaultEngine(cfg);
         Assert.Equal("gemini-4-hydrogen", engine.LlmModel);
         Assert.Equal("xhigh", engine.LlmEffort);
-        Assert.Equal("omp", engine.LlmProvider);
+        Assert.Equal("pi", engine.LlmProvider);
 
         EngineStatus clonedEngine = SnapshotBuilder.CloneEngine(engine);
         Assert.Equal("gemini-4-hydrogen", clonedEngine.LlmModel);
         Assert.Equal("xhigh", clonedEngine.LlmEffort);
-        Assert.Equal("omp", clonedEngine.LlmProvider);
+        Assert.Equal("pi", clonedEngine.LlmProvider);
         Assert.NotSame(engine, clonedEngine);
 
         UiSnapshot initial = SnapshotBuilder.CreateInitial(cfg);
@@ -403,7 +403,7 @@ public sealed class LlmConfigAndWarmupEventTests
         Assert.Equal("agy", SnapshotBuilder.CloneEngine(legacy).LlmProvider);
 
         var snapshot = new UiSnapshot { Engine = new EngineStatus { LlmProvider = "omp" } };
-        Assert.Equal("omp", SnapshotBuilder.Clone(snapshot).Engine.LlmProvider);
+        Assert.Equal("pi", SnapshotBuilder.Clone(snapshot).Engine.LlmProvider);
     }
 
     [Fact]

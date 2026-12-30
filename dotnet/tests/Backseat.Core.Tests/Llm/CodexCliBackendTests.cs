@@ -101,6 +101,12 @@ public sealed class CodexCliBackendTests
         Assert.Equal("exec", secondArgv[0]);
         Assert.Equal("resume", secondArgv[1]);
         Assert.Equal(backend.ConversationId, secondArgv[2]);
+        Assert.Contains("--json", secondArgv);
+        Assert.Contains("--skip-git-repo-check", secondArgv);
+        Assert.Contains("--ignore-user-config", secondArgv);
+        Assert.DoesNotContain("--sandbox", secondArgv);
+        Assert.DoesNotContain("-s", secondArgv);
+        Assert.Equal("sandbox_mode=\"read-only\"", secondArgv[Array.IndexOf(secondArgv, "-c") + 1]);
         Assert.DoesNotContain("--ephemeral", secondArgv);
         Assert.Equal("User question: second question", secondArgv[^1]);
     }
@@ -566,6 +572,8 @@ public sealed class CodexCliBackendTests
         Assert.Equal("exec", compactArgv[0]);
         Assert.Equal("resume", compactArgv[1]);
         Assert.Equal(oldThread, compactArgv[2]);
+        Assert.DoesNotContain("--sandbox", compactArgv);
+        Assert.Equal("sandbox_mode=\"read-only\"", compactArgv[Array.IndexOf(compactArgv, "-c") + 1]);
         Assert.Equal("COMPACT REQUEST", compactArgv[^1]);
 
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("after")));
@@ -660,6 +668,125 @@ public sealed class CodexCliBackendTests
         Assert.Empty(replies);
         Assert.Equal(0, backend2.TurnCount);
         Assert.Null(backend2.LastContextUsage);
+    }
+
+    [Fact]
+    public async Task Unsupported_model_with_configured_model_retries_once_without_m()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "model_unsupported_retry");
+        await using CodexCliBackend backend = Create(temp, fake, Config(model: "gpt-5.4"));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hello")));
+        Assert.Equal(1, backend.TurnCount);
+        Assert.StartsWith("thread-", backend.ConversationId);
+
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        string[] firstArgv = Argv(entries[0]);
+        Assert.Contains("-m", firstArgv);
+        Assert.Equal("gpt-5.4", firstArgv[Array.IndexOf(firstArgv, "-m") + 1]);
+        string[] retryArgv = Argv(entries[1]);
+        Assert.DoesNotContain("-m", retryArgv);
+        Assert.Contains("--sandbox", retryArgv);
+        Assert.Equal("read-only", retryArgv[Array.IndexOf(retryArgv, "--sandbox") + 1]);
+        Assert.Contains("--json", retryArgv);
+        Assert.Contains("User question: hello", retryArgv[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unsupported_model_retry_on_resumed_turn_keeps_thread_and_continuity()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "model_unsupported_on_resume");
+        await using CodexCliBackend backend = Create(temp, fake, Config(model: "gpt-5.4"));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
+        string threadId = Assert.IsType<string>(backend.ConversationId);
+        Assert.Equal(1, backend.TurnCount);
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second")));
+        Assert.Equal(2, backend.TurnCount);
+        Assert.Equal(threadId, backend.ConversationId);
+
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(3, entries.Count);
+        string[] retryArgv = Argv(entries[2]);
+        Assert.Equal("resume", retryArgv[1]);
+        Assert.Equal(threadId, retryArgv[2]);
+        Assert.DoesNotContain("-m", retryArgv);
+        Assert.DoesNotContain("--sandbox", retryArgv);
+        Assert.Equal("User question: second", retryArgv[^1]);
+    }
+
+    [Fact]
+    public async Task Unsupported_model_retry_failure_returns_friendly_actionable_message()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "model_unsupported_always");
+        await using CodexCliBackend backend = Create(temp, fake, Config(model: "gpt-5.4"));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hello")));
+
+        Assert.Equal(
+            "The configured Codex model is not available on this account. Pick another model in Settings -> AI & Model.",
+            error.Message);
+        Assert.Equal(0, backend.TurnCount);
+        Assert.Null(backend.ConversationId);
+        Assert.Equal(2, fake.ReadLog().Count);
+    }
+
+    [Fact]
+    public async Task Unsupported_model_error_event_also_retries_once_without_m()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "model_unsupported_error_event");
+        await using CodexCliBackend backend = Create(temp, fake, Config(model: "gpt-5.4"));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hello")));
+        Assert.Equal(1, backend.TurnCount);
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        Assert.Contains("-m", Argv(entries[0]));
+        Assert.DoesNotContain("-m", Argv(entries[1]));
+    }
+
+    [Fact]
+    public async Task Unsupported_model_without_configured_model_returns_friendly_message_without_retry()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "model_unsupported_always");
+        await using CodexCliBackend backend = Create(temp, fake, Config(model: ""));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hello")));
+
+        Assert.Equal(
+            "The configured Codex model is not available on this account. Pick another model in Settings -> AI & Model.",
+            error.Message);
+        List<JsonElement> entries = fake.ReadLog();
+        JsonElement entry = Assert.Single(entries);
+        Assert.DoesNotContain("-m", Argv(entry));
+    }
+
+    [Fact]
+    public async Task Unicode_apostrophe_output_is_decoded_without_mojibake()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "unicode_apostrophe");
+        await using CodexCliBackend backend = Create(temp, fake, Config(model: "gpt-6.3-astra"));
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        string reply = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hello"));
+
+        Assert.Equal("I don\u2019t have any record of that.", reply);
+        Assert.Contains("don\u2019t have", reply, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -10,6 +10,7 @@ public static class SecretKeys
     public const string GeminiApiKey = "backseat/llm/gemini";
     public const string OpenAiApiKey = "backseat/llm/openai";
     public const string OpenRouterApiKey = "backseat/llm/openrouter";
+    public const string LocalApiKey = "backseat/llm/local";
 
     /// <summary>
     /// Maps a provider key from the LLM provider catalog to its secret store key.
@@ -19,6 +20,7 @@ public static class SecretKeys
         "gemini" => GeminiApiKey,
         "openai" => OpenAiApiKey,
         "openrouter" => OpenRouterApiKey,
+        "local" => LocalApiKey,
         _ => throw new ArgumentOutOfRangeException(
             nameof(providerKey),
             providerKey,

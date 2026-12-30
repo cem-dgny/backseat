@@ -3,21 +3,26 @@ using Backseat.Core.Contracts;
 namespace Backseat.Core.Llm;
 
 /// <summary>
-/// Builds the verified omp (Oh My Pi) print-mode JSON command line. Session
-/// files live under the caller-provided <c>sessionDir</c> (never under
-/// <c>~/.omp</c>) and extension/skill/rule discovery is disabled.
+/// Builds the verified pi print-mode JSON command line. Session files live
+/// under the caller-provided <c>sessionDir</c> (never under <c>~/.pi</c>) and
+/// extension, skill, prompt-template, theme, and context-file discovery is
+/// disabled. Project MCP is isolated to Backseat's server through
+/// <c>-e builtin:mcp --approve</c> and an explicit tool allowlist.
 /// </summary>
-public static class OmpCliCommand
+public static class PiCliCommand
 {
+    public const string ShellTools = "read,bash,powershell,grep,find,ls";
+    public const string McpToolAllowlist = ShellTools + ",mcp__backseat__*";
+
     public static List<string> Build(
         LlmConfig cfg,
         string prompt,
         IReadOnlyList<string> imagePaths,
         string sessionId,
         string sessionDir,
-        bool resume,
         string systemPrompt,
-        bool mcpEnabled = false)
+        bool mcpEnabled = false,
+        bool toolsEnabled = true)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         ArgumentNullException.ThrowIfNull(imagePaths);
@@ -26,7 +31,7 @@ public static class OmpCliCommand
 
         var command = new List<string>
         {
-            "omp",
+            "pi",
             "-p",
             "--mode",
             "json",
@@ -50,33 +55,35 @@ public static class OmpCliCommand
         command.Add(systemPrompt ?? string.Empty);
         command.Add("--no-extensions");
         command.Add("--no-skills");
-        command.Add("--no-rules");
+        command.Add("--no-prompt-templates");
+        command.Add("--no-themes");
         command.Add("--no-context-files");
-        command.Add("--no-lsp");
         if (mcpEnabled)
         {
-            command.Add("--only-mcp=backseat");
+            command.Add("-e");
+            command.Add("builtin:mcp");
+            command.Add("--approve");
         }
         else
+        {
+            command.Add("--no-mcp");
+        }
+
+        if (!toolsEnabled)
         {
             command.Add("--no-tools");
         }
-
-        command.Add("--tools");
-        command.Add("read,bash,grep,glob,web_search");
-        command.Add("--auto-approve");
-        command.Add("--session-dir");
-        command.Add(sessionDir);
-        if (resume)
-        {
-            command.Add("-r");
-            command.Add(sessionId);
-        }
         else
         {
-            command.Add("--session-id");
-            command.Add(sessionId);
+            command.Add("--tools");
+            command.Add(mcpEnabled ? McpToolAllowlist : ShellTools);
         }
+
+        command.Add("--session-dir");
+        command.Add(sessionDir);
+        command.Add("--session-id");
+        command.Add(sessionId);
+        command.Add("--");
 
         foreach (string imagePath in imagePaths)
         {

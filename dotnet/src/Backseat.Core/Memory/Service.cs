@@ -73,7 +73,7 @@ public sealed class MemoryService : IMemoryService
                 {
                     throw new MemoryOpError(
                         MemoryErrorCodes.OwnerLocked,
-                        "Backseat is currently running; edit in the Character view.");
+                        "Backseat is currently running; edit in My Build.");
                 }
 
                 _logger.LogWarning(
@@ -158,6 +158,368 @@ public sealed class MemoryService : IMemoryService
             new OpsRequest { Ops = [op] },
             origin,
             sessionId);
+    }
+
+    public IReadOnlyList<string> FindSkillsWithSupport(string profileKey, string supportGem)
+    {
+        if (string.IsNullOrWhiteSpace(supportGem))
+        {
+            return [];
+        }
+
+        MemoryView view = View(profileKey);
+        return SkillSupportMutations.FindSkillsWithSupportInView(view.Skills, supportGem);
+    }
+
+    public SkillSupportMutationResult MutateSkillSupport(
+        string profileKey,
+        string? skillName,
+        SkillSupportMutationKind kind,
+        string supportGem,
+        string? replacementGem = null,
+        string? reason = null,
+        FactConfidence confidence = FactConfidence.Confirmed,
+        string source = "chat",
+        IntentOrigin? reasonOrigin = null,
+        MemoryOrigin origin = MemoryOrigin.Ui,
+        string? sessionId = null,
+        bool dryRun = false)
+    {
+        EnsureEnabled();
+        if (string.IsNullOrWhiteSpace(supportGem))
+        {
+            throw new MemoryOpError(
+                MemoryErrorCodes.ValidationError,
+                "support must be a non-empty string");
+        }
+
+        var events = new List<MemoryEvent>();
+        SkillSupportMutationResult outcome = new();
+        try
+        {
+            lock (_lock)
+            {
+                MemoryEvent? reconcileEvent = ReconcileLocked(profileKey);
+                if (reconcileEvent is not null)
+                {
+                    events.Add(reconcileEvent);
+                }
+
+                ProfileState pstate = GetProfileState(profileKey);
+                string resolvedSkill = (skillName ?? "").Trim();
+                bool ambiguous = false;
+                if (resolvedSkill.Length == 0)
+                {
+                    if (kind == SkillSupportMutationKind.Add)
+                    {
+                        throw new MemoryOpError(
+                            MemoryErrorCodes.ValidationError,
+                            "skill is required when adding a support gem",
+                            "Name the active skill that should receive the support gem.");
+                    }
+
+                    IReadOnlyList<string> matches = SkillSupportMutations.FindSkillsWithSupport(
+                        pstate.State,
+                        supportGem);
+                    if (matches.Count == 0)
+                    {
+                        throw new MemoryOpError(
+                            MemoryErrorCodes.ValidationError,
+                            $"Support '{supportGem}' is not socketed on any skill",
+                            "Read the current skills first, or ask the player which skill they mean.");
+                    }
+
+                    if (matches.Count > 1)
+                    {
+                        ambiguous = true;
+                        outcome = new SkillSupportMutationResult
+                        {
+                            Succeeded = false,
+                            Ambiguous = true,
+                            AmbiguousSkillMatches = matches,
+                            Kind = kind,
+                            SupportGem = supportGem,
+                            ReplacementGem = replacementGem ?? "",
+                            Question = $"Which skill has {supportGem}: {string.Join(", ", matches)}?",
+                            Apply = null,
+                        };
+                        resolvedSkill = "";
+                    }
+                    else
+                    {
+                        resolvedSkill = matches[0];
+                    }
+                }
+
+                if (!ambiguous)
+                {
+                    var op = new JsonObject
+                    {
+                        ["op"] = SkillSupportMutations.OpName,
+                        ["action"] = SkillSupportMutations.KindToWire(kind),
+                        ["support"] = supportGem,
+                    };
+                    if (resolvedSkill.Length > 0)
+                    {
+                        op["skill"] = resolvedSkill;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(replacementGem))
+                    {
+                        op["replacement"] = replacementGem;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(reason))
+                    {
+                        op["reason"] = reason;
+                    }
+
+                    op["confidence"] = BuildProvenance.ToWire(confidence);
+                    if (!string.IsNullOrWhiteSpace(source))
+                    {
+                        op["source"] = source;
+                    }
+
+                    IntentOrigin effectiveIntent = reasonOrigin.HasValue
+                        ? reasonOrigin.Value
+                        : BuildProvenance.ResolveIntentOrigin(
+                            IntentOrigin.Unspecified,
+                            reason,
+                            confidence);
+                    if (reasonOrigin.HasValue)
+                    {
+                        op["intent_origin"] = BuildProvenance.ToWire(reasonOrigin.Value);
+                    }
+
+                    (ApplyResult result, MemoryEvent? applyEvent) = ApplyLocked(
+                        profileKey,
+                        new OpsRequest
+                        {
+                            Ops = [op],
+                            Reason = reason ?? "",
+                            DryRun = dryRun,
+                        },
+                        origin,
+                        sessionId);
+                    if (applyEvent is not null)
+                    {
+                        events.Add(applyEvent);
+                    }
+
+                    outcome = new SkillSupportMutationResult
+                    {
+                        Succeeded = true,
+                        Ambiguous = false,
+                        NoOp = result.NoOp,
+                        SkillName = resolvedSkill,
+                        Kind = kind,
+                        SupportGem = supportGem,
+                        ReplacementGem = replacementGem ?? "",
+                        DeviationReason = reason ?? "",
+                        Confidence = confidence,
+                        Source = source,
+                        IntentOrigin = effectiveIntent,
+                        Summary = result.Summary,
+                        Apply = result,
+                    };
+                }
+            }
+        }
+        catch
+        {
+            FireEvents(events);
+            throw;
+        }
+
+        FireEvents(events);
+        return outcome;
+    }
+
+    public Pob2SnapshotSyncResult SyncPob2Snapshot(
+        string profileKey,
+        Pob2BuildSnapshot snapshot,
+        DateTimeOffset? snapshotTimestampUtc = null,
+        MemoryOrigin origin = MemoryOrigin.Agent,
+        string? sessionId = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        EnsureEnabled();
+        var events = new List<MemoryEvent>();
+        Pob2SnapshotSyncResult outcome;
+        try
+        {
+            lock (_lock)
+            {
+                MemoryEvent? reconcileEvent = ReconcileLocked(profileKey);
+                if (reconcileEvent is not null)
+                {
+                    events.Add(reconcileEvent);
+                }
+
+                ProfileState pstate = GetProfileState(profileKey);
+                if (pstate.CharacterStore is null)
+                {
+                    throw new MemoryOpError(
+                        MemoryErrorCodes.NotApplicable,
+                        $"Character memory is disabled for profile '{profileKey}'");
+                }
+
+                if (pstate.CharacterStore.LoadError is not null)
+                {
+                    throw new MemoryOpError(
+                        MemoryErrorCodes.HistoryConflict,
+                        "Character memory could not be read and must be restored before syncing PoB2 data");
+                }
+
+                if (pstate.History is null)
+                {
+                    throw new MemoryOpError(
+                        MemoryErrorCodes.IoError,
+                        $"Memory storage is not configured for profile '{profileKey}'");
+                }
+
+                BuildSnapshotReconciliation reconciliation = BuildSnapshotReconciler.Reconcile(
+                    pstate.State,
+                    snapshot,
+                    snapshotTimestampUtc);
+                if (!reconciliation.Changed)
+                {
+                    string summary = reconciliation.Conflicts.Count > 0
+                        ? $"PoB2 snapshot checked: preserved {reconciliation.Conflicts.Count.ToString(CultureInfo.InvariantCulture)} Confirmed conflict(s)"
+                        : "No changes";
+                    outcome = new Pob2SnapshotSyncResult
+                    {
+                        Changed = false,
+                        Conflicts = reconciliation.Conflicts,
+                        UpdatedSkills = reconciliation.UpdatedSkills,
+                        AddedSkills = reconciliation.AddedSkills,
+                        PreservedConfirmed = reconciliation.PreservedConfirmed,
+                        Summary = summary,
+                        Apply = null,
+                    };
+                }
+                else
+                {
+                    JsonObject newState = reconciliation.State;
+                    int rev = pstate.History.NextRev();
+                    newState["rev"] = rev;
+                    newState["updated_at"] = NowIso();
+                    var kinds = new List<string>();
+                    if (reconciliation.SkillsChanged)
+                    {
+                        kinds.Add("skills");
+                    }
+
+                    if (reconciliation.PassivesChanged)
+                    {
+                        kinds.Add("passives");
+                    }
+
+                    if (kinds.Count == 0)
+                    {
+                        kinds.Add("character");
+                    }
+
+                    var summaryParts = new List<string>();
+                    if (reconciliation.UpdatedSkills.Count > 0)
+                    {
+                        summaryParts.Add(
+                            $"{reconciliation.UpdatedSkills.Count.ToString(CultureInfo.InvariantCulture)} updated");
+                    }
+
+                    if (reconciliation.AddedSkills.Count > 0)
+                    {
+                        summaryParts.Add(
+                            $"{reconciliation.AddedSkills.Count.ToString(CultureInfo.InvariantCulture)} added");
+                    }
+
+                    if (reconciliation.PreservedConfirmed.Count > 0)
+                    {
+                        summaryParts.Add(
+                            $"{reconciliation.PreservedConfirmed.Count.ToString(CultureInfo.InvariantCulture)} Confirmed preserved");
+                    }
+
+                    if (reconciliation.Conflicts.Count > 0)
+                    {
+                        summaryParts.Add(
+                            $"{reconciliation.Conflicts.Count.ToString(CultureInfo.InvariantCulture)} conflict(s)");
+                    }
+
+                    string summary = summaryParts.Count > 0
+                        ? $"Synced PoB2 snapshot ({string.Join(", ", summaryParts)})"
+                        : "Synced PoB2 snapshot";
+                    string? turnId = LatestTurnId(profileKey);
+                    HistoryEntry line = pstate.History.Commit(
+                        new Dictionary<string, string?>(StringComparer.Ordinal)
+                        {
+                            ["character"] = pstate.CharacterStore.RenderBytes(newState),
+                        },
+                        new HistoryCommitMeta
+                        {
+                            Rev = rev,
+                            Origin = origin.ToWire(),
+                            SessionId = sessionId,
+                            TurnId = turnId,
+                            Kinds = kinds,
+                            Summary = summary,
+                            Reason = "",
+                            Ops = [],
+                            Undoes = null,
+                        });
+                    rev = line.Rev;
+                    pstate.State = newState;
+                    pstate.CharacterStore.SetData(newState);
+                    pstate.CharacterStore.SyncStat();
+                    List<ChangeSummary> changes = kinds
+                        .Select(kind => new ChangeSummary
+                        {
+                            Kind = ContractEnumMaps.ParseChangeKind(kind),
+                            Label = summary,
+                            Rev = rev,
+                            Origin = origin,
+                            Undoable = true,
+                        })
+                        .ToList();
+                    var memoryEvent = new MemoryEvent
+                    {
+                        ProfileKey = profileKey,
+                        Rev = rev,
+                        Origin = origin,
+                        Changes = changes,
+                        TurnId = turnId,
+                        SessionId = sessionId,
+                        FromCurrentSession = IsCurrentSession(sessionId),
+                        Kinds = new HashSet<ChangeKind>(changes.Select(change => change.Kind)),
+                    };
+                    events.Add(memoryEvent);
+                    outcome = new Pob2SnapshotSyncResult
+                    {
+                        Changed = true,
+                        Conflicts = reconciliation.Conflicts,
+                        UpdatedSkills = reconciliation.UpdatedSkills,
+                        AddedSkills = reconciliation.AddedSkills,
+                        PreservedConfirmed = reconciliation.PreservedConfirmed,
+                        Summary = summary,
+                        Apply = new ApplyResult
+                        {
+                            Rev = rev,
+                            Summary = summary,
+                            Changes = changes,
+                            DryRun = false,
+                            NoOp = false,
+                        },
+                    };
+                }
+            }
+        }
+        catch
+        {
+            FireEvents(events);
+            throw;
+        }
+
+        FireEvents(events);
+        return outcome;
     }
 
     public IReadOnlyList<MemoryFactLine> GetMemoryFacts(string profileKey)
@@ -1343,7 +1705,8 @@ public sealed class MemoryService : IMemoryService
 
             if (kinds.Contains(ChangeKind.Memory))
             {
-                IReadOnlyList<MemoryFactLine> facts = pstate.MemoryStore.ReadFacts();
+                IReadOnlyList<MemoryFactLine> facts = ObservationRefiner.RefineForPrompt(
+                    pstate.MemoryStore.ReadFacts());
                 blocks.Add(SanitizePromptPart(MemoryRender.RenderDurableMemoryUpdateContext(facts, rev)));
             }
 
@@ -2516,7 +2879,7 @@ public sealed class MemoryService : IMemoryService
                 throw new MemoryOpError(
                     MemoryErrorCodes.HistoryConflict,
                     "Character memory could not be read and must be restored before making changes",
-                    hint: "Restore the last saved version in the Character view, or run backseat-mem undo first.");
+                    hint: "Restore the last saved version in My Build, or run backseat-mem undo first.");
             }
         }
 
@@ -3237,7 +3600,7 @@ public sealed class MemoryService : IMemoryService
             throw new MemoryOpError(
                 MemoryErrorCodes.HistoryConflict,
                 "No saved character memory version is available to restore",
-                hint: "Add the information again in the Character view.");
+                hint: "Add the information again in My Build.");
         }
 
         string filename = Path.GetFileName(store.Path);
@@ -3280,7 +3643,7 @@ public sealed class MemoryService : IMemoryService
             throw new MemoryOpError(
                 MemoryErrorCodes.HistoryConflict,
                 "No saved character memory version is available to restore",
-                hint: "Add the information again in the Character view.");
+                hint: "Add the information again in My Build.");
         }
 
         int newRev = history.NextRev();
@@ -3379,12 +3742,15 @@ public sealed class MemoryService : IMemoryService
 
         var characterView = new CharacterInfoView
         {
-            Name = GetString(character, "name"),
-            CharClass = GetString(character, "class"),
-            Ascendancy = GetString(character, "ascendancy"),
+            Name = BuildProvenance.SanitizeUntrustedDisplay(GetString(character, "name"), 80),
+            CharClass = BuildProvenance.SanitizeUntrustedDisplay(GetString(character, "class"), 80),
+            Ascendancy = BuildProvenance.SanitizeUntrustedDisplay(GetString(character, "ascendancy"), 80),
             Level = level,
-            League = GetString(character, "league"),
-            Summary = GetString(character, "summary"),
+            League = BuildProvenance.SanitizeUntrustedDisplay(GetString(character, "league"), 80),
+            Summary = BuildProvenance.SanitizeUntrustedDisplay(GetString(character, "summary"), 280),
+            Confidence = BuildProvenance.ReadConfidence(character),
+            Source = BuildProvenance.SanitizeUntrustedDisplay(BuildProvenance.ReadSource(character), 40),
+            UpdatedAtUtc = BuildProvenance.ReadUpdatedAtUtc(character),
         };
 
         var skillsView = new List<SkillView>();
@@ -3423,19 +3789,32 @@ public sealed class MemoryService : IMemoryService
                 {
                     foreach (JsonNode? support in supportsArray)
                     {
-                        supports.Add(Normalization.PythonStr(support));
+                        string sanitizedSupport = BuildProvenance.SanitizeUntrustedDisplay(
+                            Normalization.PythonStr(support),
+                            80);
+                        if (sanitizedSupport.Length > 0)
+                        {
+                            supports.Add(sanitizedSupport);
+                        }
                     }
                 }
 
                 skillsView.Add(new SkillView
                 {
-                    Name = GetString(skill, "name"),
+                    Name = BuildProvenance.SanitizeUntrustedDisplay(GetString(skill, "name"), 80),
                     Kind = kind,
                     Level = skillLevel,
                     Supports = supports,
                     WeaponSet = weaponSet,
-                    Source = GetString(skill, "source"),
+                    Source = BuildProvenance.SanitizeUntrustedDisplay(GetString(skill, "source"), 40),
                     UpdatedAt = GetString(skill, "updated_at"),
+                    UpdatedAtUtc = BuildProvenance.ReadUpdatedAtUtc(skill),
+                    Confidence = BuildProvenance.ReadConfidence(skill),
+                    DeviationReason = BuildProvenance.SanitizeUntrustedDisplay(
+                        BuildProvenance.ReadDeviationReason(skill),
+                        280),
+                    Note = BuildProvenance.SanitizeUntrustedDisplay(BuildProvenance.ReadNote(skill), 280),
+                    IntentOrigin = BuildProvenance.ReadIntentOrigin(skill),
                 });
             }
         }
@@ -3457,9 +3836,10 @@ public sealed class MemoryService : IMemoryService
                 {
                     string name;
                     int? weaponSet = null;
-                    if (node is JsonObject nodeObject)
+                    JsonObject? nodeObject = node as JsonObject;
+                    if (nodeObject is not null)
                     {
-                        name = GetString(nodeObject, "name");
+                        name = BuildProvenance.SanitizeUntrustedDisplay(GetString(nodeObject, "name"), 80);
                         if (nodeObject.TryGetPropertyValue("weapon_set", out JsonNode? weaponSetNode)
                             && JsonHelpers.TryGetInt(weaponSetNode, out int parsedWeaponSet)
                             && parsedWeaponSet is 1 or 2)
@@ -3469,7 +3849,7 @@ public sealed class MemoryService : IMemoryService
                     }
                     else
                     {
-                        name = Normalization.PythonStr(node);
+                        name = BuildProvenance.SanitizeUntrustedDisplay(Normalization.PythonStr(node), 80);
                     }
 
                     if (name.Length == 0)
@@ -3481,6 +3861,30 @@ public sealed class MemoryService : IMemoryService
                     {
                         Name = name,
                         WeaponSet = weaponSet,
+                        Confidence = nodeObject is null
+                            ? FactConfidence.Observed
+                            : BuildProvenance.ReadConfidence(nodeObject),
+                        Source = nodeObject is null
+                            ? ""
+                            : BuildProvenance.SanitizeUntrustedDisplay(
+                                BuildProvenance.ReadSource(nodeObject),
+                                40),
+                        UpdatedAtUtc = nodeObject is null
+                            ? null
+                            : BuildProvenance.ReadUpdatedAtUtc(nodeObject),
+                        DeviationReason = nodeObject is null
+                            ? ""
+                            : BuildProvenance.SanitizeUntrustedDisplay(
+                                BuildProvenance.ReadDeviationReason(nodeObject),
+                                280),
+                        Note = nodeObject is null
+                            ? ""
+                            : BuildProvenance.SanitizeUntrustedDisplay(
+                                BuildProvenance.ReadNote(nodeObject),
+                                280),
+                        IntentOrigin = nodeObject is null
+                            ? IntentOrigin.Unspecified
+                            : BuildProvenance.ReadIntentOrigin(nodeObject),
                     });
                 }
 
@@ -3501,6 +3905,14 @@ public sealed class MemoryService : IMemoryService
                 Ascendancy = Nodes(passives, "ascendancy"),
                 PointsTotal = pointsTotal,
                 UpdatedAt = GetString(passives, "updated_at"),
+                UpdatedAtUtc = BuildProvenance.ReadUpdatedAtUtc(passives),
+                Confidence = BuildProvenance.ReadConfidence(passives),
+                Source = BuildProvenance.SanitizeUntrustedDisplay(BuildProvenance.ReadSource(passives), 40),
+                DeviationReason = BuildProvenance.SanitizeUntrustedDisplay(
+                    BuildProvenance.ReadDeviationReason(passives),
+                    280),
+                Note = BuildProvenance.SanitizeUntrustedDisplay(BuildProvenance.ReadNote(passives), 280),
+                IntentOrigin = BuildProvenance.ReadIntentOrigin(passives),
             };
         }
 
@@ -3513,8 +3925,20 @@ public sealed class MemoryService : IMemoryService
                 {
                     loadoutView.Add(new LoadoutEntryView
                     {
-                        Label = GetString(entry, "label"),
-                        Value = GetString(entry, "value"),
+                        Label = BuildProvenance.SanitizeUntrustedDisplay(GetString(entry, "label"), 80),
+                        Value = BuildProvenance.SanitizeUntrustedDisplay(GetString(entry, "value"), 280),
+                        Confidence = BuildProvenance.ReadConfidence(entry),
+                        Source = BuildProvenance.SanitizeUntrustedDisplay(
+                            BuildProvenance.ReadSource(entry),
+                            40),
+                        UpdatedAtUtc = BuildProvenance.ReadUpdatedAtUtc(entry),
+                        IntentOrigin = BuildProvenance.ReadIntentOrigin(entry),
+                        DeviationReason = BuildProvenance.SanitizeUntrustedDisplay(
+                            BuildProvenance.ReadDeviationReason(entry),
+                            280),
+                        Note = BuildProvenance.SanitizeUntrustedDisplay(
+                            BuildProvenance.ReadNote(entry),
+                            280),
                     });
                 }
             }
@@ -3530,7 +3954,7 @@ public sealed class MemoryService : IMemoryService
                     goalsView.Add(new GoalView
                     {
                         Id = GetString(goal, "id"),
-                        Text = GetString(goal, "text"),
+                        Text = BuildProvenance.SanitizeUntrustedDisplay(GetString(goal, "text"), 280),
                         Done = JsonHelpers.IsTruthy(goal["done"]),
                         CreatedAt = GetString(goal, "created_at"),
                     });
@@ -3548,11 +3972,96 @@ public sealed class MemoryService : IMemoryService
                     notesView.Add(new NoteView
                     {
                         Id = GetString(note, "id"),
-                        Text = GetString(note, "text"),
+                        Text = BuildProvenance.SanitizeUntrustedDisplay(GetString(note, "text"), 280),
                         CreatedAt = GetString(note, "created_at"),
+                        Kind = NormalizeNoteKind(GetString(note, "kind", "note")),
+                        Confidence = BuildProvenance.ReadConfidence(note),
+                        Source = BuildProvenance.SanitizeUntrustedDisplay(
+                            BuildProvenance.ReadSource(note),
+                            40),
+                        UpdatedAtUtc = BuildProvenance.ReadUpdatedAtUtc(note),
+                        IntentOrigin = BuildProvenance.ReadIntentOrigin(note),
+                        DeviationReason = BuildProvenance.SanitizeUntrustedDisplay(
+                            BuildProvenance.ReadDeviationReason(note),
+                            280),
                     });
                 }
             }
+        }
+
+        var deviationsView = new List<BuildDeviationView>();
+        foreach (SkillView skill in skillsView)
+        {
+            if (skill.DeviationReason.Length == 0)
+            {
+                continue;
+            }
+
+            deviationsView.Add(new BuildDeviationView
+            {
+                Target = skill.Name,
+                TargetKind = "skill",
+                Reason = skill.DeviationReason,
+                IntentOrigin = skill.IntentOrigin,
+                Confidence = skill.Confidence,
+                UpdatedAtUtc = skill.UpdatedAtUtc,
+            });
+        }
+
+        if (passivesView is not null)
+        {
+            if (passivesView.DeviationReason.Length > 0)
+            {
+                deviationsView.Add(new BuildDeviationView
+                {
+                    Target = "Passives",
+                    TargetKind = "passive_section",
+                    Reason = passivesView.DeviationReason,
+                    IntentOrigin = passivesView.IntentOrigin,
+                    Confidence = passivesView.Confidence,
+                    UpdatedAtUtc = passivesView.UpdatedAtUtc,
+                });
+            }
+
+            foreach (PassiveNodeView node in passivesView.Keystones
+                         .Concat(passivesView.Notables)
+                         .Concat(passivesView.Ascendancy))
+            {
+                if (node.DeviationReason.Length == 0)
+                {
+                    continue;
+                }
+
+                deviationsView.Add(new BuildDeviationView
+                {
+                    Target = node.Name,
+                    TargetKind = "passive",
+                    Reason = node.DeviationReason,
+                    IntentOrigin = node.IntentOrigin,
+                    Confidence = node.Confidence,
+                    UpdatedAtUtc = node.UpdatedAtUtc,
+                });
+            }
+        }
+
+        foreach (NoteView note in notesView)
+        {
+            bool isDeviation = note.DeviationReason.Length > 0
+                || string.Equals(note.Kind, "deviation", StringComparison.OrdinalIgnoreCase);
+            if (!isDeviation)
+            {
+                continue;
+            }
+
+            deviationsView.Add(new BuildDeviationView
+            {
+                Target = note.Text,
+                TargetKind = note.Kind,
+                Reason = note.DeviationReason.Length > 0 ? note.DeviationReason : note.Text,
+                IntentOrigin = note.IntentOrigin,
+                Confidence = note.Confidence,
+                UpdatedAtUtc = note.UpdatedAtUtc,
+            });
         }
 
         IReadOnlyList<MemoryFileEntry> memoryFiles = pstate.MemoryStore.ListFiles();
@@ -3572,9 +4081,16 @@ public sealed class MemoryService : IMemoryService
             PlayerProfile = playerProfile,
             MemoryFiles = memoryFiles,
             MemoryFacts = memoryFacts,
+            Deviations = deviationsView,
             UpdatedAt = GetString(state, "updated_at"),
             LoadError = pstate.CharacterStore?.LoadError,
         };
+    }
+
+    private static string NormalizeNoteKind(string? raw)
+    {
+        string normalized = (raw ?? "").Trim().ToLowerInvariant();
+        return normalized is "preference" or "deviation" ? normalized : "note";
     }
 
     private int CurrentRev(ProfileState pstate)
@@ -3845,21 +4361,42 @@ public sealed class MemoryService : IMemoryService
                 hint: "Use a more specific match so exactly one line matches.");
         }
 
-        var partial = new List<int>();
-        for (int index = 0; index < facts.Count; index++)
+        string matchKey = NormalizeFactLookupKey(match);
+        if (matchKey.Length > 0)
         {
-            if (facts[index].Text.Contains(match, StringComparison.OrdinalIgnoreCase))
+            var normalizedExact = new List<int>();
+            for (int index = 0; index < facts.Count; index++)
             {
-                partial.Add(index);
+                if (string.Equals(
+                        NormalizeFactLookupKey(facts[index].Text),
+                        matchKey,
+                        StringComparison.Ordinal))
+                {
+                    normalizedExact.Add(index);
+                }
+            }
+
+            if (normalizedExact.Count == 1)
+            {
+                return normalizedExact[0];
+            }
+
+            if (normalizedExact.Count > 1)
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    $"{opName}: match is ambiguous ({normalizedExact.Count} lines)",
+                    hint: "Use a more specific match so exactly one line matches.");
             }
         }
 
-        if (partial.Count == 0)
+        var partial = new List<int>();
+        for (int index = 0; index < facts.Count; index++)
         {
-            throw new MemoryOpError(
-                MemoryErrorCodes.ValidationError,
-                $"{opName}: no memory line matches '{TruncateText(match, 60)}'",
-                hint: "Read the current memory lines first.");
+            if (ContainsPartialMatch(facts[index].Text, match, StringComparison.OrdinalIgnoreCase))
+            {
+                partial.Add(index);
+            }
         }
 
         if (partial.Count > 1)
@@ -3870,7 +4407,99 @@ public sealed class MemoryService : IMemoryService
                 hint: "Use a more specific match so exactly one line matches.");
         }
 
-        return partial[0];
+        if (partial.Count == 1)
+        {
+            return partial[0];
+        }
+
+        if (matchKey.Length > 0)
+        {
+            var normalizedPartial = new List<int>();
+            for (int index = 0; index < facts.Count; index++)
+            {
+                if (ContainsPartialMatch(
+                        NormalizeFactLookupKey(facts[index].Text),
+                        matchKey,
+                        StringComparison.Ordinal))
+                {
+                    normalizedPartial.Add(index);
+                }
+            }
+
+            if (normalizedPartial.Count == 1)
+            {
+                return normalizedPartial[0];
+            }
+
+            if (normalizedPartial.Count > 1)
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    $"{opName}: match is ambiguous ({normalizedPartial.Count} lines)",
+                    hint: "Use a more specific match so exactly one line matches.");
+            }
+        }
+
+        throw new MemoryOpError(
+            MemoryErrorCodes.ValidationError,
+            $"{opName}: no memory line matches '{TruncateText(match, 60)}'",
+            hint: "Read the current memory lines first.");
+    }
+
+    private static bool ContainsPartialMatch(
+        string haystack,
+        string needle,
+        StringComparison comparison)
+    {
+        if (string.IsNullOrEmpty(needle) || needle.Length > haystack.Length)
+        {
+            return false;
+        }
+
+        int searchStart = 0;
+        while (searchStart <= haystack.Length - needle.Length)
+        {
+            int index = haystack.IndexOf(needle, searchStart, comparison);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            bool startOk = true;
+            if (char.IsDigit(needle[0]) && index > 0)
+            {
+                char previous = haystack[index - 1];
+                startOk = previous != '-'
+                    && previous != '+'
+                    && !char.IsDigit(previous);
+            }
+
+            bool endOk = true;
+            int end = index + needle.Length;
+            if (char.IsDigit(needle[^1]) && end < haystack.Length)
+            {
+                endOk = !char.IsDigit(haystack[end]);
+            }
+
+            if (startOk && endOk)
+            {
+                return true;
+            }
+
+            searchStart = index + 1;
+        }
+
+        return false;
+    }
+
+    private static string NormalizeFactLookupKey(string text)
+    {
+        string key = ObservationRefiner.NormalizeFactKey(text)
+            .Replace('\u2019', '\'')
+            .Replace('\u2018', '\'')
+            .Replace('\u02BC', '\'')
+            .Replace('\uFF07', '\'');
+        return Normalization.NormalizeText(key);
     }
 
     private static string SerializeFactsChecked(List<MemoryFactLine> facts)

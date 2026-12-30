@@ -2978,7 +2978,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                 string.IsNullOrWhiteSpace(engine.TtsVoice) ? "Kokoro on GPU" : engine.TtsVoice,
                 engine.TtsReady),
             (
-                "Copilot model",
+                "Backseat model",
                 string.IsNullOrWhiteSpace(engine.LlmModel) ? warmupFallback : engine.LlmModel,
                 engine.LlmReady),
         };

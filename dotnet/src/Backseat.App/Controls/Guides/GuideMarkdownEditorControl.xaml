@@ -36,7 +36,7 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0"
                        Text="{Binding EditorStatus}"
-                       ToolTip="{Binding ProfilePath}"
+                       ToolTip="Saved in this profile"
                        FontFamily="{StaticResource FontUi}"
                        FontSize="{StaticResource FsXs}"
                        Foreground="{StaticResource TextMutedBrush}"

@@ -245,20 +245,18 @@ public static class ConfigValidator
         llm.Model = model;
 
         string rawProvider = llm.Provider ?? string.Empty;
-        string provider = rawProvider.Trim().ToLowerInvariant();
-        if (provider.Length == 0)
-        {
-            provider = LlmProviderCatalog.DefaultProviderKey;
-        }
-        else if (!LlmProviderCatalog.IsKnown(provider))
+        string provider = LlmProviderCatalog.NormalizeKey(rawProvider);
+        if (!LlmProviderCatalog.IsKnown(provider))
         {
             throw Error(
-                $"llm.provider must be one of agy, claude, codex, omp, gemini, openai, openrouter, got '{rawProvider.Trim()}'");
+                $"llm.provider must be one of {LlmProviderCatalog.ProviderListText}, got '{rawProvider.Trim()}'");
         }
 
         llm.Provider = provider;
 
-        llm.ApiBaseUrl = ValidateApiBaseUrlValue(llm.ApiBaseUrl);
+        llm.ApiBaseUrl = provider == LlmProviderCatalog.Local
+            ? ValidateLocalApiBaseUrlValue(llm.ApiBaseUrl)
+            : ValidateApiBaseUrlValue(llm.ApiBaseUrl);
 
         string rawEffort = llm.Effort ?? string.Empty;
         string effort = rawEffort.Trim().ToLowerInvariant();
@@ -314,6 +312,129 @@ public static class ConfigValidator
         throw Error(
             $"llm.api_base_url must be empty, an https:// URL, or a loopback http:// URL (127.0.0.1 or localhost), got '{original}'");
     }
+
+    /// <summary>
+    /// Validates the optional Local LLM loopback endpoint. Empty means the
+    /// default Ollama endpoint. Only http/https URLs whose authority host is
+    /// literally <c>localhost</c>, <c>127.0.0.1</c>, or bracketed loopback IPv6
+    /// <c>[::1]</c> are accepted; user info, queries, fragments, IPv4-mapped or
+    /// non-loopback IPv6, and numeric/hex IPv4 aliases are rejected.
+    /// </summary>
+    public static string ValidateLocalApiBaseUrlValue(string? raw)
+    {
+        string original = (raw ?? string.Empty).Trim();
+        if (original.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        string trimmed = original.TrimEnd('/');
+        if (trimmed.Length == 0)
+        {
+            throw LocalApiBaseUrlError(original);
+        }
+
+        if (original.Contains('?', StringComparison.Ordinal)
+            || original.Contains('#', StringComparison.Ordinal)
+            || original.Contains('\\', StringComparison.Ordinal))
+        {
+            throw LocalApiBaseUrlError(original);
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || uri.Host.Length == 0
+            || uri.UserInfo.Length > 0
+            || uri.Query.Length > 0
+            || uri.Fragment.Length > 0)
+        {
+            throw LocalApiBaseUrlError(original);
+        }
+
+        bool schemeAllowed = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        if (!schemeAllowed)
+        {
+            throw LocalApiBaseUrlError(original);
+        }
+
+        bool hostAllowed = string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal)
+            || string.Equals(uri.Host, "[::1]", StringComparison.Ordinal);
+        if (!hostAllowed)
+        {
+            throw LocalApiBaseUrlError(original);
+        }
+
+        int schemeSeparator = trimmed.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSeparator <= 0)
+        {
+            throw LocalApiBaseUrlError(original);
+        }
+
+        string remainder = trimmed[(schemeSeparator + 3)..];
+        int pathIndex = remainder.IndexOf('/', StringComparison.Ordinal);
+        string authority = pathIndex >= 0 ? remainder[..pathIndex] : remainder;
+        if (!IsAllowedLocalAuthority(authority))
+        {
+            throw LocalApiBaseUrlError(original);
+        }
+
+        return trimmed;
+    }
+
+    private static bool IsAllowedLocalAuthority(string authority)
+    {
+        if (authority.Length == 0 || authority.Contains('@', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (authority[0] == '[')
+        {
+            const string LoopbackIpv6 = "[::1]";
+            if (!authority.StartsWith(LoopbackIpv6, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string remainder = authority[LoopbackIpv6.Length..];
+            if (remainder.Length == 0)
+            {
+                return true;
+            }
+
+            return remainder[0] == ':' && IsValidLocalPort(remainder[1..]);
+        }
+
+        string host = authority;
+        int colon = authority.IndexOf(':', StringComparison.Ordinal);
+        if (colon >= 0)
+        {
+            if (authority.IndexOf(':', colon + 1) >= 0)
+            {
+                return false;
+            }
+
+            host = authority[..colon];
+            string portText = authority[(colon + 1)..];
+            if (!IsValidLocalPort(portText))
+            {
+                return false;
+            }
+        }
+
+        return string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(host, "127.0.0.1", StringComparison.Ordinal);
+    }
+
+    private static bool IsValidLocalPort(string portText)
+        => portText.Length > 0
+            && int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+            && port is >= 1 and <= 65535;
+
+    private static ConfigValidationException LocalApiBaseUrlError(string original)
+        => Error(
+            $"llm.api_base_url for Local LLM must be empty or a loopback URL (http://localhost, http://127.0.0.1, or http://[::1]), got '{original}'");
 
     public static void ValidateHotkeysConfig(HotkeysConfig hotkeys)
     {

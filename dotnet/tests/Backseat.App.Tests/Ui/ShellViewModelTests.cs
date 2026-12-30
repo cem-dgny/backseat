@@ -249,6 +249,30 @@ public sealed class ShellViewModelTests
     }
 
     [Fact]
+    public void Legacy_skills_and_passives_routes_land_on_my_build()
+    {
+        using var harness = new ShellHarness();
+
+        foreach (string route in new[] { "My Build", "Skills", "Skills & gems", "Passives" })
+        {
+            harness.Character.SelectTab("gear");
+            harness.Shell.NavigateCommand.Execute(route);
+            Assert.Equal(AppView.Character, harness.Shell.ActiveView);
+            Assert.Equal("mybuild", harness.Character.ActiveTabId);
+            Assert.True(harness.Character.IsMyBuildTabActive);
+            Assert.True(harness.Character.IsSkillsTabActive);
+            Assert.True(harness.Character.IsPassivesTabActive);
+        }
+
+        harness.Character.SelectTab("gear");
+        harness.Shell.ShowCharacterTab("passives");
+        Assert.Equal("mybuild", harness.Character.ActiveTabId);
+        harness.Character.SelectTab("gear");
+        harness.Shell.ShowMyBuild();
+        Assert.Equal("mybuild", harness.Character.ActiveTabId);
+    }
+
+    [Fact]
     public async Task Escape_priority_cancels_recording_before_history_then_companion_then_menu()
     {
         using var harness = new ShellHarness();

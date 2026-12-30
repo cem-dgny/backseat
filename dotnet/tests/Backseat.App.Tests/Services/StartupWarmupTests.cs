@@ -1,6 +1,7 @@
 using Backseat.App.Services;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
+using Backseat.Core.Security;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -345,6 +346,45 @@ public sealed class StartupWarmupTests
     }
 
     [Fact]
+    public async Task RunAsync_codex_blank_model_displays_codex_default_in_warmup_detail()
+    {
+        var config = new AppConfig();
+        config.Llm.Provider = "codex";
+        config.Llm.Model = "";
+        var bus = new UiEventBus();
+        var stt = new ProgressSpeechToText();
+        var tts = new ProgressTextToSpeech();
+        var llm = new AppTestLlmBackend();
+        var orchestrator = new AppTestOrchestrator();
+        var hotkeys = new AppTestHotkeyService();
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, new InlineSynchronizationContext());
+        var coordinator = new StartupCoordinator(
+            config,
+            bus,
+            orchestrator,
+            stt,
+            tts,
+            llm,
+            hotkeys,
+            NullLogger.Instance);
+
+        await coordinator.RunAsync();
+
+        Assert.Equal(UiState.Ready, bus.GetSnapshot().State);
+        Assert.Equal(1, llm.StartCalls);
+        List<WarmupProgress> warmups = events
+            .OfType<UiWarmupEvent>()
+            .Select(evt => evt.Progress)
+            .ToList();
+        Assert.NotEmpty(warmups);
+        Assert.All(
+            warmups,
+            progress => Assert.Equal("Warming codex session", Step(progress, WarmupStepIds.Agy).Label));
+        Assert.Equal("Codex default", Step(warmups[^1], WarmupStepIds.Agy).Detail);
+    }
+
+    [Fact]
     public async Task RunAsync_keeps_old_prepare_cuda_seam_and_legacy_speech_fakes_working()
     {
         var config = new AppConfig();
@@ -381,6 +421,71 @@ public sealed class StartupWarmupTests
         WarmupProgress final = events.OfType<UiWarmupEvent>().Last().Progress;
         Assert.All(final.Steps, step => Assert.Equal(WarmupStepState.Done, step.State));
         Assert.Equal("CUDA 13 / cuDNN 9 checked", Step(final, WarmupStepIds.Cuda).Detail);
+    }
+
+    [Fact]
+    public async Task RunAsync_local_llm_failure_shows_local_server_guidance_not_api_key()
+    {
+        var config = new AppConfig();
+        config.Llm.Provider = "local";
+        config.Llm.Model = "llama3.2:latest";
+        var bus = new UiEventBus();
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, new InlineSynchronizationContext());
+        var llm = new AppTestLlmBackend
+        {
+            OnStart = _ => throw new InvalidOperationException("local server offline"),
+        };
+        var coordinator = new StartupCoordinator(
+            config,
+            bus,
+            new AppTestOrchestrator(),
+            new ProgressSpeechToText(),
+            new ProgressTextToSpeech(),
+            llm,
+            new AppTestHotkeyService(),
+            NullLogger.Instance,
+            secretStore: new InMemorySecretStore());
+
+        await coordinator.RunAsync();
+
+        UiErrorEvent error = Assert.Single(events.OfType<UiErrorEvent>());
+        Assert.Equal("llm_startup_failed", error.Error?.Code);
+        Assert.Equal("LLM backend failed to start", error.Error?.Title);
+        Assert.Equal(
+            "Start Ollama or LM Studio and check your Local server URL in Settings -> AI & Model, then retry.",
+            error.Error?.Hint);
+        Assert.DoesNotContain("API key", error.Error?.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("API key", error.Error?.Hint ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RunAsync_local_llm_without_saved_key_reaches_ready_without_api_key_error()
+    {
+        var config = new AppConfig();
+        config.Llm.Provider = "local";
+        config.Llm.Model = "llama3.2:latest";
+        var bus = new UiEventBus();
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, new InlineSynchronizationContext());
+        var llm = new AppTestLlmBackend();
+        var coordinator = new StartupCoordinator(
+            config,
+            bus,
+            new AppTestOrchestrator(),
+            new ProgressSpeechToText(),
+            new ProgressTextToSpeech(),
+            llm,
+            new AppTestHotkeyService(),
+            NullLogger.Instance,
+            secretStore: new InMemorySecretStore());
+
+        await coordinator.RunAsync();
+
+        Assert.Empty(events.OfType<UiErrorEvent>());
+        Assert.Equal(UiState.Ready, bus.GetSnapshot().State);
+        Assert.Equal(1, llm.StartCalls);
+        Assert.True(bus.GetSnapshot().Engine.LlmReady);
     }
 
     private static WarmupStepInfo Step(WarmupProgress progress, string id) =>

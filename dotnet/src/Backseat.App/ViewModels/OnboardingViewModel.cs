@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -6,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
 using Backseat.App.Infrastructure;
+using Backseat.Core.Config;
 using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
 using Backseat.Core.Security;
@@ -18,6 +20,7 @@ public enum OnboardingStep
     Choice,
     ChatGpt,
     ApiKey,
+    LocalLlm,
     DetectExisting,
     Connected,
 }
@@ -91,10 +94,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     private const string DefaultDownloadPhaseLabel = "Preparing download...";
     private const string DefaultDeviceCodeStatusText =
         "Enter this one-time code in your browser to finish signing in.";
+    private const string FriendlyLocalBaseUrlMessage =
+        "Use a loopback URL like http://localhost:11434/v1, http://127.0.0.1:11434/v1, or http://[::1]:11434/v1.";
 
     private readonly ICodexRuntimeManager? _codexRuntime;
     private readonly ISecretStore? _secretStore;
     private readonly Func<string, string, CancellationToken, Task<OnboardingApiKeyTestResult>>? _testApiKeyAsync;
+    private readonly Func<string, CancellationToken, Task<OnboardingApiKeyTestResult>>? _testLocalServerAsync;
     private readonly Func<CancellationToken, Task<IReadOnlyList<DetectedCliProvider>>> _detectClisAsync;
     private readonly Action<string> _openUrl;
     private readonly Action<string> _copyText;
@@ -130,6 +136,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     // Path 1 (ChatGPT / app-managed Codex runtime)
     private bool _isCodexInstalled;
+    private bool _isCodexSignedIn;
     private string _codexInstalledVersion = string.Empty;
     private double _downloadProgressPercent;
     private string _downloadPhaseLabel = DefaultDownloadPhaseLabel;
@@ -150,6 +157,16 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     private string _apiKeyErrorMessage = string.Empty;
     private string _apiKeyErrorHint = string.Empty;
     private string _apiKeyStatusMessage = string.Empty;
+
+    // Local LLM path (Ollama / LM Studio / custom loopback)
+    private string _localBaseUrl = LlmProviderCatalog.LocalDefaultBaseEndpoint;
+    private string _selectedLocalPreset = LlmModelCatalog.LocalPresetOllama;
+    private string _localBaseUrlError = string.Empty;
+    private bool _isTestingLocalServer;
+    private string _localStatusMessage = string.Empty;
+    private string _localErrorMessage = string.Empty;
+    private string _localErrorHint = string.Empty;
+    private string _selectedLocalBaseUrl = string.Empty;
 
     // Path 3 (existing assistant detection)
     private bool _isDetectingClis;
@@ -176,11 +193,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         OnboardingControlsStepViewModel? controlsStep = null,
         Action? onFullWizardCompleted = null,
         bool isAiOnlyReentry = false,
-        Action? onCompleteAndPersonalize = null)
+        Action? onCompleteAndPersonalize = null,
+        Func<string, CancellationToken, Task<OnboardingApiKeyTestResult>>? testLocalServerAsync = null)
     {
         _codexRuntime = codexRuntime;
         _secretStore = secretStore;
         _testApiKeyAsync = testApiKeyAsync;
+        _testLocalServerAsync = testLocalServerAsync;
         _detectClisAsync = detectClisAsync ?? DefaultDetectClisAsync;
         _openUrl = openUrl ?? DefaultOpenUrl;
         _copyText = copyText ?? DefaultCopyText;
@@ -226,9 +245,11 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         _selectedApiProvider = ApiKeyProviders[0];
 
         DetectedProviders = new ObservableCollection<DetectedCliProvider>();
+        DetectedProviders.CollectionChanged += OnDetectedProvidersCollectionChanged;
 
         OpenChatGptPathCommand = new RelayCommand(OpenChatGptPath);
         OpenApiKeyPathCommand = new RelayCommand(() => OpenApiKeyPath());
+        OpenLocalLlmPathCommand = new RelayCommand(OpenLocalLlmPath);
         OpenDetectPathCommand = new RelayCommand(OpenDetectPath);
         BackToChoiceCommand = new RelayCommand(ReturnToChoice);
         SkipWizardCommand = new AsyncRelayCommand(SkipWizardAsync);
@@ -277,6 +298,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     public ICommand OpenChatGptPathCommand { get; }
 
     public ICommand OpenApiKeyPathCommand { get; }
+
+    public ICommand OpenLocalLlmPathCommand { get; }
 
     public ICommand OpenDetectPathCommand { get; }
 
@@ -418,11 +441,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public string PersonalizeIntro => IsAiStageCompleted
         ? "One quick optional step before you jump into Live."
-        : "Connect a coach now or anytime in Settings > AI & Model.";
+        : "Connect an AI provider now or anytime in Settings > AI & Model.";
 
-    public string PersonalizeDescription => CanPersonalizeSelectedGame
-        ? "Answer 3 to 4 quick questions by voice or chat so Backseat matches your experience, playstyle, and build goals. It is also the fastest way to confirm your mic and coach voice live."
-        : "General Gaming is ready for quick spoken or typed questions with no saved memory between sessions. You can add a dedicated game profile anytime for saved goals, gear tracking, and tailored coaching.";
+    public string PersonalizeDescription => !IsAiStageCompleted
+        ? "Connect an AI provider now or anytime in Settings > AI & Model. You can personalize your game after that."
+        : CanPersonalizeSelectedGame
+            ? "Answer 3 to 4 quick questions by voice or chat so Backseat matches your experience, playstyle, and build goals. It is also the fastest way to test your microphone and hear Backseat speak."
+            : "General Gaming is ready for quick spoken or typed questions with no saved memory between sessions. You can add a dedicated game profile anytime for saved goals, gear tracking, and tailored coaching.";
 
     public string PersonalizePrimaryButtonText =>
         CanPersonalizeSelectedGame ? $"Personalize {PersonalizeGameName}" : "Start using Backseat";
@@ -464,7 +489,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public string SkipButtonText => IsReentry ? "Close" : "Skip for now";
 
-    public string ChoiceTitle => IsReentry ? "Connect an AI provider" : "Connect your AI coach";
+    public string ChoiceTitle => IsReentry ? "Connect an AI provider" : "Your AI gaming companion.";
 
     public string BackParentLabel => "Setup";
 
@@ -495,6 +520,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsChoiceStep));
                 OnPropertyChanged(nameof(IsChatGptStep));
                 OnPropertyChanged(nameof(IsApiKeyStep));
+                OnPropertyChanged(nameof(IsLocalLlmStep));
                 OnPropertyChanged(nameof(IsDetectStep));
                 OnPropertyChanged(nameof(IsConnectedStep));
                 OnPropertyChanged(nameof(ShowChoiceHeader));
@@ -511,6 +537,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public bool IsApiKeyStep => CurrentStep == OnboardingStep.ApiKey;
 
+    public bool IsLocalLlmStep => CurrentStep == OnboardingStep.LocalLlm;
+
     public bool IsDetectStep => CurrentStep == OnboardingStep.DetectExisting;
 
     public bool IsConnectedStep => CurrentStep == OnboardingStep.Connected;
@@ -523,6 +551,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     {
         OnboardingStep.ChatGpt => "Sign in with ChatGPT",
         OnboardingStep.ApiKey => "Use an API key",
+        OnboardingStep.LocalLlm => "Use a local model",
         OnboardingStep.DetectExisting => "Detect installed assistant",
         _ => HeaderTitle,
     };
@@ -606,6 +635,20 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsCodexSignedIn
+    {
+        get => _isCodexSignedIn;
+        private set
+        {
+            if (SetProperty(ref _isCodexSignedIn, value))
+            {
+                OnPropertyChanged(nameof(ChatGptPrimaryButtonText));
+                OnPropertyChanged(nameof(ChatGptChoiceSubtitle));
+                OnPropertyChanged(nameof(ChatGptStatusSubtitle));
+            }
+        }
+    }
+
     public string CodexInstalledVersion
     {
         get => _codexInstalledVersion;
@@ -619,17 +662,21 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     }
 
     public string ChatGptPrimaryButtonText => IsCodexInstalled
-        ? "Sign in with ChatGPT"
+        ? (IsCodexSignedIn ? "Continue with ChatGPT" : "Sign in with ChatGPT")
         : "Download & Sign in with ChatGPT";
 
     public string ChatGptChoiceSubtitle => IsCodexInstalled
-        ? "Ready to sign in with your ChatGPT Plus or Pro plan."
-        : "Uses your ChatGPT Plus or Pro plan. Automatic one-time setup (~133 MB).";
+        ? (IsCodexSignedIn
+            ? "You're already signed in with your ChatGPT Plus, Pro, Team, or Enterprise plan."
+            : "Ready to sign in with your ChatGPT Plus, Pro, Team, or Enterprise plan.")
+        : "Uses your ChatGPT Plus, Pro, Team, or Enterprise plan. Automatic one-time setup (~133 MB).";
 
     public string ChatGptStatusSubtitle => IsCodexInstalled
-        ? (string.IsNullOrWhiteSpace(CodexInstalledVersion)
-            ? "The ChatGPT helper is already installed on this PC."
-            : $"The ChatGPT helper ({CodexInstalledVersion}) is already installed on this PC.")
+        ? (IsCodexSignedIn
+            ? "You're already signed in with ChatGPT on this PC."
+            : (string.IsNullOrWhiteSpace(CodexInstalledVersion)
+                ? "The ChatGPT helper is already installed on this PC."
+                : $"The ChatGPT helper ({CodexInstalledVersion}) is already installed on this PC."))
         : "One-time download of OpenAI's official Codex app (~133 MB, verified with SHA-256).";
 
     public double DownloadProgressPercent
@@ -781,6 +828,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             if (value is not null && SetProperty(ref _selectedApiProvider, value))
             {
                 CancelActiveOperationInternal(setNotice: false);
+                ClearApiKeyRequested?.Invoke(this, EventArgs.Empty);
                 ApiKeyErrorMessage = string.Empty;
                 ApiKeyErrorHint = string.Empty;
                 ApiKeyStatusMessage = string.Empty;
@@ -868,6 +916,156 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public bool HasApiKeyStatus => !string.IsNullOrWhiteSpace(ApiKeyStatusMessage);
 
+    // Local LLM path properties
+    public IReadOnlyList<LocalServerPresetOption> LocalServerPresets => LlmModelCatalog.LocalServerPresets;
+
+    public string SelectedLocalPreset
+    {
+        get => _selectedLocalPreset;
+        set
+        {
+            string next = (value ?? string.Empty).Trim();
+            LocalServerPresetOption? preset = LlmModelCatalog.FindLocalServerPreset(next);
+            if (preset is null)
+            {
+                return;
+            }
+
+            if (string.Equals(preset.Key, LlmModelCatalog.LocalPresetCustom, StringComparison.Ordinal))
+            {
+                SetSelectedLocalPreset(preset.Key);
+                return;
+            }
+
+            SetSelectedLocalPreset(preset.Key);
+            LocalBaseUrl = preset.BaseUrl;
+        }
+    }
+
+    public string LocalBaseUrl
+    {
+        get => _localBaseUrl;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_localBaseUrl, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _localBaseUrl = next;
+            OnPropertyChanged();
+            SyncLocalPresetFromBaseUrl(next);
+            ValidateLocalBaseUrl(next);
+            LocalErrorMessage = string.Empty;
+            LocalErrorHint = string.Empty;
+        }
+    }
+
+    public string LocalBaseUrlError
+    {
+        get => _localBaseUrlError;
+        private set
+        {
+            if (SetProperty(ref _localBaseUrlError, value))
+            {
+                OnPropertyChanged(nameof(HasLocalBaseUrlError));
+            }
+        }
+    }
+
+    public bool HasLocalBaseUrlError => !string.IsNullOrWhiteSpace(LocalBaseUrlError);
+
+    public bool IsTestingLocalServer
+    {
+        get => _isTestingLocalServer;
+        private set
+        {
+            if (SetProperty(ref _isTestingLocalServer, value))
+            {
+                OnPropertyChanged(nameof(CanTestLocalServer));
+                OnPropertyChanged(nameof(LocalTestButtonText));
+            }
+        }
+    }
+
+    public bool CanTestLocalServer => !IsTestingLocalServer;
+
+    public string LocalTestButtonText => IsTestingLocalServer ? "Testing..." : "Test & Connect";
+
+    public string LocalStatusMessage
+    {
+        get => _localStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _localStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasLocalStatus));
+            }
+        }
+    }
+
+    public bool HasLocalStatus => !string.IsNullOrWhiteSpace(LocalStatusMessage);
+
+    public string LocalErrorMessage
+    {
+        get => _localErrorMessage;
+        private set
+        {
+            if (SetProperty(ref _localErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasLocalError));
+            }
+        }
+    }
+
+    public bool HasLocalError => !string.IsNullOrWhiteSpace(LocalErrorMessage);
+
+    public string LocalErrorHint
+    {
+        get => _localErrorHint;
+        private set
+        {
+            if (SetProperty(ref _localErrorHint, value))
+            {
+                OnPropertyChanged(nameof(HasLocalErrorHint));
+            }
+        }
+    }
+
+    public bool HasLocalErrorHint => !string.IsNullOrWhiteSpace(LocalErrorHint);
+
+    public string SelectedLocalBaseUrl => _selectedLocalBaseUrl;
+
+    private void SetSelectedLocalPreset(string key)
+    {
+        if (string.Equals(_selectedLocalPreset, key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _selectedLocalPreset = key;
+        OnPropertyChanged(nameof(SelectedLocalPreset));
+    }
+
+    private void SyncLocalPresetFromBaseUrl(string? apiBaseUrl)
+    {
+        SetSelectedLocalPreset(LlmModelCatalog.ResolveLocalServerPresetKey(apiBaseUrl));
+    }
+
+    private void ValidateLocalBaseUrl(string? raw)
+    {
+        try
+        {
+            _ = ConfigValidator.ValidateLocalApiBaseUrlValue(raw);
+            LocalBaseUrlError = string.Empty;
+        }
+        catch (ConfigValidationException)
+        {
+            LocalBaseUrlError = FriendlyLocalBaseUrlMessage;
+        }
+    }
+
     // Path 3 properties
     public bool IsDetectingClis
     {
@@ -884,6 +1082,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public string DetectButtonText => IsDetectingClis ? "Checking..." : "Detect installed assistants";
 
+    public bool DetectButtonIsSecondary => HasDetectedProviders;
+
     public bool HasSearchedClis
     {
         get => _hasSearchedClis;
@@ -897,6 +1097,18 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     }
 
     public bool HasDetectedProviders => DetectedProviders.Count > 0;
+
+    private void OnDetectedProvidersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(HasDetectedProviders));
+        OnPropertyChanged(nameof(ShowNoClisFoundState));
+        OnPropertyChanged(nameof(DetectButtonIsSecondary));
+    }
 
     public bool ShowNoClisFoundState => HasSearchedClis && !IsDetectingClis && DetectedProviders.Count == 0 && !HasDetectError;
 
@@ -961,28 +1173,36 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             return;
         }
 
-        ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: false);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, operation.Token);
+        ActiveOperation operation;
+        try
+        {
+            operation = BeginActiveOperation(cancelsCodexDownload: false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Onboarding Codex status check could not start: {ex.Message}");
+            return;
+        }
 
         try
         {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, operation.Token);
             CodexRuntimeStatus status = await _codexRuntime.GetStatusAsync(linkedCts.Token).ConfigureAwait(true);
             if (linkedCts.IsCancellationRequested || !IsCurrentOperation(operation))
             {
                 return;
             }
 
-            IsCodexInstalled = status.IsInstalled;
-            CodexInstalledVersion = CodexReleaseVersion.Normalize(status.InstalledTag) ?? string.Empty;
+            ApplyCodexStatus(status);
         }
         catch (OperationCanceledException)
         {
-            if (!linkedCts.IsCancellationRequested && IsCurrentOperation(operation))
+            if (!ct.IsCancellationRequested && IsCurrentOperation(operation))
             {
                 Trace.TraceWarning("Onboarding Codex status check was cancelled unexpectedly.");
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!IsCurrentOperation(operation))
             {
@@ -997,6 +1217,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void ApplyCodexStatus(CodexRuntimeStatus status)
+    {
+        IsCodexInstalled = status.IsInstalled;
+        CodexInstalledVersion = CodexReleaseVersion.Normalize(status.InstalledTag) ?? string.Empty;
+        IsCodexSignedIn = status.IsInstalled && status.AuthState == CodexAuthState.SignedIn;
+    }
+
     public void OpenChatGptPath()
     {
         CancelActiveOperationInternal(setNotice: false);
@@ -1004,6 +1231,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         ClearChatGptError();
         ChatGptPhase = ChatGptSetupPhase.Idle;
         CurrentStep = OnboardingStep.ChatGpt;
+        _ = RefreshCodexStatusAsync();
     }
 
     public void OpenApiKeyPath(string? providerKey = null)
@@ -1013,6 +1241,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         ApiKeyErrorMessage = string.Empty;
         ApiKeyErrorHint = string.Empty;
         ApiKeyStatusMessage = string.Empty;
+        ClearApiKeyRequested?.Invoke(this, EventArgs.Empty);
 
         if (!string.IsNullOrWhiteSpace(providerKey))
         {
@@ -1027,11 +1256,21 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         CurrentStep = OnboardingStep.ApiKey;
     }
 
+    public void OpenLocalLlmPath()
+    {
+        CancelActiveOperationInternal(setNotice: false);
+        QuietNotice = string.Empty;
+        ClearLocalErrors();
+        LocalStatusMessage = string.Empty;
+        ValidateLocalBaseUrl(LocalBaseUrl);
+        CurrentStep = OnboardingStep.LocalLlm;
+    }
+
     public void OpenDetectPath()
     {
         CancelActiveOperationInternal(setNotice: false);
         QuietNotice = string.Empty;
-        DetectErrorMessage = string.Empty;
+        ClearDetectResults();
         CurrentStep = OnboardingStep.DetectExisting;
     }
 
@@ -1043,7 +1282,9 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         ApiKeyErrorMessage = string.Empty;
         ApiKeyErrorHint = string.Empty;
         ApiKeyStatusMessage = string.Empty;
-        DetectErrorMessage = string.Empty;
+        ClearLocalErrors();
+        LocalStatusMessage = string.Empty;
+        ClearDetectResults();
         ChatGptPhase = ChatGptSetupPhase.Idle;
         QuietNotice = hadActive ? "Setup cancelled. Nothing was changed." : string.Empty;
         CurrentStep = OnboardingStep.Choice;
@@ -1415,7 +1656,9 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         ApiKeyErrorMessage = string.Empty;
         ApiKeyErrorHint = string.Empty;
         ApiKeyStatusMessage = string.Empty;
-        DetectErrorMessage = string.Empty;
+        ClearLocalErrors();
+        LocalStatusMessage = string.Empty;
+        ClearDetectResults();
         DeviceVerificationUrl = string.Empty;
         DeviceCode = string.Empty;
         DeviceCodeCopied = false;
@@ -1480,6 +1723,18 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (IsCodexInstalled && IsCodexSignedIn)
+        {
+            CancelActiveOperationInternal(setNotice: false);
+            ClearChatGptError();
+            QuietNotice = string.Empty;
+            DeviceVerificationUrl = string.Empty;
+            DeviceCode = string.Empty;
+            DeviceCodeCopied = false;
+            CompleteChatGptConnection();
+            return;
+        }
+
         ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: true);
         CancellationToken ct = operation.Token;
         ClearChatGptError();
@@ -1498,8 +1753,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                IsCodexInstalled = status.IsInstalled;
-                CodexInstalledVersion = CodexReleaseVersion.Normalize(status.InstalledTag) ?? string.Empty;
+                ApplyCodexStatus(status);
+            }
+
+            if (IsCodexInstalled && IsCodexSignedIn)
+            {
+                CompleteChatGptConnection();
+                return;
             }
 
             if (!IsCodexInstalled)
@@ -1527,11 +1787,16 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                IsCodexInstalled = true;
-                CodexInstalledVersion = CodexReleaseVersion.Normalize(installed.InstalledTag) ?? string.Empty;
+                ApplyCodexStatus(installed);
                 DownloadProgressPercent = 100;
                 DownloadIsIndeterminate = false;
                 DownloadPhaseLabel = "ChatGPT helper ready";
+            }
+
+            if (IsCodexInstalled && IsCodexSignedIn)
+            {
+                CompleteChatGptConnection();
+                return;
             }
 
             ct.ThrowIfCancellationRequested();
@@ -1708,8 +1973,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 _secretStore.SetSecret(secretKey, trimmedKey);
             }
 
-            string preferredModel = result.Models?.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))?.Trim()
-                ?? provider.DefaultModel;
+            string preferredModel = ResolvePreferredApiModel(provider, result.Models);
 
             SelectedProviderKey = provider.Key;
             SelectedModel = preferredModel;
@@ -1764,6 +2028,199 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
+    public async Task<bool> TestAndConnectLocalServerAsync(CancellationToken ct = default)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        ClearLocalErrors();
+        LocalStatusMessage = string.Empty;
+
+        string baseUrl;
+        try
+        {
+            baseUrl = ConfigValidator.ValidateLocalApiBaseUrlValue(LocalBaseUrl);
+            LocalBaseUrlError = string.Empty;
+        }
+        catch (ConfigValidationException)
+        {
+            LocalBaseUrlError = FriendlyLocalBaseUrlMessage;
+            LocalErrorMessage = FriendlyLocalBaseUrlMessage;
+            LocalErrorHint = "Use a loopback URL such as http://localhost:11434/v1 or http://localhost:1234/v1.";
+            return false;
+        }
+
+        if (baseUrl.Length == 0)
+        {
+            baseUrl = LlmProviderCatalog.LocalDefaultBaseEndpoint;
+        }
+
+        if (_testLocalServerAsync is null && _testApiKeyAsync is null)
+        {
+            LocalErrorMessage = "Local server testing isn't available in this preview yet.";
+            LocalErrorHint = "Start Ollama or LM Studio, then try again.";
+            return false;
+        }
+
+        ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: false);
+        using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, operation.Token);
+        CancellationToken token = linkedCts.Token;
+        IsTestingLocalServer = true;
+        LocalStatusMessage = $"Checking {baseUrl}...";
+
+        try
+        {
+            OnboardingApiKeyTestResult result = _testLocalServerAsync is not null
+                ? await _testLocalServerAsync(baseUrl, token).ConfigureAwait(true)
+                : await _testApiKeyAsync!(LlmProviderCatalog.Local, string.Empty, token).ConfigureAwait(true);
+
+            if (!IsCurrentOperation(operation))
+            {
+                return false;
+            }
+
+            if (!result.Ok)
+            {
+                LocalStatusMessage = string.Empty;
+                string friendly = "Couldn't reach your local server. Start Ollama or LM Studio and check the server URL.";
+                string detail = SecretRedactor.Shared.Redact((result.Message ?? string.Empty).Trim());
+                LocalErrorMessage = detail.Contains("llm.api_base_url", StringComparison.OrdinalIgnoreCase)
+                    ? FriendlyLocalBaseUrlMessage
+                    : detail.Length == 0 || detail.Contains("Start Ollama", StringComparison.Ordinal)
+                        ? (detail.Length == 0 ? friendly : detail)
+                        : $"{friendly} ({detail})";
+                string safeHint = ScrubKeyText(
+                    result.Hint,
+                    string.Empty,
+                    "Make sure Ollama or LM Studio is running, then try again.");
+                LocalErrorHint = safeHint.Contains("llm.api_base_url", StringComparison.OrdinalIgnoreCase)
+                    ? FriendlyLocalBaseUrlMessage
+                    : safeHint;
+                return false;
+            }
+
+            List<string> models = [];
+            if (result.Models is not null)
+            {
+                foreach (string candidate in result.Models)
+                {
+                    string id = (candidate ?? string.Empty).Trim();
+                    if (id.Length > 0 && !models.Contains(id, StringComparer.Ordinal))
+                    {
+                        models.Add(id);
+                    }
+                }
+            }
+
+            if (models.Count == 0)
+            {
+                LocalStatusMessage = string.Empty;
+                LocalErrorMessage = "Local server reachable, but no models are ready.";
+                LocalErrorHint = "Load a model in Ollama or LM Studio, then click Test & Connect again.";
+                return false;
+            }
+
+            string selectedModel = models[0];
+            _selectedLocalBaseUrl = baseUrl;
+            SelectedProviderKey = LlmProviderCatalog.Local;
+            SelectedModel = selectedModel;
+            LocalStatusMessage = models.Count == 1
+                ? "Local server reachable - 1 model."
+                : $"Local server reachable - {models.Count} models.";
+            RecordAiSelection(LlmProviderCatalog.Local, selectedModel, "Local LLM");
+            ProviderSelected?.Invoke(LlmProviderCatalog.Local, selectedModel);
+            ShowConnected(
+                "Connected to Local LLM",
+                $"Ready with {selectedModel}.",
+                $"Using {baseUrl} on this PC.");
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!IsCurrentOperation(operation))
+            {
+                return false;
+            }
+
+            LocalStatusMessage = string.Empty;
+            LocalErrorMessage = "Connection check cancelled.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (!IsCurrentOperation(operation))
+            {
+                return false;
+            }
+
+            LocalStatusMessage = string.Empty;
+            LocalErrorMessage = "Couldn't reach your local server. Start Ollama or LM Studio and check the server URL.";
+            string safeDetail = SecretRedactor.Shared.Redact(ex.Message);
+            LocalErrorHint = safeDetail.Contains("llm.api_base_url", StringComparison.OrdinalIgnoreCase)
+                ? FriendlyLocalBaseUrlMessage
+                : safeDetail;
+            return false;
+        }
+        finally
+        {
+            if (IsCurrentOperation(operation))
+            {
+                IsTestingLocalServer = false;
+                if (token.IsCancellationRequested)
+                {
+                    ResetTransientOperationState();
+                }
+            }
+
+            ReleaseActiveOperation(operation);
+        }
+    }
+
+    private void ClearLocalErrors()
+    {
+        LocalBaseUrlError = string.Empty;
+        LocalErrorMessage = string.Empty;
+        LocalErrorHint = string.Empty;
+    }
+
+    private void ClearDetectResults()
+    {
+        DetectedProviders.Clear();
+        HasSearchedClis = false;
+        DetectErrorMessage = string.Empty;
+        OnPropertyChanged(nameof(DetectButtonIsSecondary));
+    }
+
+    internal static string ResolvePreferredApiModel(
+        ApiKeyProviderOption provider,
+        IReadOnlyList<string>? models)
+    {
+        var available = new List<string>();
+        if (models is not null)
+        {
+            foreach (string? candidate in models)
+            {
+                string id = (candidate ?? string.Empty).Trim();
+                if (id.Length > 0 && !available.Contains(id, StringComparer.Ordinal))
+                {
+                    available.Add(id);
+                }
+            }
+        }
+
+        string preferred = (provider.DefaultModel ?? string.Empty).Trim();
+        if (preferred.Length > 0
+            && (available.Count == 0
+                || available.Any(id => string.Equals(id, preferred, StringComparison.OrdinalIgnoreCase))))
+        {
+            return preferred;
+        }
+
+        return available.Count > 0 ? available[0] : preferred;
+    }
+
     public async Task DetectAssistantsAsync()
     {
         if (_disposed)
@@ -1774,6 +2231,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: false);
         CancellationToken ct = operation.Token;
         IsDetectingClis = true;
+        DetectedProviders.Clear();
+        HasSearchedClis = false;
         DetectErrorMessage = string.Empty;
         try
         {
@@ -1784,15 +2243,12 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            DetectedProviders.Clear();
             foreach (DetectedCliProvider item in found)
             {
                 DetectedProviders.Add(item);
             }
 
             HasSearchedClis = true;
-            OnPropertyChanged(nameof(HasDetectedProviders));
-            OnPropertyChanged(nameof(ShowNoClisFoundState));
         }
         catch (OperationCanceledException ex)
         {
@@ -1882,6 +2338,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        DetectedProviders.CollectionChanged -= OnDetectedProvidersCollectionChanged;
         CancelActiveOperationInternal(setNotice: false);
         _gameStep.PropertyChanged -= OnStepPropertyChanged;
         _voiceStep.PropertyChanged -= OnStepPropertyChanged;
@@ -1986,6 +2443,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         {
             "codex" or "chatgpt" or "openai codex" or "codex cli" => "Signed in with ChatGPT",
             "gemini" or "google gemini" => "Google Gemini",
+            "local" or "local llm" => "Local LLM",
             "openai" => "OpenAI",
             "openrouter" => "OpenRouter",
             _ => raw,
@@ -2244,17 +2702,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
         if (result.Success && result.AuthState == CodexAuthState.SignedIn)
         {
-            SelectedProviderKey = LlmProviderCatalog.Codex;
-            SelectedModel = LlmProviderCatalog.CodexDefaultModel;
-            ChatGptPhase = ChatGptSetupPhase.Connected;
-            RecordAiSelection(LlmProviderCatalog.Codex, LlmProviderCatalog.CodexDefaultModel, "ChatGPT");
-            ProviderSelected?.Invoke(LlmProviderCatalog.Codex, LlmProviderCatalog.CodexDefaultModel);
-            ShowConnected(
-                "Connected to ChatGPT",
-                "Signed in with your ChatGPT account.",
-                string.IsNullOrWhiteSpace(CodexInstalledVersion)
-                    ? "OpenAI Codex helper ready."
-                    : $"OpenAI Codex helper v{CodexInstalledVersion} ready.");
+            CompleteChatGptConnection();
             return;
         }
 
@@ -2262,6 +2710,22 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             result.ErrorCode ?? CodexRuntimeErrorCodes.LoginFailed,
             result.Summary,
             result.FriendlyHint);
+    }
+
+    private void CompleteChatGptConnection()
+    {
+        IsCodexSignedIn = true;
+        SelectedProviderKey = LlmProviderCatalog.Codex;
+        SelectedModel = LlmProviderCatalog.CodexDefaultModel;
+        ChatGptPhase = ChatGptSetupPhase.Connected;
+        RecordAiSelection(LlmProviderCatalog.Codex, LlmProviderCatalog.CodexDefaultModel, "ChatGPT");
+        ProviderSelected?.Invoke(LlmProviderCatalog.Codex, LlmProviderCatalog.CodexDefaultModel);
+        ShowConnected(
+            "Connected to ChatGPT",
+            "Signed in with your ChatGPT account.",
+            string.IsNullOrWhiteSpace(CodexInstalledVersion)
+                ? "OpenAI Codex helper ready."
+                : $"OpenAI Codex helper v{CodexInstalledVersion} ready.");
     }
 
     private void HandleChatGptCancelled()
@@ -2341,8 +2805,10 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     private void ResetTransientOperationState()
     {
         IsTestingApiKey = false;
+        IsTestingLocalServer = false;
         IsDetectingClis = false;
         ApiKeyStatusMessage = string.Empty;
+        LocalStatusMessage = string.Empty;
 
         if (ChatGptPhase is ChatGptSetupPhase.Downloading
             or ChatGptSetupPhase.BrowserWaiting
@@ -2505,7 +2971,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 LlmProviderCatalog.Agy,
                 LlmProviderCatalog.Claude,
                 LlmProviderCatalog.Codex,
-                LlmProviderCatalog.Omp,
+                LlmProviderCatalog.Pi,
             ];
 
             var results = new List<DetectedCliProvider>();

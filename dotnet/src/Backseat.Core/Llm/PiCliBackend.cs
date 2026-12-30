@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Backseat.Core.Contracts;
 using Microsoft.Extensions.Logging;
@@ -9,11 +10,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Backseat.Core.Llm;
 
 /// <summary>
-/// omp (Oh My Pi) print-mode JSON backend. Spawns one process per turn with
-/// isolated session storage under the backend workdir and resumes with
-/// <c>-r &lt;sessionId&gt;</c> on later turns. Subscription auth only.
+/// pi print-mode JSON backend. Spawns one process per turn with isolated
+/// session storage under the backend workdir and reuses <c>--session-id</c> on
+/// every turn. Subscription auth only; never writes to <c>~/.pi</c>.
 /// </summary>
-public sealed class OmpCliBackend : ILlmBackend
+public sealed class PiCliBackend : ILlmBackend
 {
     private const double StaleShotAgeSeconds = 120.0;
     private const double StaleSessionAgeSeconds = 120.0;
@@ -30,7 +31,7 @@ public sealed class OmpCliBackend : ILlmBackend
     private readonly object _stderrLock = new();
     private readonly Queue<string> _stderrTail = new();
     private readonly Dictionary<string, string> _memoryEnv = new(StringComparer.Ordinal);
-    private OmpProcessState? _activeState;
+    private PiProcessState? _activeState;
     private string? _stagingSessionId;
     private string? _conversationId;
     private string _resolvedBinary = string.Empty;
@@ -38,11 +39,10 @@ public sealed class OmpCliBackend : ILlmBackend
     private bool _mcpEnabled;
     private GameProfile? _profile;
     private double? _lastTurnAt;
-    private bool _conversationStarted;
     private bool _started;
     private bool _disposed;
 
-    public OmpCliBackend(
+    public PiCliBackend(
         LlmConfig cfg,
         ILogger? logger = null,
         string? workdir = null,
@@ -54,7 +54,7 @@ public sealed class OmpCliBackend : ILlmBackend
         _cfg = cfg;
         _logger = logger ?? NullLogger.Instance;
         _workdir = Path.GetFullPath(workdir ?? DefaultWorkdir());
-        _sessionDir = Path.Combine(_workdir, "omp-sessions");
+        _sessionDir = Path.Combine(_workdir, "pi-sessions");
         _sessionSetup = sessionSetup;
         _clock = clock ?? new SystemClock();
         _binaryPath = binaryPath;
@@ -126,11 +126,9 @@ public sealed class OmpCliBackend : ILlmBackend
                 return new CompactResult("skipped");
             }
 
-            bool resume = _conversationStarted || TurnCount > 0;
-            OmpTurnOutcome turn = await ExecuteTurnAsync(
+            PiTurnOutcome turn = await ExecuteTurnAsync(
                 requestText,
                 [],
-                resume,
                 timeoutSeconds,
                 writer: null,
                 ct).ConfigureAwait(false);
@@ -141,7 +139,7 @@ public sealed class OmpCliBackend : ILlmBackend
 
             if (!turn.Completed)
             {
-                return new CompactResult("failed", turn.Error ?? "omp compaction failed");
+                return new CompactResult("failed", turn.Error ?? "pi compaction failed");
             }
 
             try
@@ -166,8 +164,7 @@ public sealed class OmpCliBackend : ILlmBackend
             }
 
             CloseStaging();
-            _conversationId = OmpCliCommand.NewSessionId();
-            _conversationStarted = false;
+            _conversationId = PiCliCommand.NewSessionId();
             TurnCount = 0;
             LastToolCallCount = 0;
             LastUsage = null;
@@ -184,30 +181,27 @@ public sealed class OmpCliBackend : ILlmBackend
             }
 
             double prewarmTimeout = Math.Min(15.0, Math.Max(5.0, timeoutSeconds));
-            OmpTurnOutcome prewarm = await ExecuteTurnAsync(
+            PiTurnOutcome prewarm = await ExecuteTurnAsync(
                 AgyProtocol.CompactPrewarmPrompt,
                 [],
-                resume: false,
                 prewarmTimeout,
                 writer: null,
                 ct).ConfigureAwait(false);
             if (prewarm.Completed)
             {
-                _conversationStarted = true;
                 TurnCount = 0;
                 return new CompactResult("done", Prewarmed: true);
             }
 
             _logger.LogWarning(
-                "omp compaction pre-warm failed ({Reason}); respawning clean session",
+                "pi compaction pre-warm failed ({Reason}); respawning clean session",
                 prewarm.Canceled ? "cancelled" : prewarm.Error ?? "failed");
             if (!string.IsNullOrEmpty(_conversationId))
             {
                 DeleteConversationFile(_conversationId);
             }
 
-            _conversationId = OmpCliCommand.NewSessionId();
-            _conversationStarted = false;
+            _conversationId = PiCliCommand.NewSessionId();
             TurnCount = 0;
             LastUsage = null;
             LastContextUsage = null;
@@ -229,12 +223,12 @@ public sealed class OmpCliBackend : ILlmBackend
         ArgumentNullException.ThrowIfNull(request);
         if (_disposed)
         {
-            throw new ObjectDisposedException(nameof(OmpCliBackend));
+            throw new ObjectDisposedException(nameof(PiCliBackend));
         }
 
         if (_profile is null)
         {
-            throw new InvalidOperationException("OmpCliBackend.StartAsync must be awaited before AskStreamAsync");
+            throw new InvalidOperationException("PiCliBackend.StartAsync must be awaited before AskStreamAsync");
         }
 
         var channel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
@@ -268,7 +262,7 @@ public sealed class OmpCliBackend : ILlmBackend
     public async Task CloseAsync()
     {
         _started = false;
-        OmpProcessState? state;
+        PiProcessState? state;
         lock (_stateLock)
         {
             state = _activeState;
@@ -287,7 +281,6 @@ public sealed class OmpCliBackend : ILlmBackend
         }
 
         _conversationId = null;
-        _conversationStarted = false;
         TurnCount = 0;
         LastToolCallCount = 0;
         LastUsage = null;
@@ -315,6 +308,7 @@ public sealed class OmpCliBackend : ILlmBackend
         try
         {
             SweepStaleImages();
+            SweepStaleSystemPromptFiles();
             await TerminateActiveProcessAsync().ConfigureAwait(false);
 
             string? oldConversation = _conversationId;
@@ -325,7 +319,6 @@ public sealed class OmpCliBackend : ILlmBackend
 
             CloseStaging();
             _conversationId = null;
-            _conversationStarted = false;
             TurnCount = 0;
             LastToolCallCount = 0;
             LastUsage = null;
@@ -336,7 +329,7 @@ public sealed class OmpCliBackend : ILlmBackend
             _profile = profile;
             _resolvedBinary = resolved;
             Directory.CreateDirectory(_sessionDir);
-            _conversationId = OmpCliCommand.NewSessionId();
+            _conversationId = PiCliCommand.NewSessionId();
             SweepStaleSessionFiles();
             PrepareSetup(profile);
             _started = true;
@@ -355,12 +348,12 @@ public sealed class OmpCliBackend : ILlmBackend
     private string ResolveBinary()
     {
         string resolved = string.IsNullOrWhiteSpace(_binaryPath)
-            ? CliBinaryResolver.Resolve("omp")
+            ? CliBinaryResolver.Resolve("pi")
             : _binaryPath!.Trim();
         if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved))
         {
             throw new InvalidOperationException(
-                $"Failed to launch omp ('{resolved}'): executable not found");
+                $"Failed to launch pi ('{resolved}'): executable not found");
         }
 
         return resolved;
@@ -385,6 +378,7 @@ public sealed class OmpCliBackend : ILlmBackend
 
                 string? mcpEndpointUrl = null;
                 string? mcpConfigPath = null;
+                string? mcpBearerToken = null;
                 if (_sessionSetup is CliSessionSetup cliSetup)
                 {
                     foreach (KeyValuePair<string, string> entry in cliSetup.Environment)
@@ -394,23 +388,38 @@ public sealed class OmpCliBackend : ILlmBackend
 
                     mcpEndpointUrl = cliSetup.McpEndpointUrl;
                     mcpConfigPath = cliSetup.McpConfigPath;
+                    mcpBearerToken = cliSetup.McpBearerToken;
                 }
                 else if (_sessionSetup is BackseatAgySetup agySetup)
                 {
                     mcpEndpointUrl = agySetup.McpEndpointUrl;
                     mcpConfigPath = agySetup.McpConfigPath;
+                    mcpBearerToken = agySetup.McpBearerToken;
                 }
 
-                _mcpEnabled = !string.IsNullOrWhiteSpace(mcpEndpointUrl)
-                    || !string.IsNullOrWhiteSpace(mcpConfigPath)
-                    || File.Exists(Path.Combine(_workdir, ".mcp.json"));
+                if (!string.IsNullOrWhiteSpace(mcpEndpointUrl))
+                {
+                    if (!string.IsNullOrWhiteSpace(mcpBearerToken)
+                        && !_memoryEnv.ContainsKey("BACKSEAT_MEM_TOKEN"))
+                    {
+                        _memoryEnv["BACKSEAT_MEM_TOKEN"] = mcpBearerToken;
+                    }
+
+                    WritePiMcpConfig(mcpEndpointUrl);
+                    _mcpEnabled = true;
+                }
+                else
+                {
+                    _mcpEnabled = !string.IsNullOrWhiteSpace(mcpConfigPath)
+                        && File.Exists(mcpConfigPath);
+                }
             }
             catch (Exception ex)
             {
                 setupFailed = true;
                 _memoryEnv.Clear();
                 _mcpEnabled = false;
-                _logger.LogError(ex, "Backseat session setup failed; spawning omp without memory tools");
+                _logger.LogError(ex, "Backseat session setup failed; spawning pi without memory tools");
             }
         }
 
@@ -445,6 +454,62 @@ public sealed class OmpCliBackend : ILlmBackend
         }
 
         _systemPrompt = string.Join("\n\n", systemParts);
+    }
+
+    private void WritePiMcpConfig(string endpointUrl)
+    {
+        string piDir = Path.Combine(_workdir, ".pi");
+        Directory.CreateDirectory(piDir);
+        string authHeader = "Bearer ${BACKSEAT_MEM_TOKEN}";
+        var root = new JsonObject
+        {
+            ["mcpServers"] = new JsonObject
+            {
+                ["backseat"] = new JsonObject
+                {
+                    ["url"] = endpointUrl.Trim(),
+                    ["headers"] = new JsonObject
+                    {
+                        ["Authorization"] = authHeader,
+                    },
+                },
+            },
+        };
+        File.WriteAllText(
+            Path.Combine(piDir, "mcp.json"),
+            root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    private string StagedSystemPromptPath(string conversationId)
+    {
+        if (!IsSafeSessionId(conversationId))
+        {
+            throw new InvalidOperationException("Unsafe pi session id for staged system prompt");
+        }
+
+        string stagedDir = Path.Combine(_workdir, ".backseat");
+        string candidate = Path.GetFullPath(
+            Path.Combine(stagedDir, $"pi-system-{conversationId}.md"));
+        if (!IsStrictlyUnderDirectory(stagedDir, candidate))
+        {
+            throw new InvalidOperationException(
+                "Staged pi system prompt path escapes the staging directory");
+        }
+
+        return candidate;
+    }
+
+    private string StageSystemPrompt(string conversationId)
+    {
+        string stagedDir = Path.Combine(_workdir, ".backseat");
+        string path = StagedSystemPromptPath(conversationId);
+        Directory.CreateDirectory(stagedDir);
+        File.WriteAllText(
+            path,
+            _systemPrompt,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
     }
 
     private void CloseStaging()
@@ -499,7 +564,7 @@ public sealed class OmpCliBackend : ILlmBackend
             {
                 if (_profile is null)
                 {
-                    throw new InvalidOperationException("OmpCliBackend.StartAsync must be awaited before AskStreamAsync");
+                    throw new InvalidOperationException("PiCliBackend.StartAsync must be awaited before AskStreamAsync");
                 }
 
                 if (!_started)
@@ -509,7 +574,7 @@ public sealed class OmpCliBackend : ILlmBackend
                     Directory.CreateDirectory(_sessionDir);
                     if (string.IsNullOrEmpty(_conversationId))
                     {
-                        _conversationId = OmpCliCommand.NewSessionId();
+                        _conversationId = PiCliCommand.NewSessionId();
                     }
 
                     PrepareSetup(_profile);
@@ -518,16 +583,14 @@ public sealed class OmpCliBackend : ILlmBackend
 
                 if (string.IsNullOrEmpty(_conversationId))
                 {
-                    _conversationId = OmpCliCommand.NewSessionId();
+                    _conversationId = PiCliCommand.NewSessionId();
                 }
 
                 WriteImages(request.Images, imagePaths);
                 string prompt = BuildContent(request, imagePaths);
-                bool resume = _conversationStarted || TurnCount > 0;
-                OmpTurnOutcome outcome = await ExecuteTurnAsync(
+                PiTurnOutcome outcome = await ExecuteTurnAsync(
                     prompt,
                     imagePaths,
-                    resume,
                     _cfg.TurnTimeoutSeconds,
                     writer,
                     ct).ConfigureAwait(false);
@@ -538,11 +601,10 @@ public sealed class OmpCliBackend : ILlmBackend
 
                 if (!outcome.Completed)
                 {
-                    throw new InvalidOperationException(outcome.Error ?? "omp turn failed");
+                    throw new InvalidOperationException(outcome.Error ?? "pi turn failed");
                 }
 
                 TurnCount++;
-                _conversationStarted = true;
                 _lastTurnAt = _clock.MonotonicSeconds;
                 LastToolCallCount = outcome.ToolCalls;
                 LastUsage = outcome.Usage;
@@ -583,10 +645,9 @@ public sealed class OmpCliBackend : ILlmBackend
         }
     }
 
-    private async Task<OmpTurnOutcome> ExecuteTurnAsync(
+    private async Task<PiTurnOutcome> ExecuteTurnAsync(
         string promptText,
         IReadOnlyList<string> imagePaths,
-        bool resume,
         double timeoutSeconds,
         ChannelWriter<string>? writer,
         CancellationToken ct)
@@ -601,15 +662,16 @@ public sealed class OmpCliBackend : ILlmBackend
         ContextUsageInfo? context = null;
         bool yieldedAny = false;
         bool messageSawDelta = false;
+        string? pendingFallback = null;
         int toolCalls = 0;
         var text = new StringBuilder();
-        OmpProcessState? state = null;
+        PiProcessState? state = null;
 
         try
         {
             if (string.IsNullOrEmpty(_conversationId))
             {
-                _conversationId = OmpCliCommand.NewSessionId();
+                _conversationId = PiCliCommand.NewSessionId();
             }
 
             string resolved = string.IsNullOrEmpty(_resolvedBinary)
@@ -617,19 +679,20 @@ public sealed class OmpCliBackend : ILlmBackend
                 : _resolvedBinary;
             _resolvedBinary = resolved;
             Directory.CreateDirectory(_sessionDir);
+            string systemPromptPath = StageSystemPrompt(_conversationId);
 
-            List<string> command = OmpCliCommand.Build(
+            List<string> command = PiCliCommand.Build(
                 _cfg,
                 promptText,
                 imagePaths,
                 _conversationId,
                 _sessionDir,
-                resume,
-                _systemPrompt,
-                mcpEnabled: _mcpEnabled);
+                systemPromptPath,
+                mcpEnabled: _mcpEnabled,
+                toolsEnabled: _mcpEnabled);
             if (command.Count == 0)
             {
-                throw new InvalidOperationException("Failed to launch omp (''): empty command");
+                throw new InvalidOperationException("Failed to launch pi (''): empty command");
             }
 
             command[0] = resolved;
@@ -646,7 +709,7 @@ public sealed class OmpCliBackend : ILlmBackend
             {
                 process.Dispose();
                 throw new InvalidOperationException(
-                    $"Failed to launch omp ('{resolved}'): {ex.Message}",
+                    $"Failed to launch pi ('{resolved}'): {ex.Message}",
                     ex);
             }
 
@@ -656,7 +719,7 @@ public sealed class OmpCliBackend : ILlmBackend
                 _stderrTail.Clear();
             }
 
-            state = new OmpProcessState(
+            state = new PiProcessState(
                 process,
                 process.StandardOutput,
                 process.StandardInput.BaseStream,
@@ -692,7 +755,7 @@ public sealed class OmpCliBackend : ILlmBackend
                 {
                     timedOut = true;
                     error = WithStderr(FormattableString.Invariant(
-                        $"omp turn timed out after {timeoutSeconds}s"));
+                        $"pi turn timed out after {timeoutSeconds}s"));
                     break;
                 }
 
@@ -713,7 +776,7 @@ public sealed class OmpCliBackend : ILlmBackend
                 {
                     timedOut = true;
                     error = WithStderr(FormattableString.Invariant(
-                        $"omp turn timed out after {timeoutSeconds}s"));
+                        $"pi turn timed out after {timeoutSeconds}s"));
                     break;
                 }
 
@@ -735,7 +798,7 @@ public sealed class OmpCliBackend : ILlmBackend
                 }
                 catch (JsonException)
                 {
-                    _logger.LogDebug("Ignoring non-JSON omp stdout line: {Line}", Truncate(line, 120));
+                    _logger.LogDebug("Ignoring non-JSON pi stdout line: {Line}", Truncate(line, 120));
                     continue;
                 }
 
@@ -750,13 +813,22 @@ public sealed class OmpCliBackend : ILlmBackend
                     string? type = GetString(root, "type");
                     if (type == "session")
                     {
-                        if (GetString(root, "id") is { Length: > 0 } id)
+                        string? incomingId = GetString(root, "id");
+                        if (!string.IsNullOrEmpty(incomingId))
                         {
-                            _conversationId = id;
+                            if (IsSafeSessionId(incomingId))
+                            {
+                                _conversationId = incomingId;
+                            }
+                            else
+                            {
+                                _logger.LogWarning(
+                                    "Ignoring unsafe pi session id from session event");
+                            }
                         }
 
                         _logger.LogDebug(
-                            "omp session started (id={Id}, version={Version})",
+                            "pi session started (id={Id}, version={Version})",
                             _conversationId,
                             GetString(root, "version") ?? "");
                         continue;
@@ -765,6 +837,7 @@ public sealed class OmpCliBackend : ILlmBackend
                     if (type == "turn_start")
                     {
                         messageSawDelta = false;
+                        pendingFallback = null;
                         continue;
                     }
 
@@ -800,7 +873,10 @@ public sealed class OmpCliBackend : ILlmBackend
                                 "assistant",
                                 StringComparison.Ordinal))
                         {
-                            if (TryGetObject(message, "usage", out JsonElement usageObject))
+                            string? stopReason = GetString(message, "stopReason");
+                            bool failedMessage = stopReason is "error" or "aborted";
+                            if (!failedMessage
+                                && TryGetObject(message, "usage", out JsonElement usageObject))
                             {
                                 IReadOnlyDictionary<string, long>? rawUsage =
                                     CliContextUsage.ReadRawUsage(usageObject);
@@ -810,22 +886,25 @@ public sealed class OmpCliBackend : ILlmBackend
                                 }
                             }
 
-                            ContextUsageInfo? parsed = CliContextUsage.FromOmpAssistant(
-                                message,
-                                _cfg.Model ?? string.Empty);
-                            if (parsed is not null)
+                            if (!failedMessage)
                             {
-                                context = parsed;
-                            }
-
-                            if (!messageSawDelta)
-                            {
-                                string fallback = ExtractMessageText(message);
-                                if (fallback.Length > 0)
+                                ContextUsageInfo? parsed = CliContextUsage.FromPiAssistant(
+                                    message,
+                                    _cfg.Model ?? string.Empty);
+                                if (parsed is not null)
                                 {
-                                    text.Append(fallback);
-                                    writer?.TryWrite(fallback);
-                                    yieldedAny = true;
+                                    context = parsed;
+                                }
+
+                                if (!messageSawDelta)
+                                {
+                                    string fallback = ExtractMessageText(message);
+                                    if (fallback.Length > 0)
+                                    {
+                                        text.Append(fallback);
+                                        writer?.TryWrite(fallback);
+                                        yieldedAny = true;
+                                    }
                                 }
                             }
 
@@ -840,12 +919,29 @@ public sealed class OmpCliBackend : ILlmBackend
                         if (TryGetObject(root, "message", out JsonElement message))
                         {
                             string? stopReason = GetString(message, "stopReason");
-                            if (stopReason is "error" or "aborted" && errorMessage is null)
+                            if (stopReason is "error" or "aborted")
                             {
-                                string? extracted = ExtractOmpError(message);
-                                errorMessage = string.IsNullOrEmpty(extracted)
-                                    ? $"omp turn {stopReason}"
+                                string? extracted = ExtractPiError(message);
+                                errorMessage ??= string.IsNullOrEmpty(extracted)
+                                    ? $"pi turn {stopReason}"
                                     : extracted;
+                            }
+                            else
+                            {
+                                // A successful assistant turn end clears any stale
+                                // error from an earlier failed retry attempt.
+                                errorMessage = null;
+                                if (!yieldedAny)
+                                {
+                                    string turnEndFallback = ExtractMessageText(message);
+                                    if (turnEndFallback.Length > 0)
+                                    {
+                                        text.Append(turnEndFallback);
+                                        writer?.TryWrite(turnEndFallback);
+                                        yieldedAny = true;
+                                        pendingFallback = null;
+                                    }
+                                }
                             }
                         }
 
@@ -854,16 +950,63 @@ public sealed class OmpCliBackend : ILlmBackend
 
                     if (type == "agent_end")
                     {
-                        terminalReceived = true;
                         if (!yieldedAny)
                         {
                             string fallback = ExtractLastAssistantText(root);
                             if (fallback.Length > 0)
                             {
-                                text.Append(fallback);
-                                writer?.TryWrite(fallback);
-                                yieldedAny = true;
+                                pendingFallback = fallback;
                             }
+                        }
+
+                        continue;
+                    }
+
+                    if (type == "auto_retry_start")
+                    {
+                        errorMessage = null;
+                        pendingFallback = null;
+                        continue;
+                    }
+
+                    if (type == "auto_retry_end")
+                    {
+                        bool success = !root.TryGetProperty("success", out JsonElement successElement)
+                            || successElement.ValueKind != JsonValueKind.False;
+                        if (success)
+                        {
+                            errorMessage = null;
+                            pendingFallback = null;
+                        }
+                        else
+                        {
+                            string extracted = ExtractPiError(root);
+                            errorMessage ??= extracted.Length > 0
+                                ? extracted
+                                : "automatic retry failed";
+                            _logger.LogWarning(
+                                "pi automatic retry failed: {Message}",
+                                errorMessage);
+                        }
+
+                        continue;
+                    }
+
+                    if (type == "agent_settled")
+                    {
+                        terminalReceived = true;
+                        if (root.TryGetProperty("aborted", out JsonElement abortedElement)
+                            && abortedElement.ValueKind == JsonValueKind.True)
+                        {
+                            errorMessage ??= "turn aborted";
+                        }
+
+                        if (!yieldedAny && !string.IsNullOrEmpty(pendingFallback))
+                        {
+                            text.Append(pendingFallback);
+                            writer?.TryWrite(pendingFallback);
+                            yieldedAny = true;
+                            pendingFallback = null;
                         }
 
                         break;
@@ -871,13 +1014,13 @@ public sealed class OmpCliBackend : ILlmBackend
 
                     if (type == "error")
                     {
-                        string message = ExtractOmpError(root);
+                        string message = ExtractPiError(root);
                         if (message.Length == 0)
                         {
-                            message = "omp returned error";
+                            message = "pi returned error";
                         }
 
-                        _logger.LogWarning("omp reported error event: {Message}", message);
+                        _logger.LogWarning("pi reported error event: {Message}", message);
                         errorMessage ??= message;
                         continue;
                     }
@@ -894,7 +1037,7 @@ public sealed class OmpCliBackend : ILlmBackend
             }
             else if (errorMessage is not null)
             {
-                error = $"omp returned error: {errorMessage}";
+                error = $"pi returned error: {errorMessage}";
             }
             else
             {
@@ -905,8 +1048,8 @@ public sealed class OmpCliBackend : ILlmBackend
 
                 int exitCode = state is null ? -1 : GetExitCode(state);
                 error = exitCode != 0
-                    ? WithStderr($"omp exited with code {exitCode}")
-                    : WithStderr($"omp exited before agent_end (exit {exitCode})");
+                    ? WithStderr($"pi exited with code {exitCode}")
+                    : WithStderr($"pi exited before agent_settled (exit {exitCode})");
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -938,7 +1081,7 @@ public sealed class OmpCliBackend : ILlmBackend
             }
         }
 
-        return new OmpTurnOutcome(
+        return new PiTurnOutcome(
             completed,
             text.ToString(),
             error,
@@ -995,7 +1138,7 @@ public sealed class OmpCliBackend : ILlmBackend
         return string.Empty;
     }
 
-    private static string ExtractOmpError(JsonElement element)
+    private static string ExtractPiError(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Object)
         {
@@ -1028,6 +1171,32 @@ public sealed class OmpCliBackend : ILlmBackend
             }
         }
 
+        if (element.TryGetProperty("finalError", out JsonElement finalErrorElement))
+        {
+            if (finalErrorElement.ValueKind == JsonValueKind.String)
+            {
+                string? finalError = finalErrorElement.GetString();
+                if (!string.IsNullOrWhiteSpace(finalError))
+                {
+                    return finalError.Trim();
+                }
+            }
+            else if (finalErrorElement.ValueKind == JsonValueKind.Object)
+            {
+                string? nested = GetString(finalErrorElement, "message");
+                if (!string.IsNullOrWhiteSpace(nested))
+                {
+                    return nested.Trim();
+                }
+
+                string? code = GetString(finalErrorElement, "code");
+                if (!string.IsNullOrWhiteSpace(code))
+                {
+                    return code.Trim();
+                }
+            }
+        }
+
         string? message = GetString(element, "message");
         if (!string.IsNullOrWhiteSpace(message))
         {
@@ -1044,7 +1213,7 @@ public sealed class OmpCliBackend : ILlmBackend
     }
 
     private static async Task<string?> ReadLineWithTimeoutAsync(
-        OmpProcessState state,
+        PiProcessState state,
         TimeSpan timeout,
         CancellationToken ct)
     {
@@ -1087,7 +1256,7 @@ public sealed class OmpCliBackend : ILlmBackend
         }
     }
 
-    private async Task SettleStderrAsync(OmpProcessState state)
+    private async Task SettleStderrAsync(PiProcessState state)
     {
         try
         {
@@ -1104,7 +1273,7 @@ public sealed class OmpCliBackend : ILlmBackend
 
     private async Task TerminateActiveProcessAsync()
     {
-        OmpProcessState? state;
+        PiProcessState? state;
         lock (_stateLock)
         {
             state = _activeState;
@@ -1117,7 +1286,7 @@ public sealed class OmpCliBackend : ILlmBackend
         }
     }
 
-    private static async Task CleanupStateAsync(OmpProcessState state, bool forceKill)
+    private static async Task CleanupStateAsync(PiProcessState state, bool forceKill)
     {
         try
         {
@@ -1156,7 +1325,7 @@ public sealed class OmpCliBackend : ILlmBackend
         }
     }
 
-    private static void CloseStdin(OmpProcessState state)
+    private static void CloseStdin(PiProcessState state)
     {
         try
         {
@@ -1342,18 +1511,13 @@ public sealed class OmpCliBackend : ILlmBackend
         }
 
         DateTime cutoff = DateTime.UtcNow.AddSeconds(-StaleSessionAgeSeconds);
-        IEnumerable<string> candidates;
-        try
+        foreach (string path in EnumerateSessionFilesSafe())
         {
-            candidates = Directory.EnumerateFiles(_sessionDir, "*.jsonl");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return;
-        }
+            if (!IsStrictlyUnderDirectory(_sessionDir, path) || IsReparsePoint(path))
+            {
+                continue;
+            }
 
-        foreach (string path in candidates)
-        {
             try
             {
                 if (File.GetLastWriteTimeUtc(path) < cutoff)
@@ -1363,45 +1527,307 @@ public sealed class OmpCliBackend : ILlmBackend
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.LogDebug(ex, "Could not remove stale omp session file {Path}", path);
+                _logger.LogDebug(ex, "Could not remove stale pi session file {Path}", path);
             }
         }
+
+        PruneEmptySessionDirectories();
     }
 
     private void DeleteConversationFile(string conversationId)
     {
-        if (string.IsNullOrWhiteSpace(conversationId) || !Directory.Exists(_sessionDir))
+        if (!IsSafeSessionId(conversationId))
         {
             return;
         }
 
-        foreach (string pattern in new[] { $"*_{conversationId}.jsonl", $"{conversationId}.jsonl" })
+        DeleteStagedSystemPrompt(conversationId);
+        if (!Directory.Exists(_sessionDir))
         {
+            return;
+        }
+
+        string exactName = $"{conversationId}.jsonl";
+        string suffix = $"_{conversationId}.jsonl";
+        foreach (string path in EnumerateSessionFilesSafe())
+        {
+            if (!IsStrictlyUnderDirectory(_sessionDir, path) || IsReparsePoint(path))
+            {
+                continue;
+            }
+
+            string fileName = Path.GetFileName(path);
+            bool matches = string.Equals(fileName, exactName, StringComparison.OrdinalIgnoreCase)
+                || fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+            if (!matches)
+            {
+                continue;
+            }
+
             try
             {
-                foreach (string path in Directory.EnumerateFiles(_sessionDir, pattern))
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogDebug(ex, "Could not delete pi session file {Path}", path);
+            }
+        }
+
+        PruneEmptySessionDirectories();
+    }
+
+    private void PruneEmptySessionDirectories()
+    {
+        if (!Directory.Exists(_sessionDir))
+        {
+            return;
+        }
+
+        foreach (string dir in EnumerateSessionDirectoriesSafe()
+            .OrderByDescending(static path => path.Length))
+        {
+            if (!IsStrictlyUnderDirectory(_sessionDir, dir) || IsReparsePoint(dir))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(dir).Any())
                 {
-                    try
-                    {
-                        File.Delete(path);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        _logger.LogDebug(ex, "Could not delete omp session file {Path}", path);
-                    }
+                    Directory.Delete(dir);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.LogDebug(ex, "Could not enumerate omp session files for {Id}", conversationId);
+                _logger.LogDebug(ex, "Could not prune pi session directory {Path}", dir);
             }
         }
+    }
+
+    private void SweepStaleSystemPromptFiles()
+    {
+        string stagedDir = Path.Combine(_workdir, ".backseat");
+        if (!Directory.Exists(stagedDir))
+        {
+            return;
+        }
+
+        DateTime cutoff = DateTime.UtcNow.AddSeconds(-StaleSessionAgeSeconds);
+        try
+        {
+            foreach (string path in Directory.EnumerateFiles(stagedDir, "pi-system-*.md"))
+            {
+                if (!IsStrictlyUnderDirectory(stagedDir, path) || IsReparsePoint(path))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(path) < cutoff)
+                    {
+                        File.Delete(path);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogDebug(ex, "Could not remove stale pi system prompt {Path}", path);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void DeleteStagedSystemPrompt(string conversationId)
+    {
+        if (!IsSafeSessionId(conversationId))
+        {
+            return;
+        }
+
+        try
+        {
+            string stagedDir = Path.Combine(_workdir, ".backseat");
+            string path = StagedSystemPromptPath(conversationId);
+            if (!IsStrictlyUnderDirectory(stagedDir, path) || IsReparsePoint(path))
+            {
+                return;
+            }
+
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "Could not delete pi system prompt for {Id}", conversationId);
+        }
+    }
+
+    private static bool IsSafeSessionId(string? id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > 128)
+        {
+            return false;
+        }
+
+        foreach (char value in id)
+        {
+            bool safe = (value >= 'a' && value <= 'z')
+                || (value >= 'A' && value <= 'Z')
+                || (value >= '0' && value <= '9')
+                || value == '_'
+                || value == '-';
+            if (!safe)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsStrictlyUnderDirectory(string rootDirectory, string candidatePath)
+    {
+        try
+        {
+            string root = Path.GetFullPath(rootDirectory);
+            string rootWithSeparator = Path.EndsInDirectorySeparator(root)
+                ? root
+                : root + Path.DirectorySeparatorChar;
+            string candidate = Path.GetFullPath(candidatePath);
+            StringComparison comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            return candidate.Length > rootWithSeparator.Length
+                && candidate.StartsWith(rootWithSeparator, comparison);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private IReadOnlyList<string> EnumerateSessionFilesSafe()
+    {
+        var files = new List<string>();
+        string root = Path.GetFullPath(_sessionDir);
+        if (!Directory.Exists(root) || IsReparsePoint(root))
+        {
+            return files;
+        }
+
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            string dir = pending.Pop();
+            string[] matching;
+            try
+            {
+                matching = Directory.GetFiles(dir, "*.jsonl", SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                matching = [];
+            }
+
+            foreach (string path in matching)
+            {
+                if (IsReparsePoint(path) || !IsStrictlyUnderDirectory(root, path))
+                {
+                    continue;
+                }
+
+                files.Add(path);
+            }
+
+            string[] subdirectories;
+            try
+            {
+                subdirectories = Directory.GetDirectories(dir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                subdirectories = [];
+            }
+
+            foreach (string subdirectory in subdirectories)
+            {
+                if (IsReparsePoint(subdirectory)
+                    || !IsStrictlyUnderDirectory(root, subdirectory))
+                {
+                    continue;
+                }
+
+                pending.Push(subdirectory);
+            }
+        }
+
+        return files;
+    }
+
+    private IReadOnlyList<string> EnumerateSessionDirectoriesSafe()
+    {
+        var directories = new List<string>();
+        string root = Path.GetFullPath(_sessionDir);
+        if (!Directory.Exists(root) || IsReparsePoint(root))
+        {
+            return directories;
+        }
+
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            string dir = pending.Pop();
+            string[] subdirectories;
+            try
+            {
+                subdirectories = Directory.GetDirectories(dir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (string subdirectory in subdirectories)
+            {
+                if (IsReparsePoint(subdirectory)
+                    || !IsStrictlyUnderDirectory(root, subdirectory))
+                {
+                    continue;
+                }
+
+                directories.Add(subdirectory);
+                pending.Push(subdirectory);
+            }
+        }
+
+        return directories;
     }
 
     private string WithStderr(string message)
         => CliProcessHost.WithStderr(message, _stderrTail, _stderrLock);
 
-    private static int GetExitCode(OmpProcessState state)
+    private static int GetExitCode(PiProcessState state)
     {
         try
         {
@@ -1460,10 +1886,10 @@ public sealed class OmpCliBackend : ILlmBackend
             root = Path.Combine(home, ".game-copilot", "session_workdir");
         }
 
-        return Path.Combine(root, "omp");
+        return Path.Combine(root, "pi");
     }
 
-    private readonly record struct OmpTurnOutcome(
+    private readonly record struct PiTurnOutcome(
         bool Completed,
         string Text,
         string? Error,
@@ -1473,11 +1899,11 @@ public sealed class OmpCliBackend : ILlmBackend
         IReadOnlyDictionary<string, long>? Usage,
         ContextUsageInfo? Context);
 
-    private sealed class OmpProcessState : IDisposable
+    private sealed class PiProcessState : IDisposable
     {
         private bool _disposed;
 
-        public OmpProcessState(
+        public PiProcessState(
             Process process,
             StreamReader stdout,
             Stream stdin,

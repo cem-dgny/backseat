@@ -443,6 +443,22 @@ public sealed class UiEventBusTests
     }
 
     [Fact]
+    public void CreateInitial_snapshot_gates_auto_at_turns_on_auto_compact()
+    {
+        var enabled = new AppConfig();
+        enabled.Llm.AutoCompact = true;
+        enabled.Llm.CompactAtTurns = 12;
+        Assert.Equal(12, SnapshotBuilder.CreateInitial(enabled).Compaction.AutoAtTurns);
+        Assert.Equal(12, SnapshotBuilder.EffectiveAutoAtTurns(enabled.Llm));
+
+        var disabled = new AppConfig();
+        disabled.Llm.AutoCompact = false;
+        disabled.Llm.CompactAtTurns = 12;
+        Assert.Equal(0, SnapshotBuilder.CreateInitial(disabled).Compaction.AutoAtTurns);
+        Assert.Equal(0, SnapshotBuilder.EffectiveAutoAtTurns(disabled.Llm));
+    }
+
+    [Fact]
     public void Set_hotkeys_updates_snapshot_without_sharing_reference()
     {
         var bus = new UiEventBus();

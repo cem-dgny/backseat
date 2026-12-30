@@ -1,0 +1,1417 @@
+<UserControl x:Class="Backseat.App.Controls.Character.MyBuildTabControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Backseat.App.Controls.Common"
+             x:Name="Root"
+             Focusable="False">
+    <UserControl.Resources>
+        <ItemsPanelTemplate x:Key="ChipWrapPanel">
+            <WrapPanel Orientation="Horizontal" />
+        </ItemsPanelTemplate>
+
+        <DataTemplate x:Key="SupportChipTemplate">
+            <Border Background="{StaticResource BgInsetBrush}"
+                    BorderBrush="{StaticResource DividerBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource RSm}"
+                    Padding="7,3,3,3"
+                    Margin="0,0,6,6"
+                    SnapsToDevicePixels="True">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <common:IconView Icon="IconGem"
+                                     Size="12"
+                                     Foreground="{StaticResource AccentBrush}"
+                                     VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Name}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="6,0,0,0"
+                               ToolTip="{Binding Name}" />
+                    <Button Command="{Binding RemoveCommand}"
+                            Style="{StaticResource IconButtonStyle}"
+                            Width="20"
+                            Height="20"
+                            MinHeight="20"
+                            Padding="0"
+                            Margin="4,0,0,0"
+                            AutomationProperties.Name="{Binding RemoveAutomationName}"
+                            ToolTip="{Binding RemoveToolTip}"
+                            Visibility="{Binding DataContext.IsEditingLinks, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <common:IconView Icon="IconClose"
+                                         Size="11"
+                                         Foreground="{StaticResource TextMutedBrush}" />
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="PassiveChipTemplate">
+            <Border Background="{StaticResource FillKeyBrush}"
+                    CornerRadius="{StaticResource RXl}"
+                    Padding="9,3,2,3"
+                    Margin="0,0,6,6"
+                    SnapsToDevicePixels="True">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               ToolTip="{Binding Name}" />
+                    <Button Command="{Binding RemoveCommand}"
+                            Style="{StaticResource IconButtonStyle}"
+                            Width="22"
+                            Height="22"
+                            MinHeight="22"
+                            Margin="4,0,0,0"
+                            AutomationProperties.Name="{Binding RemoveAutomationName}"
+                            ToolTip="Remove this node from your build summary.">
+                        <common:IconView Icon="IconClose"
+                                         Size="12"
+                                         Foreground="{StaticResource TextMutedBrush}" />
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="AscendancyChipTemplate">
+            <Border Background="{StaticResource AscendancyTintBrush}"
+                    CornerRadius="{StaticResource RXl}"
+                    Padding="9,3,2,3"
+                    Margin="0,0,6,6"
+                    SnapsToDevicePixels="True">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"
+                               ToolTip="{Binding Name}" />
+                    <Button Command="{Binding RemoveCommand}"
+                            Style="{StaticResource IconButtonStyle}"
+                            Width="22"
+                            Height="22"
+                            MinHeight="22"
+                            Margin="4,0,0,0"
+                            AutomationProperties.Name="{Binding RemoveAutomationName}"
+                            ToolTip="Remove this ascendancy node from your build summary.">
+                        <common:IconView Icon="IconClose"
+                                         Size="12"
+                                         Foreground="{StaticResource AscendancyAccentBrush}" />
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <ScrollViewer Style="{StaticResource DarkScrollViewerStyle}">
+        <StackPanel x:Name="MyBuildStack"
+                    MaxWidth="{StaticResource LaneMaxWidth}"
+                    HorizontalAlignment="Stretch">
+
+            <!-- PoB2 sync and quiet provenance strip -->
+            <Border x:Name="Pob2StripCard"
+                    Style="{StaticResource CardBorderStyle}"
+                    Padding="12"
+                    Margin="0,0,0,12"
+                    AutomationProperties.Name="PoB2 sync">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <common:IconView Icon="IconRefresh"
+                                             Size="16"
+                                             Foreground="{StaticResource AccentBrush}"
+                                             VerticalAlignment="Center"
+                                             Margin="0,0,8,0" />
+                            <TextBlock Text="PoB2 sync"
+                                       FontFamily="{StaticResource FontDisplay}"
+                                       FontSize="{StaticResource FsMd}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button x:Name="Pob2RefreshButton"
+                                Grid.Column="1"
+                                Content="Refresh"
+                                Command="{Binding MyBuild.Pob2.SyncNowCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="28"
+                                Margin="8,2,0,2"
+                                AutomationProperties.Name="Refresh PoB2 build"
+                                ToolTip="Re-read the linked PoB2 build file and refresh the snapshot."
+                                Visibility="{Binding MyBuild.Pob2.HasSourcePath, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </Grid>
+                    <TextBlock x:Name="Pob2SummaryText"
+                               Text="{Binding MyBuild.Pob2SummaryLine}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,0" />
+                    <WrapPanel Margin="0,6,0,0"
+                               Visibility="{Binding MyBuild.HasPob2, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Button x:Name="Pob2DetectButton"
+                                Content="Detect latest"
+                                Command="{Binding MyBuild.Pob2.DetectLatestBuildCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                FontSize="{StaticResource FsXs}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="28"
+                                Margin="0,2,8,2"
+                                AutomationProperties.Name="Detect latest PoB2 build"
+                                ToolTip="Find and import the newest build from your local Path of Building 2 Builds folder." />
+                        <Button x:Name="Pob2ImportButton"
+                                Content="Import XML"
+                                Command="{Binding MyBuild.Pob2.ImportXmlCommand}"
+                                Style="{StaticResource PillButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="28"
+                                Margin="0,2,8,2"
+                                AutomationProperties.Name="Import PoB2 XML"
+                                ToolTip="Choose a local Path of Building 2 build file to import." />
+                        <Button x:Name="Pob2PasteButton"
+                                Content="Link or paste code"
+                                Command="{Binding MyBuild.Pob2.TogglePasteCodeCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="28"
+                                Margin="0,2,8,2"
+                                AutomationProperties.Name="Link or paste PoB2 code"
+                                ToolTip="Paste a Path of Building 2 share code or https://pobb.in link to import." />
+                    </WrapPanel>
+                    <Border Background="{StaticResource BgInsetBrush}"
+                            CornerRadius="{StaticResource RMd}"
+                            Padding="{StaticResource PadControl}"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding MyBuild.Pob2.IsPasteCodeOpen, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <StackPanel>
+                            <Grid>
+                                <TextBox x:Name="Pob2PasteCodeBox"
+                                         Style="{StaticResource DarkMultilineTextBoxStyle}"
+                                         MinHeight="56"
+                                         MaxHeight="80"
+                                         Text="{Binding MyBuild.Pob2.ShareCodeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalContentAlignment="Top"
+                                         AutomationProperties.Name="PoB2 share code or pobb.in link"
+                                         ToolTip="Paste a Path of Building 2 share code or https://pobb.in/... link" />
+                                <TextBlock Text="Paste a PoB2 share code or https://pobb.in/... link..."
+                                           IsHitTestVisible="False"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Top"
+                                           TextWrapping="Wrap"
+                                           Margin="13,9,8,0"
+                                           Visibility="{Binding MyBuild.Pob2.ShareCodeText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button Content="Import"
+                                        Command="{Binding MyBuild.Pob2.SubmitShareCodeCommand}"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Padding="{StaticResource PadButtonSm}"
+                                        MinHeight="32"
+                                        Margin="0,0,8,0"
+                                        AutomationProperties.Name="Import PoB2 share code"
+                                        ToolTip="Decode and import the pasted PoB2 export code or https://pobb.in link." />
+                                <Button Content="Cancel"
+                                        Command="{Binding MyBuild.Pob2.CancelPasteCodeCommand}"
+                                        Style="{StaticResource QuietButtonStyle}"
+                                        Padding="{StaticResource PadButtonSm}"
+                                        MinHeight="32"
+                                        AutomationProperties.Name="Cancel PoB2 paste"
+                                        ToolTip="Close the PoB2 export code box without importing." />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="{Binding MyBuild.Pob2.StatusText}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0"
+                               Visibility="{Binding MyBuild.Pob2.StatusText, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                    <Border Background="{StaticResource StateErrorBgBrush}"
+                            CornerRadius="{StaticResource RMd}"
+                            Padding="{StaticResource PadControlSm}"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding MyBuild.Pob2.HasError, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="{Binding MyBuild.Pob2.ErrorMessage}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   Foreground="{StaticResource StateErrorBrush}"
+                                   TextWrapping="Wrap" />
+                    </Border>
+
+                    <!-- Conflict choice card: only when a fresh PoB2 import conflicts with a Confirmed edit -->
+                    <StackPanel x:Name="Pob2ConflictPanel"
+                                Margin="0,10,0,0"
+                                Visibility="{Binding MyBuild.HasPob2Conflicts, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="PoB2 has a different value for something you confirmed. Choose what to keep."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                        <ItemsControl x:Name="Pob2ConflictList"
+                                      ItemsSource="{Binding MyBuild.Conflicts}"
+                                      Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource InsetWellStyle}"
+                                            Padding="12"
+                                            Margin="0,8,0,0"
+                                            AutomationProperties.Name="{Binding AutomationName}">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <common:IconView Icon="IconWarning"
+                                                                 Size="14"
+                                                                 Foreground="{StaticResource AscendancyAccentBrush}"
+                                                                 VerticalAlignment="Center"
+                                                                 Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding KindLabel}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource AscendancyAccentBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Message}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,6,0,0" />
+                                            <TextBlock Text="{Binding ComparisonText}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,3,0,0" />
+                                            <WrapPanel Margin="0,8,0,0">
+                                                <Button Content="{Binding KeepMyEditLabel}"
+                                                        Command="{Binding KeepMyEditCommand}"
+                                                        Style="{StaticResource PrimaryButtonStyle}"
+                                                        Padding="{StaticResource PadButtonSm}"
+                                                        MinHeight="30"
+                                                        Margin="0,0,8,0"
+                                                        AutomationProperties.Name="{Binding KeepMyEditLabel}"
+                                                        ToolTip="{Binding KeepMyEditToolTip}" />
+                                                <Button Content="Use PoB2"
+                                                        Command="{Binding UsePob2Command}"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Padding="{StaticResource PadButtonSm}"
+                                                        MinHeight="30"
+                                                        AutomationProperties.Name="Use PoB2"
+                                                        ToolTip="Apply the PoB2 snapshot value to My Build and mark it confirmed."
+                                                        Visibility="{Binding ShowUsePob2, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Skills and supports -->
+            <Border x:Name="SkillsCard"
+                    Style="{StaticResource CardBorderStyle}"
+                    Padding="16"
+                    Margin="0,0,0,12">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <TextBlock Text="Skills &amp; supports"
+                                       FontFamily="{StaticResource FontDisplay}"
+                                       FontSize="{StaticResource FsLg}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding SkillsMeta}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="10,0,0,0" />
+                        </StackPanel>
+                        <Button x:Name="AddSkillButton"
+                                Grid.Column="1"
+                                Command="{Binding SkillForm.OpenAddCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="32"
+                                Margin="8,0,0,0"
+                                AutomationProperties.Name="Add skill"
+                                ToolTip="Manually add a skill gem and its supports to My Build.">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <common:IconView Icon="IconPlus"
+                                                 Size="14"
+                                                 Foreground="{StaticResource TextSecondaryBrush}"
+                                                 VerticalAlignment="Center" />
+                                <TextBlock Text="Add skill"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsSm}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="6,0,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <Border Style="{StaticResource InsetWellStyle}"
+                            Padding="12"
+                            Margin="0,12,0,0"
+                            Visibility="{Binding SkillForm.IsOpen, Converter={StaticResource BoolToVisibilityConverter}}"
+                            AutomationProperties.Name="{Binding SkillForm.FormLabel}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding SkillForm.FormLabel}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsBase}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="Skill name"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="0,12,0,4" />
+                            <TextBox x:Name="SkillNameBox"
+                                     Text="{Binding SkillForm.Name, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkTextBoxStyle}"
+                                     MaxLength="80"
+                                     AutomationProperties.Name="Skill name" />
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Kind"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               Margin="0,0,0,4" />
+                                    <ComboBox x:Name="SkillKindBox"
+                                              Style="{StaticResource DarkComboBoxStyle}"
+                                              ItemsSource="{Binding SkillForm.KindOptions}"
+                                              SelectedIndex="{Binding SkillForm.SelectedKindIndex, Mode=TwoWay}"
+                                              AutomationProperties.Name="Skill kind" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="Gem level"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               Margin="0,0,0,4" />
+                                    <TextBox x:Name="SkillLevelBox"
+                                             Text="{Binding SkillForm.LevelText, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource DarkTextBoxStyle}"
+                                             MaxLength="3"
+                                             AutomationProperties.Name="Gem level"
+                                             ToolTip="Optional, 1 to 100" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="Supports, separated by commas (up to 6)"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="0,12,0,4" />
+                            <TextBox x:Name="SkillSupportsBox"
+                                     Text="{Binding SkillForm.SupportsText, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkTextBoxStyle}"
+                                     AutomationProperties.Name="Supports, separated by commas (up to 6)" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                                <Button Content="Cancel"
+                                        Command="{Binding SkillForm.CancelCommand}"
+                                        Style="{StaticResource QuietButtonStyle}"
+                                        Margin="0,0,8,0"
+                                        ToolTip="Close this form without saving changes." />
+                                <Button Content="{Binding SkillForm.SubmitLabel}"
+                                        Command="{Binding SkillForm.SubmitCommand}"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        ToolTip="Save this skill entry to My Build." />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="No skills saved yet. Open your Skills panel (G), hold F9, and say 'save my skills'."
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,12,0,0"
+                               Visibility="{Binding ShowSkillsEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                    <ItemsControl x:Name="SkillsList"
+                                  ItemsSource="{Binding Skills}"
+                                  Margin="0,8,0,0"
+                                  Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{StaticResource DividerBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,12,0,12">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0"
+                                                Width="34"
+                                                Height="34"
+                                                Background="{StaticResource FillKeyBrush}"
+                                                CornerRadius="{StaticResource RMd}"
+                                                VerticalAlignment="Top"
+                                                Margin="0,2,12,0">
+                                            <common:IconView Icon="{Binding IconName}"
+                                                             Size="18"
+                                                             Foreground="{StaticResource AccentBrush}"
+                                                             HorizontalAlignment="Center"
+                                                             VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                    <WrapPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsMd}"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   ToolTip="{Binding Name}" />
+                                                        <TextBlock Text="{Binding KindMeta}"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="8,0,0,0" />
+                                                        <Border CornerRadius="{StaticResource RXl}"
+                                                                Padding="7,1"
+                                                                Margin="8,0,0,0"
+                                                                VerticalAlignment="Center">
+                                                            <Border.Style>
+                                                                <Style TargetType="{x:Type Border}">
+                                                                    <Setter Property="Background" Value="{StaticResource FillKeyBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsConfirmed}" Value="True">
+                                                                            <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding ConfidenceLabel}"
+                                                                       FontFamily="{StaticResource FontUi}"
+                                                                       FontSize="{StaticResource FsXs}">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="{x:Type TextBlock}">
+                                                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsConfirmed}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsFromPob2}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Border>
+                                                    </WrapPanel>
+                                                    <TextBlock Text="{Binding SourceText}"
+                                                               FontFamily="{StaticResource FontUi}"
+                                                               FontSize="{StaticResource FsXs}"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,3,0,0" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1"
+                                                            Orientation="Horizontal"
+                                                            VerticalAlignment="Top">
+                                                    <Button Command="{Binding ToggleEditLinksCommand}"
+                                                            Content="{Binding EditLinksLabel}"
+                                                            Style="{StaticResource QuietButtonStyle}"
+                                                            FontSize="{StaticResource FsXs}"
+                                                            Padding="{StaticResource PadButtonSm}"
+                                                            MinHeight="28"
+                                                            AutomationProperties.Name="{Binding EditLinksAutomationName}"
+                                                            ToolTip="Edit support links for this skill only. Every other skill stays untouched." />
+                                                    <Button Command="{Binding RemoveCommand}"
+                                                            Style="{StaticResource IconButtonStyle}"
+                                                            Width="28"
+                                                            Height="28"
+                                                            MinHeight="28"
+                                                            Margin="4,0,0,0"
+                                                            AutomationProperties.Name="{Binding RemoveAutomationName}"
+                                                            ToolTip="Remove this skill from My Build.">
+                                                        <common:IconView Icon="IconTrash"
+                                                                         Size="14"
+                                                                         Foreground="{StaticResource TextMutedBrush}" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <ItemsControl ItemsSource="{Binding SupportChips}"
+                                                          ItemTemplate="{StaticResource SupportChipTemplate}"
+                                                          ItemsPanel="{StaticResource ChipWrapPanel}"
+                                                          Margin="0,8,0,0"
+                                                          Visibility="{Binding HasSupportChips, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                          Focusable="False" />
+                                            <TextBlock Text="No supports recorded"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       Margin="0,6,0,0"
+                                                       Visibility="{Binding HasNoSupportChips, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                            <StackPanel Margin="0,8,0,0"
+                                                        Visibility="{Binding IsEditingLinks, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <Border Style="{StaticResource InsetWellStyle}"
+                                                        Padding="10">
+                                                    <StackPanel>
+                                                        <TextBlock Text="Add a support gem"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                                        <Grid Margin="0,4,0,0">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid Grid.Column="0" Margin="0,0,8,0">
+                                                                <TextBox Text="{Binding NewSupportText, UpdateSourceTrigger=PropertyChanged}"
+                                                                         Style="{StaticResource DarkTextBoxStyle}"
+                                                                         MaxLength="80"
+                                                                         AutomationProperties.Name="Support gem to add">
+                                                                    <TextBox.InputBindings>
+                                                                        <KeyBinding Key="Enter" Command="{Binding AddSupportCommand}" />
+                                                                    </TextBox.InputBindings>
+                                                                </TextBox>
+                                                                <TextBlock Text="Support gem"
+                                                                           IsHitTestVisible="False"
+                                                                           FontFamily="{StaticResource FontUi}"
+                                                                           FontSize="{StaticResource FsSm}"
+                                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="13,0,0,0"
+                                                                           Visibility="{Binding NewSupportText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                                                            </Grid>
+                                                            <Grid Grid.Column="1" Margin="0,0,8,0">
+                                                                <TextBox Text="{Binding NewSupportReason, UpdateSourceTrigger=PropertyChanged}"
+                                                                         Style="{StaticResource DarkTextBoxStyle}"
+                                                                         MaxLength="280"
+                                                                         AutomationProperties.Name="Reason for this link edit">
+                                                                    <TextBox.InputBindings>
+                                                                        <KeyBinding Key="Enter" Command="{Binding AddSupportCommand}" />
+                                                                    </TextBox.InputBindings>
+                                                                </TextBox>
+                                                                <TextBlock Text="Reason (optional)"
+                                                                           IsHitTestVisible="False"
+                                                                           FontFamily="{StaticResource FontUi}"
+                                                                           FontSize="{StaticResource FsSm}"
+                                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="13,0,0,0"
+                                                                           Visibility="{Binding NewSupportReason, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                                                            </Grid>
+                                                            <Button Grid.Column="2"
+                                                                    Content="Add"
+                                                                    Command="{Binding AddSupportCommand}"
+                                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                                    Padding="{StaticResource PadButtonSm}"
+                                                                    MinHeight="32"
+                                                                    AutomationProperties.Name="Add support"
+                                                                    ToolTip="Add this support gem to this skill only." />
+                                                        </Grid>
+
+                                                        <TextBlock Text="Swap a support gem"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                                   Margin="0,10,0,0" />
+                                                        <Grid Margin="0,4,0,0">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <ComboBox Grid.Column="0"
+                                                                      Style="{StaticResource DarkComboBoxStyle}"
+                                                                      ItemsSource="{Binding SwapSourceOptions}"
+                                                                      SelectedItem="{Binding SelectedSwapSource, Mode=TwoWay}"
+                                                                      MinWidth="0"
+                                                                      Margin="0,0,8,0"
+                                                                      AutomationProperties.Name="Support gem to swap" />
+                                                            <Grid Grid.Column="1" Margin="0,0,8,0">
+                                                                <TextBox Text="{Binding SwapReplacementText, UpdateSourceTrigger=PropertyChanged}"
+                                                                         Style="{StaticResource DarkTextBoxStyle}"
+                                                                         MaxLength="80"
+                                                                         AutomationProperties.Name="Replacement support gem">
+                                                                    <TextBox.InputBindings>
+                                                                        <KeyBinding Key="Enter" Command="{Binding SwapSupportCommand}" />
+                                                                    </TextBox.InputBindings>
+                                                                </TextBox>
+                                                                <TextBlock Text="Replacement gem"
+                                                                           IsHitTestVisible="False"
+                                                                           FontFamily="{StaticResource FontUi}"
+                                                                           FontSize="{StaticResource FsSm}"
+                                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="13,0,0,0"
+                                                                           Visibility="{Binding SwapReplacementText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                                                            </Grid>
+                                                            <Button Grid.Column="2"
+                                                                    Content="Swap"
+                                                                    Command="{Binding SwapSupportCommand}"
+                                                                    Style="{StaticResource QuietButtonStyle}"
+                                                                    Padding="{StaticResource PadButtonSm}"
+                                                                    MinHeight="32"
+                                                                    AutomationProperties.Name="Swap support"
+                                                                    ToolTip="Swap the selected support for the replacement on this skill only." />
+                                                        </Grid>
+                                                        <TextBlock Text="{Binding SupportError}"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource StateErrorBrush}"
+                                                                   TextWrapping="Wrap"
+                                                                   Margin="0,6,0,0"
+                                                                   Visibility="{Binding HasSupportError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Inline Undo bar for the most recent scoped skill edit -->
+            <Border x:Name="UndoBanner"
+                    Background="{StaticResource AccentTintBrush}"
+                    BorderBrush="{StaticResource AccentBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource RMd}"
+                    Padding="12,8"
+                    Margin="0,0,0,12"
+                    Visibility="{Binding MyBuild.ShowUndo, Converter={StaticResource BoolToVisibilityConverter}}"
+                    AutomationProperties.Name="Edit confirmation">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="UndoBannerText"
+                               Grid.Column="0"
+                               Text="{Binding MyBuild.UndoText}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsSm}"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0" />
+                    <Button x:Name="UndoButton"
+                            Grid.Column="1"
+                            Command="{Binding MyBuild.UndoCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="{StaticResource PadButtonSm}"
+                            MinHeight="30"
+                            AutomationProperties.Name="Undo"
+                            ToolTip="{Binding MyBuild.UndoText}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <common:IconView Icon="IconUndo"
+                                             Size="14"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                             VerticalAlignment="Center" />
+                            <TextBlock Text="Undo"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                       VerticalAlignment="Center"
+                                       Margin="6,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- Ascendancy and Key Passives side-by-side on Wide/Medium, stacked on Narrow/Compact -->
+            <Grid x:Name="AscendancyPassiveGrid"
+                  Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border x:Name="AscendancyCard"
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        Background="{StaticResource BgCardBrush}"
+                        BorderBrush="{StaticResource AscendancyTintBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RLg}"
+                        Padding="16"
+                        SnapsToDevicePixels="True"
+                        AutomationProperties.Name="Ascendancy">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center">
+                                <Border Background="{StaticResource AscendancyTintBrush}"
+                                        CornerRadius="{StaticResource RMd}"
+                                        Padding="6"
+                                        VerticalAlignment="Center">
+                                    <common:IconView Icon="IconSparkles"
+                                                     Size="16"
+                                                     Foreground="{StaticResource AscendancyAccentBrush}"
+                                                     VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="Ascendancy"
+                                           FontFamily="{StaticResource FontDisplay}"
+                                           FontSize="{StaticResource FsLg}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="8,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding AscendancyMeta}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,8">
+                            <common:IconView Icon="IconPassives"
+                                             Size="16"
+                                             Foreground="{StaticResource AscendancyAccentBrush}"
+                                             VerticalAlignment="Center" />
+                            <TextBlock x:Name="AscendancyClassText"
+                                       Text="{Binding AscendancyClass}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsMd}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource AscendancyAccentBrush}"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Margin="8,0,0,0"
+                                       Visibility="{Binding HasAscendancyClass, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <TextBlock Text="No ascendancy class saved"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsSm}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0"
+                                       Visibility="{Binding HasAscendancyClass, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}" />
+                        </StackPanel>
+                        <ItemsControl ItemsSource="{Binding AscendancyNodes}"
+                                      ItemTemplate="{StaticResource AscendancyChipTemplate}"
+                                      ItemsPanel="{StaticResource ChipWrapPanel}"
+                                      Visibility="{Binding AscendancyEmpty, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}"
+                                      Focusable="False" />
+                        <TextBlock Text="No ascendancy nodes saved yet."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,0,0,4"
+                                   Visibility="{Binding AscendancyEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="AscendancyNameBox"
+                                         Text="{Binding AscendancyForm.Name, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         MaxLength="80"
+                                         AutomationProperties.Name="Add ascendancy node">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding AscendancyForm.AddCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="Add ascendancy node"
+                                           IsHitTestVisible="False"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsBase}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="13,0,0,0"
+                                           Visibility="{Binding AscendancyForm.Name, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+                            <Button Grid.Column="1"
+                                    Content="Add"
+                                    Command="{Binding AscendancyForm.AddCommand}"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Margin="8,0,0,0"
+                                    ToolTip="Add this ascendancy node to My Build." />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="KeyPassivesCard"
+                        Grid.Row="0"
+                        Grid.Column="2"
+                        Style="{StaticResource CardBorderStyle}"
+                        Padding="16"
+                        AutomationProperties.Name="Key passives">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center">
+                                <common:IconView Icon="IconNodes"
+                                                 Size="16"
+                                                 Foreground="{StaticResource TextSecondaryBrush}"
+                                                 VerticalAlignment="Center"
+                                                 Margin="0,0,8,0" />
+                                <TextBlock Text="Key passives"
+                                           FontFamily="{StaticResource FontDisplay}"
+                                           FontSize="{StaticResource FsLg}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding KeystonesMeta}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                        </Grid>
+
+                        <TextBlock Text="Keystones"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,12,0,6" />
+                        <ItemsControl x:Name="KeystoneList"
+                                      ItemsSource="{Binding KeystoneNodes}"
+                                      ItemTemplate="{StaticResource PassiveChipTemplate}"
+                                      ItemsPanel="{StaticResource ChipWrapPanel}"
+                                      Visibility="{Binding KeystonesEmpty, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}"
+                                      Focusable="False" />
+                        <TextBlock Text="No key passives saved yet."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,0,0,4"
+                                   Visibility="{Binding KeystonesEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="KeystoneNameBox"
+                                         Text="{Binding KeystoneForm.Name, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         MaxLength="80"
+                                         AutomationProperties.Name="Add keystone">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding KeystoneForm.AddCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="Add keystone"
+                                           IsHitTestVisible="False"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsBase}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="13,0,0,0"
+                                           Visibility="{Binding KeystoneForm.Name, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+                            <Button Grid.Column="1"
+                                    Content="Add"
+                                    Command="{Binding KeystoneForm.AddCommand}"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Margin="8,0,0,0"
+                                    ToolTip="Add this keystone node to My Build." />
+                        </Grid>
+
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Notables"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding NotablesMeta}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="6,0,6,0" />
+                            <Button Grid.Column="2"
+                                    Content="{Binding MyBuild.NotablesToggleLabel}"
+                                    Command="{Binding MyBuild.ToggleNotablesCommand}"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    FontSize="{StaticResource FsXs}"
+                                    Padding="{StaticResource PadButtonSm}"
+                                    MinHeight="26"
+                                    AutomationProperties.Name="{Binding MyBuild.NotablesToggleAutomationName}"
+                                    ToolTip="Show or hide your notable passives." />
+                        </Grid>
+                        <StackPanel Margin="0,6,0,0"
+                                    Visibility="{Binding MyBuild.IsNotablesExpanded, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <ItemsControl x:Name="NotablesList"
+                                          ItemsSource="{Binding NotableGroups}"
+                                          Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,0,8">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                <TextBlock Text="{Binding Label}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding CountText}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="4,0,0,0" />
+                                            </StackPanel>
+                                            <ItemsControl ItemsSource="{Binding Nodes}"
+                                                          ItemTemplate="{StaticResource PassiveChipTemplate}"
+                                                          ItemsPanel="{StaticResource ChipWrapPanel}"
+                                                          Visibility="{Binding HasNodes, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                          Focusable="False" />
+                                            <TextBlock Text="None saved"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Grid Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox Grid.Column="0"
+                                          Style="{StaticResource DarkComboBoxStyle}"
+                                          ItemsSource="{Binding NotableForm.WeaponSetOptions}"
+                                          SelectedIndex="{Binding NotableForm.SelectedWeaponSetIndex, Mode=TwoWay}"
+                                          Width="128"
+                                          Margin="0,0,8,0"
+                                          AutomationProperties.Name="Notable group"
+                                          ToolTip="Choose whether this notable applies to all sets, Weapon Set 1, or Weapon Set 2." />
+                                <Grid Grid.Column="1">
+                                    <TextBox x:Name="NotableNameBox"
+                                             Text="{Binding NotableForm.Name, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource DarkTextBoxStyle}"
+                                             MaxLength="80"
+                                             AutomationProperties.Name="Add notable">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Enter" Command="{Binding NotableForm.AddCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <TextBlock Text="Add notable"
+                                               IsHitTestVisible="False"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsBase}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="13,0,0,0"
+                                               Visibility="{Binding NotableForm.Name, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                                </Grid>
+                                <Button Grid.Column="2"
+                                        Content="Add"
+                                        Command="{Binding NotableForm.AddCommand}"
+                                        Style="{StaticResource QuietButtonStyle}"
+                                        Margin="8,0,0,0"
+                                        ToolTip="Add this notable node to the selected weapon set group." />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <TextBlock Text="Key passives only. Your full passive tree stays in PoB2."
+                       FontFamily="{StaticResource FontUi}"
+                       FontSize="{StaticResource FsXs}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       Margin="2,0,0,12" />
+
+            <!-- Personal build notes, goals, and intentional deviations -->
+            <Border x:Name="PersonalCard"
+                    Style="{StaticResource CardBorderStyle}"
+                    Padding="16"
+                    Margin="0,0,0,12">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <common:IconView Icon="IconEdit"
+                                             Size="16"
+                                             Foreground="{StaticResource TextSecondaryBrush}"
+                                             VerticalAlignment="Center"
+                                             Margin="0,0,8,0" />
+                            <TextBlock Text="Personal build notes &amp; deviations"
+                                       FontFamily="{StaticResource FontDisplay}"
+                                       FontSize="{StaticResource FsLg}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Content="{Binding MyBuild.PersonalToggleLabel}"
+                                Command="{Binding MyBuild.TogglePersonalCommand}"
+                                Style="{StaticResource QuietButtonStyle}"
+                                FontSize="{StaticResource FsXs}"
+                                Padding="{StaticResource PadButtonSm}"
+                                MinHeight="28"
+                                Margin="8,0,0,0"
+                                AutomationProperties.Name="{Binding MyBuild.PersonalToggleAutomationName}"
+                                ToolTip="Show or hide personal build notes, goals, and recorded deviations." />
+                    </Grid>
+
+                    <StackPanel Margin="0,12,0,0"
+                                Visibility="{Binding MyBuild.IsPersonalExpanded, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="Intentional deviations"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <ItemsControl x:Name="DeviationList"
+                                      ItemsSource="{Binding MyBuild.Deviations}"
+                                      Margin="0,4,0,0"
+                                      Visibility="{Binding MyBuild.HasDeviations, Converter={StaticResource BoolToVisibilityConverter}}"
+                                      Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource InsetWellStyle}"
+                                            Padding="10"
+                                            Margin="0,4,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding Label}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                           TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Detail}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           TextTrimming="None"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding Detail, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                                <Border CornerRadius="{StaticResource RXl}"
+                                                        Padding="7,1"
+                                                        Margin="0,5,0,0"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Center">
+                                                    <Border.Style>
+                                                        <Style TargetType="{x:Type Border}">
+                                                            <Setter Property="Background" Value="{DynamicResource FillKeyBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsPlayerStated}" Value="True">
+                                                                    <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <TextBlock Text="{Binding OriginLabel}"
+                                                               FontFamily="{StaticResource FontUi}"
+                                                               FontSize="{StaticResource FsXs}"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="Remove"
+                                                    Command="{Binding RemoveCommand}"
+                                                    Style="{StaticResource QuietButtonStyle}"
+                                                    FontSize="{StaticResource FsXs}"
+                                                    Padding="{StaticResource PadButtonSm}"
+                                                    MinHeight="26"
+                                                    VerticalAlignment="Top"
+                                                    AutomationProperties.Name="{Binding RemoveAutomationName}"
+                                                    ToolTip="Clear this deviation record without changing your saved links or passives." />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="No intentional deviations recorded."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,4,0,0"
+                                   Visibility="{Binding MyBuild.HasNoDeviations, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                        <TextBlock Text="Build notes"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   Margin="0,14,0,0" />
+                        <ItemsControl x:Name="NotesList"
+                                      ItemsSource="{Binding Notes}"
+                                      Margin="0,4,0,0"
+                                      Visibility="{Binding HasNotes, Converter={StaticResource BoolToVisibilityConverter}}"
+                                      Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{StaticResource DividerBrush}"
+                                            BorderThickness="0,1,0,0"
+                                            Padding="0,6,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding Text}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding RelativeTime}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           Margin="0,2,0,0"
+                                                           Visibility="{Binding RelativeTime, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Command="{Binding RemoveCommand}"
+                                                    Style="{StaticResource IconButtonStyle}"
+                                                    Width="26"
+                                                    Height="26"
+                                                    MinHeight="26"
+                                                    VerticalAlignment="Top"
+                                                    AutomationProperties.Name="{Binding RemoveAutomationName}"
+                                                    ToolTip="Remove this note from My Build.">
+                                                <common:IconView Icon="IconTrash"
+                                                                 Size="13"
+                                                                 Foreground="{StaticResource TextMutedBrush}" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="No notes yet."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,4,0,0"
+                                   Visibility="{Binding ShowNotesEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="NoteTextBox"
+                                         Text="{Binding NewNoteText, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         MaxLength="280"
+                                         AutomationProperties.Name="Add build note">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding AddNoteCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="Add a build note"
+                                           IsHitTestVisible="False"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsBase}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="13,0,0,0"
+                                           Visibility="{Binding NewNoteText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+                            <Button Grid.Column="1"
+                                    Content="Add"
+                                    Command="{Binding AddNoteCommand}"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.Name="Add note"
+                                    ToolTip="Add this note to your personal build notes." />
+                        </Grid>
+
+                        <TextBlock Text="Goals"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsSm}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   Margin="0,14,0,0" />
+                        <ItemsControl x:Name="GoalsList"
+                                      ItemsSource="{Binding Goals}"
+                                      Margin="0,4,0,0"
+                                      Visibility="{Binding HasGoals, Converter={StaticResource BoolToVisibilityConverter}}"
+                                      Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{StaticResource DividerBrush}"
+                                            BorderThickness="0,1,0,0"
+                                            Padding="0,6,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding Text}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsSm}"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,8,0" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding StatusLabel}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,8,0" />
+                                            <Button Grid.Column="2"
+                                                    Command="{Binding RemoveCommand}"
+                                                    Style="{StaticResource IconButtonStyle}"
+                                                    Width="26"
+                                                    Height="26"
+                                                    MinHeight="26"
+                                                    VerticalAlignment="Center"
+                                                    AutomationProperties.Name="{Binding RemoveAutomationName}"
+                                                    ToolTip="Remove this goal from My Build.">
+                                                <common:IconView Icon="IconTrash"
+                                                                 Size="13"
+                                                                 Foreground="{StaticResource TextMutedBrush}" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="No goals yet."
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,4,0,0"
+                                   Visibility="{Binding ShowGoalsEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="GoalTextBox"
+                                         Text="{Binding NewGoalText, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         MaxLength="280"
+                                         AutomationProperties.Name="Add goal">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding AddGoalCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="Add a goal"
+                                           IsHitTestVisible="False"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsBase}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="13,0,0,0"
+                                           Visibility="{Binding NewGoalText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                            </Grid>
+                            <Button Grid.Column="1"
+                                    Content="Add"
+                                    Command="{Binding AddGoalCommand}"
+                                    Style="{StaticResource QuietButtonStyle}"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.Name="Add goal"
+                                    ToolTip="Add this goal to your personal build goals." />
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Quiet provenance and staleness footer -->
+            <StackPanel Margin="2,0,0,4">
+                <TextBlock x:Name="ProvenanceText"
+                           Text="{Binding MyBuild.ProvenanceText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextWrapping="Wrap" />
+                <Border Background="{StaticResource FillKeyBrush}"
+                        CornerRadius="{StaticResource RMd}"
+                        Padding="10,6"
+                        Margin="0,6,0,0"
+                        Visibility="{Binding MyBuild.ShowStaleness, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock x:Name="StalenessText"
+                               Text="{Binding MyBuild.StalenessText}"
+                               FontFamily="{StaticResource FontUi}"
+                               FontSize="{StaticResource FsXs}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextWrapping="Wrap" />
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

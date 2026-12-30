@@ -47,7 +47,7 @@ public sealed class GroupedPrimitivesStaTests
             var action = new Button { Content = "Edit" };
             var section = new GroupedSectionControl
             {
-                Title = "Coach & model",
+                Title = "Companion & model",
                 ActionContent = action,
                 BodyContent = new GroupedRowControl
                 {
@@ -68,7 +68,7 @@ public sealed class GroupedPrimitivesStaTests
             var cardClipHost = Assert.IsType<Border>(section.FindName("CardClipHost"));
 
             Assert.Equal(Visibility.Visible, headerRow.Visibility);
-            Assert.Equal("Coach & model", titleText.Text);
+            Assert.Equal("Companion & model", titleText.Text);
             Assert.Equal(Visibility.Visible, actionHost.Visibility);
             Assert.Equal(new CornerRadius(10), cardBorder.CornerRadius);
 

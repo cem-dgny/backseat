@@ -299,6 +299,31 @@ public interface IMemoryService : IDisposable
         string? sessionId = null) =>
         throw new NotSupportedException("Player profile updates are not supported by this memory service.");
 
+    IReadOnlyList<string> FindSkillsWithSupport(string profileKey, string supportGem) => [];
+
+    SkillSupportMutationResult MutateSkillSupport(
+        string profileKey,
+        string? skillName,
+        SkillSupportMutationKind kind,
+        string supportGem,
+        string? replacementGem = null,
+        string? reason = null,
+        FactConfidence confidence = FactConfidence.Confirmed,
+        string source = "chat",
+        IntentOrigin? reasonOrigin = null,
+        MemoryOrigin origin = MemoryOrigin.Ui,
+        string? sessionId = null,
+        bool dryRun = false) =>
+        throw new NotSupportedException("Scoped skill support mutations are not supported by this memory service.");
+
+    Pob2SnapshotSyncResult SyncPob2Snapshot(
+        string profileKey,
+        Pob2BuildSnapshot snapshot,
+        DateTimeOffset? snapshotTimestampUtc = null,
+        MemoryOrigin origin = MemoryOrigin.Agent,
+        string? sessionId = null) =>
+        new();
+
     IReadOnlyList<MemoryFactLine> GetMemoryFacts(string profileKey) => [];
 
     IReadOnlyList<MemoryFileEntry> ListMemoryFiles(string profileKey) => [];

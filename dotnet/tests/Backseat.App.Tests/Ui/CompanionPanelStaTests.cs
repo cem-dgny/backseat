@@ -114,7 +114,7 @@ public sealed class CompanionPanelStaTests
                 (CompanionSubView.GameStatus, "Path of Exile 2", "C:/Games/PoE2/Client.txt"),
                 (CompanionSubView.BuildGuide, "Build Guide", "Open full guide"),
                 (CompanionSubView.EquippedGear, "Equipped Gear", "Brimstone Crown"),
-                (CompanionSubView.Memory, "Saved Notes", "Solo self-found"),
+                (CompanionSubView.Memory, "Memory", "Solo self-found"),
                 (CompanionSubView.Handoff, "Session Handoff", "Kill Act 2 boss"),
             ];
 
@@ -141,7 +141,7 @@ public sealed class CompanionPanelStaTests
 
                 if (view == CompanionSubView.EquippedGear)
                 {
-                    Button openGear = FindButton(header, "Open Gear in Character");
+                    Button openGear = FindButton(header, "Open Gear in My Build");
                     openGear.Command!.Execute(null);
                 }
 
@@ -183,7 +183,7 @@ public sealed class CompanionPanelStaTests
 
             string[] texts = VisibleTexts(panel);
             Assert.Contains("Notes & continuity", texts);
-            Assert.Contains("Saved Notes", texts);
+            Assert.Contains("Memory", texts);
             Assert.Contains("No notes yet", texts);
             Assert.Contains("Trusted Sites", texts);
             Assert.Contains("No sites", texts);
@@ -246,6 +246,13 @@ public sealed class CompanionPanelStaTests
             Assert.DoesNotContain("gem", intro.Text, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("passive", intro.Text, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("gear", intro.Text, StringComparison.OrdinalIgnoreCase);
+            Button openProfileNotes = FindVisualChildren<Button>(panel)
+                .Single(button => IsEffectivelyVisible(button, panel)
+                    && string.Equals(button.Content?.ToString(), "Open profile notes", StringComparison.Ordinal));
+            Assert.Equal("Open profile notes", openProfileNotes.ToolTip);
+            Assert.DoesNotContain(
+                FindVisualChildren<Button>(panel),
+                button => string.Equals(button.Content?.ToString(), "Open full guide", StringComparison.Ordinal));
 
             vm.Companion.NavigateTo(CompanionSubView.Overview);
             Layout(view, 1280, 800);
@@ -568,7 +575,7 @@ public sealed class CompanionPanelStaTests
                     "Path of Exile 2",
                     "Build Guide",
                     "Equipped Gear",
-                    "Saved Notes",
+                    "Memory",
                     "Session Handoff",
                     "Trusted Sites",
                 ];

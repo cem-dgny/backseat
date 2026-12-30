@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backseat.Speech", "src\Back
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backseat.MemCli", "src\Backseat.MemCli\Backseat.MemCli.csproj", "{D4662D46-3E15-4416-9622-054373EBCF67}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backseat.MemoryEval", "tools\Backseat.MemoryEval\Backseat.MemoryEval.csproj", "{3221F66F-E04E-493D-B625-C71EB2573076}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backseat.App.Tests", "tests\Backseat.App.Tests\Backseat.App.Tests.csproj", "{8CE78D00-88D3-4A2B-AD82-0F9BC2A4485B}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backseat.Core.Tests", "tests\Backseat.Core.Tests\Backseat.Core.Tests.csproj", "{E10ADC0E-119B-4C3A-9F74-2E13E2943261}"
@@ -45,6 +47,10 @@ Global
 		{D4662D46-3E15-4416-9622-054373EBCF67}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D4662D46-3E15-4416-9622-054373EBCF67}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{D4662D46-3E15-4416-9622-054373EBCF67}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3221F66F-E04E-493D-B625-C71EB2573076}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3221F66F-E04E-493D-B625-C71EB2573076}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3221F66F-E04E-493D-B625-C71EB2573076}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3221F66F-E04E-493D-B625-C71EB2573076}.Release|Any CPU.Build.0 = Release|Any CPU
 		{8CE78D00-88D3-4A2B-AD82-0F9BC2A4485B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{8CE78D00-88D3-4A2B-AD82-0F9BC2A4485B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8CE78D00-88D3-4A2B-AD82-0F9BC2A4485B}.Release|Any CPU.ActiveCfg = Release|Any CPU

@@ -300,7 +300,7 @@ memory_schema = "generic"
 
             Assert.Same(host.Shell.Guides, character.Guides);
             Assert.Equal(
-                ["Gear", "Skills & gems", "Passives", "Build Guide"],
+                ["Gear", "My Build", "Build Guide"],
                 character.Tabs.Select(tab => tab.Label).ToArray());
             Assert.DoesNotContain(character.Tabs, tab => tab.Id is "notes" or "soul");
             Assert.DoesNotContain(

@@ -130,7 +130,7 @@ public sealed class GearDiffViewModel : ObservableObject
 
     public bool ShowCompactOverflow => _isCompact && HiddenDeltaCount > 0;
 
-    public string CompactOverflowText => $"+{HiddenDeltaCount} more in Character";
+    public string CompactOverflowText => $"+{HiddenDeltaCount} more in My Build";
 
     public bool IsSaving => _isSaving;
 

@@ -225,8 +225,8 @@
             </StackPanel>
         </Border>
 
-        <!-- Coach Voice Card -->
-        <TextBlock Text="Coach voice (100% local on this PC)"
+        <!-- Companion Voice Card -->
+        <TextBlock Text="Backseat voice (100% local on this PC)"
                    FontFamily="{StaticResource FontUi}"
                    FontSize="{StaticResource FsSm}"
                    FontWeight="Medium"

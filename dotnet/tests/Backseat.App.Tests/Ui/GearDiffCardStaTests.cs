@@ -357,7 +357,7 @@ public sealed class GearDiffCardStaTests
                 Assert.Contains(wideBlocks, block => block.Text == "Lightning Resistance");
                 Assert.Contains(wideBlocks, block => block.Text == "Spirit");
                 Assert.Contains(wideBlocks, block => CompanionStaUi.InlineText(block) == "Added: +80 to maximum Life");
-                Assert.DoesNotContain(wideBlocks, block => block.Text == "+2 more in Character");
+                Assert.DoesNotContain(wideBlocks, block => block.Text == "+2 more in My Build");
                 double wideHeight = card.ActualHeight;
 
                 CompanionStaUi.Layout(view, 560, 800);
@@ -376,7 +376,7 @@ public sealed class GearDiffCardStaTests
                 Assert.Contains(compactBlocks, block => block.Text == "Cold Resistance");
                 Assert.DoesNotContain(compactBlocks, block => block.Text == "Lightning Resistance");
                 Assert.DoesNotContain(compactBlocks, block => block.Text == "Spirit");
-                Assert.Contains(compactBlocks, block => block.Text == "+2 more in Character");
+                Assert.Contains(compactBlocks, block => block.Text == "+2 more in My Build");
                 Assert.DoesNotContain(
                     compactBlocks,
                     block => CompanionStaUi.InlineText(block).StartsWith("Added:", StringComparison.Ordinal));
@@ -418,7 +418,7 @@ public sealed class GearDiffCardStaTests
                 Assert.Equal(3, vm.GearDiff.InlineDeltas.Count);
                 Assert.Equal(2, vm.GearDiff.HiddenDeltaCount);
                 Assert.True(vm.GearDiff.ShowCompactOverflow);
-                Assert.Equal("+2 more in Character", vm.GearDiff.CompactOverflowText);
+                Assert.Equal("+2 more in My Build", vm.GearDiff.CompactOverflowText);
             }
             finally
             {

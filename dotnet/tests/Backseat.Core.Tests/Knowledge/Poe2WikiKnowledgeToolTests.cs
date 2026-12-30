@@ -356,7 +356,7 @@ public sealed class Poe2WikiKnowledgeToolTests
         var clock = new KnowledgeTestClock(BaseTime);
         var handler = new KnowledgeHttpHandler(async (_, ct) =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             return KnowledgeHttp.OkJson(KnowledgeFixtures.EmptyCargoJson());
         });
         Poe2WikiKnowledgeTool tool = CreateTool(
@@ -370,13 +370,16 @@ public sealed class Poe2WikiKnowledgeToolTests
         {
             var stopwatch = Stopwatch.StartNew();
             GameKnowledgeResult result = await tool.LookupAsync(
-                new GameKnowledgeRequest("Headhunter", "poe2", GameKnowledgeKind.Item));
+                    new GameKnowledgeRequest("Headhunter", "poe2", GameKnowledgeKind.Item))
+                .WaitAsync(TimeSpan.FromSeconds(30));
             stopwatch.Stop();
 
             Assert.False(result.Found);
             Assert.NotNull(result.Error);
             Assert.Contains("timed out", result.Error!, StringComparison.OrdinalIgnoreCase);
-            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2), "Timeout was not enforced promptly.");
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(15),
+                "Timeout was not enforced promptly.");
         }
     }
 

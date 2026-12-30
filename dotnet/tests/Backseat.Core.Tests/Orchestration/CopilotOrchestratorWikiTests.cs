@@ -512,11 +512,14 @@ public sealed class CopilotOrchestratorWikiTests
         };
         var bus = new UiEventBus(initial, wikiIconCacheRoot: cacheRoot);
         var received = new List<UiWikiKnowledgeEvent>();
+        var delivered = new TaskCompletionSource<UiWikiKnowledgeEvent>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         using IDisposable sub = bus.Subscribe(evt =>
         {
             if (evt is UiWikiKnowledgeEvent wikiEvt)
             {
                 received.Add(wikiEvt);
+                delivered.TrySetResult(wikiEvt);
             }
         });
 
@@ -531,8 +534,9 @@ public sealed class CopilotOrchestratorWikiTests
             FromCache = true,
         });
 
-        // Allow async subscriber delivery on background pump if any.
-        await Task.Delay(50);
+        // Wait deterministically for background subscriber delivery.
+        UiWikiKnowledgeEvent deliveredEvent = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("t-1", deliveredEvent.TurnId);
 
         UiSnapshot snapshot = bus.GetSnapshot();
         WikiKnowledgeCardInfo? stored = snapshot.Turns[0].WikiKnowledge;

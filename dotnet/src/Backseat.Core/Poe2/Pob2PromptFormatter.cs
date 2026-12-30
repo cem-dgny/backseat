@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Backseat.Core.Memory;
 
 namespace Backseat.Core.Poe2;
 
@@ -19,7 +20,10 @@ public static class Pob2PromptFormatter
 
     public static string FormatClearedNotice() => ClearedNotice;
 
-    public static string Format(Pob2BuildSnapshot snapshot, DateTimeOffset? nowUtc = null)
+    public static string Format(
+        Pob2BuildSnapshot snapshot,
+        DateTimeOffset? nowUtc = null,
+        BuildSnapshotStaleness? staleness = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         DateTimeOffset now = nowUtc ?? DateTimeOffset.UtcNow;
@@ -37,7 +41,7 @@ public static class Pob2PromptFormatter
         int maxGear = totalGear;
         int modsCap = Pob2Limits.MaxModsPerItemInSnapshot;
 
-        string rendered = Render(snapshot, now, age, stale, modsCap, maxGear, maxSkills);
+        string rendered = Render(snapshot, now, age, stale, modsCap, maxGear, maxSkills, staleness);
         while (rendered.Length > Pob2Limits.MaxPromptChars)
         {
             if (modsCap > 0)
@@ -61,7 +65,7 @@ public static class Pob2PromptFormatter
                 break;
             }
 
-            rendered = Render(snapshot, now, age, stale, modsCap, maxGear, maxSkills);
+            rendered = Render(snapshot, now, age, stale, modsCap, maxGear, maxSkills, staleness);
         }
 
         if (rendered.Length > Pob2Limits.MaxPromptChars)
@@ -79,7 +83,8 @@ public static class Pob2PromptFormatter
         bool stale,
         int modsCap,
         int maxGear,
-        int maxSkills)
+        int maxSkills,
+        BuildSnapshotStaleness? staleness)
     {
         var lines = new List<string>
         {
@@ -99,6 +104,14 @@ public static class Pob2PromptFormatter
         }
 
         lines.Add(sourceLine);
+        if (staleness is { IsStale: true })
+        {
+            string marker = string.IsNullOrWhiteSpace(staleness.Marker)
+                ? $"Stale - PoB2 Lv {staleness.Pob2Level?.ToString(CultureInfo.InvariantCulture) ?? "?"} vs Live Lv {staleness.LiveLevel?.ToString(CultureInfo.InvariantCulture) ?? "?"}"
+                : staleness.Marker;
+            lines.Add(
+                $"Staleness: [{marker}] PoB2 snapshot is behind the live Client.txt level; treat it as Unsure and ask one short clarifying question before assuming a gem or passive changed.");
+        }
 
         Pob2BuildInfo build = snapshot.Build ?? new Pob2BuildInfo();
         string ascend = Sanitize(build.AscendClassName, 60);

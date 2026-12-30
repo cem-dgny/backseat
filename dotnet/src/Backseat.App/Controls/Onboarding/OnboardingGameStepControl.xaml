@@ -549,7 +549,7 @@
                                     <Run Text="Or copy a guide from Mobalytics, Maxroll, or poe.ninja, click Copy prompt, paste both into ChatGPT, Claude, or Gemini to format a clean build guide, save it, and click Upload guide file." />
                                 </TextBlock>
 
-                                <TextBlock Text="You can also skip this now and add or swap guides anytime in Guides."
+                                <TextBlock Text="You can also skip this now and add or swap guides anytime in Build Guide."
                                            FontFamily="{StaticResource FontUi}"
                                            FontSize="{StaticResource FsXs}"
                                            Foreground="{StaticResource TextMutedBrush}"

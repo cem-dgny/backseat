@@ -111,7 +111,7 @@ Vaal Mask
             string promptPath = Path.Combine(temp.Root, "profiles", "testgame.md");
             Assert.True(File.Exists(promptPath));
             string prompt = File.ReadAllText(promptPath);
-            Assert.Contains("# General Gaming Copilot Profile", prompt, StringComparison.Ordinal);
+            Assert.Contains("# General Gaming Companion Profile", prompt, StringComparison.Ordinal);
             string configText = File.ReadAllText(configPath);
             Assert.Contains("[profiles.testgame]", configText, StringComparison.Ordinal);
             Assert.Contains("display_name = \"Test Game\"", configText, StringComparison.Ordinal);

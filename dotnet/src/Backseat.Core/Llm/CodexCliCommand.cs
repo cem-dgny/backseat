@@ -29,16 +29,28 @@ public static class CodexCliCommand
         string? trimmedThread = string.IsNullOrWhiteSpace(threadId) ? null : threadId.Trim();
 
         var command = new List<string> { "codex", "exec" };
-        if (trimmedThread is not null)
+        bool resume = trimmedThread is not null;
+        if (resume)
         {
             command.Add("resume");
-            command.Add(trimmedThread);
+            command.Add(trimmedThread!);
         }
 
         command.Add("--json");
         command.Add("--skip-git-repo-check");
-        command.Add("--sandbox");
-        command.Add("read-only");
+        if (resume)
+        {
+            // Codex CLI 0.180.0 rejects --sandbox on `codex exec resume`; pass the
+            // same read-only policy through the supported -c override instead.
+            command.Add("-c");
+            command.Add("sandbox_mode=\"read-only\"");
+        }
+        else
+        {
+            command.Add("--sandbox");
+            command.Add("read-only");
+        }
+
         command.Add("--ignore-user-config");
 
         if (model.Length > 0)

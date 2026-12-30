@@ -37,6 +37,12 @@ public sealed record CharacterInfoView
     public string League { get; init; } = "";
 
     public string Summary { get; init; } = "";
+
+    public FactConfidence Confidence { get; init; } = FactConfidence.Observed;
+
+    public string Source { get; init; } = "";
+
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
 }
 
 public sealed record SkillView
@@ -54,6 +60,16 @@ public sealed record SkillView
     public string Source { get; init; } = "";
 
     public string UpdatedAt { get; init; } = "";
+
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
+
+    public FactConfidence Confidence { get; init; } = FactConfidence.Observed;
+
+    public string DeviationReason { get; init; } = "";
+
+    public string Note { get; init; } = "";
+
+    public IntentOrigin IntentOrigin { get; init; } = IntentOrigin.Unspecified;
 }
 
 public sealed record PassiveNodeView
@@ -61,6 +77,18 @@ public sealed record PassiveNodeView
     public string Name { get; init; } = "";
 
     public int? WeaponSet { get; init; }
+
+    public FactConfidence Confidence { get; init; } = FactConfidence.Observed;
+
+    public string Source { get; init; } = "";
+
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
+
+    public string DeviationReason { get; init; } = "";
+
+    public string Note { get; init; } = "";
+
+    public IntentOrigin IntentOrigin { get; init; } = IntentOrigin.Unspecified;
 }
 
 public sealed record PassivesView
@@ -74,6 +102,33 @@ public sealed record PassivesView
     public int? PointsTotal { get; init; }
 
     public string UpdatedAt { get; init; } = "";
+
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
+
+    public FactConfidence Confidence { get; init; } = FactConfidence.Observed;
+
+    public string Source { get; init; } = "";
+
+    public string DeviationReason { get; init; } = "";
+
+    public string Note { get; init; } = "";
+
+    public IntentOrigin IntentOrigin { get; init; } = IntentOrigin.Unspecified;
+}
+
+public sealed record BuildDeviationView
+{
+    public string Target { get; init; } = "";
+
+    public string TargetKind { get; init; } = "skill";
+
+    public string Reason { get; init; } = "";
+
+    public IntentOrigin IntentOrigin { get; init; } = IntentOrigin.Unspecified;
+
+    public FactConfidence Confidence { get; init; } = FactConfidence.Observed;
+
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
 }
 
 public sealed record LoadoutEntryView
@@ -81,6 +136,18 @@ public sealed record LoadoutEntryView
     public string Label { get; init; } = "";
 
     public string Value { get; init; } = "";
+
+    public FactConfidence Confidence { get; init; } = FactConfidence.Observed;
+
+    public string Source { get; init; } = "";
+
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
+
+    public IntentOrigin IntentOrigin { get; init; } = IntentOrigin.Unspecified;
+
+    public string DeviationReason { get; init; } = "";
+
+    public string Note { get; init; } = "";
 }
 
 public sealed record GoalView
@@ -101,6 +168,18 @@ public sealed record NoteView
     public string Text { get; init; } = "";
 
     public string CreatedAt { get; init; } = "";
+
+    public string Kind { get; init; } = "note";
+
+    public FactConfidence Confidence { get; init; } = FactConfidence.Observed;
+
+    public string Source { get; init; } = "";
+
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
+
+    public IntentOrigin IntentOrigin { get; init; } = IntentOrigin.Unspecified;
+
+    public string DeviationReason { get; init; } = "";
 }
 
 public sealed record MemoryView
@@ -130,6 +209,8 @@ public sealed record MemoryView
     public IReadOnlyList<MemoryFileEntry> MemoryFiles { get; init; } = [];
 
     public IReadOnlyList<MemoryFactLine> MemoryFacts { get; init; } = [];
+
+    public IReadOnlyList<BuildDeviationView> Deviations { get; init; } = [];
 
     public string UpdatedAt { get; init; } = "";
 

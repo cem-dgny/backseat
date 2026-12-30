@@ -9,6 +9,13 @@
 - **Palette Philosophy (Carbon & Cobalt)**: True neutral matte charcoal surfaces (zero purple, green, or brown tint) layered in crisp graphite steps, paired with a two-role Studio Cobalt blue accent: rich Studio Cobalt (`#0e67b5`) with pure white ink (`#ffffff`) for primary CTAs and toggles, and luminous Cobalt-Cerulean (`#58aff8`) for active navigation labels, links, icons, and focus borders on dark surfaces.
 - **Structure**: Separate regions with calm stepped neutral surfaces, generous spacing (`16px` to `24px`), and restrained `1px` hairline dividers (`DividerBrush` / `BorderRimBrush`) rather than noisy nested boxes or heavy blur shadows.
 
+### Desktop terminology
+
+- **Backseat** is the product name. Use **Your AI gaming companion.** on first setup.
+- Use **Companion** for the companion panel and **Memory** for managing saved notes.
+- Use **My Build** for the player's current build. Keep **Build Guide** for reference material.
+- Use **Talk to Backseat** when an action starts a conversation. Describe setup and navigation by their actual destination.
+
 ## 2. Anti-Slop Bans (Hard Rules)
 
 Every agent (`agy`, `claude`, `omp`) MUST obey these rules:
@@ -80,7 +87,7 @@ Solid primary controls use deep Studio Cobalt with pure white text; text, links,
 | `AccentTint` / `AccentTintBrush` | `#291476d2` | Soft Cobalt background tint (`rgba(20, 118, 210, 0.16)`) for active nav and selected rows |
 | `AccentBorder` / `AccentBorderBrush` | `#4d58aff8` | Soft Cobalt border tint (`rgba(88, 175, 248, 0.30)`) for active nav, toggles, and pills |
 
-### 3.5 Semantic Copilot States & PoE2 Rarity Tints
+### 3.5 Semantic Companion States & PoE2 Rarity Tints
 
 Every semantic state token exceeds `4.5:1` WCAG AA contrast against both `BgCanvas` (`#181819`) and `BgCard` (`#232325`).
 

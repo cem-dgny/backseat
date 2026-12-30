@@ -43,13 +43,13 @@ public sealed class GuidePillViewModel
         ArgumentNullException.ThrowIfNull(owner);
         Id = id;
         Name = name;
-        Source = source;
+        Source = GuideStore.FriendlySourceLabel(source);
         SizeBytes = sizeBytes;
         IsActive = isActive;
-        Tooltip = BuildTooltip(name, source, sizeBytes);
+        Tooltip = BuildTooltip(name, Source, sizeBytes);
         _activateCommand = new RelayCommand(
             () => _ = owner.ActivateGuideAsync(this),
-            () => owner.CanActivateGuide(this));
+            () => IsActive || owner.CanActivateGuide(this));
     }
 
     public string Id { get; }
@@ -70,18 +70,14 @@ public sealed class GuidePillViewModel
 
     private static string BuildTooltip(string name, string source, int sizeBytes)
     {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(source))
-        {
-            parts.Add(source.Trim());
-        }
+        var parts = new List<string> { GuideStore.FriendlySourceLabel(source) };
 
         if (sizeBytes > 0)
         {
             parts.Add($"{sizeBytes} bytes");
         }
 
-        return parts.Count > 0 ? $"{name} ({string.Join(", ", parts)})" : name;
+        return $"{name} ({string.Join(", ", parts)})";
     }
 }
 
@@ -159,12 +155,12 @@ public enum GuidesViewMode
 public sealed class GuidesViewModel : ObservableObject
 {
     public const string BuildGuidePromptText =
-        "Turn the build guide below into a clean build guide summary for my gaming copilot using # and ## headings.\n"
+        "Turn the build guide below into a clean build guide summary for my gaming companion using # and ## headings.\n"
         + "Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and Leveling Notes (use ## Act 1, ## Act 2, ## Endgame headings if it has stages).\n"
         + "Keep exact skill names, important stats, and short bullet points with no fluff.";
 
     public const string GenericBuildGuidePromptText =
-        "Turn the strategy notes below into a clean game plan summary for my gaming copilot using # and ## headings.\n"
+        "Turn the strategy notes below into a clean game plan summary for my gaming companion using # and ## headings.\n"
         + "Include Goals, Priorities, Tactics, and Setup Notes (use ## Early Game, ## Mid Game, ## Late Game headings if it has stages).\n"
         + "Keep exact names, important numbers, and short bullet points with no fluff.";
 
@@ -209,6 +205,7 @@ public sealed class GuidesViewModel : ObservableObject
     private bool _removeConfirming;
 
     private BuildStage? _selectedStage;
+    private Func<BuildComparisonInput?>? _buildComparisonInputProvider;
 
     public GuidesViewModel(
         IUiDispatcher dispatcher,
@@ -575,6 +572,37 @@ public sealed class GuidesViewModel : ObservableObject
     }
 
     public ObservableCollection<GuideSectionViewModel> SelectedStageSections { get; }
+
+    public BuildGuideComparisonViewModel BuildComparison { get; } = new();
+
+    public Func<BuildComparisonInput?>? BuildComparisonInputProvider
+    {
+        get => _buildComparisonInputProvider;
+        set
+        {
+            _buildComparisonInputProvider = value;
+            RefreshBuildComparison();
+        }
+    }
+
+    public void RefreshBuildComparison()
+    {
+        BuildComparisonInput? input = null;
+        if (_buildComparisonInputProvider is not null)
+        {
+            try
+            {
+                input = _buildComparisonInputProvider();
+            }
+            catch (Exception)
+            {
+                input = null;
+            }
+        }
+
+        bool canShow = IsLoaded && IsPreviewMode && !IsGuidePanelOpen;
+        BuildComparison.Update(input, _selectedStage, ActiveGuideName, canShow);
+    }
 
     public string SelectedStageSubtitle => _selectedStage?.Subtitle ?? "";
 
@@ -1474,7 +1502,7 @@ public sealed class GuidesViewModel : ObservableObject
                 this,
                 summary.Id,
                 name,
-                summary.Source ?? "",
+                GuideStore.FriendlySourceLabel(summary.Source),
                 summary.SizeBytes,
                 isActive));
         }
@@ -1549,6 +1577,7 @@ public sealed class GuidesViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedStage));
         OnPropertyChanged(nameof(SelectedStageSubtitle));
         OnPropertyChanged(nameof(IsCurrentStageEmpty));
+        RefreshBuildComparison();
     }
 
     private string ResolveProfilePath()
@@ -1621,6 +1650,8 @@ public sealed class GuidesViewModel : ObservableObject
         {
             pill.NotifyCanExecuteChanged();
         }
+
+        RefreshBuildComparison();
     }
 
     private static readonly string[] ViewStatePropertyNames =

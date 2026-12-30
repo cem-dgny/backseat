@@ -42,7 +42,7 @@ public sealed class CharacterViewStaTests
                 Assert.True(gearControl.IsCompactLayout);
 
                 List<string> texts = CollectText(view);
-                Assert.Contains("Character", texts);
+                Assert.Contains("My Build", texts);
                 Assert.Contains("Brimstone Weaver", texts);
                 Assert.DoesNotContain('\u2014', string.Join("\n", texts));
 
@@ -74,40 +74,37 @@ public sealed class CharacterViewStaTests
             try
             {
                 Assert.Equal(
-                    ["Gear", "Skills & gems", "Passives", "Build Guide"],
+                    ["Gear", "My Build", "Build Guide"],
                     harness.Vm.Tabs.Select(tab => tab.Label).ToArray());
 
                 Assert.True(harness.Vm.SelectTab("skills"));
                 RenderAndAssert(view, VisualFixture.WideWidth, VisualFixture.WideHeight);
-                SkillsTabControl? skillsControl = FindVisualChild<SkillsTabControl>(view);
-                Assert.NotNull(skillsControl);
-                ScrollViewer? skillsScroll = FindVisualChild<ScrollViewer>(skillsControl!);
-                Assert.NotNull(skillsScroll);
-                var skillsStack = Assert.IsType<StackPanel>(skillsScroll!.Content);
-                Assert.Equal(780, skillsStack.MaxWidth);
-                Assert.Equal(HorizontalAlignment.Stretch, skillsStack.HorizontalAlignment);
+                MyBuildTabControl? myBuildControl = FindVisualChild<MyBuildTabControl>(view);
+                Assert.NotNull(myBuildControl);
+                ScrollViewer? myBuildScroll = FindVisualChild<ScrollViewer>(myBuildControl!);
+                Assert.NotNull(myBuildScroll);
+                var myBuildStack = Assert.IsType<StackPanel>(myBuildScroll!.Content);
+                Assert.Equal(780, myBuildStack.MaxWidth);
+                Assert.Equal(HorizontalAlignment.Stretch, myBuildStack.HorizontalAlignment);
 
                 RenderAndAssert(view, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                 List<string> skillTexts = CollectText(view);
-                Assert.Contains("Skills & gems", skillTexts);
+                Assert.Contains("Skills & supports", skillTexts);
                 Assert.Contains("Essence Drain", skillTexts);
-                Assert.Contains("Swift Affliction II · Chain II", skillTexts);
+                Assert.Contains("Swift Affliction II", skillTexts);
+                Assert.Contains("Chain II", skillTexts);
+                Assert.Contains("Ascendancy", skillTexts);
+                Assert.Contains("Key passives", skillTexts);
+                Assert.Contains("Whispers of Doom", skillTexts);
+                Assert.Contains("Personal build notes & deviations", skillTexts);
 
                 Assert.True(harness.Vm.SelectTab("passives"));
+                Assert.Equal("mybuild", harness.Vm.ActiveTabId);
                 RenderAndAssert(view, VisualFixture.WideWidth, VisualFixture.WideHeight);
-                PassivesTabControl? passivesControl = FindVisualChild<PassivesTabControl>(view);
-                Assert.NotNull(passivesControl);
-                ScrollViewer? passivesScroll = FindVisualChild<ScrollViewer>(passivesControl!);
-                Assert.NotNull(passivesScroll);
-                var passivesStack = Assert.IsType<StackPanel>(passivesScroll!.Content);
-                Assert.Equal(780, passivesStack.MaxWidth);
-                Assert.Equal(HorizontalAlignment.Stretch, passivesStack.HorizontalAlignment);
-
                 RenderAndAssert(view, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
                 List<string> passiveTexts = CollectText(view);
                 Assert.Contains("Keystones", passiveTexts);
                 Assert.Contains("Notables", passiveTexts);
-                Assert.Contains("Ascendancy", passiveTexts);
                 Assert.Contains("Whispers of Doom", passiveTexts);
 
                 Assert.True(harness.Vm.SelectTab("guides"));
@@ -170,10 +167,14 @@ public sealed class CharacterViewStaTests
                 Assert.Contains(
                     "No skills saved yet. Open your Skills panel (G), hold F9, and say 'save my skills'.",
                     CollectText(poe2View));
+                Assert.Contains("No key passives saved yet.", CollectText(poe2View));
+                Assert.Contains("No ascendancy nodes saved yet.", CollectText(poe2View));
+                Assert.Contains("No intentional deviations recorded.", CollectText(poe2View));
 
                 Assert.True(poe2.Vm.SelectTab("passives"));
+                Assert.Equal("mybuild", poe2.Vm.ActiveTabId);
                 RenderAndAssert(poe2View, VisualFixture.WideWidth, VisualFixture.WideHeight);
-                Assert.Contains("No passives saved yet", CollectText(poe2View));
+                Assert.Contains("No key passives saved yet.", CollectText(poe2View));
 
                 Assert.True(poe2.Vm.SelectTab("guides"));
                 RenderAndAssert(poe2View, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
@@ -511,29 +512,17 @@ public sealed class CharacterViewStaTests
                     Rect tabBounds = GetBounds(tabList, view);
                     Assert.InRange(tabBounds.Left, bodyBounds.Left, bodyBounds.Left + 26.0);
 
-                    // Skills tab centered at LaneMaxWidth (780).
+                    // My Build tab centered at LaneMaxWidth (780).
                     Assert.True(harness.Vm.SelectTab("skills"));
                     RenderAndAssert(view, width, height);
-                    SkillsTabControl? skillsControl = FindVisualChild<SkillsTabControl>(view);
-                    Assert.NotNull(skillsControl);
-                    var skillsScroll = FindVisualChild<ScrollViewer>(skillsControl!);
-                    Assert.NotNull(skillsScroll);
-                    var skillsStack = Assert.IsType<StackPanel>(skillsScroll!.Content);
-                    Rect skillsBounds = GetBounds(skillsStack, view);
-                    Assert.True(skillsBounds.Width <= laneMaxWidth + 1.0, $"Skills@{width}: width {skillsBounds.Width:F1} > {laneMaxWidth}.");
-                    AssertCentered(skillsBounds, width, 12.0, $"Skills@{width}: StackPanel");
-
-                    // Passives tab centered at LaneMaxWidth (780).
-                    Assert.True(harness.Vm.SelectTab("passives"));
-                    RenderAndAssert(view, width, height);
-                    PassivesTabControl? passivesControl = FindVisualChild<PassivesTabControl>(view);
-                    Assert.NotNull(passivesControl);
-                    var passivesScroll = FindVisualChild<ScrollViewer>(passivesControl!);
-                    Assert.NotNull(passivesScroll);
-                    var passivesStack = Assert.IsType<StackPanel>(passivesScroll!.Content);
-                    Rect passivesBounds = GetBounds(passivesStack, view);
-                    Assert.True(passivesBounds.Width <= laneMaxWidth + 1.0, $"Passives@{width}: width {passivesBounds.Width:F1} > {laneMaxWidth}.");
-                    AssertCentered(passivesBounds, width, 12.0, $"Passives@{width}: StackPanel");
+                    MyBuildTabControl? myBuildControl = FindVisualChild<MyBuildTabControl>(view);
+                    Assert.NotNull(myBuildControl);
+                    var myBuildScroll = FindVisualChild<ScrollViewer>(myBuildControl!);
+                    Assert.NotNull(myBuildScroll);
+                    var myBuildStack = Assert.IsType<StackPanel>(myBuildScroll!.Content);
+                    Rect myBuildBounds = GetBounds(myBuildStack, view);
+                    Assert.True(myBuildBounds.Width <= laneMaxWidth + 1.0, $"MyBuild@{width}: width {myBuildBounds.Width:F1} > {laneMaxWidth}.");
+                    AssertCentered(myBuildBounds, width, 12.0, $"MyBuild@{width}: StackPanel");
 
                     // Embedded Build Guide tab centered lane & aligned header actions.
                     Assert.True(harness.Vm.SelectTab("guides"));

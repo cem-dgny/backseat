@@ -126,6 +126,13 @@
     <SolidColorBrush x:Key="FlaskLifeBrush" Color="{Binding Path=[FlaskLife], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
     <SolidColorBrush x:Key="FlaskManaBrush" Color="{Binding Path=[FlaskMana], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
 
+    <!-- Warm gold semantic pair for Ascendancy accents in both themes -->
+    <Color x:Key="AscendancyAccent">#e8be6c</Color>
+    <Color x:Key="AscendancyTint">#26e8be6c</Color>
+
+    <SolidColorBrush x:Key="AscendancyAccentBrush" Color="{Binding Path=[AscendancyAccent], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+    <SolidColorBrush x:Key="AscendancyTintBrush" Color="{Binding Path=[AscendancyTint], Source={x:Static themes:ThemePaletteService.Palette}, Mode=OneWay}" />
+
     <!-- Native Windows typography -->
     <FontFamily x:Key="FontUi">Segoe UI Variable Text, Segoe UI</FontFamily>
     <FontFamily x:Key="FontDisplay">Segoe UI Variable Display, Segoe UI</FontFamily>

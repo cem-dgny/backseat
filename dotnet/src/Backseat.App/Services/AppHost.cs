@@ -205,6 +205,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         SecretKeys.GeminiApiKey,
         SecretKeys.OpenAiApiKey,
         SecretKeys.OpenRouterApiKey,
+        SecretKeys.LocalApiKey,
     ];
 
     public static readonly TimeSpan StartupCancelShutdownTimeout = TimeSpan.FromMilliseconds(1500);
@@ -529,7 +530,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 ProfilesDirectory,
                 new AtomicFileStore(),
                 Logger,
-                linkFetcher: Pob2LinkFetcher);
+                linkFetcher: Pob2LinkFetcher,
+                snapshotReconciler: (profileKey, snapshot) =>
+                    Memory is not null && Config.Memory.Enabled
+                        ? Memory.SyncPob2Snapshot(profileKey, snapshot, snapshot.SyncedAtUtc)
+                        : null);
         if (EnablePob2Integration)
         {
             PublishInitialPob2Build();
@@ -626,7 +631,10 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         }
 
         Func<GameProfile, string>? pob2ContextProvider = EnablePob2Integration
-            ? profile => _pob2BuildService.RenderPromptBlock(profile.Key)
+            ? profile => _pob2BuildService.RenderPromptBlock(
+                profile.Key,
+                DateTimeOffset.UtcNow,
+                clientLogTracker?.Poll().Level)
             : null;
         BackseatAgySetup? agySessionSetup = null;
         if (Memory is not null && !string.IsNullOrEmpty(MemoryToken))
@@ -703,14 +711,15 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                     workdir: providerWorkdir,
                     sessionSetup: setup,
                     resolveBinary: () => CodexRuntime.ResolveExecutablePath()),
-                LlmProviderCatalog.Omp => new OmpCliBackend(
+                LlmProviderCatalog.Pi => new PiCliBackend(
                     Config.Llm,
                     logger: Logger,
                     workdir: providerWorkdir,
                     sessionSetup: setup),
                 LlmProviderCatalog.Gemini
                     or LlmProviderCatalog.OpenAi
-                    or LlmProviderCatalog.OpenRouter => CreateHttpApiBackend(key),
+                    or LlmProviderCatalog.OpenRouter
+                    or LlmProviderCatalog.Local => CreateHttpApiBackend(key),
                 _ => new AgyBackend(
                     Config.Llm,
                     logger: Logger,
@@ -979,7 +988,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         VoiceCatalog = deps.VoiceCatalog ?? new KokoroVoiceCatalog();
         HotkeyDiagnostics = deps.HotkeyDiagnostics ?? new HotkeyDiagnosticsLauncher(Logger);
         LlmModelDiscovery = deps.LlmModelDiscoveryService
-            ?? new LlmModelDiscoveryService(Config.Llm, Logger);
+            ?? new LlmModelDiscoveryService(Config.Llm, Logger, secretStore: SecretStore);
         ICliProviderDetector providerDetector = deps.CliProviderDetector
             ?? new CliProviderDetector(resolveBinary: ResolveCliBinary);
         ProviderDetector = providerDetector;
@@ -1023,6 +1032,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             codexRuntime: CodexRuntime,
             secretStore: _secretStoreForUi,
             testApiKeyAsync: TestOnboardingApiKeyAsync,
+            testLocalServerAsync: TestOnboardingLocalServerAsync,
             detectClisAsync: DetectOnboardingClisAsync,
             isReentry: false,
             gameStep: gameStep,
@@ -1145,7 +1155,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             _pob2BuildService,
             profileKey: Config.ActiveProfileKey,
             clock: clock,
-            buildDiscovery: Pob2BuildDiscovery);
+            buildDiscovery: Pob2BuildDiscovery,
+            memory: Memory);
         var characterVm = new CharacterViewModel(
             Dispatcher,
             _toasts,
@@ -1200,7 +1211,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             updateService: _updateService,
             requestAppShutdown: requestAppShutdown,
             openExternalUri: deps.OpenExternalUri,
-            clock: clock);
+            clock: clock,
+            copyToClipboard: text => Clipboard.WriteText(text));
         settingsVmRef = settingsVm;
         shellRef = new ShellViewModel(
             Dispatcher,
@@ -1321,7 +1333,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     private string? ReadStoredApiKey(string providerKey)
     {
-        if (!LlmProviderCatalog.IsHttpApiProvider(providerKey))
+        if (!LlmProviderCatalog.IsHttpApiProvider(providerKey)
+            && !LlmProviderCatalog.IsLocalProvider(providerKey))
         {
             return null;
         }
@@ -1343,7 +1356,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     {
         string key = LlmProviderCatalog.NormalizeKey(providerKey);
         if (string.Equals(key, LlmProviderCatalog.OpenAi, StringComparison.Ordinal)
-            || string.Equals(key, LlmProviderCatalog.OpenRouter, StringComparison.Ordinal))
+            || string.Equals(key, LlmProviderCatalog.OpenRouter, StringComparison.Ordinal)
+            || string.Equals(key, LlmProviderCatalog.Local, StringComparison.Ordinal))
         {
             return new OpenAiCompatibleBackend(
                 Config.Llm,
@@ -1376,14 +1390,15 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         CancellationToken ct)
     {
         string key = LlmProviderCatalog.NormalizeKey(providerKey);
-        if (!LlmProviderCatalog.IsHttpApiProvider(key))
+        if (!LlmProviderCatalog.IsHttpApiProvider(key)
+            && !LlmProviderCatalog.IsLocalProvider(key))
         {
             return new HttpConnectionTestResult(
                 false,
                 "That provider does not use an API key.",
                 [],
                 "unsupported_provider",
-                "Choose Google Gemini, OpenAI, or OpenRouter.");
+                "Choose Google Gemini, OpenAI, OpenRouter, or Local LLM.");
         }
 
         string? keyToRegister = string.IsNullOrWhiteSpace(overrideApiKey)
@@ -1418,6 +1433,80 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             result.Summary,
             models,
             result.FriendlyHint);
+    }
+
+    private async Task<OnboardingApiKeyTestResult> TestOnboardingLocalServerAsync(
+        string baseUrl,
+        CancellationToken ct)
+    {
+        string validated;
+        try
+        {
+            validated = ConfigValidator.ValidateLocalApiBaseUrlValue(baseUrl);
+        }
+        catch (ConfigValidationException ex)
+        {
+            return new OnboardingApiKeyTestResult(
+                false,
+                ex.Message,
+                [],
+                "Use a loopback URL such as http://localhost:11434/v1 or http://localhost:1234/v1.");
+        }
+
+        if (validated.Length == 0)
+        {
+            validated = LlmProviderCatalog.LocalDefaultBaseEndpoint;
+        }
+
+        string? storedKey = null;
+        try
+        {
+            storedKey = SecretStore.GetSecret(SecretKeys.LocalApiKey);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Logger.Warn("onboarding", $"Could not read the optional local API key: {SecretRedactor.Shared.Redact(ex.Message)}");
+        }
+
+        RegisterSecretValue(storedKey);
+        var localConfig = new LlmConfig
+        {
+            Provider = LlmProviderCatalog.Local,
+            ApiBaseUrl = validated,
+        };
+        var backend = new OpenAiCompatibleBackend(
+            localConfig,
+            SecretStore,
+            LlmProviderCatalog.Local,
+            _httpMessageHandler,
+            Logger);
+        try
+        {
+            HttpConnectionTestResult result = await backend
+                .TestConnectionAsync(storedKey, ct)
+                .ConfigureAwait(false);
+            List<string> models = result.Models
+                .Select(static model => model.Id)
+                .Where(static id => !string.IsNullOrWhiteSpace(id))
+                .ToList();
+            return new OnboardingApiKeyTestResult(
+                result.Ok,
+                result.Summary,
+                models,
+                result.FriendlyHint);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new OnboardingApiKeyTestResult(
+                false,
+                SecretRedactor.Shared.Redact(ex.Message),
+                [],
+                "Start Ollama or LM Studio and check the server URL, then try again.");
+        }
+        finally
+        {
+            await backend.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private string? ResolveCliBinary(string binaryName)
@@ -1595,7 +1684,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private void WireOnboarding(OnboardingViewModel onboarding)
     {
         onboarding.ProviderSelected += (providerKey, preferredModel) =>
-            ApplyOnboardingProviderSelection(providerKey, preferredModel);
+            ApplyOnboardingProviderSelection(providerKey, preferredModel, onboarding.SelectedLocalBaseUrl);
         onboarding.OnboardingFinished += (_, _) =>
         {
             PersistOnboardingState(static state => state with
@@ -1634,7 +1723,10 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         _ = live.StartPlayerProfileInterviewCommand.ExecuteAsync();
     }
 
-    private void ApplyOnboardingProviderSelection(string providerKey, string? preferredModel)
+    private void ApplyOnboardingProviderSelection(
+        string providerKey,
+        string? preferredModel,
+        string? localBaseUrl = null)
     {
         string normalized = LlmProviderCatalog.NormalizeKey(providerKey);
         if (!LlmProviderCatalog.IsKnown(normalized))
@@ -1659,12 +1751,35 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
         try
         {
+            string? apiBaseUrlPatch = null;
+            if (LlmProviderCatalog.IsLocalProvider(normalized))
+            {
+                string validatedBase = string.Empty;
+                try
+                {
+                    validatedBase = ConfigValidator.ValidateLocalApiBaseUrlValue(localBaseUrl);
+                }
+                catch (ConfigValidationException)
+                {
+                    validatedBase = string.Empty;
+                }
+
+                apiBaseUrlPatch = validatedBase.Length > 0
+                    ? validatedBase
+                    : LlmProviderCatalog.LocalDefaultBaseEndpoint;
+            }
+            else if (LlmProviderCatalog.IsLocalProvider(Config.Llm.Provider))
+            {
+                apiBaseUrlPatch = string.Empty;
+            }
+
             Task.Run(() => Settings.PatchAsync(new ConfigPatch
             {
                 Llm = new LlmConfigPatch
                 {
                     Provider = normalized,
                     Model = model,
+                    ApiBaseUrl = apiBaseUrlPatch,
                 },
             })).GetAwaiter().GetResult();
         }
@@ -1679,9 +1794,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 Code = "llm_reload_failed",
                 Title = "Could not switch AI provider",
                 Message = string.IsNullOrWhiteSpace(safeMessage) ? ex.GetType().Name : safeMessage,
-                Hint = LlmProviderCatalog.IsHttpApiProvider(normalized)
-                    ? $"Open Settings -> AI & Model to check your {normalized} API key, then test the connection."
-                    : "Check the selected provider installation and login, then retry from Settings.",
+                Hint = LlmProviderCatalog.IsLocalProvider(normalized)
+                    ? "Start Ollama or LM Studio and check your Local server URL in Settings -> AI & Model, then retry."
+                    : LlmProviderCatalog.IsHttpApiProvider(normalized)
+                        ? $"Open Settings -> AI & Model to check your {normalized} API key, then test the connection."
+                        : "Check the selected provider installation and login, then retry from Settings.",
                 Recoverable = true,
             });
         }
@@ -1859,7 +1976,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 {
                     Name = title,
                     Content = markdown,
-                    Source = trimmed,
+                    Source = GuideStore.FriendlySourceLabel(trimmed),
                     Activate = true,
                 }).ConfigureAwait(false);
         }
@@ -2211,6 +2328,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             LlmProviderCatalog.Gemini => "Google Gemini",
             LlmProviderCatalog.OpenAi => "OpenAI",
             LlmProviderCatalog.OpenRouter => "OpenRouter",
+            LlmProviderCatalog.Local => "Local LLM",
             _ => normalized,
         };
     }

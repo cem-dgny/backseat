@@ -64,7 +64,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     private bool _isProfileMenuOpen;
     private string _activeProfileKey = "poe2";
     private string _activeProfileDisplayName = "Path of Exile 2";
-    private string _activeProfileSubLabel = "Copilot profile";
+    private string _activeProfileSubLabel = "Companion profile";
     private string _switchProfileKey = "CTRL+SHIFT+P";
     private string? _selectedGearSlot;
     private string? _characterRequestedTab;
@@ -490,6 +490,30 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         ApplyPendingCharacterRequests();
     }
 
+    public void ShowMyBuild() => ShowCharacterTab("mybuild");
+
+    public void ShowCharacterTab(string? tab)
+    {
+        string normalized = (tab ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "gear" => "gear",
+            "loadout" => "loadout",
+            "guides" or "build guide" or "buildguide" => "guides",
+            _ => "mybuild",
+        };
+        if (normalized == "guides")
+        {
+            ShowGuides();
+            return;
+        }
+
+        _pendingGearSlot = null;
+        CharacterRequestedTab = normalized;
+        _pendingCharacterTab = normalized;
+        Navigate(AppView.Character);
+        ApplyPendingCharacterRequests();
+    }
+
     public void ShowGuides()
     {
         if (ShowCharacterNav)
@@ -579,7 +603,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             ? memorySummary
             : string.Equals(key, "general", StringComparison.Ordinal)
                 ? "Any game"
-                : "Copilot profile";
+                : "Companion profile";
 
         ActiveProfileKey = key;
         ActiveProfileDisplayName = displayName;
@@ -1016,10 +1040,40 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (parameter is string text && TryParseView(text, out AppView parsed))
+        if (parameter is string text)
         {
-            Navigate(parsed);
+            string normalized = text.Trim();
+            if (IsMyBuildRoute(normalized))
+            {
+                ShowMyBuild();
+                return;
+            }
+
+            if (IsLegacyBuildTabRoute(normalized))
+            {
+                ShowCharacterTab("mybuild");
+                return;
+            }
+
+            if (TryParseView(normalized, out AppView parsed))
+            {
+                Navigate(parsed);
+            }
         }
+    }
+
+    private static bool IsMyBuildRoute(string value)
+    {
+        return string.Equals(value, "My Build", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "MyBuild", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "Build", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsLegacyBuildTabRoute(string value)
+    {
+        return string.Equals(value, "Skills", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "Skills & gems", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "Passives", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryParseView(string value, out AppView view)

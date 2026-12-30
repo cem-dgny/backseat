@@ -864,6 +864,387 @@ public sealed class OpenAiCompatibleBackendTests
         Assert.False(store.HasSecret(SecretKeys.OpenAiApiKey));
     }
 
+    [Fact]
+    public async Task Local_provider_uses_default_endpoint_and_never_sends_empty_bearer()
+    {
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            HttpStatusCode.OK,
+            """{"data":[{"id":"llama3.2:latest","name":"Llama 3.2"}]}""");
+        handler.EnqueueSse(HttpTestData.OpenAiChunk("Local reply"));
+        await using var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(provider: LlmProviderCatalog.Local, model: "llama3.2:latest"),
+            store,
+            httpMessageHandler: handler);
+
+        HttpConnectionTestResult tested = await backend.TestConnectionAsync();
+
+        Assert.True(tested.Ok);
+        Assert.Contains("Local LLM", tested.Summary, StringComparison.Ordinal);
+        Assert.Equal("llama3.2:latest", Assert.Single(tested.Models).Id);
+        Assert.Equal("http://localhost:11434/v1/models", handler.Requests[0].Uri.ToString());
+        Assert.Null(handler.Requests[0].Header("Authorization"));
+
+        await backend.StartAsync(HttpTestData.Profile());
+        string reply = await HttpTestData.CollectAsync(backend, HttpTestData.Request("Hi"));
+
+        Assert.Equal("Local reply", reply);
+        CapturedHttpRequest chat = handler.Requests[1];
+        Assert.Equal("http://localhost:11434/v1/chat/completions", chat.Uri.ToString());
+        Assert.Null(chat.Header("Authorization"));
+        foreach (KeyValuePair<string, string> header in chat.Headers)
+        {
+            Assert.DoesNotContain("Bearer", header.Value, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task Local_provider_uses_configured_loopback_url_and_optional_key()
+    {
+        var store = new InMemorySecretStore();
+        store.SetSecret(SecretKeys.LocalApiKey, "local-optional-key");
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            HttpStatusCode.OK,
+            """{"data":[{"id":"qwen2.5-vl-7b","name":"Qwen VL"}]}""");
+        handler.EnqueueSse(HttpTestData.OpenAiChunk("Configured reply"));
+        await using var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(
+                provider: LlmProviderCatalog.Local,
+                model: "qwen2.5-vl-7b",
+                apiBaseUrl: "http://127.0.0.1:1234/v1/"),
+            store,
+            httpMessageHandler: handler);
+
+        HttpConnectionTestResult tested = await backend.TestConnectionAsync();
+        Assert.True(tested.Ok);
+        Assert.Equal("http://127.0.0.1:1234/v1/models", handler.Requests[0].Uri.ToString());
+        Assert.Equal("Bearer local-optional-key", handler.Requests[0].Header("Authorization"));
+
+        await backend.StartAsync(HttpTestData.Profile());
+        await HttpTestData.CollectAsync(backend, HttpTestData.Request("Hi"));
+        Assert.Equal("http://127.0.0.1:1234/v1/chat/completions", handler.Requests[1].Uri.ToString());
+        Assert.Equal("Bearer local-optional-key", handler.Requests[1].Header("Authorization"));
+    }
+
+    [Fact]
+    public async Task Local_provider_keeps_text_only_models_and_filters_non_chat_ids()
+    {
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            HttpStatusCode.OK,
+            """
+            {
+              "data": [
+                {
+                  "id": "llama3.2:latest",
+                  "name": "Llama 3.2",
+                  "context_length": 131072,
+                  "architecture": { "input_modalities": ["text"] }
+                },
+                {
+                  "id": "llava-vision:7b",
+                  "name": "LLaVA Vision",
+                  "architecture": { "input_modalities": ["text", "image"] }
+                },
+                { "id": "nomic-embed-text", "name": "Embedding" },
+                { "id": "whisper-large-v3", "name": "Whisper" },
+                { "id": "flux-image-gen", "name": "Image Gen" }
+              ]
+            }
+            """);
+        await using var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(provider: LlmProviderCatalog.Local, model: "llama3.2:latest"),
+            store,
+            httpMessageHandler: handler);
+
+        HttpConnectionTestResult tested = await backend.TestConnectionAsync();
+
+        Assert.True(tested.Ok);
+        Assert.Equal(
+            ["llama3.2:latest", "llava-vision:7b"],
+            tested.Models.Select(static model => model.Id));
+        Assert.Equal(131_072, tested.Models[0].ContextWindowTokens);
+        Assert.Equal("local", tested.Models[0].Provider);
+    }
+
+    [Fact]
+    public async Task Local_provider_empty_model_fails_pre_network_with_friendly_message()
+    {
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        await using var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(provider: LlmProviderCatalog.Local, model: "  "),
+            store,
+            httpMessageHandler: handler);
+        await backend.StartAsync(HttpTestData.Profile());
+
+        HttpLlmException error = await HttpTestData.CollectErrorAsync(
+            backend,
+            HttpTestData.Request("Hello"));
+
+        Assert.Equal(HttpLlmErrorCodes.BadRequest, error.ErrorCode);
+        Assert.Equal(
+            "No model selected for Local LLM. Open Settings -> AI & Model and detect models.",
+            error.Message);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Local_provider_rejects_non_loopback_base_url_at_request_time()
+    {
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        await using var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(
+                provider: LlmProviderCatalog.Local,
+                model: "llama3.2:latest",
+                apiBaseUrl: "https://api.openai.com/v1"),
+            store,
+            httpMessageHandler: handler);
+
+        HttpConnectionTestResult tested = await backend.TestConnectionAsync();
+
+        Assert.False(tested.Ok);
+        Assert.Contains("llm.api_base_url", tested.Summary, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Http_handlers_disable_redirects_and_local_handler_disables_proxy()
+    {
+        var store = new InMemorySecretStore();
+        await using var local = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(provider: LlmProviderCatalog.Local, model: "llama3.2:latest"),
+            store);
+        SocketsHttpHandler localHandler = ExtractHandler(local);
+        Assert.False(localHandler.AllowAutoRedirect);
+        Assert.False(localHandler.UseProxy);
+
+        store.SetSecret(SecretKeys.OpenAiApiKey, HttpTestData.OpenAiKey);
+        await using var remote = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(),
+            store);
+        SocketsHttpHandler remoteHandler = ExtractHandler(remote);
+        Assert.False(remoteHandler.AllowAutoRedirect);
+    }
+
+    private static SocketsHttpHandler ExtractHandler(HttpConversationBackendBase backend)
+    {
+        const System.Reflection.BindingFlags Flags =
+            System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Public;
+        System.Reflection.FieldInfo httpField = typeof(HttpConversationBackendBase)
+            .GetField("_http", Flags)
+            ?? throw new InvalidOperationException("HttpClient field not found");
+        HttpClient client = (HttpClient)httpField.GetValue(backend)!;
+        return FindSocketsHandler(client, depth: 0)
+            ?? throw new InvalidOperationException("SocketsHttpHandler not found on HttpClient");
+    }
+
+    private static SocketsHttpHandler? FindSocketsHandler(object? value, int depth)
+    {
+        if (value is null || depth > 6)
+        {
+            return null;
+        }
+
+        if (value is SocketsHttpHandler sockets)
+        {
+            return sockets;
+        }
+
+        Type type = value.GetType();
+        if (depth > 0
+            && type.Namespace is not null
+            && !type.Namespace.StartsWith("System.Net", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        foreach (System.Reflection.FieldInfo field in type.GetFields(
+            System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Public))
+        {
+            if (field.FieldType.IsPrimitive || field.FieldType == typeof(string))
+            {
+                continue;
+            }
+
+            SocketsHttpHandler? found = FindSocketsHandler(field.GetValue(value), depth + 1);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        Type? baseType = type.BaseType;
+        if (baseType is not null && baseType != typeof(object))
+        {
+            foreach (System.Reflection.FieldInfo field in baseType.GetFields(
+                System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Public))
+            {
+                if (field.FieldType.IsPrimitive || field.FieldType == typeof(string))
+                {
+                    continue;
+                }
+
+                SocketsHttpHandler? found = FindSocketsHandler(field.GetValue(value), depth + 1);
+                if (found is not null)
+                {
+                    return found;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    [Fact]
+    public async Task Local_provider_retries_once_without_images_and_remembers_text_only_model()
+    {
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            HttpStatusCode.BadRequest,
+            """{"error":{"message":"This model does not support image input"}}""");
+        handler.EnqueueSse(HttpTestData.OpenAiChunk("Answer without screenshot"));
+        handler.EnqueueSse(HttpTestData.OpenAiChunk("Second reply"));
+        await using var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(provider: LlmProviderCatalog.Local, model: "llama3.2:latest"),
+            store,
+            httpMessageHandler: handler);
+        await backend.StartAsync(HttpTestData.Profile());
+        byte[] imageBytes = [4, 3, 2, 1];
+
+        string first = await HttpTestData.CollectAsync(
+            backend,
+            HttpTestData.Request("What is this?", HttpTestData.Image(imageBytes)));
+
+        Assert.Contains(HttpConversationBackendBase.ScreenshotOmittedNote, first, StringComparison.Ordinal);
+        Assert.Contains("Answer without screenshot", first, StringComparison.Ordinal);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Contains("image_url", handler.Requests[0].Body, StringComparison.Ordinal);
+        Assert.Contains(Convert.ToBase64String(imageBytes), handler.Requests[0].Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("image_url", handler.Requests[1].Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(Convert.ToBase64String(imageBytes), handler.Requests[1].Body, StringComparison.Ordinal);
+        Assert.Contains(
+            HttpConversationBackendBase.ScreenshotOmittedNote,
+            handler.Requests[1].Body,
+            StringComparison.Ordinal);
+        using (JsonDocument retryDoc = JsonDocument.Parse(handler.Requests[1].Body))
+        {
+            JsonElement retryUser = retryDoc.RootElement.GetProperty("messages")[1];
+            Assert.Equal("user", retryUser.GetProperty("role").GetString());
+            Assert.Equal(JsonValueKind.String, retryUser.GetProperty("content").ValueKind);
+        }
+
+        string second = await HttpTestData.CollectAsync(
+            backend,
+            HttpTestData.Request("Another screenshot?", HttpTestData.Image([9, 9, 9])));
+
+        Assert.Contains(HttpConversationBackendBase.ScreenshotOmittedNote, second, StringComparison.Ordinal);
+        Assert.Contains("Second reply", second, StringComparison.Ordinal);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.DoesNotContain("image_url", handler.Requests[2].Body, StringComparison.Ordinal);
+        Assert.Contains(
+            HttpConversationBackendBase.ScreenshotOmittedNote,
+            handler.Requests[2].Body,
+            StringComparison.Ordinal);
+        Assert.Equal(2, backend.TurnCount);
+    }
+
+    [Fact]
+    public async Task Local_text_only_vision_memo_is_scoped_by_endpoint_and_model()
+    {
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            HttpStatusCode.BadRequest,
+            """{"error":{"message":"This model does not support image input"}}""");
+        handler.EnqueueSse(HttpTestData.OpenAiChunk("First endpoint reply"));
+        handler.EnqueueSse(HttpTestData.OpenAiChunk("Second endpoint reply"));
+        LlmConfig cfg = HttpTestData.OpenAiConfig(
+            provider: LlmProviderCatalog.Local,
+            model: "llama3.2:latest",
+            apiBaseUrl: "http://127.0.0.1:11434/v1");
+        await using var backend = new OpenAiCompatibleBackend(
+            cfg,
+            store,
+            httpMessageHandler: handler);
+        GameProfile profile = HttpTestData.Profile();
+        await backend.StartAsync(profile);
+
+        string first = await HttpTestData.CollectAsync(
+            backend,
+            HttpTestData.Request("First?", HttpTestData.Image([1, 2, 3])));
+
+        Assert.Contains("First endpoint reply", first, StringComparison.Ordinal);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Contains("image_url", handler.Requests[0].Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("image_url", handler.Requests[1].Body, StringComparison.Ordinal);
+
+        cfg.ApiBaseUrl = "http://127.0.0.1:1234/v1";
+        await backend.ResetAsync(profile);
+        byte[] secondImage = [7, 8, 9];
+        string second = await HttpTestData.CollectAsync(
+            backend,
+            HttpTestData.Request("Second?", HttpTestData.Image(secondImage)));
+
+        Assert.Contains("Second endpoint reply", second, StringComparison.Ordinal);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal("http://127.0.0.1:1234/v1/chat/completions", handler.Requests[2].Uri.ToString());
+        Assert.Contains("image_url", handler.Requests[2].Body, StringComparison.Ordinal);
+        Assert.Contains(Convert.ToBase64String(secondImage), handler.Requests[2].Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Local_provider_does_not_retry_non_vision_bad_request_or_fail_twice()
+    {
+        var store = new InMemorySecretStore();
+        var handler = new StubHttpHandler();
+        handler.EnqueueJson(
+            HttpStatusCode.BadRequest,
+            """{"error":{"message":"invalid request parameter"}}""");
+        await using (var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(provider: LlmProviderCatalog.Local, model: "llama3.2:latest"),
+            store,
+            httpMessageHandler: handler))
+        {
+            await backend.StartAsync(HttpTestData.Profile());
+            HttpLlmException error = await HttpTestData.CollectErrorAsync(
+                backend,
+                HttpTestData.Request("Hi", HttpTestData.Image()));
+            Assert.Equal(HttpLlmErrorCodes.BadRequest, error.ErrorCode);
+            Assert.Single(handler.Requests);
+        }
+
+        var visionHandler = new StubHttpHandler();
+        visionHandler.EnqueueJson(
+            HttpStatusCode.BadRequest,
+            """{"error":{"message":"image input is not supported"}}""");
+        visionHandler.EnqueueJson(
+            HttpStatusCode.UnprocessableEntity,
+            """{"error":{"message":"vision is still not supported"}}""");
+        await using var visionBackend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(provider: LlmProviderCatalog.Local, model: "llama3.2:latest"),
+            store,
+            httpMessageHandler: visionHandler);
+        await visionBackend.StartAsync(HttpTestData.Profile());
+
+        HttpLlmException retryError = await HttpTestData.CollectErrorAsync(
+            visionBackend,
+            HttpTestData.Request("Hi", HttpTestData.Image()));
+        Assert.Equal(HttpLlmErrorCodes.Unknown, retryError.ErrorCode);
+        Assert.Equal(2, visionHandler.Requests.Count);
+    }
+
     private static async Task<string> CaptureRequestBodyAsync(
         LlmConfig cfg,
         string providerKey,

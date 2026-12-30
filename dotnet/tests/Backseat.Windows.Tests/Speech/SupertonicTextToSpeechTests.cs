@@ -369,7 +369,7 @@ public sealed class SupertonicTextToSpeechTests
     {
         using var harness = new TestHarness();
         using var cts = new CancellationTokenSource();
-        harness.Runner.OnEstimate = call =>
+        harness.Runner.OnEstimate = (call, _) =>
         {
             if (call.CurrentStep == 1)
             {
@@ -390,7 +390,7 @@ public sealed class SupertonicTextToSpeechTests
     {
         using var harness = new TestHarness();
         using var cts = new CancellationTokenSource();
-        harness.Runner.OnEstimate = call =>
+        harness.Runner.OnEstimate = (call, _) =>
         {
             if (call.CurrentStep == 4)
             {
@@ -529,28 +529,40 @@ public sealed class SupertonicTextToSpeechTests
         using var harness = new TestHarness();
         using var started = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        harness.Runner.OnEstimate = call =>
+        var cancellationObserved = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Runner.OnEstimate = (call, ct) =>
         {
             if (call.CurrentStep == 1)
             {
+                using CancellationTokenRegistration registration = ct.Register(
+                    () => cancellationObserved.TrySetResult());
                 started.Set();
-                release.Wait(TimeSpan.FromSeconds(2));
+                release.Wait();
             }
         };
 
         Task synthesis = Task.Run(
             () => harness.Tts.SynthesizeStream("Hello.", "F1", 1.0, _ => { }, CancellationToken.None));
-        Assert.True(started.Wait(TimeSpan.FromSeconds(2)));
+        try
+        {
+            Assert.True(started.Wait(TimeSpan.FromSeconds(15)));
 
-        Task dispose = Task.Run(() => harness.Tts.Dispose());
-        await Task.Delay(30);
-        Assert.False(dispose.IsCompleted);
+            Task dispose = Task.Run(() => harness.Tts.Dispose());
+            await cancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.False(dispose.IsCompleted);
 
-        release.Set();
+            release.Set();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => synthesis);
-        await dispose.WaitAsync(TimeSpan.FromSeconds(2));
-        Assert.Equal(1, harness.Runner.DisposeCount);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => synthesis.WaitAsync(TimeSpan.FromSeconds(15)));
+            await dispose.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(1, harness.Runner.DisposeCount);
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Fact]
@@ -690,7 +702,7 @@ internal sealed class FakeSupertonicSessionRunner : ISupertonicSessionRunner
 
     public Action<int>? OnEncode { get; set; }
 
-    public Action<EstimateCall>? OnEstimate { get; set; }
+    public Action<EstimateCall, CancellationToken>? OnEstimate { get; set; }
 
     public Action<int>? OnVocoder { get; set; }
 
@@ -753,7 +765,7 @@ internal sealed class FakeSupertonicSessionRunner : ISupertonicSessionRunner
             currentStep,
             totalStep);
         EstimateCalls.Add(call);
-        OnEstimate?.Invoke(call);
+        OnEstimate?.Invoke(call, ct);
         return DenoisedProvider?.Invoke(call) ?? (float[])noisyLatent.Clone();
     }
 

@@ -213,6 +213,12 @@ public static class SnapshotBuilder
         };
     }
 
+    public static int EffectiveAutoAtTurns(LlmConfig cfg)
+    {
+        ArgumentNullException.ThrowIfNull(cfg);
+        return cfg.AutoCompact ? cfg.CompactAtTurns : 0;
+    }
+
     public static UiSnapshot CreateInitial(
         AppConfig config,
         EngineStatus? engine = null,
@@ -242,7 +248,7 @@ public static class SnapshotBuilder
             Hotkeys = HotkeysView(config.Hotkeys),
             Memory = memory is null ? null : CloneMemory(memory),
             Handoff = handoff is null ? null : CloneHandoff(handoff),
-            Compaction = new CompactionState { AutoAtTurns = config.Llm.CompactAtTurns },
+            Compaction = new CompactionState { AutoAtTurns = EffectiveAutoAtTurns(config.Llm) },
             CompactionMarkers = [],
             ContextUsage = null,
             Ui = UiSettingsView(config),

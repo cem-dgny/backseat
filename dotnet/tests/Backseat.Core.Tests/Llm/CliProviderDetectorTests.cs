@@ -32,13 +32,13 @@ public sealed class CliProviderDetectorTests
     public void Detect_reports_not_found_for_missing_or_nonexistent_path()
     {
         using var temp = new TempDirectory();
-        string missing = Path.Combine(temp.Root, "missing", "omp.exe");
+        string missing = Path.Combine(temp.Root, "missing", "pi.exe");
         var detector = new CliProviderDetector(resolveBinary: _ => missing);
 
-        ProviderAvailability availability = detector.Detect("omp");
+        ProviderAvailability availability = detector.Detect("pi");
 
-        Assert.Equal("omp", availability.Provider);
-        Assert.Equal("Oh My Pi (omp)", availability.Label);
+        Assert.Equal("pi", availability.Provider);
+        Assert.Equal("pi", availability.Label);
         Assert.False(availability.Installed);
         Assert.Equal("", availability.ResolvedPath);
         Assert.Equal("Not found on PATH", availability.StatusText);
@@ -55,18 +55,18 @@ public sealed class CliProviderDetectorTests
     public void DetectAll_uses_catalog_order_and_resolver_results()
     {
         using var temp = new TempDirectory();
-        string ompExe = temp.WriteFile("omp.exe", "stub");
+        string piExe = temp.WriteFile("pi.exe", "stub");
         var calls = new List<string>();
         var detector = new CliProviderDetector(resolveBinary: name =>
         {
             calls.Add(name);
-            return name == "omp" ? ompExe : null;
+            return name == "pi" ? piExe : null;
         });
 
         IReadOnlyList<ProviderAvailability> all = detector.DetectAll();
 
         Assert.Equal(
-            new[] { "agy", "claude", "codex", "omp", "gemini", "openai", "openrouter" },
+            new[] { "agy", "claude", "codex", "pi", "gemini", "openai", "openrouter", "local" },
             all.Select(static a => a.Provider));
         Assert.Equal(
             new[]
@@ -74,24 +74,25 @@ public sealed class CliProviderDetectorTests
                 "Antigravity (agy)",
                 "Claude Code (claude)",
                 "Codex CLI (codex)",
-                "Oh My Pi (omp)",
+                "pi",
                 "Google Gemini (API Key)",
                 "OpenAI (API Key)",
                 "OpenRouter (API Key)",
+                "Local LLM (Ollama / LM Studio)",
             },
             all.Select(static a => a.Label));
         Assert.Equal(
-            new[] { false, false, false, true, false, false, false },
+            new[] { false, false, false, true, false, false, false, false },
             all.Select(static a => a.Installed));
-        Assert.Equal(new[] { "", "", "", ompExe, "", "", "" }, all.Select(static a => a.ResolvedPath));
-        Assert.Equal(new[] { "agy", "claude", "codex", "omp", "", "", "" }, calls);
+        Assert.Equal(new[] { "", "", "", piExe, "", "", "", "" }, all.Select(static a => a.ResolvedPath));
+        Assert.Equal(new[] { "agy", "claude", "codex", "pi", "", "", "", "" }, calls);
     }
 
     [Fact]
     public void Detect_uses_environment_fallback_without_spawning_process()
     {
         using var temp = new TempDirectory();
-        string ompExe = temp.WriteFile("local/omp/omp.exe", "stub");
+        string piExe = temp.WriteFile("local/pi/pi.exe", "stub");
         var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             ["LOCALAPPDATA"] = temp.Combine("local"),
@@ -103,12 +104,12 @@ public sealed class CliProviderDetectorTests
         };
         var detector = new CliProviderDetector(environment, isWindows: true);
 
-        ProviderAvailability omp = detector.Detect("omp");
+        ProviderAvailability pi = detector.Detect("pi");
         ProviderAvailability claude = detector.Detect("claude");
 
-        Assert.True(omp.Installed);
-        Assert.Equal(ompExe, omp.ResolvedPath);
-        Assert.Equal("Installed", omp.StatusText);
+        Assert.True(pi.Installed);
+        Assert.Equal(piExe, pi.ResolvedPath);
+        Assert.Equal("Installed", pi.StatusText);
         Assert.False(claude.Installed);
         Assert.Equal("", claude.ResolvedPath);
         Assert.Equal("Not found on PATH", claude.StatusText);

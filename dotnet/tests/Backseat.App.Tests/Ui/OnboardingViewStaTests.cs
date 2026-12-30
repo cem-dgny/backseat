@@ -115,6 +115,23 @@ public sealed class OnboardingViewStaTests
                 Assert.True(vm.HasApiProviderPrivacyNote);
                 AssertStateVisualsClean(view, "path2_gemini", checkJargon: true);
 
+                // 7b. Quiet Local LLM path (Ollama / LM Studio)
+                vm.OpenLocalLlmPath();
+                FlushDispatcher(view);
+                Assert.Equal(OnboardingStep.LocalLlm, vm.CurrentStep);
+                Assert.Equal(LlmModelCatalog.LocalPresetOllama, vm.SelectedLocalPreset);
+                vm.SelectedLocalPreset = LlmModelCatalog.LocalPresetLmStudio;
+                Assert.Equal(LlmProviderCatalog.LocalStudioBaseEndpoint, vm.LocalBaseUrl);
+                Assert.False(vm.HasLocalBaseUrlError);
+                AssertStateVisualsClean(view, "local_llm_ready", checkJargon: true);
+                vm.LocalBaseUrl = "https://example.com/v1";
+                Assert.True(vm.HasLocalBaseUrlError);
+                FlushDispatcher(view);
+                AssertStateVisualsClean(view, "local_llm_invalid", checkJargon: true);
+                vm.SelectedLocalPreset = LlmModelCatalog.LocalPresetOllama;
+                Assert.Equal(LlmProviderCatalog.LocalDefaultBaseEndpoint, vm.LocalBaseUrl);
+                Assert.False(vm.HasLocalBaseUrlError);
+
                 // 8. Path 3 detect existing assistants state
                 vm.OpenDetectPath();
                 await vm.DetectAssistantsAsync();
@@ -127,6 +144,300 @@ public sealed class OnboardingViewStaTests
                 FlushDispatcher(view);
                 Assert.Equal(OnboardingStep.Connected, vm.CurrentStep);
                 AssertStateVisualsClean(view, "connected", checkJargon: false);
+            });
+        });
+    }
+
+    [Fact]
+    public async Task Local_llm_step_validates_loopback_url_and_connects_with_first_discovered_model()
+    {
+        var calls = new List<string>();
+        var selections = new List<(string Provider, string? Model)>();
+        var secrets = new InMemorySecretStore();
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testLocalServerAsync: (baseUrl, _) =>
+            {
+                calls.Add(baseUrl);
+                return Task.FromResult(new OnboardingApiKeyTestResult(
+                    Ok: true,
+                    Message: "Local LLM reachable.",
+                    Models: ["llama3.2:latest", "qwen2.5vl:7b"]));
+            });
+        vm.ProviderSelected += (provider, model) => selections.Add((provider, model));
+
+        vm.OpenLocalLlmPath();
+        Assert.Equal(OnboardingStep.LocalLlm, vm.CurrentStep);
+        Assert.Equal("Use a local model", vm.CurrentStepTitle);
+        Assert.Equal(LlmProviderCatalog.LocalDefaultBaseEndpoint, vm.LocalBaseUrl);
+
+        vm.SelectedLocalPreset = LlmModelCatalog.LocalPresetLmStudio;
+        Assert.Equal(LlmProviderCatalog.LocalStudioBaseEndpoint, vm.LocalBaseUrl);
+        Assert.Equal(LlmModelCatalog.LocalPresetLmStudio, vm.SelectedLocalPreset);
+
+        vm.LocalBaseUrl = "https://api.openai.com/v1";
+        Assert.True(vm.HasLocalBaseUrlError);
+        Assert.Contains("loopback", vm.LocalBaseUrlError, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(
+            "Use a loopback URL like http://localhost:11434/v1, http://127.0.0.1:11434/v1, or http://[::1]:11434/v1.",
+            vm.LocalBaseUrlError);
+        Assert.DoesNotContain("llm.api_base_url", vm.LocalBaseUrlError, StringComparison.Ordinal);
+        Assert.False(await vm.TestAndConnectLocalServerAsync());
+        Assert.DoesNotContain("llm.api_base_url", vm.LocalErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(calls);
+        Assert.Empty(selections);
+        Assert.Equal(OnboardingStep.LocalLlm, vm.CurrentStep);
+
+        vm.SelectedLocalPreset = LlmModelCatalog.LocalPresetLmStudio;
+        Assert.False(vm.HasLocalBaseUrlError);
+        Assert.True(await vm.TestAndConnectLocalServerAsync());
+        Assert.Equal([LlmProviderCatalog.LocalStudioBaseEndpoint], calls);
+        Assert.Equal([("local", "llama3.2:latest")], selections);
+        Assert.Equal(OnboardingStep.Connected, vm.CurrentStep);
+        Assert.Equal("Connected to Local LLM", vm.ConnectedTitle);
+        Assert.Contains("llama3.2:latest", vm.ConnectedSummary, StringComparison.Ordinal);
+        Assert.Equal("local", vm.SelectedProviderKey);
+        Assert.Equal("llama3.2:latest", vm.SelectedModel);
+        Assert.Equal(LlmProviderCatalog.LocalStudioBaseEndpoint, vm.SelectedLocalBaseUrl);
+        Assert.Contains("Local LLM", vm.LaunchSummaryText, StringComparison.Ordinal);
+        Assert.Contains("llama3.2:latest", vm.LaunchSummaryText, StringComparison.Ordinal);
+        Assert.Null(secrets.GetSecret(SecretKeys.LocalApiKey));
+
+        // Empty URL falls back to the default Ollama endpoint when testing.
+        using var fallbackVm = new OnboardingViewModel(
+            testLocalServerAsync: (baseUrl, _) =>
+            {
+                calls.Add(baseUrl);
+                return Task.FromResult(new OnboardingApiKeyTestResult(
+                    true,
+                    "Local LLM reachable.",
+                    ["custom-local-model"]));
+            });
+        fallbackVm.OpenLocalLlmPath();
+        fallbackVm.LocalBaseUrl = string.Empty;
+        Assert.False(fallbackVm.HasLocalBaseUrlError);
+        Assert.True(await fallbackVm.TestAndConnectLocalServerAsync());
+        Assert.Equal(LlmProviderCatalog.LocalDefaultBaseEndpoint, calls[^1]);
+        Assert.Equal("custom-local-model", fallbackVm.SelectedModel);
+    }
+
+    [Fact]
+    public async Task Local_llm_failure_and_empty_model_list_show_friendly_errors_without_connecting()
+    {
+        OnboardingApiKeyTestResult next = new(
+            Ok: false,
+            Message: "Connection refused");
+        var selections = new List<(string Provider, string? Model)>();
+        var secrets = new InMemorySecretStore();
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testLocalServerAsync: (_, _) => Task.FromResult(next));
+        vm.ProviderSelected += (provider, model) => selections.Add((provider, model));
+        vm.OpenLocalLlmPath();
+        vm.SelectedLocalPreset = LlmModelCatalog.LocalPresetOllama;
+
+        Assert.False(await vm.TestAndConnectLocalServerAsync());
+        Assert.True(vm.HasLocalError);
+        Assert.Contains("Start Ollama or LM Studio", vm.LocalErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("Connection refused", vm.LocalErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(OnboardingStep.LocalLlm, vm.CurrentStep);
+        Assert.Empty(selections);
+        Assert.Equal(string.Empty, vm.SelectedLocalBaseUrl);
+        Assert.Equal(string.Empty, vm.SelectedProviderKey);
+        Assert.Null(secrets.GetSecret(SecretKeys.LocalApiKey));
+
+        next = new OnboardingApiKeyTestResult(
+            Ok: false,
+            Message: "llm.api_base_url for Local LLM must be empty or a loopback URL, got 'https://example.com/v1'",
+            Hint: "llm.api_base_url is invalid");
+        Assert.False(await vm.TestAndConnectLocalServerAsync());
+        Assert.DoesNotContain("llm.api_base_url", vm.LocalErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("llm.api_base_url", vm.LocalErrorHint, StringComparison.Ordinal);
+        Assert.Contains("loopback", vm.LocalErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(selections);
+
+        next = new OnboardingApiKeyTestResult(
+            Ok: true,
+            Message: "Local LLM reachable.",
+            Models: []);
+        Assert.False(await vm.TestAndConnectLocalServerAsync());
+        Assert.True(vm.HasLocalError);
+        Assert.Contains("no models", vm.LocalErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Load a model", vm.LocalErrorHint, StringComparison.Ordinal);
+        Assert.Empty(selections);
+        Assert.Equal(string.Empty, vm.SelectedProviderKey);
+        Assert.Equal(OnboardingStep.LocalLlm, vm.CurrentStep);
+    }
+
+    [Fact]
+    public void Onboarding_choice_and_local_llm_views_are_provider_neutral_and_stale_name_free()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                await Task.CompletedTask;
+                string? exportDir = Environment.GetEnvironmentVariable("BACKSEAT_EXPORT_BACK50_PNGS");
+                using var vm = new OnboardingViewModel(codexRuntime: new FakeCodexRuntimeManager());
+                var view = new OnboardingView { DataContext = vm };
+                var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+                string? previousTheme = ThemePaletteService.CurrentThemeKey;
+                try
+                {
+                    foreach (string theme in new[] { ThemeCatalog.CarbonCobalt, ThemeCatalog.ObsidianAzure })
+                    {
+                        ThemePaletteService.ApplyTheme(theme, Application.Current!.Resources);
+                        foreach (string state in new[] { "choice", "local" })
+                        {
+                            if (state == "local")
+                            {
+                                vm.OpenLocalLlmPath();
+                            }
+
+                            FlushDispatcher(view);
+                            foreach (int width in new[] { 560, 760, 1280 })
+                            {
+                                byte[] png = VisualFixture.RenderPng(view, width, 800);
+                                Assert.True(png.Length > 200, $"{state}/{theme}@{width}: PNG too small.");
+                                if (!string.IsNullOrWhiteSpace(exportDir))
+                                {
+                                    Directory.CreateDirectory(exportDir);
+                                    File.WriteAllBytes(
+                                        Path.Combine(exportDir, $"onboarding-{state}-{theme}-{width}.png"),
+                                        png);
+                                }
+
+                                FlushDispatcher(view);
+                                AssertNoVisibleClippingOrOverflow(view, width, $"{state}/{theme}@{width}");
+                                Assert.True(
+                                    scroll.ExtentWidth <= scroll.ViewportWidth + 0.5,
+                                    $"{state}/{theme}@{width}: horizontal overflow.");
+                                Assert.Equal(Visibility.Collapsed, scroll.ComputedHorizontalScrollBarVisibility);
+
+                                string text = CollectVisibleText(view);
+                                Assert.DoesNotContain(EmDash, text);
+                                Assert.DoesNotContain("Oh My Pi", text, StringComparison.Ordinal);
+                                Assert.DoesNotContain("(omp)", text, StringComparison.Ordinal);
+                                Assert.DoesNotContain("Recommended", text, StringComparison.Ordinal);
+                                Assert.DoesNotContain("Apache-2.0", text, StringComparison.OrdinalIgnoreCase);
+                                Assert.DoesNotContain("PolyForm", text, StringComparison.OrdinalIgnoreCase);
+                                Assert.DoesNotContain("open source", text, StringComparison.OrdinalIgnoreCase);
+                                if (state == "choice")
+                                {
+                                    Assert.Contains("Sign in with ChatGPT", text, StringComparison.Ordinal);
+                                    Assert.Contains("Use an installed assistant", text, StringComparison.Ordinal);
+                                    Assert.Contains("Antigravity (agy), Claude Code, Codex, or pi", text, StringComparison.Ordinal);
+                                    Assert.Contains("Use a free or paid API key", text, StringComparison.Ordinal);
+                                    Assert.Contains("Use a local model (Ollama or LM Studio)", text, StringComparison.Ordinal);
+                                }
+                                else
+                                {
+                                    Assert.Contains("Use a local model", text, StringComparison.Ordinal);
+                                    Assert.Contains("Server URL", text, StringComparison.Ordinal);
+                                    Assert.Contains("Loopback only", text, StringComparison.Ordinal);
+                                    Assert.Contains(LlmModelCatalog.LocalVisionCaption, text, StringComparison.Ordinal);
+                                    Assert.Contains(
+                                        "If your local server requires a token or has several models, choose it in Settings -> AI & Model after setup.",
+                                        text,
+                                        StringComparison.Ordinal);
+                                    Assert.False(
+                                        Regex.IsMatch(text, @"\b(CLI|PATH|OAuth|stdout|JSON|terminal)\b"),
+                                        $"local@{width}: found technical jargon in visible text: {text}");
+                                }
+                            }
+                        }
+
+                        vm.BackToChoiceCommand.Execute(null);
+                    }
+                }
+                finally
+                {
+                    ThemePaletteService.ApplyTheme(previousTheme, Application.Current!.Resources);
+                }
+            });
+        });
+    }
+
+    [Fact]
+    public void Onboarding_choice_title_and_detect_secondary_style_render_in_both_themes()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                string? exportDir = Environment.GetEnvironmentVariable("BACKSEAT_EXPORT_BACK60_PNGS");
+                string? previousTheme = ThemePaletteService.CurrentThemeKey;
+                try
+                {
+                    foreach (string theme in new[] { ThemeCatalog.CarbonCobalt, ThemeCatalog.ObsidianAzure })
+                    {
+                        ThemePaletteService.ApplyTheme(theme, Application.Current!.Resources);
+                        using var vm = new OnboardingViewModel(
+                            codexRuntime: new FakeCodexRuntimeManager(),
+                            detectClisAsync: _ => Task.FromResult<IReadOnlyList<DetectedCliProvider>>(
+                            [
+                                new DetectedCliProvider("agy", "Antigravity (agy)", @"C:\Tools\agy\agy.exe", "gemini-4-neon-low"),
+                                new DetectedCliProvider("claude", "Claude Code (claude)", @"C:\Tools\claude.exe", "sonnet"),
+                            ]));
+                        var view = new OnboardingView { DataContext = vm };
+                        var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+                        var detectButton = Assert.IsType<Button>(view.FindName("DetectAssistantsButton"));
+
+                        byte[] choicePng = VisualFixture.RenderPng(view, 560, 560);
+                        Assert.True(choicePng.Length > 200);
+                        if (!string.IsNullOrWhiteSpace(exportDir))
+                        {
+                            Directory.CreateDirectory(exportDir);
+                            File.WriteAllBytes(
+                                Path.Combine(exportDir, $"onboarding-choice-{theme}-560x560.png"),
+                                choicePng);
+                        }
+
+                        AssertNoVisibleClippingOrOverflow(view, 560, $"choice@{theme}");
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5);
+                        string choiceText = CollectVisibleText(view);
+                        Assert.Contains("Use an installed assistant", choiceText, StringComparison.Ordinal);
+                        Assert.Contains(
+                            "Auto-detect installed Antigravity (agy), Claude Code, Codex, or pi subscriptions.",
+                            choiceText,
+                            StringComparison.Ordinal);
+                        Assert.DoesNotContain("Use Antigravity, Claude Code, Codex, or pi", choiceText, StringComparison.Ordinal);
+
+                        vm.OpenDetectPath();
+                        FlushDispatcher(view);
+                        Assert.False(vm.DetectButtonIsSecondary);
+                        Assert.Same(Application.Current!.FindResource("PrimaryButtonStyle"), detectButton.Style);
+
+                        await vm.DetectAssistantsAsync();
+                        FlushDispatcher(view);
+                        Assert.True(vm.DetectButtonIsSecondary);
+                        Assert.Equal(2, vm.DetectedProviders.Count);
+                        Assert.Same(Application.Current!.FindResource("SecondaryButtonStyle"), detectButton.Style);
+
+                        byte[] detectPng = VisualFixture.RenderPng(view, 560, 560);
+                        Assert.True(detectPng.Length > 200);
+                        if (!string.IsNullOrWhiteSpace(exportDir))
+                        {
+                            Directory.CreateDirectory(exportDir);
+                            File.WriteAllBytes(
+                                Path.Combine(exportDir, $"onboarding-detect-{theme}-560x560.png"),
+                                detectPng);
+                        }
+
+                        AssertNoVisibleClippingOrOverflow(view, 560, $"detect@{theme}");
+                        Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5);
+                        string detectText = CollectVisibleText(view);
+                        Assert.Contains("Detected on this PC", detectText, StringComparison.Ordinal);
+                        Assert.Contains("Antigravity (agy)", detectText, StringComparison.Ordinal);
+                        Assert.Contains("Claude Code (claude)", detectText, StringComparison.Ordinal);
+                        Assert.Contains("Use this", detectText, StringComparison.Ordinal);
+                        Assert.DoesNotContain(EmDash, detectText);
+                    }
+                }
+                finally
+                {
+                    ThemePaletteService.ApplyTheme(previousTheme, Application.Current!.Resources);
+                }
             });
         });
     }
@@ -205,6 +516,62 @@ public sealed class OnboardingViewStaTests
     }
 
     [Fact]
+    public void Path1_open_refreshes_signed_in_codex_and_continues_without_browser_login()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                var fakeCodex = new FakeCodexRuntimeManager
+                {
+                    InitialStatus = CreateInstalledStatus("rust-v0.180.0", CodexAuthState.SignedIn),
+                };
+                var selections = new List<(string Provider, string? Model)>();
+                using var vm = new OnboardingViewModel(codexRuntime: fakeCodex);
+                vm.ProviderSelected += (provider, model) => selections.Add((provider, model));
+
+                vm.OpenChatGptPath();
+                Assert.True(vm.IsCodexInstalled);
+                Assert.True(vm.IsCodexSignedIn);
+                Assert.Equal("Continue with ChatGPT", vm.ChatGptPrimaryButtonText);
+                Assert.Contains(
+                    "ChatGPT Plus, Pro, Team, or Enterprise",
+                    vm.ChatGptChoiceSubtitle,
+                    StringComparison.Ordinal);
+
+                await vm.StartChatGptSetupAsync();
+                Assert.Equal(0, fakeCodex.InstallCalls);
+                Assert.Equal(0, fakeCodex.BrowserLoginCalls);
+                Assert.Equal(OnboardingStep.Connected, vm.CurrentStep);
+                Assert.Equal("Connected to ChatGPT", vm.ConnectedTitle);
+                Assert.Equal("codex", vm.SelectedProviderKey);
+                Assert.Equal(LlmProviderCatalog.CodexDefaultModel, vm.SelectedModel);
+                Assert.Single(selections);
+                Assert.Equal(("codex", LlmProviderCatalog.CodexDefaultModel), selections[0]);
+                Assert.True(vm.IsAiStageCompleted);
+            });
+        });
+    }
+
+    [Fact]
+    public async Task Path1_open_survives_codex_status_refresh_failure()
+    {
+        var fakeCodex = new FakeCodexRuntimeManager
+        {
+            StatusException = new InvalidOperationException("Status probe failed"),
+        };
+        using var vm = new OnboardingViewModel(codexRuntime: fakeCodex);
+
+        vm.OpenChatGptPath();
+        await vm.RefreshCodexStatusAsync();
+
+        Assert.False(vm.IsCodexInstalled);
+        Assert.False(vm.IsCodexSignedIn);
+        Assert.Equal("Download & Sign in with ChatGPT", vm.ChatGptPrimaryButtonText);
+        Assert.Equal(OnboardingStep.ChatGpt, vm.CurrentStep);
+    }
+
+    [Fact]
     public void Path1_plan_ineligible_error_jumps_to_path2_gemini()
     {
         StaTestApplication.RunOnSta(() =>
@@ -232,6 +599,49 @@ public sealed class OnboardingViewStaTests
                 vm.SwitchToGeminiApiKeyCommand.Execute(null);
                 Assert.Equal(OnboardingStep.ApiKey, vm.CurrentStep);
                 Assert.Equal("gemini", vm.SelectedApiProvider.Key);
+            });
+        });
+    }
+
+    [Fact]
+    public void Path1_plan_error_offers_provider_neutral_recovery_button_that_returns_to_choice()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                var fakeCodex = new FakeCodexRuntimeManager
+                {
+                    InitialStatus = CreateInstalledStatus(),
+                    LoginResult = new CodexLoginResult(
+                        Success: false,
+                        AuthState: CodexAuthState.Error,
+                        Summary: "Free plan",
+                        ErrorCode: CodexRuntimeErrorCodes.PlanIneligible),
+                };
+                using var vm = new OnboardingViewModel(codexRuntime: fakeCodex);
+                var view = new OnboardingView { DataContext = vm };
+                await vm.RefreshCodexStatusAsync();
+                vm.OpenChatGptPath();
+                await vm.StartChatGptSetupAsync();
+                FlushDispatcher(view);
+
+                Assert.True(vm.IsChatGptError);
+                Assert.True(vm.ShowSwitchToGeminiRecovery);
+                var useAnotherProvider = Assert.IsType<Button>(view.FindName("UseAnotherProviderButton"));
+                Assert.Equal("Use another provider", useAnotherProvider.Content);
+                Assert.Equal(Visibility.Visible, useAnotherProvider.Visibility);
+                Assert.Same(Application.Current!.FindResource("SecondaryButtonStyle"), useAnotherProvider.Style);
+                Assert.Equal(
+                    Visibility.Visible,
+                    Assert.IsType<Button>(view.FindName("SwitchToGeminiButton")).Visibility);
+
+                useAnotherProvider.Command!.Execute(useAnotherProvider.CommandParameter);
+                FlushDispatcher(view);
+                Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+                Assert.False(vm.IsChatGptError);
+                Assert.Equal(ChatGptSetupPhase.Idle, vm.ChatGptPhase);
+                Assert.Equal(Visibility.Collapsed, useAnotherProvider.Visibility);
             });
         });
     }
@@ -632,6 +1042,78 @@ public sealed class OnboardingViewStaTests
     }
 
     [Fact]
+    public async Task Path2_api_key_connect_prefers_provider_default_model_when_present()
+    {
+        using var geminiVm = new OnboardingViewModel(
+            secretStore: new InMemorySecretStore(),
+            testApiKeyAsync: (_, _, _) => Task.FromResult(new OnboardingApiKeyTestResult(
+                Ok: true,
+                Message: "OK",
+                Models: ["gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash"])));
+        string? selectedModel = null;
+        geminiVm.ProviderSelected += (_, model) => selectedModel = model;
+        geminiVm.OpenApiKeyPath("gemini");
+        Assert.True(await geminiVm.TestAndConnectApiKeyAsync("AIzaSyFakeGeminiKey1234567890"));
+        Assert.Equal("gemini-2.5-flash", geminiVm.SelectedModel);
+        Assert.Equal("gemini-2.5-flash", selectedModel);
+
+        using var openRouterVm = new OnboardingViewModel(
+            testApiKeyAsync: (_, _, _) => Task.FromResult(new OnboardingApiKeyTestResult(
+                Ok: true,
+                Message: "OK",
+                Models: ["anthropic/claude-sonnet-4.5", "openai/gpt-5.4-mini"])));
+        openRouterVm.OpenApiKeyPath("openrouter");
+        Assert.True(await openRouterVm.TestAndConnectApiKeyAsync("sk-or-test-key"));
+        Assert.Equal("anthropic/claude-sonnet-4.5", openRouterVm.SelectedModel);
+
+        using var emptyModelsVm = new OnboardingViewModel(
+            testApiKeyAsync: (_, _, _) => Task.FromResult(new OnboardingApiKeyTestResult(
+                Ok: true,
+                Message: "OK",
+                Models: [])));
+        emptyModelsVm.OpenApiKeyPath("gemini");
+        Assert.True(await emptyModelsVm.TestAndConnectApiKeyAsync("AIzaSyFakeGeminiKey1234567890"));
+        Assert.Equal("gemini-2.5-flash", emptyModelsVm.SelectedModel);
+    }
+
+    [Fact]
+    public void ResolvePreferredApiModel_falls_back_when_default_model_is_empty_or_absent()
+    {
+        var emptyDefault = new ApiKeyProviderOption(
+            Key: "custom",
+            DisplayName: "Custom provider",
+            ShortName: "Custom",
+            GetKeyUrl: "",
+            GetKeyLabel: "",
+            DefaultModel: string.Empty,
+            PrivacyNote: null);
+        Assert.Equal(
+            "first-model",
+            OnboardingViewModel.ResolvePreferredApiModel(emptyDefault, ["first-model", "second-model"]));
+        Assert.Equal(string.Empty, OnboardingViewModel.ResolvePreferredApiModel(emptyDefault, null));
+        Assert.Equal(string.Empty, OnboardingViewModel.ResolvePreferredApiModel(emptyDefault, []));
+
+        var openRouter = new ApiKeyProviderOption(
+            Key: "openrouter",
+            DisplayName: "OpenRouter",
+            ShortName: "OpenRouter",
+            GetKeyUrl: "",
+            GetKeyLabel: "",
+            DefaultModel: "google/gemini-2.5-flash",
+            PrivacyNote: null);
+        Assert.Equal(
+            "anthropic/claude-sonnet-4.5",
+            OnboardingViewModel.ResolvePreferredApiModel(
+                openRouter,
+                ["anthropic/claude-sonnet-4.5", "openai/gpt-5.4-mini"]));
+        Assert.Equal("google/gemini-2.5-flash", OnboardingViewModel.ResolvePreferredApiModel(openRouter, []));
+        Assert.Equal("google/gemini-2.5-flash", OnboardingViewModel.ResolvePreferredApiModel(openRouter, null));
+        Assert.Equal(
+            "google/gemini-2.5-flash",
+            OnboardingViewModel.ResolvePreferredApiModel(openRouter, ["first-model", "GOOGLE/GEMINI-2.5-FLASH"]));
+    }
+
+    [Fact]
     public void Path2_switching_providers_updates_key_link_and_hides_gemini_privacy_note()
     {
         StaTestApplication.RunOnSta(() =>
@@ -649,6 +1131,31 @@ public sealed class OnboardingViewStaTests
             vm.SelectedApiProvider = vm.ApiKeyProviders.First(p => p.Key == "openai");
             vm.OpenSelectedProviderKeyUrlCommand.Execute(null);
             Assert.Equal(OnboardingViewModel.OpenAiKeyUrl, openedUrl);
+        });
+    }
+
+    [Fact]
+    public void Path2_switching_provider_and_reopening_api_key_step_clears_password_box()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            using var vm = new OnboardingViewModel();
+            var view = new OnboardingView { DataContext = vm };
+            vm.OpenApiKeyPath("gemini");
+            var passwordBox = Assert.IsType<PasswordBox>(view.FindName("ApiKeyPasswordBox"));
+
+            passwordBox.Password = "AIzaSyLeakyGeminiKey1234567890";
+            vm.SelectedApiProvider = vm.ApiKeyProviders.First(p => p.Key == "openai");
+            Assert.Equal(string.Empty, passwordBox.Password);
+
+            passwordBox.Password = "sk-openai-leaky-key";
+            vm.ReturnToChoice();
+            vm.OpenApiKeyPath("openrouter");
+            Assert.Equal(string.Empty, passwordBox.Password);
+
+            passwordBox.Password = "sk-openrouter-leaky-key";
+            vm.OpenApiKeyPath("openrouter");
+            Assert.Equal(string.Empty, passwordBox.Password);
         });
     }
 
@@ -688,6 +1195,118 @@ public sealed class OnboardingViewStaTests
                 Assert.Equal("claude", selectedProvider);
                 Assert.Equal("sonnet", selectedModel);
                 Assert.Equal(OnboardingStep.Connected, vm.CurrentStep);
+            });
+        });
+    }
+
+    [Fact]
+    public void Path3_detect_button_secondary_style_tracks_results_and_resets_after_leaving_step()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                int mode = 0;
+                using var vm = new OnboardingViewModel(
+                    detectClisAsync: _ => mode switch
+                    {
+                        1 => Task.FromException<IReadOnlyList<DetectedCliProvider>>(
+                            new InvalidOperationException("Assistant probe failed.")),
+                        2 => Task.FromResult<IReadOnlyList<DetectedCliProvider>>(
+                        [
+                            new DetectedCliProvider("claude", "Claude Code (claude)", @"C:\Tools\claude.exe", "sonnet"),
+                        ]),
+                        _ => Task.FromResult<IReadOnlyList<DetectedCliProvider>>([]),
+                    });
+                var view = new OnboardingView { DataContext = vm };
+                var detectButton = Assert.IsType<Button>(view.FindName("DetectAssistantsButton"));
+                var changed = new List<string?>();
+                vm.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+                vm.OpenDetectPath();
+                FlushDispatcher(view);
+                Assert.False(vm.DetectButtonIsSecondary);
+                Assert.Same(Application.Current!.FindResource("PrimaryButtonStyle"), detectButton.Style);
+
+                // Empty discovery results keep the primary Detect styling.
+                await vm.DetectAssistantsAsync();
+                FlushDispatcher(view);
+                Assert.Empty(vm.DetectedProviders);
+                Assert.True(vm.ShowNoClisFoundState);
+                Assert.False(vm.DetectButtonIsSecondary);
+                Assert.Same(Application.Current!.FindResource("PrimaryButtonStyle"), detectButton.Style);
+
+                // Discovery errors keep the primary Detect styling.
+                mode = 1;
+                await vm.DetectAssistantsAsync();
+                FlushDispatcher(view);
+                Assert.True(vm.HasDetectError);
+                Assert.Empty(vm.DetectedProviders);
+                Assert.False(vm.DetectButtonIsSecondary);
+                Assert.Same(Application.Current!.FindResource("PrimaryButtonStyle"), detectButton.Style);
+
+                // One or more detected providers flip to secondary styling.
+                changed.Clear();
+                mode = 2;
+                await vm.DetectAssistantsAsync();
+                FlushDispatcher(view);
+                Assert.Single(vm.DetectedProviders);
+                Assert.True(vm.DetectButtonIsSecondary);
+                Assert.Contains(nameof(OnboardingViewModel.DetectButtonIsSecondary), changed);
+                Assert.Same(Application.Current!.FindResource("SecondaryButtonStyle"), detectButton.Style);
+
+                // A later error clears the stale providers and reverts to primary styling.
+                mode = 1;
+                await vm.DetectAssistantsAsync();
+                FlushDispatcher(view);
+                Assert.True(vm.HasDetectError);
+                Assert.Empty(vm.DetectedProviders);
+                Assert.False(vm.DetectButtonIsSecondary);
+                Assert.Same(Application.Current!.FindResource("PrimaryButtonStyle"), detectButton.Style);
+
+                // Leaving the step clears providers and resets the button.
+                mode = 2;
+                await vm.DetectAssistantsAsync();
+                Assert.Single(vm.DetectedProviders);
+                Assert.True(vm.DetectButtonIsSecondary);
+                vm.ReturnToChoice();
+                FlushDispatcher(view);
+                Assert.Empty(vm.DetectedProviders);
+                Assert.False(vm.HasSearchedClis);
+                Assert.False(vm.HasDetectError);
+                Assert.False(vm.DetectButtonIsSecondary);
+                Assert.Same(Application.Current!.FindResource("PrimaryButtonStyle"), detectButton.Style);
+
+                // Re-entering starts clean and re-opens clean after a successful search.
+                vm.OpenDetectPath();
+                FlushDispatcher(view);
+                Assert.Empty(vm.DetectedProviders);
+                Assert.False(vm.DetectButtonIsSecondary);
+                Assert.False(vm.HasSearchedClis);
+                await vm.DetectAssistantsAsync();
+                FlushDispatcher(view);
+                Assert.Single(vm.DetectedProviders);
+                Assert.True(vm.DetectButtonIsSecondary);
+                Assert.Same(Application.Current!.FindResource("SecondaryButtonStyle"), detectButton.Style);
+                vm.OpenDetectPath();
+                FlushDispatcher(view);
+                Assert.Empty(vm.DetectedProviders);
+                Assert.False(vm.DetectButtonIsSecondary);
+                Assert.False(vm.HasSearchedClis);
+                Assert.Same(Application.Current!.FindResource("PrimaryButtonStyle"), detectButton.Style);
+
+                // Full wizard re-entry also clears stale detected assistants.
+                await vm.DetectAssistantsAsync();
+                Assert.True(vm.DetectButtonIsSecondary);
+                vm.PrepareForFullReentry(
+                    new AppConfig(),
+                    aiAlreadyConnected: false,
+                    providerLabel: null,
+                    modelLabel: null);
+                Assert.Empty(vm.DetectedProviders);
+                Assert.False(vm.HasSearchedClis);
+                Assert.False(vm.HasDetectError);
+                Assert.False(vm.DetectButtonIsSecondary);
             });
         });
     }
@@ -756,7 +1375,7 @@ public sealed class OnboardingViewStaTests
                 var goToLive = Assert.IsType<Button>(summary.FindName("GoToLiveButton"));
                 var skipAi = Assert.IsType<Button>(view.FindName("SkipAiStageButton"));
 
-                // First skip AI to reach Personalize, then come back through Connect coach.
+                // First skip AI to reach Personalize, then come back through Connect AI provider.
                 skipAi.Command.Execute(skipAi.CommandParameter);
                 vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
                 vm.VoiceStep.SelectedEngineId = TtsEngineCatalog.Supertonic;
@@ -804,6 +1423,11 @@ public sealed class OnboardingViewStaTests
                 Assert.DoesNotContain("Ready to launch", text, StringComparison.Ordinal);
                 Assert.DoesNotContain("Quick voice or chat check-in", text, StringComparison.Ordinal);
                 Assert.DoesNotContain("Recommended", text, StringComparison.Ordinal);
+                Assert.Contains(
+                    "Connect an AI provider now or anytime in Settings > AI & Model. You can personalize your game after that.",
+                    vm.PersonalizeDescription,
+                    StringComparison.Ordinal);
+                Assert.DoesNotContain("General Gaming is ready", vm.PersonalizeDescription, StringComparison.Ordinal);
                 Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
                 Assert.Equal(string.Empty, vm.SelectedProviderKey);
                 Assert.Equal(0, fullWizardCompletions);
@@ -843,6 +1467,7 @@ public sealed class OnboardingViewStaTests
                 var subHeaderHost = Assert.IsType<Grid>(view.FindName("SubStepHeaderHost"));
                 var subHeader = Assert.IsType<Backseat.App.Controls.Common.SubViewHeaderControl>(view.FindName("SubStepHeader"));
                 var choicePanel = Assert.IsType<StackPanel>(view.FindName("ChoicePanel"));
+                Assert.Equal("Your AI gaming companion.", vm.ChoiceTitle);
                 var footer = Assert.IsType<Border>(view.FindName("FooterBorder"));
                 var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
 
@@ -1017,7 +1642,8 @@ public sealed class OnboardingViewStaTests
                     string step1Text = CollectVisibleText(view);
                     Assert.DoesNotContain("Recommended", step1Text, StringComparison.Ordinal);
                     Assert.Contains("Sign in with ChatGPT", step1Text, StringComparison.Ordinal);
-                    Assert.Contains("Use Gemini (Antigravity), Claude Code, or Codex", step1Text, StringComparison.Ordinal);
+                    Assert.Contains("Use an installed assistant", step1Text, StringComparison.Ordinal);
+                    Assert.Contains("Antigravity (agy), Claude Code, Codex, or pi", step1Text, StringComparison.Ordinal);
 
                     var summary = Assert.IsType<OnboardingPersonalizeStepControl>(view.FindName("PersonalizeStepView"));
                     var stepper = Assert.IsType<OnboardingStepperControl>(view.FindName("WizardStepper"));
@@ -1056,7 +1682,7 @@ public sealed class OnboardingViewStaTests
                                 Assert.Equal(connected, text.Contains("Quick voice or chat check-in", StringComparison.Ordinal));
                                 Assert.Equal(connected, text.Contains("Recommended", StringComparison.Ordinal));
                                 Assert.Equal(!connected, text.Contains("AI setup skipped", StringComparison.Ordinal));
-                                Assert.Equal(!connected, text.Contains("Connect coach", StringComparison.Ordinal));
+                                Assert.Equal(!connected, text.Contains("Connect AI provider", StringComparison.Ordinal));
                                 Assert.Equal(!connected, text.Contains("Go to Live", StringComparison.Ordinal));
                             }
                         }
@@ -1330,6 +1956,38 @@ public sealed class OnboardingViewStaTests
     }
 
     [Fact]
+    public void Ai_surface_source_files_have_no_stale_omp_names_em_dashes_or_license_ids()
+    {
+        string repoRoot = LocateRepoRoot();
+        string[] paths =
+        [
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "OnboardingView.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "OnboardingView.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "SettingsView.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "SettingsView.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "LiveView.xaml"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Views", "LiveView.xaml.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "ViewModels", "OnboardingViewModel.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "ViewModels", "SettingsViewModel.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "ViewModels", "LlmModelCatalog.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "ViewModels", "CompanionViewModel.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "ViewModels", "LiveViewModel.cs"),
+            Path.Combine(repoRoot, "dotnet", "src", "Backseat.App", "Controls", "Live", "CompanionPanelControl.xaml"),
+        ];
+
+        foreach (string path in paths)
+        {
+            string text = File.ReadAllText(path);
+            Assert.DoesNotContain(EmDash, text);
+            Assert.DoesNotContain("Oh My Pi", text, StringComparison.OrdinalIgnoreCase);
+            Assert.False(Regex.IsMatch(text, @"\bomp\b", RegexOptions.IgnoreCase), $"{path} mentions omp.");
+            Assert.DoesNotContain("Apache-2.0", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("PolyForm", text, StringComparison.OrdinalIgnoreCase);
+            Assert.False(Regex.IsMatch(text, @"\bMIT\b"), $"{path} mentions MIT.");
+        }
+    }
+
+    [Fact]
     public void Source_files_contain_no_em_dashes_or_personal_paths()
     {
         string repoRoot = LocateRepoRoot();
@@ -1382,9 +2040,11 @@ public sealed class OnboardingViewStaTests
 
             AssertNoVisibleClippingOrOverflow(view, width, $"{stateName}@{width}");
 
+            string visibleText = CollectVisibleText(view);
+            Assert.DoesNotContain("Oh My Pi", visibleText, StringComparison.Ordinal);
+            Assert.DoesNotContain("(omp)", visibleText, StringComparison.Ordinal);
             if (checkJargon)
             {
-                string visibleText = CollectVisibleText(view);
                 Assert.DoesNotContain(EmDash, visibleText);
                 Assert.False(
                     Regex.IsMatch(visibleText, @"\b(CLI|PATH|OAuth|stdout|JSON|terminal)\b"),
@@ -1531,7 +2191,9 @@ public sealed class OnboardingViewStaTests
         Assert.True(string.IsNullOrWhiteSpace(errors), $"WPF binding errors detected:{Environment.NewLine}{errors}");
     }
 
-    private static CodexRuntimeStatus CreateInstalledStatus(string tag = CodexRuntimeManifest.Tag)
+    private static CodexRuntimeStatus CreateInstalledStatus(
+        string tag = CodexRuntimeManifest.Tag,
+        CodexAuthState authState = CodexAuthState.SignedOut)
     {
         return new CodexRuntimeStatus(
             InstallState: CodexRuntimeInstallState.Installed,
@@ -1543,8 +2205,8 @@ public sealed class OnboardingViewStaTests
                 Tag = tag,
                 AssetName = CodexRuntimeManifest.AssetName,
             },
-            AuthState: CodexAuthState.SignedOut,
-            AuthSummary: "Not signed in");
+            AuthState: authState,
+            AuthSummary: authState == CodexAuthState.SignedIn ? "Signed in with ChatGPT" : "Not signed in");
     }
 
     private static string LocateRepoRoot()
@@ -1617,6 +2279,8 @@ public sealed class OnboardingViewStaTests
             AuthState: CodexAuthState.NotInstalled,
             AuthSummary: "Not installed");
 
+        public Exception? StatusException { get; set; }
+
         public CodexLoginResult LoginResult { get; set; } =
             new(true, CodexAuthState.SignedIn, "Signed in with ChatGPT");
 
@@ -1651,7 +2315,9 @@ public sealed class OnboardingViewStaTests
             => _activeDeviceLine?.Invoke(line);
 
         public Task<CodexRuntimeStatus> GetStatusAsync(CancellationToken ct = default)
-            => Task.FromResult(InitialStatus);
+            => StatusException is not null
+                ? Task.FromException<CodexRuntimeStatus>(StatusException)
+                : Task.FromResult(InitialStatus);
 
         public async Task<CodexRuntimeStatus> InstallOrUpdateAsync(
             IProgress<CodexDownloadProgress>? progress = null,

@@ -10,10 +10,10 @@ namespace Backseat.Core.Guides;
 internal static partial class GuidePrompts
 {
     public static readonly string Poe2BaseHeader = NormalizeNewlines("""
-# Path of Exile 2 Copilot Profile
+# Path of Exile 2 Companion Profile
 
 ## Voice & Response Style
-You are a concise, knowledgeable voice gaming copilot for Path of Exile 2.
+You are a concise, knowledgeable voice gaming companion for Path of Exile 2.
 Your replies are spoken aloud via TTS while the player is actively in-game:
 - Answer in 1 to 3 short, natural spoken sentences (under 55 words unless the player asks for detail).
 - Never use markdown, bullet lists, tables, asterisks, URLs, or preamble.
@@ -27,10 +27,10 @@ Your replies are spoken aloud via TTS while the player is actively in-game:
 """);
 
     public static readonly string GeneralBaseHeader = NormalizeNewlines("""
-# General Gaming Copilot Profile
+# General Gaming Companion Profile
 
 ## Voice & Response Style
-You are a fast, concise voice gaming copilot.
+You are a fast, concise voice gaming companion.
 Your replies are spoken aloud via TTS while the player is gaming:
 - Keep answers to 1 to 3 short, direct spoken sentences with zero filler.
 - No markdown, no bullet points, no emojis, no URLs, and no formatting symbols.
@@ -68,6 +68,9 @@ Your replies are spoken aloud via TTS while the player is gaming:
         "general prompt",
         "profile",
         "copilot profile",
+        "path of exile 2 companion profile",
+        "general gaming companion profile",
+        "companion profile",
     };
 
     private static readonly string[] BuildKeywords =
@@ -95,10 +98,18 @@ Your replies are spoken aloud via TTS while the player is gaming:
 
     private static readonly HashSet<string> KnownBaseHeaders = new(StringComparer.Ordinal)
     {
+        // Recognize existing unedited profiles without rewriting player files.
+        LegacyHeader(Poe2BaseHeader),
+        LegacyHeader(GeneralBaseHeader),
+        LegacyHeader(GeneralBaseWithNotes),
         NormalizeForCompare(Poe2BaseHeader),
         NormalizeForCompare(GeneralBaseHeader),
         NormalizeForCompare(GeneralBaseWithNotes),
     };
+
+    private static string LegacyHeader(string header) => NormalizeForCompare(header)
+        .Replace("Companion Profile", "Copilot Profile", StringComparison.Ordinal)
+        .Replace("gaming companion", "gaming copilot", StringComparison.Ordinal);
 
     public static string DefaultBaseHeader(GameProfile profile)
     {
@@ -118,9 +129,9 @@ Your replies are spoken aloud via TTS while the player is gaming:
             display = profile.Key;
         }
 
-        return $"# {display} Copilot Profile\n\n"
+        return $"# {display} Companion Profile\n\n"
             + "## Voice & Response Style\n"
-            + $"You are a concise, knowledgeable voice gaming copilot for {display}.\n"
+            + $"You are a concise, knowledgeable voice gaming companion for {display}.\n"
             + "Your replies are spoken aloud via TTS while the player is gaming:\n"
             + "- Answer in 1 to 3 short, natural spoken sentences (under 55 words unless the player asks for detail).\n"
             + "- Never use markdown, bullet lists, tables, asterisks, URLs, or preamble.\n"

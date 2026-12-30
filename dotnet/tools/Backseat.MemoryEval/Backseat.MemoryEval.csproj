@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(BackseatTfm)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Backseat.MemoryEval</AssemblyName>
+    <RootNamespace>Backseat.MemoryEval</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Backseat.Core\Backseat.Core.csproj" />
+  </ItemGroup>
+</Project>

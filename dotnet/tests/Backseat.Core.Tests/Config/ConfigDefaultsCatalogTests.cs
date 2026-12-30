@@ -547,7 +547,7 @@ public sealed class ConfigDefaultsCatalogTests
     {
         return field switch
         {
-            "llm.provider" => new ConfigPatch { Llm = new LlmConfigPatch { Provider = "omp" } },
+            "llm.provider" => new ConfigPatch { Llm = new LlmConfigPatch { Provider = "pi" } },
             "llm.model" => new ConfigPatch { Llm = new LlmConfigPatch { Model = "alt-model" } },
             "llm.effort" => new ConfigPatch { Llm = new LlmConfigPatch { Model = "gemini-4-neon", Effort = "high" } },
             "llm.max_turns" => new ConfigPatch { Llm = new LlmConfigPatch { MaxTurns = 12 } },
@@ -688,7 +688,7 @@ public sealed class ConfigDefaultsCatalogTests
             },
             Llm = new LlmConfigPatch
             {
-                Provider = "omp",
+                Provider = "pi",
                 Model = "alt-model",
                 Effort = "low",
                 MaxTurns = 12,
@@ -762,7 +762,7 @@ public sealed class ConfigDefaultsCatalogTests
     private static void AssertAiNonDefault(ConfigView view)
     {
         Assert.False(ConfigDefaultsCatalog.IsAiAndModelDefault(view));
-        Assert.Equal("omp", view.Llm.Provider);
+        Assert.Equal("pi", view.Llm.Provider);
         Assert.Equal("alt-model", view.Llm.Model);
         Assert.Equal("low", view.Llm.Effort);
         Assert.Equal(12, view.Llm.MaxTurns);

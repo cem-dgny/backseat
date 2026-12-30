@@ -1,5 +1,6 @@
 using Backseat.Core.Audio;
 using Backseat.Core.Contracts;
+using Backseat.Core.Events;
 using Backseat.Core.Memory;
 using Microsoft.Extensions.Logging;
 
@@ -370,7 +371,7 @@ public sealed class CompactionController
         var state = new CompactionState
         {
             Status = "idle",
-            AutoAtTurns = _owner.Config.Llm.CompactAtTurns,
+            AutoAtTurns = SnapshotBuilder.EffectiveAutoAtTurns(_owner.Config.Llm),
         };
         _owner.EmitCompactionEvent(
             state,
@@ -630,7 +631,7 @@ public sealed class CompactionController
         CancellationTokenSource cts)
     {
         CancelIdleTimer();
-        int autoAtTurns = _owner.Config.Llm.CompactAtTurns;
+        int autoAtTurns = SnapshotBuilder.EffectiveAutoAtTurns(_owner.Config.Llm);
         bool lockTaken = false;
         try
         {
@@ -797,7 +798,7 @@ public sealed class CompactionController
             LastCompletedAt = lastCompletedAt,
             LastOutcome = lastOutcome,
             LastError = lastError,
-            AutoAtTurns = autoAtTurns ?? _owner.Config.Llm.CompactAtTurns,
+            AutoAtTurns = autoAtTurns ?? SnapshotBuilder.EffectiveAutoAtTurns(_owner.Config.Llm),
         };
         _owner.EmitCompactionEvent(state);
     }

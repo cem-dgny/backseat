@@ -1,4 +1,4 @@
-﻿using Backseat.App.Services;
+using Backseat.App.Services;
 using Backseat.Core.Config;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
@@ -42,6 +42,50 @@ public sealed class SettingsServiceAdapterTests
         Assert.Equal("F11", bus.Snapshot.Hotkeys.PttVision);
         Assert.Equal(8, bus.Snapshot.Compaction.AutoAtTurns);
         Assert.Equal("F11", result.Config.Hotkeys.PttVision);
+    }
+
+    [Fact]
+    public async Task Patch_auto_compact_toggle_emits_effective_auto_at_turns()
+    {
+        using var temp = new TempDirectory();
+        string configPath = temp.WriteFile("config.toml", string.Empty);
+        AppConfig config = new ConfigLoader().Load(configPath);
+        var inner = new ConfigService(configPath, config);
+        var bus = new UiEventBus(SnapshotBuilder.CreateInitial(config, SnapshotBuilder.DefaultEngine(config)));
+        var adapter = new SettingsServiceAdapter(inner, bus);
+        using var events = new System.Collections.Concurrent.BlockingCollection<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add);
+        Assert.IsType<UiSnapshotEvent>(NextEvent(events));
+
+        await adapter.PatchAsync(new ConfigPatch
+        {
+            Llm = new LlmConfigPatch { AutoCompact = false },
+        });
+
+        Assert.False(config.Llm.AutoCompact);
+        Assert.Equal(0, bus.Snapshot.Compaction.AutoAtTurns);
+        UiCompactionEvent disabledEvent = NextCompactionEvent(events);
+        Assert.Equal(0, disabledEvent.State.AutoAtTurns);
+
+        await adapter.PatchAsync(new ConfigPatch
+        {
+            Llm = new LlmConfigPatch { AutoCompact = true },
+        });
+
+        Assert.True(config.Llm.AutoCompact);
+        Assert.Equal(16, bus.Snapshot.Compaction.AutoAtTurns);
+        UiCompactionEvent enabledEvent = NextCompactionEvent(events);
+        Assert.Equal(16, enabledEvent.State.AutoAtTurns);
+
+        await adapter.PatchAsync(new ConfigPatch
+        {
+            Llm = new LlmConfigPatch { AutoCompact = false, CompactAtTurns = 12 },
+        });
+
+        Assert.False(config.Llm.AutoCompact);
+        Assert.Equal(0, bus.Snapshot.Compaction.AutoAtTurns);
+        UiCompactionEvent offEvent = NextCompactionEvent(events);
+        Assert.Equal(0, offEvent.State.AutoAtTurns);
     }
 
     [Fact]
@@ -207,16 +251,51 @@ public sealed class SettingsServiceAdapterTests
         Assert.Equal("", inner.GetView().Llm.Effort);
         UiErrorInfo error = Assert.IsType<UiErrorInfo>(bus.Snapshot.Error);
         Assert.Equal("llm_reload_failed", error.Code);
-        Assert.Equal("Could not switch Copilot model", error.Title);
+        Assert.Equal("Could not switch models", error.Title);
         Assert.Equal("model rejected", error.Message);
         Assert.True(error.Recoverable);
         Assert.Equal(
-            "Check the selected provider CLI (agy, claude, codex, or omp) and its login, then retry or reset the session.",
+            "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
             error.Hint);
         Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Exception is InvalidOperationException);
         Assert.Equal("gemini-4-neon-low", bus.Snapshot.Engine.LlmModel);
         Assert.Equal("", bus.Snapshot.Engine.LlmEffort);
         Assert.Equal(1, orchestrator.ReloadCalls);
+    }
+
+    [Fact]
+    public async Task Patch_local_reload_failure_emits_local_server_hint_instead_of_api_key()
+    {
+        using var temp = new TempDirectory();
+        string configPath = temp.WriteFile(
+            "config.toml",
+            "[llm]\nprovider = \"local\"\nmodel = \"llama3.2:latest\"\napi_base_url = \"http://localhost:11434/v1\"\n");
+        AppConfig config = new ConfigLoader().Load(configPath);
+        var inner = new ConfigService(configPath, config);
+        var bus = new UiEventBus(SnapshotBuilder.CreateInitial(config, SnapshotBuilder.DefaultEngine(config)));
+        var orchestrator = new FakeReloadOrchestrator
+        {
+            OnReload = _ => Task.FromException(new InvalidOperationException("local server offline")),
+        };
+        var logger = new RecordingLogger();
+        var adapter = new SettingsServiceAdapter(inner, bus, logger: logger, orchestrator: orchestrator);
+
+        InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => adapter.PatchAsync(new ConfigPatch
+            {
+                Llm = new LlmConfigPatch { Model = "qwen2.5vl:7b" },
+            }));
+
+        Assert.Equal("local server offline", thrown.Message);
+        Assert.Equal("llama3.2:latest", config.Llm.Model);
+        UiErrorInfo error = Assert.IsType<UiErrorInfo>(bus.Snapshot.Error);
+        Assert.Equal("llm_reload_failed", error.Code);
+        Assert.Equal("Could not switch models", error.Title);
+        Assert.Equal(
+            "Start Ollama or LM Studio and check your Local server URL in Settings -> AI & Model, then retry.",
+            error.Hint);
+        Assert.DoesNotContain("API key", error.Hint, StringComparison.OrdinalIgnoreCase);
+        Assert.True(error.Recoverable);
     }
 
     [Fact]
@@ -262,17 +341,17 @@ public sealed class SettingsServiceAdapterTests
         {
             Llm = new LlmConfigPatch
             {
-                Provider = "omp",
+                Provider = "pi",
                 Model = "opencode-go/deepseek-v4.1-flash",
                 Effort = "low",
             },
         });
 
         UiLlmConfigEvent llmEvent = NextLlmConfigEvent(events);
-        Assert.Equal("omp", llmEvent.Provider);
+        Assert.Equal("pi", llmEvent.Provider);
         Assert.Equal("opencode-go/deepseek-v4.1-flash", llmEvent.Model);
         Assert.Equal("low", llmEvent.Effort);
-        Assert.Equal("omp", bus.Snapshot.Engine.LlmProvider);
+        Assert.Equal("pi", bus.Snapshot.Engine.LlmProvider);
         Assert.Equal("opencode-go/deepseek-v4.1-flash", bus.Snapshot.Engine.LlmModel);
     }
 
@@ -974,6 +1053,19 @@ public sealed class SettingsServiceAdapterTests
         }
 
         return (UiLlmConfigEvent)evt;
+    }
+
+    private static UiCompactionEvent NextCompactionEvent(
+        System.Collections.Concurrent.BlockingCollection<UiEvent> events)
+    {
+        while (true)
+        {
+            UiEvent evt = NextEvent(events);
+            if (evt is UiCompactionEvent compaction)
+            {
+                return compaction;
+            }
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Backseat.Core.Contracts;
@@ -8,7 +9,7 @@ using Xunit;
 namespace Backseat.Core.Tests.Llm;
 
 [Collection("AgyBackend")]
-public sealed class OmpCliBackendTests
+public sealed class PiCliBackendTests
 {
     private const string DefaultModel = "opencode-go/deepseek-v4.1-flash";
 
@@ -25,7 +26,7 @@ public sealed class OmpCliBackendTests
             CompactPrewarm = compactPrewarm,
         };
 
-    private static OmpCliBackend Create(
+    private static PiCliBackend Create(
         TempDirectory temp,
         FakeCliScript fake,
         LlmConfig? cfg = null,
@@ -44,17 +45,17 @@ public sealed class OmpCliBackendTests
             .ToArray();
 
     [Fact]
-    public async Task Two_turns_use_session_id_then_resume_and_parse_usage()
+    public async Task Two_turns_reuse_session_id_and_parse_usage()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
-        await using OmpCliBackend backend = Create(temp, fake);
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        await using PiCliBackend backend = Create(temp, fake);
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         string conversationId = Assert.IsType<string>(backend.ConversationId);
         Assert.True(Guid.TryParse(conversationId, out _));
         Assert.Equal(conversationId.ToLowerInvariant(), conversationId);
-        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "omp-sessions");
+        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "pi-sessions");
         Assert.True(Directory.Exists(sessionDir));
 
         string first = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first question"));
@@ -88,28 +89,26 @@ public sealed class OmpCliBackendTests
         Assert.Contains("--model", argv);
         Assert.Equal(DefaultModel, argv[argv.ToList().IndexOf("--model") + 1]);
         Assert.Contains("--system-prompt", argv);
-        Assert.Equal("SYSTEM PROMPT", argv[argv.ToList().IndexOf("--system-prompt") + 1]);
+        string systemPromptPath = argv[argv.ToList().IndexOf("--system-prompt") + 1];
+        Assert.Equal(Path.Combine(Path.GetFullPath(backend.Workdir), ".backseat", $"pi-system-{conversationId}.md"), systemPromptPath);
+        Assert.Contains("SYSTEM PROMPT", File.ReadAllText(systemPromptPath), StringComparison.Ordinal);
         Assert.Contains("--no-extensions", argv);
         Assert.Contains("--no-skills", argv);
-        Assert.Contains("--no-rules", argv);
+        Assert.Contains("--no-prompt-templates", argv);
+        Assert.Contains("--no-themes", argv);
         Assert.Contains("--no-context-files", argv);
-        Assert.Contains("--no-lsp", argv);
+        Assert.Contains("--no-mcp", argv);
         Assert.Contains("--no-tools", argv);
-        Assert.Contains("--tools", argv);
-        string[] allowedTools = argv[argv.ToList().IndexOf("--tools") + 1]
-            .Split(',', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(["read", "bash", "grep", "glob", "web_search"], allowedTools);
-        Assert.DoesNotContain("edit", allowedTools);
-        Assert.DoesNotContain("write", allowedTools);
-        Assert.DoesNotContain("ast_edit", allowedTools);
-        Assert.DoesNotContain("eval", allowedTools);
-        Assert.Contains("--auto-approve", argv);
+        Assert.DoesNotContain("--tools", argv);
+        Assert.DoesNotContain("--approve", argv);
+        Assert.DoesNotContain("--auto-approve", argv);
         Assert.Contains("--session-dir", argv);
         Assert.Equal(sessionDir, argv[argv.ToList().IndexOf("--session-dir") + 1]);
         Assert.Contains("--session-id", argv);
         Assert.Equal(conversationId, argv[argv.ToList().IndexOf("--session-id") + 1]);
         Assert.DoesNotContain("-r", argv);
         Assert.DoesNotContain("--thinking", argv);
+        Assert.Equal("--", argv[^2]);
         Assert.Equal("User question: first question", argv[^1]);
 
         string second = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second question"));
@@ -122,35 +121,34 @@ public sealed class OmpCliBackendTests
             entries[0].GetProperty("pid").GetInt32(),
             entries[1].GetProperty("pid").GetInt32());
         string[] secondArgv = Argv(entries[1]);
-        Assert.Contains("-r", secondArgv);
-        Assert.Equal(conversationId, secondArgv[secondArgv.ToList().IndexOf("-r") + 1]);
-        Assert.DoesNotContain("--session-id", secondArgv);
+        Assert.Contains("--session-id", secondArgv);
+        Assert.Equal(conversationId, secondArgv[secondArgv.ToList().IndexOf("--session-id") + 1]);
+        Assert.DoesNotContain("-r", secondArgv);
         Assert.Equal("User question: second question", secondArgv[^1]);
     }
 
     [Fact]
-    public async Task Spawn_args_restrict_omp_tools_to_shell_and_read_only_tools()
+    public async Task Spawn_args_disable_mcp_and_tools_without_session_setup()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
-        await using OmpCliBackend backend = Create(temp, fake);
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        await using PiCliBackend backend = Create(temp, fake);
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
 
         string[] argv = Argv(Assert.Single(fake.ReadLog()));
         Assert.Contains("--no-tools", argv);
-        int toolsIndex = Array.IndexOf(argv, "--tools");
-        Assert.True(toolsIndex >= 0);
-        Assert.Equal("read,bash,grep,glob,web_search", argv[toolsIndex + 1]);
-        Assert.DoesNotContain("write", argv[toolsIndex + 1].Split(','));
-        Assert.DoesNotContain("edit", argv[toolsIndex + 1].Split(','));
+        Assert.Contains("--no-mcp", argv);
+        Assert.DoesNotContain("--tools", argv);
+        Assert.DoesNotContain("-e", argv);
+        Assert.DoesNotContain("--approve", argv);
         Assert.DoesNotContain("--only-mcp=backseat", argv);
         Assert.DoesNotContain(argv, item => item.StartsWith("--settings", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task CliSessionSetup_stages_mcp_json_and_uses_only_mcp_without_no_tools()
+    public async Task CliSessionSetup_stages_pi_mcp_json_and_uses_builtin_mcp_with_tool_allowlist()
     {
         using var temp = new TempDirectory();
         string memCli = temp.WriteFile("backseat-mem.cmd", "@echo off\r\n");
@@ -160,9 +158,9 @@ public sealed class OmpCliBackendTests
             "mem-token-xyz",
             new MemoryConfig { Enabled = true },
             memCli);
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
         string workdir = temp.Combine("work");
-        await using var backend = new OmpCliBackend(
+        await using var backend = new PiCliBackend(
             Config(),
             workdir: workdir,
             sessionSetup: cliSetup,
@@ -170,28 +168,35 @@ public sealed class OmpCliBackendTests
 
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
-        string mcpJsonPath = Path.Combine(workdir, ".mcp.json");
+        string mcpJsonPath = Path.Combine(workdir, ".pi", "mcp.json");
         Assert.True(File.Exists(mcpJsonPath));
         string mcpJson = File.ReadAllText(mcpJsonPath);
         Assert.Contains("\"backseat\"", mcpJson);
         Assert.Contains("http://127.0.0.1:9999/mcp", mcpJson);
+        Assert.Contains("Bearer ${BACKSEAT_MEM_TOKEN}", mcpJson);
 
         Assert.Equal(
             "Hello world",
             await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("mcp")));
 
         string[] argv = Argv(Assert.Single(fake.ReadLog()));
-        Assert.Contains("--only-mcp=backseat", argv);
+        int extensionIndex = Array.IndexOf(argv, "-e");
+        Assert.True(extensionIndex >= 0);
+        Assert.Equal("builtin:mcp", argv[extensionIndex + 1]);
+        Assert.Contains("--approve", argv);
+        Assert.DoesNotContain("--no-mcp", argv);
         Assert.DoesNotContain("--no-tools", argv);
         Assert.Contains("--no-extensions", argv);
         Assert.Contains("--no-skills", argv);
-        Assert.Contains("--no-rules", argv);
+        Assert.Contains("--no-prompt-templates", argv);
+        Assert.Contains("--no-themes", argv);
         Assert.Contains("--no-context-files", argv);
-        Assert.Contains("--no-lsp", argv);
         int toolsIndex = Array.IndexOf(argv, "--tools");
         Assert.True(toolsIndex >= 0);
-        Assert.Equal("read,bash,grep,glob,web_search", argv[toolsIndex + 1]);
-        Assert.Contains("--auto-approve", argv);
+        Assert.Equal("read,bash,powershell,grep,find,ls,mcp__backseat__*", argv[toolsIndex + 1]);
+        Assert.DoesNotContain("edit", argv[toolsIndex + 1].Split(','));
+        Assert.DoesNotContain("write", argv[toolsIndex + 1].Split(','));
+        Assert.DoesNotContain("--auto-approve", argv);
         Assert.DoesNotContain(argv, item => item.Contains("mem-token-xyz", StringComparison.Ordinal));
     }
 
@@ -199,15 +204,15 @@ public sealed class OmpCliBackendTests
     public async Task Tool_execution_events_increment_last_tool_call_count_and_reset_per_turn()
     {
         using var temp = new TempDirectory();
-        string scriptPath = Path.Combine(temp.Root, "omp-tools.ps1");
-        string cmdPath = Path.Combine(temp.Root, "omp-tools.cmd");
+        string scriptPath = Path.Combine(temp.Root, "pi-tools.ps1");
+        string cmdPath = Path.Combine(temp.Root, "pi-tools.cmd");
         File.WriteAllText(scriptPath, ToolEventScript);
         File.WriteAllText(
             cmdPath,
             "@echo off\r\npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
                 + $"-File \"{scriptPath}\" %*\r\n");
 
-        await using var backend = new OmpCliBackend(
+        await using var backend = new PiCliBackend(
             Config(),
             workdir: temp.Combine("work"),
             binaryPath: cmdPath);
@@ -233,8 +238,8 @@ public sealed class OmpCliBackendTests
     public async Task Effort_none_maps_to_thinking_off()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
-        await using OmpCliBackend backend = Create(temp, fake, Config(effort: "none"));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        await using PiCliBackend backend = Create(temp, fake, Config(effort: "none"));
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hi")));
@@ -248,13 +253,13 @@ public sealed class OmpCliBackendTests
     public async Task Fallback_text_and_estimated_window_from_configured_model()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "fallback");
-        await using OmpCliBackend backend = Create(temp, fake, Config(model: "claude-sonnet-4"));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "fallback");
+        await using PiCliBackend backend = Create(temp, fake, Config(model: "claude-sonnet-4"));
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         string output = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("fallback"));
 
-        Assert.Equal("Fallback omp", output);
+        Assert.Equal("Fallback pi", output);
         Assert.Equal(1, backend.TurnCount);
         ContextUsageInfo usage = Assert.IsType<ContextUsageInfo>(backend.LastContextUsage);
         Assert.Equal(100, usage.InputTokens);
@@ -272,8 +277,8 @@ public sealed class OmpCliBackendTests
     public async Task Agent_end_messages_fallback_is_yielded_when_no_deltas()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "agent_end_only");
-        await using OmpCliBackend backend = Create(temp, fake);
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "agent_end_only");
+        await using PiCliBackend backend = Create(temp, fake);
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         string output = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("fallback"));
@@ -286,8 +291,8 @@ public sealed class OmpCliBackendTests
     public async Task Missing_total_tokens_falls_back_to_sum_and_empty_config_uses_reported_model()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "no_total");
-        await using OmpCliBackend backend = Create(temp, fake, Config(model: "claude-sonnet-4"));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "no_total");
+        await using PiCliBackend backend = Create(temp, fake, Config(model: "claude-sonnet-4"));
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("sum")));
@@ -296,25 +301,28 @@ public sealed class OmpCliBackendTests
         Assert.Equal(135, summed.InputTokens + summed.OutputTokens + summed.CacheReadTokens + summed.CacheCreationTokens);
 
         using var temp2 = new TempDirectory();
-        FakeCliScript fake2 = FakeCliTestSupport.Create(temp2, "omp", "omp", "fallback");
-        await using OmpCliBackend backend2 = Create(temp2, fake2, Config(model: ""));
+        FakeCliScript fake2 = FakeCliTestSupport.Create(temp2, "pi", "pi", "fallback");
+        await using PiCliBackend backend2 = Create(temp2, fake2, Config(model: ""));
         await backend2.StartAsync(AgyTestSupport.TestProfile());
 
-        Assert.Equal("Fallback omp", await FakeCliTestSupport.AskAsync(backend2, FakeCliTestSupport.Voice("reported")));
+        Assert.Equal("Fallback pi", await FakeCliTestSupport.AskAsync(backend2, FakeCliTestSupport.Voice("reported")));
         ContextUsageInfo reported = Assert.IsType<ContextUsageInfo>(backend2.LastContextUsage);
         Assert.Equal("opencode-go/deepseek-v4.1-flash", reported.Model);
     }
 
     [Theory]
-    [InlineData("error_event", "omp returned error: omp exploded")]
-    [InlineData("turn_end_error", "omp returned error: quota exceeded")]
-    [InlineData("no_terminal", "omp exited before agent_end (exit 0)")]
-    [InlineData("nonzero_exit", "omp exited with code 3")]
+    [InlineData("error_event", "pi returned error: pi exploded")]
+    [InlineData("turn_end_error", "pi returned error: quota exceeded")]
+    [InlineData("no_terminal", "pi exited before agent_settled (exit 0)")]
+    [InlineData("nonzero_exit", "pi exited with code 3")]
+    [InlineData("retry_failed", "pi returned error: retry boom")]
+    [InlineData("retry_failed_final_error", "pi returned error: retry boom final")]
+    [InlineData("aborted", "pi returned error: turn aborted")]
     public async Task Error_modes_throw_and_clear_usage(string mode, string expected)
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", mode);
-        await using OmpCliBackend backend = Create(temp, fake);
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", mode);
+        await using PiCliBackend backend = Create(temp, fake);
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -323,7 +331,7 @@ public sealed class OmpCliBackendTests
         Assert.Contains(expected, error.Message);
         if (mode == "nonzero_exit")
         {
-            Assert.Contains("omp fatal failure", error.Message);
+            Assert.Contains("pi fatal failure", error.Message);
         }
 
         Assert.Equal(0, backend.TurnCount);
@@ -332,17 +340,78 @@ public sealed class OmpCliBackendTests
     }
 
     [Fact]
+    public async Task Agent_end_does_not_terminate_early_and_retry_request_completes()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "retry_then_success");
+        await using PiCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        string output = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("retry"));
+
+        Assert.Equal("Recovered", output);
+        Assert.Equal(1, backend.TurnCount);
+        Assert.NotNull(backend.LastContextUsage);
+    }
+
+    [Fact]
+    public async Task Real_pi_retry_sequence_recovers_and_increments_turn_count()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "retry_real_success");
+        await using PiCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        string output = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("retry"));
+
+        Assert.Equal("Recovered after retry", output);
+        Assert.Equal(1, backend.TurnCount);
+        Assert.NotNull(backend.LastContextUsage);
+        Assert.NotNull(backend.LastUsage);
+    }
+
+    [Fact]
+    public async Task Unsafe_session_event_id_is_ignored_and_staged_prompt_stays_in_workdir()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "malicious_session_id");
+        await using PiCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        string originalConversation = backend.ConversationId!;
+        Assert.True(Guid.TryParse(originalConversation, out _));
+
+        string output = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hello"));
+
+        Assert.Equal("Hello world", output);
+        Assert.Equal(originalConversation, backend.ConversationId);
+        Assert.DoesNotContain("..", backend.ConversationId!, StringComparison.Ordinal);
+        JsonElement entry = Assert.Single(fake.ReadLog());
+        string[] argv = Argv(entry);
+        string stagedPath = argv[argv.ToList().IndexOf("--system-prompt") + 1];
+        string stagedDir = Path.GetFullPath(Path.Combine(backend.Workdir, ".backseat"));
+        string fullStagedPath = Path.GetFullPath(stagedPath);
+        Assert.StartsWith(
+            stagedDir + Path.DirectorySeparatorChar,
+            fullStagedPath,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(
+            Path.Combine(stagedDir, $"pi-system-{originalConversation}.md"),
+            fullStagedPath);
+        Assert.True(File.Exists(fullStagedPath));
+    }
+
+    [Fact]
     public async Task Images_are_staged_as_at_args_visible_during_turn_and_cleaned()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
         string workdir = temp.Combine("work");
         Directory.CreateDirectory(workdir);
         string stale = Path.Combine(workdir, "shot_stale_0.png");
         File.WriteAllBytes(stale, [1, 2, 3]);
         File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddSeconds(-300));
 
-        await using OmpCliBackend backend = new(
+        await using PiCliBackend backend = new(
             Config(),
             workdir: workdir,
             binaryPath: fake.CmdPath);
@@ -385,11 +454,11 @@ public sealed class OmpCliBackendTests
         using var temp = new TempDirectory();
         FakeCliScript fake = FakeCliTestSupport.Create(
             temp,
-            "omp",
-            "omp",
+            "pi",
+            "pi",
             "normal",
             rawParentCommand: true);
-        await using OmpCliBackend backend = Create(temp, fake);
+        await using PiCliBackend backend = Create(temp, fake);
         await backend.StartAsync(AgyTestSupport.TestProfile());
         var image = new CapturedImage(Encoding.UTF8.GetBytes("png"), "image/png", 0, 0, 0, 0);
 
@@ -411,20 +480,19 @@ public sealed class OmpCliBackendTests
         using var temp = new TempDirectory();
         FakeCliScript fake = FakeCliTestSupport.Create(
             temp,
-            "omp",
-            "omp",
-            "normal",
-            rawParentCommand: true);
+            "pi",
+            "pi",
+            "normal");
         var setup = new FakeSessionSetup { Parts = ["MEMORY PART"] };
-        setup.SessionIds.Enqueue("omp-stag-1");
-        setup.SessionIds.Enqueue("omp-stag-2");
-        setup.ExtraEnv["BACKSEAT_TEST_ENV"] = "omp-env";
-        await using OmpCliBackend backend = Create(temp, fake, sessionSetup: setup);
+        setup.SessionIds.Enqueue("pi-stag-1");
+        setup.SessionIds.Enqueue("pi-stag-2");
+        setup.ExtraEnv["BACKSEAT_TEST_ENV"] = "pi-env";
+        await using PiCliBackend backend = Create(temp, fake, sessionSetup: setup);
         var profile = AgyTestSupport.TestProfile();
 
         await backend.StartAsync(profile);
 
-        Assert.Equal("omp-stag-1", backend.SessionId);
+        Assert.Equal("pi-stag-1", backend.SessionId);
         Assert.Equal([Path.GetFullPath(backend.Workdir)], setup.Spawns.Select(item => item.Workdir).ToArray());
         Assert.True(setup.PromptCalls >= 1);
         Assert.True(Guid.TryParse(backend.ConversationId, out _));
@@ -432,21 +500,30 @@ public sealed class OmpCliBackendTests
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
         List<JsonElement> entries = fake.ReadLog();
         JsonElement first = Assert.Single(entries);
-        Assert.Equal("omp-env", first.GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
-        string raw = first.GetProperty("raw").GetString()!;
-        Assert.Contains("--system-prompt", raw);
-        Assert.Contains("SYSTEM PROMPT", raw);
-        Assert.Contains("MEMORY PART", raw);
+        Assert.Equal("pi-env", first.GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
+        string[] firstArgv = Argv(first);
+        Assert.Contains("--system-prompt", firstArgv);
+        string stagedPath = Path.Combine(
+            Path.GetFullPath(backend.Workdir),
+            ".backseat",
+            $"pi-system-{backend.ConversationId}.md");
+        Assert.Equal(stagedPath, firstArgv[firstArgv.ToList().IndexOf("--system-prompt") + 1]);
+        Assert.True(File.Exists(stagedPath));
+        string stagedPrompt = File.ReadAllText(stagedPath);
+        Assert.Contains("SYSTEM PROMPT", stagedPrompt, StringComparison.Ordinal);
+        Assert.Contains("MEMORY PART", stagedPrompt, StringComparison.Ordinal);
 
-        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "omp-sessions");
+        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "pi-sessions");
+        string nestedDir = Path.Combine(sessionDir, "--cwd--");
+        Directory.CreateDirectory(nestedDir);
         string oldConversation = backend.ConversationId!;
-        string oldFile = Path.Combine(sessionDir, $"2026-01-01T00-00-00Z_{oldConversation}.jsonl");
+        string oldFile = Path.Combine(nestedDir, $"2026-01-01T00-00-00Z_{oldConversation}.jsonl");
         File.WriteAllText(oldFile, "{}\n");
 
         await backend.ResetAsync(profile);
 
-        Assert.Equal("omp-stag-2", backend.SessionId);
-        Assert.Equal(["omp-stag-1"], setup.Closed);
+        Assert.Equal("pi-stag-2", backend.SessionId);
+        Assert.Equal(["pi-stag-1"], setup.Closed);
         Assert.False(File.Exists(oldFile));
         Assert.Equal(2, setup.Spawns.Count);
         Assert.Equal(0, backend.TurnCount);
@@ -457,35 +534,39 @@ public sealed class OmpCliBackendTests
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second")));
         entries = fake.ReadLog();
         Assert.Equal(2, entries.Count);
-        string secondRaw = entries[1].GetProperty("raw").GetString()!;
-        Assert.Contains("--session-id", secondRaw);
-        Assert.Contains(newConversation, secondRaw);
-        Assert.Contains("MEMORY PART", secondRaw);
+        string[] secondArgv = Argv(entries[1]);
+        Assert.Contains("--session-id", secondArgv);
+        Assert.Equal(newConversation, secondArgv[secondArgv.ToList().IndexOf("--session-id") + 1]);
+        string secondStagedPath = secondArgv[secondArgv.ToList().IndexOf("--system-prompt") + 1];
+        Assert.Contains($"pi-system-{newConversation}.md", secondStagedPath, StringComparison.Ordinal);
+        Assert.Contains("MEMORY PART", File.ReadAllText(secondStagedPath), StringComparison.Ordinal);
 
         string currentConversation = backend.ConversationId!;
-        string currentFile = Path.Combine(sessionDir, $"2026-01-02T00-00-00Z_{currentConversation}.jsonl");
+        Directory.CreateDirectory(nestedDir);
+        string currentFile = Path.Combine(nestedDir, $"2026-01-02T00-00-00Z_{currentConversation}.jsonl");
         File.WriteAllText(currentFile, "{}\n");
         await backend.CloseAsync();
 
-        Assert.Equal(["omp-stag-1", "omp-stag-2"], setup.Closed);
+        Assert.Equal(["pi-stag-1", "pi-stag-2"], setup.Closed);
         Assert.False(File.Exists(currentFile));
+        Assert.False(File.Exists(Path.Combine(backend.Workdir, ".backseat", $"pi-system-{currentConversation}.md")));
         Assert.False(backend.IsRunning);
         await backend.CloseAsync();
-        Assert.Equal(["omp-stag-1", "omp-stag-2"], setup.Closed);
+        Assert.Equal(["pi-stag-1", "pi-stag-2"], setup.Closed);
     }
 
     [Fact]
     public async Task Timeout_reports_error_and_clears_state()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "hang");
-        await using OmpCliBackend backend = Create(temp, fake, Config(timeoutSeconds: 1));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "hang");
+        await using PiCliBackend backend = Create(temp, fake, Config(timeoutSeconds: 1));
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hang")));
 
-        Assert.Contains("omp turn timed out after 1s", error.Message);
+        Assert.Contains("pi turn timed out after 1s", error.Message);
         Assert.Equal(0, backend.TurnCount);
         Assert.Null(backend.LastContextUsage);
         Assert.Null(backend.LastUsage);
@@ -495,8 +576,8 @@ public sealed class OmpCliBackendTests
     public async Task Cancel_mid_stream_ends_without_exception_and_clears_usage()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "slow");
-        await using OmpCliBackend backend = Create(temp, fake);
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "slow");
+        await using PiCliBackend backend = Create(temp, fake);
         await backend.StartAsync(AgyTestSupport.TestProfile());
         using var cts = new CancellationTokenSource();
 
@@ -517,8 +598,8 @@ public sealed class OmpCliBackendTests
     public async Task Close_is_lock_free_and_kills_hung_process()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "hang");
-        await using OmpCliBackend backend = Create(temp, fake, Config(timeoutSeconds: 10));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "hang");
+        await using PiCliBackend backend = Create(temp, fake, Config(timeoutSeconds: 10));
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         Task<string> askTask = FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hang question"));
@@ -533,8 +614,8 @@ public sealed class OmpCliBackendTests
     public async Task Compact_skipped_before_turns_and_cancelled_when_cancelled()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
-        await using OmpCliBackend backend = Create(temp, fake);
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        await using PiCliBackend backend = Create(temp, fake);
         await backend.StartAsync(AgyTestSupport.TestProfile());
 
         CompactResult skipped = await backend.CompactAsync(
@@ -559,12 +640,12 @@ public sealed class OmpCliBackendTests
     public async Task Compact_done_accepts_reply_and_resets_to_new_conversation()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
-        await using OmpCliBackend backend = Create(temp, fake, Config(compactPrewarm: false));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        await using PiCliBackend backend = Create(temp, fake, Config(compactPrewarm: false));
         await backend.StartAsync(AgyTestSupport.TestProfile());
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
         string oldConversation = backend.ConversationId!;
-        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "omp-sessions");
+        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "pi-sessions");
         string oldFile = Path.Combine(sessionDir, $"2026-01-01T00-00-00Z_{oldConversation}.jsonl");
         File.WriteAllText(oldFile, "{}\n");
 
@@ -590,8 +671,9 @@ public sealed class OmpCliBackendTests
         List<JsonElement> entries = fake.ReadLog();
         Assert.Equal(2, entries.Count);
         string[] compactArgv = Argv(entries[1]);
-        Assert.Contains("-r", compactArgv);
-        Assert.Equal(oldConversation, compactArgv[compactArgv.ToList().IndexOf("-r") + 1]);
+        Assert.Contains("--session-id", compactArgv);
+        Assert.Equal(oldConversation, compactArgv[compactArgv.ToList().IndexOf("--session-id") + 1]);
+        Assert.DoesNotContain("-r", compactArgv);
         Assert.Contains("COMPACT REQUEST", compactArgv[^1]);
 
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("after")));
@@ -607,12 +689,12 @@ public sealed class OmpCliBackendTests
     public async Task Compact_prewarm_starts_new_conversation_and_next_turn_resumes_it()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
-        await using OmpCliBackend backend = Create(temp, fake, Config(compactPrewarm: true));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        await using PiCliBackend backend = Create(temp, fake, Config(compactPrewarm: true));
         await backend.StartAsync(AgyTestSupport.TestProfile());
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
         string oldConversation = backend.ConversationId!;
-        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "omp-sessions");
+        string sessionDir = Path.Combine(Path.GetFullPath(backend.Workdir), "pi-sessions");
         string oldFile = Path.Combine(sessionDir, $"2026-01-01T00-00-00Z_{oldConversation}.jsonl");
         File.WriteAllText(oldFile, "{}\n");
 
@@ -646,10 +728,10 @@ public sealed class OmpCliBackendTests
         entries = fake.ReadLog();
         Assert.Equal(4, entries.Count);
         string[] nextArgv = Argv(entries[3]);
-        Assert.Contains("-r", nextArgv);
+        Assert.Contains("--session-id", nextArgv);
         Assert.Equal(
             prewarmConversation,
-            nextArgv[nextArgv.ToList().IndexOf("-r") + 1]);
+            nextArgv[nextArgv.ToList().IndexOf("--session-id") + 1]);
         Assert.Equal(1, backend.TurnCount);
     }
 
@@ -657,8 +739,8 @@ public sealed class OmpCliBackendTests
     public async Task Compact_error_and_accept_failure_return_failed()
     {
         using var temp = new TempDirectory();
-        FakeCliScript fake = FakeCliTestSupport.Create(temp, "omp", "omp", "normal");
-        await using OmpCliBackend backend = Create(temp, fake, Config(compactPrewarm: false));
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        await using PiCliBackend backend = Create(temp, fake, Config(compactPrewarm: false));
         await backend.StartAsync(AgyTestSupport.TestProfile());
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("first")));
         string oldConversation = backend.ConversationId!;
@@ -675,8 +757,8 @@ public sealed class OmpCliBackendTests
         Assert.Equal(oldConversation, backend.ConversationId);
 
         using var temp2 = new TempDirectory();
-        FakeCliScript fake2 = FakeCliTestSupport.Create(temp2, "omp", "omp", "compact_error");
-        await using OmpCliBackend backend2 = Create(temp2, fake2, Config(compactPrewarm: false));
+        FakeCliScript fake2 = FakeCliTestSupport.Create(temp2, "pi", "pi", "compact_error");
+        await using PiCliBackend backend2 = Create(temp2, fake2, Config(compactPrewarm: false));
         await backend2.StartAsync(AgyTestSupport.TestProfile());
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend2, FakeCliTestSupport.Voice("first")));
 
@@ -692,7 +774,7 @@ public sealed class OmpCliBackendTests
             5.0);
 
         Assert.Equal("failed", errorResult.Outcome);
-        Assert.Contains("omp returned error: compaction failed", errorResult.Error);
+        Assert.Contains("pi returned error: compaction failed", errorResult.Error);
         Assert.Empty(replies);
         Assert.Equal(1, backend2.TurnCount);
         Assert.Null(backend2.LastContextUsage);
@@ -750,6 +832,7 @@ $assistant = [ordered]@{
 Emit ([ordered]@{ type = 'message_end'; message = $assistant })
 Emit ([ordered]@{ type = 'turn_end'; message = $assistant; toolResults = @() })
 Emit ([ordered]@{ type = 'agent_end'; messages = @(); isTerminal = $true; yielded = $true })
+Emit ([ordered]@{ type = 'agent_settled'; aborted = $false })
 exit 0
 """;
 
@@ -757,8 +840,8 @@ exit 0
     public async Task Start_fails_fast_when_binary_missing()
     {
         using var temp = new TempDirectory();
-        string missing = temp.Combine("missing", "omp.exe");
-        await using var backend = new OmpCliBackend(
+        string missing = temp.Combine("missing", "pi.exe");
+        await using var backend = new PiCliBackend(
             Config(),
             workdir: temp.Combine("work"),
             binaryPath: missing);
@@ -766,9 +849,146 @@ exit 0
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => backend.StartAsync(AgyTestSupport.TestProfile()));
 
-        Assert.Equal($"Failed to launch omp ('{missing}'): executable not found", error.Message);
+        Assert.Equal($"Failed to launch pi ('{missing}'): executable not found", error.Message);
         Assert.False(backend.IsRunning);
         await backend.CloseAsync();
         await backend.CloseAsync();
+    }
+
+    [Fact]
+    public async Task Start_sweeps_nested_stale_session_files_and_stale_staged_system_prompts()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        string workdir = temp.Combine("work");
+        string sessionDir = Path.Combine(workdir, "pi-sessions");
+        string nested = Path.Combine(sessionDir, "--cwd--", "child--");
+        string stagedDir = Path.Combine(workdir, ".backseat");
+        Directory.CreateDirectory(nested);
+        Directory.CreateDirectory(stagedDir);
+        string staleSession = Path.Combine(nested, "2026-01-01T00-00-00Z_stale.jsonl");
+        string freshSession = Path.Combine(nested, "fresh.jsonl");
+        string stalePrompt = Path.Combine(stagedDir, "pi-system-stale.md");
+        File.WriteAllText(staleSession, "{}\n");
+        File.WriteAllText(freshSession, "{}\n");
+        File.WriteAllText(stalePrompt, "stale");
+        DateTime old = DateTime.UtcNow.AddSeconds(-600);
+        File.SetLastWriteTimeUtc(staleSession, old);
+        File.SetLastWriteTimeUtc(stalePrompt, old);
+
+        await using var backend = new PiCliBackend(
+            Config(),
+            workdir: workdir,
+            binaryPath: fake.CmdPath);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.False(File.Exists(staleSession));
+        Assert.False(File.Exists(stalePrompt));
+        Assert.True(File.Exists(freshSession));
+    }
+
+    [Fact]
+    public async Task Session_sweep_does_not_follow_junction_reparse_points()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "pi", "pi", "normal");
+        string workdir = temp.Combine("work");
+        string sessionDir = Path.Combine(workdir, "pi-sessions");
+        string outsideDir = temp.Combine("outside");
+        Directory.CreateDirectory(sessionDir);
+        Directory.CreateDirectory(outsideDir);
+
+        string outsideStale = Path.Combine(outsideDir, "2026-01-01T00-00-00Z_outside.jsonl");
+        File.WriteAllText(outsideStale, "{}\n");
+        DateTime old = DateTime.UtcNow.AddSeconds(-600);
+        File.SetLastWriteTimeUtc(outsideStale, old);
+
+        string junction = Path.Combine(sessionDir, "--escape--");
+        Assert.True(
+            TryCreateJunction(junction, outsideDir),
+            "Could not create test directory junction.");
+        try
+        {
+            string nested = Path.Combine(sessionDir, "--cwd--");
+            Directory.CreateDirectory(nested);
+            string staleNested = Path.Combine(nested, "2026-01-01T00-00-00Z_stale.jsonl");
+            File.WriteAllText(staleNested, "{}\n");
+            File.SetLastWriteTimeUtc(staleNested, old);
+
+            await using var backend = new PiCliBackend(
+                Config(),
+                workdir: workdir,
+                binaryPath: fake.CmdPath);
+            await backend.StartAsync(AgyTestSupport.TestProfile());
+
+            Assert.False(File.Exists(staleNested));
+            Assert.True(File.Exists(outsideStale));
+        }
+        finally
+        {
+            TryDeleteJunction(junction);
+        }
+    }
+
+    private static bool TryCreateJunction(string linkPath, string targetPath)
+    {
+        try
+        {
+            using Process? process = Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c mklink /J \"{linkPath}\" \"{targetPath}\"",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            });
+            if (process is null)
+            {
+                return false;
+            }
+
+            process.WaitForExit(5000);
+            return process.ExitCode == 0 && Directory.Exists(linkPath);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static void TryDeleteJunction(string linkPath)
+    {
+        try
+        {
+            if (Directory.Exists(linkPath))
+            {
+                Directory.Delete(linkPath, recursive: false);
+            }
+        }
+        catch (Exception)
+        {
+            try
+            {
+                using Process? process = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/c rmdir \"{linkPath}\"",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                });
+                process?.WaitForExit(5000);
+            }
+            catch (Exception)
+            {
+            }
+        }
     }
 }

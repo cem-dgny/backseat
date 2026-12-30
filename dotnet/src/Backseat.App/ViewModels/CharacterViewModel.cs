@@ -73,14 +73,43 @@ public sealed class CharacterTabViewModel : ObservableObject
     public string AutomationName => Count > 0 ? $"{Label}, {Count}" : Label;
 }
 
+public sealed class SupportGemChipViewModel
+{
+    public SupportGemChipViewModel(string name, string skillName, Action<SupportGemChipViewModel> remove)
+    {
+        Name = name;
+        RemoveCommand = new RelayCommand(() => remove(this));
+        RemoveAutomationName = $"Unlink {name} from {skillName}";
+        RemoveToolTip = $"Unlink {name} from {skillName} only. Other skills stay untouched.";
+    }
+
+    public string Name { get; }
+
+    public string RemoveAutomationName { get; }
+
+    public string RemoveToolTip { get; }
+
+    public ICommand RemoveCommand { get; }
+}
+
 public sealed class SkillItemViewModel : ObservableObject
 {
     private readonly RelayCommand _removeCommand;
+    private bool _isEditingLinks;
+    private string _newSupportText = "";
+    private string _newSupportReason = "";
+    private string _selectedSwapSource = "";
+    private string _swapReplacementText = "";
+    private string _supportError = "";
 
     public SkillItemViewModel(
         SkillView source,
         Action<SkillView> edit,
-        Action<string> remove)
+        Action<string> remove,
+        Action<SkillItemViewModel>? toggleEditLinks = null,
+        Action<SkillItemViewModel, string>? removeSupport = null,
+        Action<SkillItemViewModel>? addSupport = null,
+        Action<SkillItemViewModel>? swapSupport = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         Skill = source;
@@ -101,11 +130,38 @@ public sealed class SkillItemViewModel : ObservableObject
         IconName = string.Equals(source.Kind, "meta", StringComparison.OrdinalIgnoreCase)
             ? "IconLayers"
             : "IconGem";
+        Confidence = source.Confidence;
+        IsFromPob2 = string.Equals(source.Source, BuildProvenance.SourcePob2, StringComparison.OrdinalIgnoreCase);
+        IsConfirmed = source.Confidence == FactConfidence.Confirmed;
+        NeedsCheck = !IsConfirmed && !IsFromPob2;
+        ConfidenceLabel = IsConfirmed
+            ? "Confirmed"
+            : IsFromPob2
+                ? "From PoB2"
+                : "Needs check";
+        SupportChips = [];
+        foreach (string support in source.Supports)
+        {
+            SupportChips.Add(new SupportGemChipViewModel(support, source.Name, chip => removeSupport?.Invoke(this, chip.Name)));
+        }
+
+        SwapSourceOptions = source.Supports.ToArray();
+        _selectedSwapSource = SwapSourceOptions.Count > 0 ? SwapSourceOptions[0] : "";
         EditCommand = new RelayCommand(() => edit(source));
         _removeCommand = new RelayCommand(() => remove(source.Name));
         RemoveCommand = _removeCommand;
+        ToggleEditLinksCommand = new RelayCommand(
+            () => toggleEditLinks?.Invoke(this),
+            () => toggleEditLinks is not null);
+        AddSupportCommand = new RelayCommand(
+            () => addSupport?.Invoke(this),
+            () => addSupport is not null);
+        SwapSupportCommand = new RelayCommand(
+            () => swapSupport?.Invoke(this),
+            () => swapSupport is not null);
         EditAutomationName = $"Edit {source.Name}";
         RemoveAutomationName = $"Remove {source.Name}";
+        EditLinksAutomationName = $"Edit links for {source.Name}";
     }
 
     public SkillView Skill { get; }
@@ -124,6 +180,68 @@ public sealed class SkillItemViewModel : ObservableObject
 
     public string IconName { get; }
 
+    public FactConfidence Confidence { get; }
+
+    public bool IsFromPob2 { get; }
+
+    public bool IsConfirmed { get; }
+
+    public bool NeedsCheck { get; }
+
+    public string ConfidenceLabel { get; }
+
+    public ObservableCollection<SupportGemChipViewModel> SupportChips { get; }
+
+    public bool HasSupportChips => SupportChips.Count > 0;
+
+    public bool HasNoSupportChips => SupportChips.Count == 0;
+
+    public IReadOnlyList<string> SwapSourceOptions { get; }
+
+    public bool IsEditingLinks => _isEditingLinks;
+
+    public string EditLinksLabel => IsEditingLinks ? "Done" : "Edit links";
+
+    public string EditLinksAutomationName { get; private set; }
+
+    public string NewSupportText
+    {
+        get => _newSupportText;
+        set => SetProperty(ref _newSupportText, value ?? string.Empty);
+    }
+
+    public string NewSupportReason
+    {
+        get => _newSupportReason;
+        set => SetProperty(ref _newSupportReason, value ?? string.Empty);
+    }
+
+    public string SelectedSwapSource
+    {
+        get => _selectedSwapSource;
+        set => SetProperty(ref _selectedSwapSource, value ?? string.Empty);
+    }
+
+    public string SwapReplacementText
+    {
+        get => _swapReplacementText;
+        set => SetProperty(ref _swapReplacementText, value ?? string.Empty);
+    }
+
+    public string SupportError
+    {
+        get => _supportError;
+        private set
+        {
+            if (SetProperty(ref _supportError, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasSupportError));
+            }
+        }
+    }
+
+    public bool HasSupportError => _supportError.Length > 0;
+
     public string EditAutomationName { get; }
 
     public string RemoveAutomationName { get; }
@@ -131,6 +249,39 @@ public sealed class SkillItemViewModel : ObservableObject
     public ICommand EditCommand { get; }
 
     public ICommand RemoveCommand { get; }
+
+    public ICommand ToggleEditLinksCommand { get; }
+
+    public ICommand AddSupportCommand { get; }
+
+    public ICommand SwapSupportCommand { get; }
+
+    internal void SetEditingLinks(bool value)
+    {
+        if (SetProperty(ref _isEditingLinks, value, nameof(IsEditingLinks)))
+        {
+            OnPropertyChanged(nameof(EditLinksLabel));
+            EditLinksAutomationName = value
+                ? $"Done editing {Name}"
+                : $"Edit links for {Name}";
+            OnPropertyChanged(nameof(EditLinksAutomationName));
+        }
+    }
+
+    internal void PrepareForEditing()
+    {
+        if (string.IsNullOrEmpty(_selectedSwapSource) && SwapSourceOptions.Count > 0)
+        {
+            SelectedSwapSource = SwapSourceOptions[0];
+        }
+
+        SupportError = "";
+    }
+
+    internal void SetSupportError(string message)
+    {
+        SupportError = message ?? string.Empty;
+    }
 
     public static string SourceLabelFor(string? source)
     {
@@ -141,9 +292,12 @@ public sealed class SkillItemViewModel : ObservableObject
             "voice" => "From voice",
             "ui" => "Added by you",
             "import" => "Imported",
+            "pob2" => "From PoB2",
+            "chat" => "From chat",
+            "manual" => "Added by you",
             "" => "Saved",
             null => "Saved",
-            _ => source!.Trim(),
+            _ => "Saved",
         };
     }
 }
@@ -156,6 +310,12 @@ public sealed class PassiveNodeViewModel : ObservableObject
         Section = section;
         Name = source.Name;
         WeaponSet = source.WeaponSet;
+        TypeLabel = section switch
+        {
+            "keystones" => "Keystone",
+            "ascendancy" => "Ascendancy",
+            _ => "Notable",
+        };
         RemoveCommand = new RelayCommand(() => remove(this));
         RemoveAutomationName = $"Remove {source.Name}";
     }
@@ -165,6 +325,8 @@ public sealed class PassiveNodeViewModel : ObservableObject
     public string Name { get; }
 
     public int? WeaponSet { get; }
+
+    public string TypeLabel { get; }
 
     public string RemoveAutomationName { get; }
 
@@ -241,6 +403,8 @@ public sealed class GoalItemViewModel : ObservableObject
     public string RemoveAutomationName { get; }
 
     public ICommand RemoveCommand { get; }
+
+    public string StatusLabel => Done ? "Done" : "Open";
 
     public bool IsChecked
     {
@@ -418,6 +582,23 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         _memory = memory;
         Pob2Build = pob2Build;
         _guides = guidesViewModel;
+        MyBuild = new MyBuildViewModel(
+            dispatcher,
+            toasts,
+            memory,
+            () => _profileKey,
+            pob2Build,
+            Skills,
+            RefreshFromMemoryAfterExternalMutation);
+        if (pob2Build is not null)
+        {
+            pob2Build.MemoryChanged += RefreshFromMemoryAfterExternalMutation;
+        }
+
+        if (_guides is not null)
+        {
+            _guides.BuildComparisonInputProvider = BuildComparisonInput;
+        }
 
         SkillForm = new SkillFormViewModel(SubmitSkillForm, CancelSkillForm);
         SkillForm.PropertyChanged += OnSkillFormPropertyChanged;
@@ -482,6 +663,10 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     public GuidesViewModel? Guides => _guides;
 
+    public MyBuildViewModel MyBuild { get; }
+
+    public BuildGuideComparisonViewModel? BuildComparison => _guides?.BuildComparison;
+
     public void AttachGuides(GuidesViewModel guides)
     {
         ArgumentNullException.ThrowIfNull(guides);
@@ -491,7 +676,10 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         }
 
         _guides = guides;
+        _guides.BuildComparisonInputProvider = BuildComparisonInput;
+        _guides.RefreshBuildComparison();
         OnPropertyChanged(nameof(Guides));
+        OnPropertyChanged(nameof(BuildComparison));
         if (IsGuidesTabActive)
         {
             EnsureGuidesLoaded();
@@ -554,6 +742,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(ShowContent));
                 OnPropertyChanged(nameof(ShowPob2BuildCard));
                 OnPropertyChanged(nameof(IsGearTabActive));
+                OnPropertyChanged(nameof(IsMyBuildTabActive));
                 OnPropertyChanged(nameof(IsSkillsTabActive));
                 OnPropertyChanged(nameof(IsPassivesTabActive));
                 OnPropertyChanged(nameof(IsLoadoutTabActive));
@@ -566,9 +755,12 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     public bool IsGearTabActive => ShowContent && string.Equals(_activeTabId, "gear", StringComparison.Ordinal);
 
-    public bool IsSkillsTabActive => ShowContent && string.Equals(_activeTabId, "skills", StringComparison.Ordinal);
+    public bool IsMyBuildTabActive => ShowContent && string.Equals(_activeTabId, "mybuild", StringComparison.Ordinal);
 
-    public bool IsPassivesTabActive => ShowContent && string.Equals(_activeTabId, "passives", StringComparison.Ordinal);
+    // Legacy routes for Skills and Passives now land on the consolidated My Build tab.
+    public bool IsSkillsTabActive => IsMyBuildTabActive;
+
+    public bool IsPassivesTabActive => IsMyBuildTabActive;
 
     public bool IsLoadoutTabActive => ShowContent && string.Equals(_activeTabId, "loadout", StringComparison.Ordinal);
 
@@ -594,6 +786,16 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     private static readonly bool EnablePob2BuildCard = false;
 
     public bool ShowPob2BuildCard => EnablePob2BuildCard && IsPoe2 && ShowContent && Pob2Build is not null;
+
+    public string AscendancyClass => (_memoryView?.Character.Ascendancy ?? string.Empty).Trim();
+
+    public bool HasAscendancyClass => AscendancyClass.Length > 0;
+
+    public bool HasNotables => NotableGroups.Any(group => group.HasNodes);
+
+    public bool HasNotes => Notes.Count > 0;
+
+    public bool HasGoals => Goals.Count > 0;
 
     public string ProfileKey => _profileKey;
 
@@ -1045,6 +1247,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
             _newPlayerProfileBulletText = string.Empty;
             _playerProfileError = string.Empty;
             _lastPlayerProfileRev = null;
+            MyBuild.OnProfileChanged();
             OnPropertyChanged(nameof(NewPlayerProfileBulletText));
             OnPropertyChanged(nameof(PlayerProfileError));
             OnPropertyChanged(nameof(HasPlayerProfileError));
@@ -1088,6 +1291,8 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         }
 
         SyncPob2Build(snapshot);
+        MyBuild.ApplyPob2Context(snapshot.ClientLog.Level, snapshot.Pob2Build);
+        _guides?.RefreshBuildComparison();
         NotifyAll();
         _startInterviewCommand.NotifyCanExecuteChanged();
         SoulMemory.NotifyInterviewAvailabilityChanged();
@@ -1097,10 +1302,63 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         SkillForm.PropertyChanged -= OnSkillFormPropertyChanged;
+        if (Pob2Build is not null)
+        {
+            Pob2Build.MemoryChanged -= RefreshFromMemoryAfterExternalMutation;
+        }
+
+        MyBuild.Dispose();
         _subscription.Dispose();
         Gear.Dispose();
         SoulMemory.Dispose();
         GC.SuppressFinalize(this);
+    }
+
+    private void RefreshFromMemoryAfterExternalMutation()
+    {
+        if (_memory is not null)
+        {
+            try
+            {
+                MemoryView view = _memory.View(_profileKey);
+                bool usable = string.Equals(view.Profile, _profileKey, StringComparison.Ordinal)
+                    && (view.Rev > 0
+                        || view.MemoryFiles.Count > 0
+                        || view.MemoryFacts.Count > 0
+                        || view.Sections.Count > 0);
+                if (usable)
+                {
+                    _memoryView = view;
+                    _snapshot = _snapshot with { Memory = view };
+                    Update(_snapshot);
+                }
+            }
+            catch (Exception)
+            {
+                // Keep current UI state; the next snapshot event will refresh it.
+            }
+        }
+
+        OnMemoryMutated();
+        _guides?.RefreshBuildComparison();
+    }
+
+    private BuildComparisonInput? BuildComparisonInput()
+    {
+        if (_memoryView is null || !IsPoe2)
+        {
+            return null;
+        }
+
+        PassivesView passives = _memoryView.Passives ?? new PassivesView();
+        return new BuildComparisonInput
+        {
+            Skills = _memoryView.Skills,
+            Keystones = passives.Keystones,
+            Notables = passives.Notables,
+            Ascendancy = passives.Ascendancy,
+            Deviations = _memoryView.Deviations,
+        };
     }
 
     private void RequestPlayerProfileInterview()
@@ -1469,6 +1727,8 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         }
 
         var op = new JsonObject { ["op"] = "passives.add" };
+        op["confidence"] = BuildProvenance.WireConfirmed;
+        op["source"] = "manual";
         if (string.Equals(form.Section, "notables", StringComparison.Ordinal))
         {
             var node = new JsonObject { ["name"] = name };
@@ -1504,6 +1764,8 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         {
             ["op"] = "passives.remove",
             [node.Section] = StringArray([node.Name]),
+            ["confidence"] = BuildProvenance.WireConfirmed,
+            ["source"] = "manual",
         };
         return ApplyOps([op], $"Removed {node.Name}");
     }
@@ -1703,7 +1965,14 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         Skills.Clear();
         foreach (SkillView skill in memory.Skills)
         {
-            Skills.Add(new SkillItemViewModel(skill, SkillForm.OpenEdit, name => RemoveSkill(name)));
+            Skills.Add(new SkillItemViewModel(
+                skill,
+                SkillForm.OpenEdit,
+                name => RemoveSkill(name),
+                MyBuild.ToggleSkillLinks,
+                MyBuild.RemoveSupport,
+                MyBuild.AddSupport,
+                MyBuild.SwapSupport));
         }
 
         PassivesView passives = memory.Passives ?? new PassivesView();
@@ -1756,6 +2025,8 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         {
             PlayerProfileBullets.Add(new PlayerProfileBulletViewModel(bullet, RemovePlayerProfileBullet));
         }
+
+        MyBuild.ApplyMemoryView(memory);
     }
 
     private IReadOnlyList<PassiveNodeViewModel> BuildNotableNodes(
@@ -1786,6 +2057,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         Goals.Clear();
         Notes.Clear();
         PlayerProfileBullets.Clear();
+        MyBuild.OnMemoryCleared();
     }
 
     private void ApplyHandoff(HandoffInfo? handoff)
@@ -1876,22 +2148,31 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     private IReadOnlyList<(string Id, string Label, int Count)> BuildTabs(MemoryView memory)
     {
+        if (IsPoe2)
+        {
+            PassivesView passives = memory.Passives ?? new PassivesView();
+            int buildCount = memory.Skills.Count
+                + passives.Keystones.Count
+                + passives.Notables.Count
+                + passives.Ascendancy.Count;
+            return
+            [
+                ("gear", "Gear", 0),
+                ("mybuild", "My Build", buildCount),
+                ("guides", "Build Guide", 0),
+            ];
+        }
+
         IReadOnlyList<string> sections = memory.Sections.Count > 0
             ? memory.Sections
-            : IsPoe2
-                ? ["gear", "skills", "passives", "guides"]
-                : ["loadout"];
+            : ["loadout"];
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<(string Id, string Label, int Count)>();
         foreach (string section in sections)
         {
             string id = section switch
             {
-                "gear" => "gear",
-                "skills" => "skills",
-                "passives" => "passives",
                 "loadout" => "loadout",
-                "guides" => "guides",
                 _ => string.Empty,
             };
             if (id.Length == 0 || !seen.Add(id))
@@ -1901,31 +2182,10 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
             string label = id switch
             {
-                "gear" => "Gear",
-                "skills" => "Skills & gems",
-                "passives" => "Passives",
                 "loadout" => "Loadout",
-                "guides" => "Build Guide",
                 _ => id,
             };
-            int count = 0;
-            if (id == "skills")
-            {
-                count = memory.Skills.Count;
-            }
-            else if (id == "passives" && memory.Passives is not null)
-            {
-                count = memory.Passives.Keystones.Count
-                    + memory.Passives.Notables.Count
-                    + memory.Passives.Ascendancy.Count;
-            }
-
-            result.Add((id, label, count));
-        }
-
-        if (IsPoe2 && seen.Add("guides"))
-        {
-            result.Add(("guides", "Build Guide", 0));
+            result.Add((id, label, 0));
         }
 
         if (result.Count == 0)
@@ -1940,7 +2200,12 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     {
         if (IsPoe2)
         {
-            return [("gear", "Gear", 0), ("guides", "Build Guide", 0)];
+            return
+            [
+                ("gear", "Gear", 0),
+                ("mybuild", "My Build", 0),
+                ("guides", "Build Guide", 0),
+            ];
         }
 
         return [("guides", "Build Guide", 0)];
@@ -1951,9 +2216,13 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         return tab?.Trim().ToLowerInvariant() switch
         {
             "gear" => "gear",
-            "skills" => "skills",
-            "skills & gems" => "skills",
-            "passives" => "passives",
+            "mybuild" => "mybuild",
+            "my build" => "mybuild",
+            "build" => "mybuild",
+            "skills" => "mybuild",
+            "skills & gems" => "mybuild",
+            "skills and gems" => "mybuild",
+            "passives" => "mybuild",
             "loadout" => "loadout",
             "guides" => "guides",
             "build guide" => "guides",
@@ -2001,6 +2270,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     private void NotifyTabFlags()
     {
         OnPropertyChanged(nameof(IsGearTabActive));
+        OnPropertyChanged(nameof(IsMyBuildTabActive));
         OnPropertyChanged(nameof(IsSkillsTabActive));
         OnPropertyChanged(nameof(IsPassivesTabActive));
         OnPropertyChanged(nameof(IsLoadoutTabActive));

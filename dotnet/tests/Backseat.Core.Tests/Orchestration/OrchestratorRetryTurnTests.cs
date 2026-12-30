@@ -87,7 +87,7 @@ public sealed class OrchestratorRetryTurnTests
             Assert.Single(stagedClipsBefore);
             Assert.Equal(stagedClip, stagedClipsBefore[0].ItemText);
 
-            cfg.Llm.Provider = "omp";
+            cfg.Llm.Provider = "pi";
             cfg.Llm.Model = "opencode-go/deepseek-v4.1-flash";
             cfg.Llm.Effort = "high";
             await h.Orch.ReloadLlmConfigurationAsync();
@@ -130,7 +130,7 @@ public sealed class OrchestratorRetryTurnTests
             Assert.Equal("Useless, right?", snapshot.Turns[1].Question);
             Assert.Equal("Hello there. Next sentence.", snapshot.Turns[1].Answer);
             Assert.Equal(cfg.Llm.Model, snapshot.Turns[1].Model);
-            Assert.Equal("omp", snapshot.Engine.LlmProvider);
+            Assert.Equal("pi", snapshot.Engine.LlmProvider);
             Assert.Equal(1, snapshot.TurnCount);
 
             Assert.Equal(2, memory.Turns.Count);

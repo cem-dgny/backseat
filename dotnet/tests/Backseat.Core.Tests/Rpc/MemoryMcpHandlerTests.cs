@@ -285,7 +285,7 @@ public sealed class MemoryMcpHandlerTests
     }
 
     [Fact]
-    public async Task Tools_list_exposes_all_ten_typed_tools_and_schemas()
+    public async Task Tools_list_exposes_all_eleven_typed_tools_and_schemas()
     {
         var memory = new StubMemoryService();
         memory.Sessions["s1"] = "poe2";
@@ -297,7 +297,7 @@ public sealed class MemoryMcpHandlerTests
         Assert.Equal(2, response["id"]!.GetValue<int>());
         JsonObject result = Assert.IsType<JsonObject>(response["result"]);
         JsonArray tools = Assert.IsType<JsonArray>(result["tools"]);
-        Assert.Equal(10, tools.Count);
+        Assert.Equal(11, tools.Count);
 
         string[] expectedNames =
         [
@@ -311,6 +311,7 @@ public sealed class MemoryMcpHandlerTests
             MemoryMcpHandler.SessionCompactTool,
             MemoryMcpHandler.SoulUpdateTool,
             MemoryMcpHandler.SoulUndoTool,
+            MemoryMcpHandler.MutateSkillSupportTool,
         ];
         Assert.Equal(
             expectedNames,
@@ -390,6 +391,16 @@ public sealed class MemoryMcpHandlerTests
         Assert.Equal(
             ["no_spoilers", "light_hints", "full_info"],
             StringArray(Property(soulUpdateSchema, "spoiler_guard")["enum"]));
+
+        JsonObject supportSchema = byName[MemoryMcpHandler.MutateSkillSupportTool];
+        Assert.Equal(["action", "support"], RequiredNames(supportSchema));
+        Assert.Equal(
+            ["add", "remove", "swap"],
+            StringArray(Property(supportSchema, "action")["enum"]));
+        Assert.Equal("string", Property(supportSchema, "support")["type"]!.GetValue<string>());
+        Assert.Equal("string", Property(supportSchema, "skill")["type"]!.GetValue<string>());
+        Assert.Equal("string", Property(supportSchema, "replacement")["type"]!.GetValue<string>());
+        Assert.Equal("boolean", Property(supportSchema, "dry_run")["type"]!.GetValue<string>());
         Assert.Equal("array", Property(soulUpdateSchema, "add_focus_areas")["type"]!.GetValue<string>());
         Assert.Equal("array", Property(soulUpdateSchema, "remove_focus_areas")["type"]!.GetValue<string>());
         Assert.Equal("string", Property(soulUpdateSchema, "add_custom_instruction")["type"]!.GetValue<string>());

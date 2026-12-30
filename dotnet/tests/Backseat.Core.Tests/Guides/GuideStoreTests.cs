@@ -24,7 +24,7 @@ public sealed class GuideStoreTests
         Assert.Equal(guide.Id, state.ActiveGuideId);
         Assert.Matches("^[a-z0-9][a-z0-9_-]{0,63}$", guide.Id);
         Assert.Equal("[1.0] ED Contagion Lich League Starter", guide.Name);
-        Assert.Equal("profiles/poe2.md", guide.Source);
+        Assert.Equal("Saved in this profile", guide.Source);
         Assert.Equal(1234.5, guide.UpdatedAt);
         Assert.Equal(Encoding.UTF8.GetByteCount(GuideTestSupport.Poe2Prompt), guide.SizeBytes);
         Assert.True(guide.IsActive);
@@ -38,7 +38,7 @@ public sealed class GuideStoreTests
         JsonElement entry = Assert.Single(index.RootElement.GetProperty("guides").EnumerateArray());
         Assert.Equal(guide.Id, entry.GetProperty("id").GetString());
         Assert.Equal(guide.Name, entry.GetProperty("name").GetString());
-        Assert.Equal("profiles/poe2.md", entry.GetProperty("source").GetString());
+        Assert.Equal("Saved in this profile", entry.GetProperty("source").GetString());
         Assert.Equal(1234.5, entry.GetProperty("updated_at").GetDouble());
         Assert.Equal(guide.Id + ".md", entry.GetProperty("filename").GetString());
     }
@@ -371,7 +371,7 @@ public sealed class GuideStoreTests
                 ],
             });
 
-        Assert.Equal("a.md, b.txt", updated.Guide!.Source);
+        Assert.Equal("Imported file", updated.Guide!.Source);
         Assert.Contains("Part A", updated.Content, StringComparison.Ordinal);
         Assert.Contains("Part B", updated.Content, StringComparison.Ordinal);
     }
@@ -552,7 +552,7 @@ public sealed class GuideStoreTests
             });
 
         Assert.Equal("ED Contagion Lich", created.Guide!.Name);
-        Assert.Equal("ed-lich.build", created.Guide.Source);
+        Assert.Equal("Imported file", created.Guide.Source);
         string content = created.Content;
         Assert.Contains("## Active Build: ED Contagion Lich", content, StringComparison.Ordinal);
         Assert.Contains("### Skill & Support Progression", content, StringComparison.Ordinal);
@@ -623,7 +623,7 @@ public sealed class GuideStoreTests
             content.IndexOf("Part One Text", StringComparison.Ordinal)
             < content.IndexOf("Part Two Text", StringComparison.Ordinal));
         Assert.Contains("## Voice & Response Style", content, StringComparison.Ordinal);
-        Assert.Equal("part1.md, part2.txt", created.Guide!.Source);
+        Assert.Equal("Imported file", created.Guide!.Source);
     }
 
     [Fact]
@@ -650,7 +650,7 @@ public sealed class GuideStoreTests
     }
 
     [Fact]
-    public async Task Default_base_headers_match_python_byte_lengths()
+    public async Task Default_base_headers_match_companion_templates()
     {
         using (var temp = new TempDirectory())
         {
@@ -663,7 +663,7 @@ public sealed class GuideStoreTests
                 new GuideWritePayload { Content = "Body" });
 
             Assert.StartsWith(
-                "# Path of Exile 2 Copilot Profile\n\n## Voice & Response Style",
+                "# Path of Exile 2 Companion Profile\n\n## Voice & Response Style",
                 created.Content,
                 StringComparison.Ordinal);
             Assert.Equal(
@@ -682,7 +682,7 @@ public sealed class GuideStoreTests
                 new GuideWritePayload { Content = "Body" });
 
             Assert.StartsWith(
-                "# General Gaming Copilot Profile\n\n## Voice & Response Style",
+                "# General Gaming Companion Profile\n\n## Voice & Response Style",
                 created.Content,
                 StringComparison.Ordinal);
             Assert.Equal(
@@ -706,8 +706,8 @@ public sealed class GuideStoreTests
                 new GuideWritePayload { Content = "Body" });
 
             Assert.StartsWith(
-                "# Diablo IV Copilot Profile\n\n## Voice & Response Style\n"
-                + "You are a concise, knowledgeable voice gaming copilot for Diablo IV.",
+                "# Diablo IV Companion Profile\n\n## Voice & Response Style\n"
+                + "You are a concise, knowledgeable voice gaming companion for Diablo IV.",
                 created.Content,
                 StringComparison.Ordinal);
             Assert.EndsWith(
@@ -1011,5 +1011,50 @@ public sealed class GuideStoreTests
         Assert.DoesNotContain("Seeded bullet", guideText, StringComparison.Ordinal);
         Assert.Contains("Body line", guideText, StringComparison.Ordinal);
         Assert.Equal(prompt, File.ReadAllText(Path.Combine(temp.Root, "profiles", "poe2.md")));
+    }
+
+    [Fact]
+    public void Friendly_source_labels_scrub_paths_and_map_known_sources()
+    {
+        Assert.Equal("Saved in this profile", GuideStore.FriendlySourceLabel("profiles/poe2.md"));
+        Assert.Equal("Saved in this profile", GuideStore.FriendlySourceLabel(@"C:\Users\player\profiles\poe2.md"));
+        Assert.Equal("Imported file", GuideStore.FriendlySourceLabel(@"C:\Users\player\Desktop\Spark Guide.md"));
+        Assert.Equal("Imported file", GuideStore.FriendlySourceLabel("Spark Guide.md"));
+        Assert.Equal("Imported from pobb.in", GuideStore.FriendlySourceLabel("https://pobb.in/abc123"));
+        Assert.Equal("Imported from link", GuideStore.FriendlySourceLabel("https://mobalytics.gg/builds/example"));
+        Assert.Equal("Build guide", GuideStore.FriendlySourceLabel(""));
+        Assert.Equal("Build guide", GuideStore.FriendlySourceLabel(null));
+        Assert.Equal("paste", GuideStore.FriendlySourceLabel("paste"));
+    }
+
+    [Fact]
+    public void List_scrubs_legacy_raw_source_paths_from_existing_index()
+    {
+        using var temp = new TempDirectory();
+        temp.WriteFile("profiles/poe2.md", GuideTestSupport.GeneralPrompt);
+        string guideDir = Path.Combine(temp.Root, "profiles", "guides", "poe2");
+        Directory.CreateDirectory(guideDir);
+        temp.WriteFile("profiles/guides/poe2/legacy.md", "## Act 1\n### Gear\n- Wand\n");
+        temp.WriteFile("profiles/guides/poe2/index.json", """
+        {
+          "active_id": "legacy",
+          "guides": [
+            {
+              "id": "legacy",
+              "name": "Legacy",
+              "source": "C:\\Users\\player\\Desktop\\Spark Guide.md",
+              "updated_at": 42,
+              "filename": "legacy.md"
+            }
+          ]
+        }
+        """);
+        GuideStore store = GuideTestSupport.CreateStore(temp);
+
+        GuideSummary guide = Assert.Single(store.List("poe2"));
+
+        Assert.Equal("Imported file", guide.Source);
+        Assert.DoesNotContain(".md", guide.Source, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Users", guide.Source, StringComparison.OrdinalIgnoreCase);
     }
 }

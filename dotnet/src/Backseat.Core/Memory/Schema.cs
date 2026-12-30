@@ -44,6 +44,7 @@ public static class MemSchema
         "skills.set",
         "skills.upsert",
         "skills.remove",
+        "skills.support_mutate",
         "passives.set",
         "passives.add",
         "passives.remove",
@@ -461,6 +462,7 @@ public static class MemSchema
             "skills.set" => ValidateSkillsSetOrUpsert(op, path, "skills.set", partial: false),
             "skills.upsert" => ValidateSkillsSetOrUpsert(op, path, "skills.upsert", partial: true),
             "skills.remove" => ValidateSkillsRemove(op, path),
+            "skills.support_mutate" => ValidateSkillSupportMutate(op, path),
             "passives.set" => ValidatePassiveFields(op, path, allowPoints: true),
             "passives.add" => ValidatePassiveFields(op, path, allowPoints: false),
             "passives.remove" => ValidatePassiveFields(op, path, allowPoints: false),
@@ -696,6 +698,7 @@ public static class MemSchema
             new HashSet<string>(StringComparer.Ordinal)
             {
                 "name", "kind", "level", "supports", "weapon_set", "source",
+                "confidence", "updated_at_utc", "deviation_reason", "note", "intent_origin",
             },
             path);
         if (!item.ContainsKey("name"))
@@ -705,7 +708,7 @@ public static class MemSchema
 
         var result = new JsonObject
         {
-            ["name"] = Normalization.NormalizeDisplay(item["name"], $"{path}.name", maxLen: 80),
+            ["name"] = NormalizeProvenanceDisplay(item["name"], $"{path}.name", maxLen: 80),
         };
 
         if (partial)
@@ -754,12 +757,13 @@ public static class MemSchema
                 {
                     throw Normalization.ValidationError(
                         $"{path}.source",
-                        "must be screenshot, clipboard, voice, ui, or import");
+                        "must be screenshot, clipboard, voice, ui, import, chat, manual, or pob2");
                 }
 
                 result["source"] = source;
             }
 
+            CopyOptionalSkillProvenance(item, result, path);
             return result;
         }
 
@@ -812,13 +816,91 @@ public static class MemSchema
             {
                 throw Normalization.ValidationError(
                     $"{path}.source",
-                    "must be screenshot, clipboard, voice, ui, or import");
+                    "must be screenshot, clipboard, voice, ui, import, chat, manual, or pob2");
             }
 
             result["source"] = source;
         }
 
+        CopyOptionalSkillProvenance(item, result, path);
         return result;
+    }
+
+    private static void CopyOptionalSkillProvenance(JsonObject item, JsonObject result, string path)
+    {
+        if (item.ContainsKey("confidence"))
+        {
+            string raw = RequireString(item, "confidence", $"{path}.confidence");
+            BuildProvenance.FromConfidenceWireOrThrow(raw);
+            result["confidence"] = BuildProvenance.ToWire(BuildProvenance.ParseConfidence(raw));
+        }
+
+        if (item.ContainsKey("updated_at_utc"))
+        {
+            string raw = RequireString(item, "updated_at_utc", $"{path}.updated_at_utc");
+            if (BuildProvenance.ParseTimestamp(raw) is null)
+            {
+                throw Normalization.ValidationError($"{path}.updated_at_utc", "must be an ISO-8601 timestamp");
+            }
+
+            result["updated_at_utc"] = raw;
+        }
+
+        if (item.ContainsKey("deviation_reason"))
+        {
+            JsonNode? node = item["deviation_reason"];
+            if (node is null || node.GetValueKind() == JsonValueKind.Null)
+            {
+                result["deviation_reason"] = null;
+            }
+            else
+            {
+                string normalized = NormalizeProvenanceDisplay(
+                    node,
+                    $"{path}.deviation_reason",
+                    maxLen: 280);
+                result["deviation_reason"] = normalized.Length == 0 ? null : normalized;
+            }
+        }
+
+        if (item.ContainsKey("note"))
+        {
+            JsonNode? node = item["note"];
+            if (node is null || node.GetValueKind() == JsonValueKind.Null)
+            {
+                result["note"] = null;
+            }
+            else
+            {
+                string normalized = NormalizeProvenanceDisplay(node, $"{path}.note", maxLen: 280);
+                result["note"] = normalized.Length == 0 ? null : normalized;
+            }
+        }
+
+        if (item.ContainsKey("intent_origin"))
+        {
+            string raw = RequireString(item, "intent_origin", $"{path}.intent_origin");
+            IntentOrigin parsed = BuildProvenance.FromIntentOriginWireOrThrow(raw);
+            result["intent_origin"] = BuildProvenance.ToWire(parsed);
+        }
+    }
+
+    private static string NormalizeProvenanceDisplay(JsonNode? value, string path, int maxLen)
+    {
+        string normalized = Normalization.NormalizeDisplay(
+            value,
+            path,
+            minLen: 1,
+            maxLen: maxLen,
+            allowEmpty: true);
+        if (normalized.Length > 0
+            && (BuildProvenance.ContainsPromptInjection(normalized)
+                || MemoryGuardrails.ContainsReservedPromptTag(normalized)))
+        {
+            throw Normalization.ValidationError(path, "must not contain prompt-injection text");
+        }
+
+        return normalized;
     }
 
     private static JsonArray ValidateSupports(JsonNode? supportsNode, string path)
@@ -841,7 +923,7 @@ public static class MemSchema
         var names = new List<string>(supportsArray.Count);
         for (int index = 0; index < supportsArray.Count; index++)
         {
-            names.Add(Normalization.NormalizeDisplay(
+            names.Add(NormalizeProvenanceDisplay(
                 supportsArray[index],
                 $"{path}[{index}]",
                 maxLen: 80));
@@ -896,7 +978,7 @@ public static class MemSchema
             return false;
         }
 
-        if (text is "screenshot" or "clipboard" or "voice" or "ui" or "import")
+        if (text is "screenshot" or "clipboard" or "voice" or "ui" or "import" or "chat" or "manual" or "pob2")
         {
             source = text;
             return true;
@@ -935,11 +1017,141 @@ public static class MemSchema
         };
     }
 
+    private static JsonObject ValidateSkillSupportMutate(JsonObject op, string path)
+    {
+        CheckKeys(
+            op,
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "op", "action", "skill", "support", "replacement", "reason",
+                "confidence", "source", "intent_origin", "note",
+            },
+            path);
+        string actionRaw = RequireString(op, "action", $"{path}.action");
+        if (!SkillSupportMutations.TryParseKind(actionRaw, out SkillSupportMutationKind kind))
+        {
+            throw Normalization.ValidationError($"{path}.action", "must be add, remove, or swap");
+        }
+
+        if (!op.ContainsKey("support"))
+        {
+            throw Normalization.ValidationError($"{path}.support", "is required");
+        }
+
+        string support = NormalizeProvenanceDisplay(op["support"], $"{path}.support", maxLen: 80);
+        var result = new JsonObject
+        {
+            ["op"] = SkillSupportMutations.OpName,
+            ["action"] = SkillSupportMutations.KindToWire(kind),
+            ["support"] = support,
+        };
+
+        if (op.TryGetPropertyValue("skill", out JsonNode? skillNode) && skillNode is not null)
+        {
+            string skill = NormalizeProvenanceDisplay(skillNode, $"{path}.skill", maxLen: 80);
+            if (skill.Length > 0)
+            {
+                result["skill"] = skill;
+            }
+        }
+
+        if (kind == SkillSupportMutationKind.Swap)
+        {
+            if (!op.TryGetPropertyValue("replacement", out JsonNode? replacementNode) || replacementNode is null)
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.replacement",
+                    "is required when action is swap");
+            }
+
+            result["replacement"] = NormalizeProvenanceDisplay(
+                replacementNode,
+                $"{path}.replacement",
+                maxLen: 80);
+        }
+        else if (op.TryGetPropertyValue("replacement", out JsonNode? unusedReplacement)
+                 && unusedReplacement is not null)
+        {
+            _ = NormalizeProvenanceDisplay(unusedReplacement, $"{path}.replacement", maxLen: 80);
+        }
+
+        string reason = "";
+        if (op.TryGetPropertyValue("reason", out JsonNode? reasonNode) && reasonNode is not null)
+        {
+            reason = NormalizeProvenanceDisplay(
+                reasonNode,
+                $"{path}.reason",
+                maxLen: 280);
+            if (reason.Length > 0)
+            {
+                result["reason"] = reason;
+            }
+        }
+
+        if (op.TryGetPropertyValue("note", out JsonNode? noteNode) && noteNode is not null)
+        {
+            string note = NormalizeProvenanceDisplay(
+                noteNode,
+                $"{path}.note",
+                maxLen: 280);
+            if (note.Length > 0)
+            {
+                result["note"] = note;
+            }
+        }
+
+        string confidenceRaw = "confirmed";
+        if (op.TryGetPropertyValue("confidence", out JsonNode? confidenceNode) && confidenceNode is not null)
+        {
+            confidenceRaw = RequireString(op, "confidence", $"{path}.confidence");
+            if (!BuildProvenance.TryParseConfidence(confidenceRaw, out _))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.confidence",
+                    "must be confirmed, observed, or unsure");
+            }
+        }
+
+        result["confidence"] = BuildProvenance.ToWire(BuildProvenance.ParseConfidence(confidenceRaw));
+
+        string sourceRaw = BuildProvenance.SourceChat;
+        if (op.TryGetPropertyValue("source", out JsonNode? sourceNode) && sourceNode is not null)
+        {
+            string candidate = RequireString(op, "source", $"{path}.source");
+            if (!TryGetSource(JsonValue.Create(candidate), out string? source))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.source",
+                    "must be screenshot, clipboard, voice, ui, import, chat, manual, or pob2");
+            }
+
+            sourceRaw = source ?? BuildProvenance.SourceChat;
+        }
+
+        result["source"] = sourceRaw;
+
+        if (op.TryGetPropertyValue("intent_origin", out JsonNode? intentNode) && intentNode is not null)
+        {
+            string raw = RequireString(op, "intent_origin", $"{path}.intent_origin");
+            if (!BuildProvenance.TryParseIntentOrigin(raw, out IntentOrigin intent))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.intent_origin",
+                    "must be explicit_player, inferred, or unspecified");
+            }
+
+            result["intent_origin"] = BuildProvenance.ToWire(intent);
+        }
+
+        return result;
+    }
+
     private static JsonObject ValidatePassiveFields(JsonObject op, string path, bool allowPoints)
     {
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
-            "op", "keystones", "notables", "ascendancy",
+            "op", "keystones", "notables", "ascendancy", "confidence", "source",
+            "updated_at_utc", "deviation_reason", "note", "intent_origin",
         };
         if (allowPoints)
         {
@@ -991,6 +1203,55 @@ public static class MemSchema
             }
         }
 
+        if (op.ContainsKey("confidence"))
+        {
+            present = true;
+            string raw = RequireString(op, "confidence", $"{path}.confidence");
+            if (!BuildProvenance.TryParseConfidence(raw, out _))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.confidence",
+                    "must be confirmed, observed, or unsure");
+            }
+
+            result["confidence"] = BuildProvenance.ToWire(BuildProvenance.ParseConfidence(raw));
+        }
+
+        if (op.ContainsKey("source"))
+        {
+            present = true;
+            string raw = RequireString(op, "source", $"{path}.source");
+            if (!TryGetSource(JsonValue.Create(raw), out string? source))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.source",
+                    "must be screenshot, clipboard, voice, ui, import, chat, manual, or pob2");
+            }
+
+            result["source"] = source;
+        }
+
+        if (op.ContainsKey("updated_at_utc"))
+        {
+            present = true;
+            string raw = RequireString(op, "updated_at_utc", $"{path}.updated_at_utc");
+            if (BuildProvenance.ParseTimestamp(raw) is null)
+            {
+                throw Normalization.ValidationError($"{path}.updated_at_utc", "must be an ISO-8601 timestamp");
+            }
+
+            result["updated_at_utc"] = raw;
+        }
+
+        if (op.ContainsKey("deviation_reason")
+            || op.ContainsKey("note")
+            || op.ContainsKey("intent_origin"))
+        {
+            present = true;
+        }
+
+        CopyOptionalSectionProvenance(op, result, path);
+
         if (!present)
         {
             throw Normalization.ValidationError(path, "requires at least one passive field");
@@ -1029,14 +1290,18 @@ public static class MemSchema
             {
                 CheckKeys(
                     item,
-                    new HashSet<string>(StringComparer.Ordinal) { "name", "weapon_set" },
+                    new HashSet<string>(StringComparer.Ordinal)
+                    {
+                        "name", "weapon_set", "confidence", "source",
+                        "updated_at_utc", "deviation_reason", "note", "intent_origin",
+                    },
                     itemPath);
                 if (!item.ContainsKey("name"))
                 {
                     throw Normalization.ValidationError($"{itemPath}.name", "is required");
                 }
 
-                name = Normalization.NormalizeDisplay(
+                name = NormalizeProvenanceDisplay(
                     item["name"],
                     $"{itemPath}.name",
                     maxLen: 80);
@@ -1044,6 +1309,15 @@ public static class MemSchema
                 {
                     weaponSetNode = ValidateWeaponSet(setNode, $"{itemPath}.weapon_set");
                 }
+
+                var coercedNode = new JsonObject
+                {
+                    ["name"] = name,
+                    ["weapon_set"] = weaponSetNode,
+                };
+                CopyOptionalPassiveProvenance(item, coercedNode, itemPath);
+                nodes.Add(coercedNode);
+                continue;
             }
             else
             {
@@ -1067,6 +1341,137 @@ public static class MemSchema
         }
 
         return deduped;
+    }
+
+    private static void CopyOptionalPassiveProvenance(JsonObject item, JsonObject node, string path)
+    {
+        if (item.ContainsKey("confidence"))
+        {
+            string raw = RequireString(item, "confidence", $"{path}.confidence");
+            if (!BuildProvenance.TryParseConfidence(raw, out _))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.confidence",
+                    "must be confirmed, observed, or unsure");
+            }
+
+            node["confidence"] = BuildProvenance.ToWire(BuildProvenance.ParseConfidence(raw));
+        }
+
+        if (item.ContainsKey("source"))
+        {
+            string raw = RequireString(item, "source", $"{path}.source");
+            if (!TryGetSource(JsonValue.Create(raw), out string? source))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.source",
+                    "must be screenshot, clipboard, voice, ui, import, chat, manual, or pob2");
+            }
+
+            node["source"] = source;
+        }
+
+        if (item.ContainsKey("updated_at_utc"))
+        {
+            string raw = RequireString(item, "updated_at_utc", $"{path}.updated_at_utc");
+            if (BuildProvenance.ParseTimestamp(raw) is null)
+            {
+                throw Normalization.ValidationError($"{path}.updated_at_utc", "must be an ISO-8601 timestamp");
+            }
+
+            node["updated_at_utc"] = raw;
+        }
+
+        if (item.ContainsKey("deviation_reason"))
+        {
+            JsonNode? nodeValue = item["deviation_reason"];
+            if (nodeValue is null || (nodeValue is JsonValue value && value.GetValueKind() == JsonValueKind.Null))
+            {
+                node["deviation_reason"] = null;
+            }
+            else
+            {
+                string reason = NormalizeProvenanceDisplay(
+                    nodeValue,
+                    $"{path}.deviation_reason",
+                    maxLen: 280);
+                if (reason.Length > 0)
+                {
+                    node["deviation_reason"] = reason;
+                }
+            }
+        }
+
+        if (item.ContainsKey("note"))
+        {
+            JsonNode? nodeValue = item["note"];
+            if (nodeValue is null || (nodeValue is JsonValue value && value.GetValueKind() == JsonValueKind.Null))
+            {
+                node["note"] = null;
+            }
+            else
+            {
+                string note = NormalizeProvenanceDisplay(nodeValue, $"{path}.note", maxLen: 280);
+                if (note.Length > 0)
+                {
+                    node["note"] = note;
+                }
+            }
+        }
+
+        if (item.ContainsKey("intent_origin"))
+        {
+            string raw = RequireString(item, "intent_origin", $"{path}.intent_origin");
+            if (!BuildProvenance.TryParseIntentOrigin(raw, out IntentOrigin intent))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.intent_origin",
+                    "must be explicit_player, inferred, or unspecified");
+            }
+
+            node["intent_origin"] = BuildProvenance.ToWire(intent);
+        }
+    }
+
+    private static void CopyOptionalSectionProvenance(JsonObject source, JsonObject target, string path)
+    {
+        if (source.ContainsKey("deviation_reason"))
+        {
+            JsonNode? node = source["deviation_reason"];
+            if (node is null || (node is JsonValue value && value.GetValueKind() == JsonValueKind.Null))
+            {
+                target["deviation_reason"] = null;
+            }
+            else
+            {
+                string reason = NormalizeProvenanceDisplay(
+                    node,
+                    $"{path}.deviation_reason",
+                    maxLen: 280);
+                target["deviation_reason"] = reason.Length == 0 ? null : reason;
+            }
+        }
+
+        if (source.ContainsKey("note"))
+        {
+            JsonNode? node = source["note"];
+            if (node is null || (node is JsonValue value && value.GetValueKind() == JsonValueKind.Null))
+            {
+                target["note"] = null;
+            }
+            else
+            {
+                string note = NormalizeProvenanceDisplay(node, $"{path}.note", maxLen: 280);
+                target["note"] = note.Length == 0 ? null : note;
+            }
+        }
+
+        if (source.ContainsKey("intent_origin"))
+        {
+            string raw = RequireString(source, "intent_origin", $"{path}.intent_origin");
+            IntentOrigin intent = BuildProvenance.FromIntentOriginWireOrThrow(raw);
+            target["intent_origin"] = BuildProvenance.ToWire(intent);
+        }
     }
 
     private static JsonObject ValidateCharacterSet(JsonObject op, string path, string schemaKey)
@@ -1105,18 +1510,34 @@ public static class MemSchema
             return result;
         }
 
-        CheckKeys(op, new HashSet<string>(StringComparer.Ordinal) { "op", "name", "summary" }, path);
-        if (op.ContainsKey("name"))
+        CheckKeys(
+            op,
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "op", "name", "class", "ascendancy", "level", "league", "summary",
+            },
+            path);
+        foreach ((string fieldName, int maxLen) in new[]
+                 {
+                     ("name", 80),
+                     ("class", 80),
+                     ("ascendancy", 80),
+                     ("league", 80),
+                     ("summary", 280),
+                 })
         {
-            result["name"] = Normalization.NormalizeDisplay(op["name"], $"{path}.name", maxLen: 80);
+            if (op.ContainsKey(fieldName))
+            {
+                result[fieldName] = Normalization.NormalizeDisplay(
+                    op[fieldName],
+                    $"{path}.{fieldName}",
+                    maxLen: maxLen);
+            }
         }
 
-        if (op.ContainsKey("summary"))
+        if (op.ContainsKey("level"))
         {
-            result["summary"] = Normalization.NormalizeDisplay(
-                op["summary"],
-                $"{path}.summary",
-                maxLen: 280);
+            result["level"] = RequireInt(op["level"], $"{path}.level", minValue: 1, maxValue: 100);
         }
 
         if (result.Count == 1)
@@ -1152,7 +1573,11 @@ public static class MemSchema
 
             CheckKeys(
                 entry,
-                new HashSet<string>(StringComparer.Ordinal) { "label", "value" },
+                new HashSet<string>(StringComparer.Ordinal)
+                {
+                    "label", "value", "confidence", "source", "updated_at_utc",
+                    "deviation_reason", "note", "intent_origin",
+                },
                 entryPath);
             if (!entry.ContainsKey("label"))
             {
@@ -1164,11 +1589,26 @@ public static class MemSchema
                 throw Normalization.ValidationError($"{entryPath}.value", "is required");
             }
 
-            cleaned.Add(new JsonObject
+            var cleanedEntry = new JsonObject
             {
                 ["label"] = Normalization.NormalizeDisplay(entry["label"], $"{entryPath}.label", maxLen: 80),
                 ["value"] = Normalization.NormalizeDisplay(entry["value"], $"{entryPath}.value", maxLen: 280),
-            });
+            };
+            if (entry.TryGetPropertyValue("source", out JsonNode? sourceNode) && sourceNode is not null)
+            {
+                string raw = RequireString(entry, "source", $"{entryPath}.source");
+                if (!TryGetSource(JsonValue.Create(raw), out string? source))
+                {
+                    throw Normalization.ValidationError(
+                        $"{entryPath}.source",
+                        "must be screenshot, clipboard, voice, ui, import, chat, manual, or pob2");
+                }
+
+                cleanedEntry["source"] = source;
+            }
+
+            CopyOptionalSkillProvenance(entry, cleanedEntry, entryPath);
+            cleaned.Add(cleanedEntry);
         }
 
         List<JsonObject> deduped = JsonHelpers.DedupeOrdered(
@@ -1384,17 +1824,121 @@ public static class MemSchema
 
     private static JsonObject ValidateTextAdd(JsonObject op, string path)
     {
-        CheckKeys(op, new HashSet<string>(StringComparer.Ordinal) { "op", "text" }, path);
+        string opName = GetStringOr(op, "op", "");
+        bool isNote = string.Equals(opName, "notes.add", StringComparison.Ordinal);
+        var allowed = new HashSet<string>(StringComparer.Ordinal) { "op", "text", "id" };
+        if (isNote)
+        {
+            allowed.Add("kind");
+            allowed.Add("confidence");
+            allowed.Add("source");
+            allowed.Add("updated_at_utc");
+            allowed.Add("intent_origin");
+            allowed.Add("deviation_reason");
+        }
+
+        CheckKeys(op, allowed, path);
         if (!op.ContainsKey("text"))
         {
             throw Normalization.ValidationError($"{path}.text", "is required");
         }
 
-        return new JsonObject
+        var result = new JsonObject
         {
             ["op"] = op["op"]!.DeepClone(),
             ["text"] = Normalization.NormalizeDisplay(op["text"], $"{path}.text", maxLen: 280),
         };
+        if (op.TryGetPropertyValue("id", out JsonNode? idNode) && idNode is not null)
+        {
+            result["id"] = Normalization.NormalizeDisplay(idNode, $"{path}.id", maxLen: 80);
+        }
+
+        if (!isNote)
+        {
+            return result;
+        }
+
+        if (op.TryGetPropertyValue("kind", out JsonNode? kindNode) && kindNode is not null)
+        {
+            string kindRaw = RequireString(op, "kind", $"{path}.kind");
+            string kind = NormalizeNoteKind(kindRaw, $"{path}.kind");
+            result["kind"] = kind;
+        }
+
+        if (op.TryGetPropertyValue("confidence", out JsonNode? confidenceNode) && confidenceNode is not null)
+        {
+            string raw = RequireString(op, "confidence", $"{path}.confidence");
+            if (!BuildProvenance.TryParseConfidence(raw, out _))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.confidence",
+                    "must be confirmed, observed, or unsure");
+            }
+
+            result["confidence"] = BuildProvenance.ToWire(BuildProvenance.ParseConfidence(raw));
+        }
+
+        if (op.TryGetPropertyValue("source", out JsonNode? sourceNode) && sourceNode is not null)
+        {
+            string raw = RequireString(op, "source", $"{path}.source");
+            if (!TryGetSource(JsonValue.Create(raw), out string? source))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.source",
+                    "must be screenshot, clipboard, voice, ui, import, chat, manual, or pob2");
+            }
+
+            result["source"] = source;
+        }
+
+        if (op.TryGetPropertyValue("updated_at_utc", out JsonNode? utcNode) && utcNode is not null)
+        {
+            string raw = RequireString(op, "updated_at_utc", $"{path}.updated_at_utc");
+            if (BuildProvenance.ParseTimestamp(raw) is null)
+            {
+                throw Normalization.ValidationError($"{path}.updated_at_utc", "must be an ISO-8601 timestamp");
+            }
+
+            result["updated_at_utc"] = raw;
+        }
+
+        if (op.TryGetPropertyValue("intent_origin", out JsonNode? intentNode) && intentNode is not null)
+        {
+            string raw = RequireString(op, "intent_origin", $"{path}.intent_origin");
+            if (!BuildProvenance.TryParseIntentOrigin(raw, out IntentOrigin intent))
+            {
+                throw Normalization.ValidationError(
+                    $"{path}.intent_origin",
+                    "must be explicit_player, inferred, or unspecified");
+            }
+
+            result["intent_origin"] = BuildProvenance.ToWire(intent);
+        }
+
+        if (op.TryGetPropertyValue("deviation_reason", out JsonNode? deviationNode) && deviationNode is not null)
+        {
+            string reason = NormalizeProvenanceDisplay(
+                deviationNode,
+                $"{path}.deviation_reason",
+                maxLen: 280);
+            if (reason.Length > 0)
+            {
+                result["deviation_reason"] = reason;
+            }
+        }
+
+        return result;
+    }
+
+    private static string NormalizeNoteKind(string raw, string path)
+    {
+        string normalized = Normalization.NormalizeText(raw).ToLowerInvariant();
+        if (normalized is "note" or "preference" or "deviation")
+        {
+            return normalized;
+        }
+
+        throw Normalization.ValidationError(path, "must be note, preference, or deviation");
     }
 
     private static JsonObject ValidateTargetOp(JsonObject op, string path)
@@ -1608,15 +2152,16 @@ public static class MemSchema
             "skills.set" => ApplySkillsSet(state, op, now, source),
             "skills.upsert" => ApplySkillsUpsert(state, op, now, source),
             "skills.remove" => ApplySkillsRemove(state, op),
+            "skills.support_mutate" => SkillSupportMutations.ApplyToState(state, op, now),
             "passives.set" or "passives.add" or "passives.remove" =>
                 ApplyPassives(state, op, name, now, source),
-            "character.set" => ApplyCharacterSet(state, op),
-            "loadout.upsert" => ApplyLoadoutUpsert(state, op),
+            "character.set" => ApplyCharacterSet(state, op, now, source),
+            "loadout.upsert" => ApplyLoadoutUpsert(state, op, now, source),
             "loadout.remove" => ApplyLoadoutRemove(state, op),
             "goals.add" => ApplyGoalAdd(state, op, now, idGenerator),
             "goals.done" => ApplyGoalDone(state, op),
             "goals.remove" => ApplyGoalRemove(state, op),
-            "notes.add" => ApplyNoteAdd(state, op, now, idGenerator),
+            "notes.add" => ApplyNoteAdd(state, op, now, idGenerator, source),
             "notes.remove" => ApplyNoteRemove(state, op),
             "player_profile.set" => ApplyPlayerProfileSet(state, op),
             "player_profile.clear" => ApplyPlayerProfileClear(state),
@@ -1683,7 +2228,17 @@ public static class MemSchema
     private static List<OpChange> ApplySkillsSet(JsonObject state, JsonObject op, string now, string source)
     {
         JsonArray old = GetArrayOrEmpty(state, "skills");
+        var oldByName = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (JsonNode? oldNode in old)
+        {
+            if (oldNode is JsonObject oldSkill)
+            {
+                oldByName[Normalization.NormalizeKey(GetStringOr(oldSkill, "name", ""))] = oldSkill;
+            }
+        }
+
         var newSkills = new List<JsonObject>();
+        var explicitUtcFlags = new List<bool>();
         foreach (JsonNode? node in EnumerateArray(op["skills"]))
         {
             if (node is not JsonObject skill)
@@ -1708,13 +2263,41 @@ public static class MemSchema
             created["source"] = skill.TryGetPropertyValue("source", out JsonNode? sourceNode)
                 ? sourceNode?.DeepClone()
                 : JsonValue.Create(source);
-            created["updated_at"] = now;
+            string effectiveSource = created["source"] is JsonValue createdSourceValue
+                && createdSourceValue.TryGetValue<string>(out string? createdSourceText)
+                && !string.IsNullOrWhiteSpace(createdSourceText)
+                ? createdSourceText
+                : source;
+            ApplyExplicitSkillProvenance(skill, created);
+            FinalizeSkillProvenance(skill, created, effectiveSource, now, stampTimestamp: false);
+            bool explicitUtc = skill.TryGetPropertyValue("updated_at_utc", out JsonNode? utcNode)
+                && !IsJsonNull(utcNode);
+            string createdKey = Normalization.NormalizeKey(GetStringOr(created, "name", ""));
+            if (!explicitUtc
+                && oldByName.TryGetValue(createdKey, out JsonObject? oldSkill)
+                && oldSkill.TryGetPropertyValue("updated_at_utc", out JsonNode? oldUtc)
+                && !IsJsonNull(oldUtc))
+            {
+                created["updated_at_utc"] = oldUtc!.DeepClone();
+            }
+
+            explicitUtcFlags.Add(explicitUtc);
             newSkills.Add(created);
         }
 
         if (SkillsEqual(old, newSkills))
         {
             return [];
+        }
+
+        for (int index = 0; index < newSkills.Count; index++)
+        {
+            JsonObject created = newSkills[index];
+            created["updated_at"] = now;
+            if (!explicitUtcFlags[index])
+            {
+                created["updated_at_utc"] = now;
+            }
         }
 
         state["skills"] = ToJsonArray(newSkills);
@@ -1785,9 +2368,16 @@ public static class MemSchema
                         : source;
                 }
 
-                candidate["updated_at"] = now;
+                string effectiveSource = candidate["source"] is JsonValue sourceValue
+                    && sourceValue.TryGetValue<string>(out string? sourceText)
+                    && !string.IsNullOrWhiteSpace(sourceText)
+                    ? sourceText
+                    : source;
+                ApplyExplicitSkillProvenance(incoming, candidate);
+                NormalizeIncomingSkillProvenance(incoming, candidate, effectiveSource);
                 if (!SkillContentEqual(existing, candidate))
                 {
+                    FinalizeSkillProvenance(incoming, candidate, effectiveSource, now, stampTimestamp: true);
                     changedNames.Add(GetStringOr(candidate, "name", ""));
                     byKey[key] = candidate;
                 }
@@ -1813,7 +2403,13 @@ public static class MemSchema
                 created["source"] = incoming.TryGetPropertyValue("source", out JsonNode? sourceNode)
                     ? sourceNode?.DeepClone()
                     : JsonValue.Create(source);
-                created["updated_at"] = now;
+                string createdSource = created["source"] is JsonValue createdSourceValue
+                    && createdSourceValue.TryGetValue<string>(out string? createdSourceText)
+                    && !string.IsNullOrWhiteSpace(createdSourceText)
+                    ? createdSourceText
+                    : source;
+                ApplyExplicitSkillProvenance(incoming, created);
+                FinalizeSkillProvenance(incoming, created, createdSource, now, stampTimestamp: true);
                 changedNames.Add(GetStringOr(created, "name", ""));
                 keyOrder.Add(key);
                 byKey[key] = created;
@@ -1834,6 +2430,102 @@ public static class MemSchema
         state["skills"] = result;
         return [new OpChange("skills", $"Updated skills -> {string.Join(", ", changedNames)}")];
     }
+
+    private static void ApplyExplicitSkillProvenance(JsonObject sourceSkill, JsonObject targetSkill)
+    {
+        foreach (string key in new[]
+                 {
+                     "confidence", "updated_at_utc", "deviation_reason", "note", "intent_origin",
+                 })
+        {
+            if (!sourceSkill.TryGetPropertyValue(key, out JsonNode? value))
+            {
+                continue;
+            }
+
+            if (IsJsonNull(value))
+            {
+                targetSkill.Remove(key);
+            }
+            else
+            {
+                targetSkill[key] = value!.DeepClone();
+            }
+        }
+    }
+
+    private static void FinalizeSkillProvenance(
+        JsonObject sourceSkill,
+        JsonObject targetSkill,
+        string effectiveSource,
+        string now,
+        bool stampTimestamp)
+    {
+        NormalizeIncomingSkillProvenance(sourceSkill, targetSkill, effectiveSource);
+        FactConfidence confidence = BuildProvenance.ReadConfidence(targetSkill);
+        if (!targetSkill.ContainsKey("confidence"))
+        {
+            confidence = BuildProvenance.DefaultConfidenceForSource(effectiveSource);
+            targetSkill["confidence"] = BuildProvenance.ToWire(confidence);
+        }
+
+        if (stampTimestamp)
+        {
+            bool explicitUtc = sourceSkill.TryGetPropertyValue("updated_at_utc", out JsonNode? utcNode)
+                && !IsJsonNull(utcNode);
+            targetSkill["updated_at"] = now;
+            if (!explicitUtc)
+            {
+                targetSkill["updated_at_utc"] = now;
+            }
+        }
+    }
+
+    private static void NormalizeIncomingSkillProvenance(
+        JsonObject sourceSkill,
+        JsonObject targetSkill,
+        string effectiveSource)
+    {
+        bool incomingHasReason = sourceSkill.ContainsKey("deviation_reason");
+        bool incomingHasIntent = sourceSkill.ContainsKey("intent_origin");
+        FactConfidence confidence = targetSkill.ContainsKey("confidence")
+            ? BuildProvenance.ReadConfidence(targetSkill)
+            : BuildProvenance.DefaultConfidenceForSource(effectiveSource);
+        if (incomingHasReason)
+        {
+            string reason = BuildProvenance.ReadDeviationReason(targetSkill);
+            if (reason.Length > 0)
+            {
+                if (!incomingHasIntent)
+                {
+                    targetSkill[BuildProvenance.IntentOriginKey] = BuildProvenance.ToWire(
+                        BuildProvenance.ResolveIntentOrigin(
+                            IntentOrigin.Unspecified,
+                            reason,
+                            confidence));
+                }
+            }
+            else if (!incomingHasIntent)
+            {
+                BuildProvenance.RemoveDeviationMetadata(targetSkill);
+            }
+        }
+        else
+        {
+            string reason = BuildProvenance.ReadDeviationReason(targetSkill);
+            if (reason.Length > 0 && !targetSkill.ContainsKey(BuildProvenance.IntentOriginKey))
+            {
+                targetSkill[BuildProvenance.IntentOriginKey] = BuildProvenance.ToWire(
+                    BuildProvenance.ResolveIntentOrigin(
+                        IntentOrigin.Unspecified,
+                        reason,
+                        confidence));
+            }
+        }
+    }
+
+    private static bool IsJsonNull(JsonNode? node) =>
+        node is null || (node is JsonValue value && value.GetValueKind() == JsonValueKind.Null);
 
     private static List<OpChange> ApplySkillsRemove(JsonObject state, JsonObject op)
     {
@@ -2024,13 +2716,80 @@ public static class MemSchema
             }
         }
 
+        bool explicitUpdatedAtUtc = op.TryGetPropertyValue("updated_at_utc", out JsonNode? explicitUtcNode)
+            && !IsJsonNull(explicitUtcNode);
+        bool incomingHasReason = op.ContainsKey("deviation_reason");
+        bool incomingHasIntent = op.ContainsKey("intent_origin");
+        foreach (string key in ProvenanceFieldNames)
+        {
+            if (!op.TryGetPropertyValue(key, out JsonNode? opValue))
+            {
+                continue;
+            }
+
+            if (IsJsonNull(opValue))
+            {
+                passives.Remove(key);
+            }
+            else
+            {
+                passives[key] = opValue!.DeepClone();
+            }
+        }
+
+        string effectiveSource = passives.TryGetPropertyValue("source", out JsonNode? opSource)
+            && JsonHelpers.TryGetString(opSource, out string? opSourceText)
+            && !string.IsNullOrWhiteSpace(opSourceText)
+            ? opSourceText
+            : source;
+        FactConfidence confidence = passives.ContainsKey("confidence")
+            ? BuildProvenance.ReadConfidence(passives)
+            : BuildProvenance.DefaultConfidenceForSource(effectiveSource);
+        string deviationReason = BuildProvenance.ReadDeviationReason(passives);
+        if (incomingHasReason)
+        {
+            if (deviationReason.Length > 0)
+            {
+                if (!incomingHasIntent)
+                {
+                    passives[BuildProvenance.IntentOriginKey] = BuildProvenance.ToWire(
+                        BuildProvenance.ResolveIntentOrigin(
+                            IntentOrigin.Unspecified,
+                            deviationReason,
+                            confidence));
+                }
+            }
+            else if (!incomingHasIntent)
+            {
+                BuildProvenance.RemoveDeviationMetadata(passives);
+            }
+        }
+        else if (deviationReason.Length > 0 && !passives.ContainsKey(BuildProvenance.IntentOriginKey))
+        {
+            passives[BuildProvenance.IntentOriginKey] = BuildProvenance.ToWire(
+                BuildProvenance.ResolveIntentOrigin(
+                    IntentOrigin.Unspecified,
+                    deviationReason,
+                    confidence));
+        }
+
         if (string.Equals(PassiveContentSignature(passives), oldContent, StringComparison.Ordinal))
         {
             return [];
         }
 
-        passives["source"] = source;
+        if (!passives.ContainsKey("confidence"))
+        {
+            passives["confidence"] = BuildProvenance.ToWire(confidence);
+        }
+
+        passives["source"] = effectiveSource;
         passives["updated_at"] = now;
+        if (!explicitUpdatedAtUtc)
+        {
+            passives["updated_at_utc"] = now;
+        }
+
         state["passives"] = passives;
 
         string label;
@@ -2058,7 +2817,11 @@ public static class MemSchema
         return [new OpChange("passives", label)];
     }
 
-    private static List<OpChange> ApplyCharacterSet(JsonObject state, JsonObject op)
+    private static List<OpChange> ApplyCharacterSet(
+        JsonObject state,
+        JsonObject op,
+        string now,
+        string source)
     {
         JsonObject character = state.TryGetPropertyValue("character", out JsonNode? characterNode)
             && characterNode is JsonObject existing
@@ -2087,6 +2850,9 @@ public static class MemSchema
             return [];
         }
 
+        character["source"] = source;
+        character["confidence"] = BuildProvenance.ToWire(BuildProvenance.DefaultConfidenceForSource(source));
+        character["updated_at_utc"] = now;
         state["character"] = character;
         return
         [
@@ -2096,7 +2862,11 @@ public static class MemSchema
         ];
     }
 
-    private static List<OpChange> ApplyLoadoutUpsert(JsonObject state, JsonObject op)
+    private static List<OpChange> ApplyLoadoutUpsert(
+        JsonObject state,
+        JsonObject op,
+        string now,
+        string source)
     {
         JsonArray old = GetArrayOrEmpty(state, "loadout");
         var byKey = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
@@ -2126,12 +2896,93 @@ public static class MemSchema
             }
 
             string key = Normalization.NormalizeKey(GetStringOr(entry, "label", ""));
-            JsonObject cloned = (JsonObject)entry.DeepClone();
-            bool changed = !byKey.TryGetValue(key, out JsonObject? existing)
-                || !JsonHelpers.JsonEquals(existing, cloned);
+            bool existed = byKey.TryGetValue(key, out JsonObject? existing);
+            var candidate = existed && existing is not null
+                ? (JsonObject)existing.DeepClone()
+                : new JsonObject();
+            candidate["label"] = entry["label"]?.DeepClone();
+            candidate["value"] = entry["value"]?.DeepClone();
+            bool incomingHasReason = entry.ContainsKey("deviation_reason");
+            bool incomingHasIntent = entry.ContainsKey("intent_origin");
+            foreach (string field in new[]
+                     {
+                         "confidence", "source", "updated_at_utc",
+                         "deviation_reason", "note", "intent_origin",
+                     })
+            {
+                if (!entry.TryGetPropertyValue(field, out JsonNode? value))
+                {
+                    continue;
+                }
+
+                if (IsJsonNull(value))
+                {
+                    candidate.Remove(field);
+                }
+                else
+                {
+                    candidate[field] = value!.DeepClone();
+                }
+            }
+
+            string effectiveSource = candidate.TryGetPropertyValue("source", out JsonNode? sourceNode)
+                && JsonHelpers.TryGetString(sourceNode, out string? sourceText)
+                && !string.IsNullOrWhiteSpace(sourceText)
+                ? sourceText
+                : source;
+            FactConfidence confidence = candidate.ContainsKey("confidence")
+                ? BuildProvenance.ReadConfidence(candidate)
+                : BuildProvenance.DefaultConfidenceForSource(effectiveSource);
+            string deviationReason = BuildProvenance.ReadDeviationReason(candidate);
+            if (incomingHasReason)
+            {
+                if (deviationReason.Length > 0)
+                {
+                    if (!incomingHasIntent)
+                    {
+                        candidate[BuildProvenance.IntentOriginKey] = BuildProvenance.ToWire(
+                            BuildProvenance.ResolveIntentOrigin(
+                                IntentOrigin.Unspecified,
+                                deviationReason,
+                                confidence));
+                    }
+                }
+                else if (!incomingHasIntent)
+                {
+                    BuildProvenance.RemoveDeviationMetadata(candidate);
+                }
+            }
+            else if (deviationReason.Length > 0
+                     && !candidate.ContainsKey(BuildProvenance.IntentOriginKey))
+            {
+                candidate[BuildProvenance.IntentOriginKey] = BuildProvenance.ToWire(
+                    BuildProvenance.ResolveIntentOrigin(
+                        IntentOrigin.Unspecified,
+                        deviationReason,
+                        confidence));
+            }
+
+            bool changed = !existed || !JsonHelpers.JsonEquals(existing, candidate);
             if (!changed)
             {
                 continue;
+            }
+
+            if (!candidate.ContainsKey("source"))
+            {
+                candidate["source"] = source;
+            }
+
+            if (!candidate.ContainsKey("confidence"))
+            {
+                candidate["confidence"] = BuildProvenance.ToWire(
+                    BuildProvenance.DefaultConfidenceForSource(
+                        GetStringOr(candidate, "source", source)));
+            }
+
+            if (!candidate.ContainsKey("updated_at_utc"))
+            {
+                candidate["updated_at_utc"] = now;
             }
 
             changedLabels.Add(GetStringOr(entry, "label", ""));
@@ -2140,7 +2991,7 @@ public static class MemSchema
                 keyOrder.Add(key);
             }
 
-            byKey[key] = cloned;
+            byKey[key] = candidate;
         }
 
         if (changedLabels.Count == 0)
@@ -2214,7 +3065,24 @@ public static class MemSchema
         var existingIds = new HashSet<string>(
             goals.Select(goal => GetStringOr(goal, "id", "")),
             StringComparer.Ordinal);
-        string id = GenerateId("g", existingIds, idGenerator);
+        string explicitId = GetStringOr(op, "id", "").Trim();
+        string id;
+        if (explicitId.Length > 0)
+        {
+            if (!existingIds.Add(explicitId))
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    $"ops: goal id already exists: {explicitId}");
+            }
+
+            id = explicitId;
+        }
+        else
+        {
+            id = GenerateId("g", existingIds, idGenerator);
+        }
+
         var created = new JsonObject
         {
             ["id"] = id,
@@ -2276,7 +3144,8 @@ public static class MemSchema
         JsonObject state,
         JsonObject op,
         string now,
-        Func<string, IReadOnlySet<string>, string>? idGenerator)
+        Func<string, IReadOnlySet<string>, string>? idGenerator,
+        string defaultSource)
     {
         var notes = CloneObjectList(GetArrayOrEmpty(state, "notes"));
         string text = GetStringOr(op, "text", "");
@@ -2289,13 +3158,71 @@ public static class MemSchema
         var existingIds = new HashSet<string>(
             notes.Select(note => GetStringOr(note, "id", "")),
             StringComparer.Ordinal);
-        string id = GenerateId("n", existingIds, idGenerator);
+        string explicitId = GetStringOr(op, "id", "").Trim();
+        string id;
+        if (explicitId.Length > 0)
+        {
+            if (!existingIds.Add(explicitId))
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    $"ops: note id already exists: {explicitId}");
+            }
+
+            id = explicitId;
+        }
+        else
+        {
+            id = GenerateId("n", existingIds, idGenerator);
+        }
+
         var created = new JsonObject
         {
             ["id"] = id,
             ["text"] = text,
             ["created_at"] = now,
         };
+        string source = op.TryGetPropertyValue("source", out JsonNode? sourceNode)
+            && JsonHelpers.TryGetString(sourceNode, out string? sourceText)
+            && !string.IsNullOrWhiteSpace(sourceText)
+            ? sourceText
+            : defaultSource;
+        FactConfidence confidence = op.TryGetPropertyValue("confidence", out JsonNode? confidenceNode)
+            && JsonHelpers.TryGetString(confidenceNode, out string? confidenceText)
+            ? BuildProvenance.ParseConfidence(confidenceText)
+            : BuildProvenance.DefaultConfidenceForSource(source);
+        string kind = GetStringOr(op, "kind", "note");
+        if (kind.Length == 0)
+        {
+            kind = "note";
+        }
+
+        string deviationReason = BuildProvenance.ReadDeviationReason(op);
+        bool hasExplicitIntent = op.TryGetPropertyValue("intent_origin", out JsonNode? intentNode)
+            && intentNode is not null;
+        IntentOrigin intent = hasExplicitIntent
+            ? BuildProvenance.ReadIntentOrigin(op)
+            : BuildProvenance.ResolveIntentOrigin(IntentOrigin.Unspecified, deviationReason, confidence);
+        string updatedAtUtc = op.TryGetPropertyValue("updated_at_utc", out JsonNode? utcNode)
+            && JsonHelpers.TryGetString(utcNode, out string? utcText)
+            && !string.IsNullOrWhiteSpace(utcText)
+            ? utcText
+            : now;
+
+        created["kind"] = kind;
+        created["source"] = source;
+        created["confidence"] = BuildProvenance.ToWire(confidence);
+        created["updated_at_utc"] = updatedAtUtc;
+        if (deviationReason.Length > 0)
+        {
+            created[BuildProvenance.DeviationReasonKey] = JsonValue.Create(deviationReason);
+        }
+
+        if (hasExplicitIntent || intent != IntentOrigin.Unspecified)
+        {
+            created[BuildProvenance.IntentOriginKey] = BuildProvenance.ToWire(intent);
+        }
+
         notes.Add(created);
         state["notes"] = ToJsonArray(notes);
         return [new OpChange("notes", $"Added note -> {text}")];
@@ -2463,8 +3390,35 @@ public static class MemSchema
             && JsonHelpers.JsonEquals(GetFieldOrDefault(left, "kind", "active"), GetFieldOrDefault(right, "kind", "active"))
             && JsonHelpers.JsonEquals(GetFieldOrNull(left, "level"), GetFieldOrNull(right, "level"))
             && SupportsEqual(left, right)
-            && JsonHelpers.JsonEquals(GetFieldOrNull(left, "weapon_set"), GetFieldOrNull(right, "weapon_set"));
+            && JsonHelpers.JsonEquals(GetFieldOrNull(left, "weapon_set"), GetFieldOrNull(right, "weapon_set"))
+            && JsonHelpers.JsonEquals(GetFieldOrNull(left, "source"), GetFieldOrNull(right, "source"))
+            && ProvenanceFieldsEqual(left, right);
     }
+
+    private static bool ProvenanceFieldsEqual(JsonObject left, JsonObject right)
+    {
+        foreach (string key in ProvenanceFieldNames)
+        {
+            if (!JsonHelpers.JsonEquals(
+                    GetFieldOrNull(left, key),
+                    GetFieldOrNull(right, key)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static readonly string[] ProvenanceFieldNames =
+    [
+        "confidence",
+        "source",
+        "updated_at_utc",
+        "deviation_reason",
+        "note",
+        "intent_origin",
+    ];
 
     private static JsonNode? GetFieldOrNull(JsonObject obj, string key) =>
         obj.TryGetPropertyValue(key, out JsonNode? node) ? node : null;
@@ -2510,6 +3464,7 @@ public static class MemSchema
     private static string PassiveContentSignature(JsonObject passives)
     {
         var builder = new StringBuilder();
+        AppendProvenanceSignature(builder, passives);
         foreach (string fieldName in new[] { "keystones", "notables", "ascendancy" })
         {
             builder.Append(fieldName).Append('=');
@@ -2531,6 +3486,8 @@ public static class MemSchema
                         .Append('\u001F')
                         .Append(weaponSet?.ToJsonString() ?? "null")
                         .Append('\u001E');
+                    AppendProvenanceSignature(builder, mapping);
+                    builder.Append('\u001E');
                 }
             }
 
@@ -2544,17 +3501,41 @@ public static class MemSchema
         return builder.ToString();
     }
 
+    private static void AppendProvenanceSignature(StringBuilder builder, JsonObject obj)
+    {
+        foreach (string key in ProvenanceFieldNames)
+        {
+            builder.Append(key)
+                .Append('=')
+                .Append(GetFieldOrNull(obj, key)?.ToJsonString() ?? "null")
+                .Append('\u001F');
+        }
+    }
+
     private static JsonObject CoercePassiveNode(JsonNode? node)
     {
         if (node is JsonObject mapping)
         {
-            return new JsonObject
+            var coerced = new JsonObject
             {
                 ["name"] = GetStringOr(mapping, "name", ""),
                 ["weapon_set"] = mapping.TryGetPropertyValue("weapon_set", out JsonNode? weaponSet)
                     ? weaponSet?.DeepClone()
                     : null,
             };
+            foreach (string key in new[]
+                     {
+                         "confidence", "source", "updated_at_utc",
+                         "deviation_reason", "note", "intent_origin",
+                     })
+            {
+                if (mapping.TryGetPropertyValue(key, out JsonNode? value) && value is not null)
+                {
+                    coerced[key] = value.DeepClone();
+                }
+            }
+
+            return coerced;
         }
 
         return new JsonObject

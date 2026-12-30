@@ -111,7 +111,7 @@ public sealed class OnboardingStepsViewModelTests
         vm.ProviderSelected += (provider, model) => providerSelections.Add((provider, model));
         vm.ClearApiKeyRequested += (_, _) => clearRequests++;
 
-        // First skip AI setup and reach Personalize, then use Connect coach to return to the AI stage.
+        // First skip AI setup and reach Personalize, then use Connect AI provider to return to the AI stage.
         await vm.ContinueFromAiCommand.ExecuteAsync();
         vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
         vm.SkipGameStep();
@@ -152,7 +152,7 @@ public sealed class OnboardingStepsViewModelTests
         Assert.False(vm.IsAiStageCompleted);
         Assert.False(vm.CanPersonalizeSelectedGame);
         Assert.Equal("AI setup skipped", vm.PersonalizeHeading);
-        Assert.Equal("Connect a coach now or anytime in Settings > AI & Model.", vm.PersonalizeIntro);
+        Assert.Equal("Connect an AI provider now or anytime in Settings > AI & Model.", vm.PersonalizeIntro);
         Assert.DoesNotContain("gemini", vm.LaunchSummaryText, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Google Gemini", vm.LaunchSummaryText, StringComparison.OrdinalIgnoreCase);
         Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));

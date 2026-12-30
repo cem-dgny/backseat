@@ -1,5 +1,11 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
+using Backseat.Core.Config;
 using Backseat.Core.Contracts;
+using Backseat.Core.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -15,12 +21,16 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
 {
     public static readonly TimeSpan DefaultCacheTtl = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(10);
+    private const int LocalModelListMaxBytes = 4_000_000;
+    private const int DiscoveryCommandMaxOutputBytes = 4_000_000;
 
     private readonly LlmConfig? _config;
     private readonly ILogger _logger;
     private readonly IClock _clock;
     private readonly TimeSpan _cacheTtl;
     private readonly TimeSpan _commandTimeout;
+    private readonly ISecretStore? _secretStore;
+    private readonly HttpMessageHandler? _httpMessageHandler;
     private readonly Func<string, string?>? _resolveBinary;
     private readonly Func<
         IReadOnlyList<string>,
@@ -35,6 +45,8 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
     private readonly CancellationTokenSource _lifetime = new();
     private bool _disposed;
 
+    private static readonly HttpClient LocalHttpClient = CreateLocalHttpClient();
+
     public LlmModelDiscoveryService(
         LlmConfig? config = null,
         ILogger? logger = null,
@@ -48,11 +60,15 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
             TimeSpan,
             CancellationToken,
             Task<CliProcessCaptureResult>>? runProcess = null,
-        string? workingDirectory = null)
+        string? workingDirectory = null,
+        ISecretStore? secretStore = null,
+        HttpMessageHandler? httpMessageHandler = null)
     {
         _config = config;
         _logger = logger ?? NullLogger.Instance;
         _clock = clock ?? new SystemClock();
+        _secretStore = secretStore;
+        _httpMessageHandler = httpMessageHandler;
         _cacheTtl = cacheTtl ?? DefaultCacheTtl;
         _commandTimeout = commandTimeout ?? DefaultCommandTimeout;
         if (_cacheTtl <= TimeSpan.Zero)
@@ -68,7 +84,12 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
         _resolveBinary = resolveBinary;
         _runProcess = runProcess
             ?? ((command, workDir, timeout, ct) =>
-                CliProcessHost.RunCaptureAsync(command, workDir, timeout, ct));
+                CliProcessHost.RunCaptureAsync(
+                    command,
+                    workDir,
+                    timeout,
+                    ct,
+                    maxOutputBytes: DiscoveryCommandMaxOutputBytes));
         _workingDirectory = string.IsNullOrWhiteSpace(workingDirectory)
             ? Path.GetTempPath()
             : workingDirectory;
@@ -84,9 +105,10 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
             return null;
         }
 
+        string cacheKey = CacheKey(key);
         lock (_gate)
         {
-            if (!_cache.TryGetValue(key, out CacheEntry? entry))
+            if (!_cache.TryGetValue(cacheKey, out CacheEntry? entry))
             {
                 return null;
             }
@@ -142,11 +164,12 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
                 Error: "Model discovery service is disposed.");
         }
 
+        string cacheKey = CacheKey(key);
         Task<LlmModelDiscoverySnapshot> flight;
         lock (_gate)
         {
             if (!forceRefresh
-                && _cache.TryGetValue(key, out CacheEntry? entry)
+                && _cache.TryGetValue(cacheKey, out CacheEntry? entry)
                 && _clock.UtcNow - entry.FetchedAt < _cacheTtl)
             {
                 return new LlmModelDiscoverySnapshot(
@@ -158,9 +181,9 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
                     Error: null);
             }
 
-            if (!_inFlight.TryGetValue(key, out Task<LlmModelDiscoverySnapshot>? existing))
+            if (!_inFlight.TryGetValue(cacheKey, out Task<LlmModelDiscoverySnapshot>? existing))
             {
-                existing = StartFlight(key);
+                existing = StartFlight(key, cacheKey);
             }
 
             flight = existing;
@@ -189,33 +212,36 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
     }
 
     private static bool SupportsDiscovery(string providerKey)
-        => providerKey == LlmProviderCatalog.Agy || providerKey == LlmProviderCatalog.Omp;
+        => providerKey == LlmProviderCatalog.Agy
+            || providerKey == LlmProviderCatalog.Codex
+            || providerKey == LlmProviderCatalog.Pi
+            || providerKey == LlmProviderCatalog.Local;
 
-    private Task<LlmModelDiscoverySnapshot> StartFlight(string provider)
+    private Task<LlmModelDiscoverySnapshot> StartFlight(string provider, string cacheKey)
     {
         var completion = new TaskCompletionSource<LlmModelDiscoverySnapshot>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         Task<LlmModelDiscoverySnapshot> task = completion.Task;
-        _inFlight[provider] = task;
+        _inFlight[cacheKey] = task;
 
         _ = Task.Run(async () =>
         {
             LlmModelDiscoverySnapshot snapshot;
             try
             {
-                snapshot = await FetchAsync(provider).ConfigureAwait(false);
+                snapshot = await FetchAsync(provider, cacheKey).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                snapshot = Failure(provider, Compact(ex.Message, 240), ex);
+                snapshot = FailureCore(provider, cacheKey, Compact(ex.Message, 240), ex);
             }
 
             lock (_gate)
             {
-                if (_inFlight.TryGetValue(provider, out Task<LlmModelDiscoverySnapshot>? current)
+                if (_inFlight.TryGetValue(cacheKey, out Task<LlmModelDiscoverySnapshot>? current)
                     && ReferenceEquals(current, task))
                 {
-                    _inFlight.Remove(provider);
+                    _inFlight.Remove(cacheKey);
                 }
             }
 
@@ -226,17 +252,22 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
         return task;
     }
 
-    private async Task<LlmModelDiscoverySnapshot> FetchAsync(string provider)
+    private async Task<LlmModelDiscoverySnapshot> FetchAsync(string provider, string cacheKey)
     {
         if (Volatile.Read(ref _disposed))
         {
-            return Failure(provider, "Model discovery service is disposed.");
+            return FailureCore(provider, cacheKey, "Model discovery service is disposed.");
+        }
+
+        if (provider == LlmProviderCatalog.Local)
+        {
+            return await FetchLocalAsync(provider, cacheKey).ConfigureAwait(false);
         }
 
         string binary = ResolveBinary(provider);
         if (binary.Length == 0)
         {
-            return Failure(provider, $"Provider CLI '{provider}' was not found on PATH.");
+            return FailureCore(provider, cacheKey, $"Provider CLI '{provider}' was not found on PATH.");
         }
 
         IReadOnlyList<string> command = BuildCommand(provider, binary);
@@ -251,22 +282,23 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
         }
         catch (OperationCanceledException)
         {
-            return Failure(provider, "Model discovery was canceled.");
+            return FailureCore(provider, cacheKey, "Model discovery was canceled.");
         }
         catch (Exception ex)
         {
-            return Failure(provider, Compact(ex.Message, 240), ex);
+            return FailureCore(provider, cacheKey, Compact(ex.Message, 240), ex);
         }
 
         if (capture.Canceled)
         {
-            return Failure(provider, "Model discovery was canceled.");
+            return FailureCore(provider, cacheKey, "Model discovery was canceled.");
         }
 
         if (capture.TimedOut)
         {
-            return Failure(
+            return FailureCore(
                 provider,
+                cacheKey,
                 $"Model discovery for '{provider}' timed out after {_commandTimeout.TotalSeconds:0.#}s.");
         }
 
@@ -276,30 +308,187 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
             string message = stderr.Length > 0
                 ? $"'{provider} models' exited with code {capture.ExitCode}: {stderr}"
                 : $"'{provider} models' exited with code {capture.ExitCode}.";
-            return Failure(provider, message);
+            return FailureCore(provider, cacheKey, message);
         }
 
         IReadOnlyList<DiscoveredLlmModel> models;
         try
         {
-            models = provider == LlmProviderCatalog.Agy
-                ? ParseAgyModels(capture.StandardOutput)
-                : ParseOmpModels(capture.StandardOutput);
+            models = provider switch
+            {
+                LlmProviderCatalog.Agy => ParseAgyModels(capture.StandardOutput),
+                LlmProviderCatalog.Codex => ParseCodexModels(capture.StandardOutput),
+                _ => ParsePiModels(capture.StandardOutput),
+            };
         }
         catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException)
         {
-            return Failure(provider, $"Malformed model list from '{provider} models': {Compact(ex.Message, 200)}");
+            return FailureCore(
+                provider,
+                cacheKey,
+                $"Malformed model list from '{provider} models': {Compact(ex.Message, 200)}");
         }
 
         if (models.Count == 0)
         {
-            return Failure(provider, $"'{provider} models' returned no models.");
+            return FailureCore(provider, cacheKey, $"'{provider} models' returned no models.");
         }
 
+        return StoreSuccess(provider, cacheKey, models);
+    }
+
+    private async Task<LlmModelDiscoverySnapshot> FetchLocalAsync(string provider, string cacheKey)
+    {
+        string baseUrl;
+        try
+        {
+            string configured = ConfigValidator.ValidateLocalApiBaseUrlValue(_config?.ApiBaseUrl);
+            baseUrl = configured.Length > 0
+                ? configured
+                : LlmProviderCatalog.LocalDefaultBaseEndpoint;
+        }
+        catch (ConfigValidationException ex)
+        {
+            return FailureCore(provider, cacheKey, ex.Message);
+        }
+
+        baseUrl = baseUrl.TrimEnd('/');
+        string apiKey = string.Empty;
+        if (_secretStore is not null)
+        {
+            try
+            {
+                apiKey = (_secretStore.GetSecret(SecretKeys.ForLlmProvider(provider)) ?? string.Empty).Trim();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Could not read the stored optional Local LLM API key");
+            }
+        }
+
+        bool ownsClient = false;
+        HttpClient client;
+        if (_httpMessageHandler is not null)
+        {
+            client = new HttpClient(_httpMessageHandler, disposeHandler: false)
+            {
+                Timeout = Timeout.InfiniteTimeSpan,
+            };
+            ownsClient = true;
+        }
+        else
+        {
+            client = LocalHttpClient;
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        timeoutCts.CancelAfter(_commandTimeout);
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/models");
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (apiKey.Length > 0)
+            {
+                SecretRedactor.Shared.RegisterSecret(apiKey);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            }
+
+            using HttpResponseMessage response = await client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+            string body = await ReadBoundedBodyAsync(
+                    response,
+                    LocalModelListMaxBytes,
+                    timeoutCts.Token)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                int status = (int)response.StatusCode;
+                if (status is >= 300 and < 400)
+                {
+                    return FailureCore(
+                        provider,
+                        cacheKey,
+                        $"Local LLM server returned a redirect ({status}). Redirects are not allowed.");
+                }
+
+                string redactedBody = SecretRedactor.Shared.Redact(body ?? string.Empty);
+                string detail = Compact(redactedBody, 200);
+                string message = detail.Length > 0
+                    ? $"Local LLM server returned HTTP {status}: {detail}"
+                    : $"Local LLM server returned HTTP {status}.";
+                return FailureCore(provider, cacheKey, message);
+            }
+
+            IReadOnlyList<DiscoveredLlmModel> models;
+            try
+            {
+                models = OpenAiModelListParser.Parse(
+                    provider,
+                    body,
+                    includeTextOnly: true,
+                    SecretRedactor.Shared);
+            }
+            catch (HttpLlmException ex)
+            {
+                return FailureCore(provider, cacheKey, ex.Message);
+            }
+            catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException)
+            {
+                return FailureCore(
+                    provider,
+                    cacheKey,
+                    $"Malformed model list from '{provider} models': {Compact(ex.Message, 200)}");
+            }
+
+            if (models.Count == 0)
+            {
+                return FailureCore(provider, cacheKey, $"'{provider} models' returned no models.");
+            }
+
+            return StoreSuccess(provider, cacheKey, models);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return FailureCore(provider, cacheKey, "Model discovery was canceled.");
+        }
+        catch (OperationCanceledException)
+        {
+            return FailureCore(
+                provider,
+                cacheKey,
+                $"Model discovery for '{provider}' timed out after {_commandTimeout.TotalSeconds:0.#}s.");
+        }
+        catch (HttpRequestException ex)
+        {
+            return FailureCore(
+                provider,
+                cacheKey,
+                $"Couldn't reach Local LLM at {baseUrl}: {Compact(ex.Message, 160)}",
+                ex);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            return FailureCore(provider, cacheKey, Compact(ex.Message, 240), ex);
+        }
+        finally
+        {
+            if (ownsClient)
+            {
+                client.Dispose();
+            }
+        }
+    }
+
+    private LlmModelDiscoverySnapshot StoreSuccess(
+        string provider,
+        string cacheKey,
+        IReadOnlyList<DiscoveredLlmModel> models)
+    {
         DateTimeOffset fetchedAt = _clock.UtcNow;
         lock (_gate)
         {
-            _cache[provider] = new CacheEntry(models, fetchedAt);
+            _cache[cacheKey] = new CacheEntry(models, fetchedAt);
         }
 
         return new LlmModelDiscoverySnapshot(
@@ -311,6 +500,53 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
             Error: null);
     }
 
+    private string CacheKey(string provider)
+        => provider == LlmProviderCatalog.Local
+            ? $"{provider}\n{ResolveLocalBaseUrlForCache()}"
+            : provider;
+
+    private string ResolveLocalBaseUrlForCache()
+    {
+        string raw = _config?.ApiBaseUrl ?? string.Empty;
+        try
+        {
+            string configured = ConfigValidator.ValidateLocalApiBaseUrlValue(raw);
+            return (configured.Length > 0 ? configured : LlmProviderCatalog.LocalDefaultBaseEndpoint)
+                .TrimEnd('/');
+        }
+        catch (ConfigValidationException)
+        {
+            string trimmed = raw.Trim().TrimEnd('/');
+            return trimmed.Length > 0 ? trimmed : LlmProviderCatalog.LocalDefaultBaseEndpoint;
+        }
+    }
+
+    private static async Task<string> ReadBoundedBodyAsync(
+        HttpResponseMessage response,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        byte[] chunk = new byte[64 * 1024];
+        int total = 0;
+        while (total < maxBytes)
+        {
+            int read = await stream
+                .ReadAsync(chunk.AsMemory(0, Math.Min(chunk.Length, maxBytes - total)), ct)
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            buffer.Write(chunk, 0, read);
+            total += read;
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, checked((int)buffer.Length));
+    }
+
     private string ResolveBinary(string provider)
     {
         if (_resolveBinary is not null)
@@ -318,9 +554,12 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
             return (_resolveBinary(provider) ?? string.Empty).Trim();
         }
 
-        string resolved = provider == LlmProviderCatalog.Agy
-            ? AgyBinaryResolver.Resolve(_config?.AgyBinary ?? "agy")
-            : CliBinaryResolver.Resolve(provider);
+        string resolved = provider switch
+        {
+            LlmProviderCatalog.Agy => AgyBinaryResolver.Resolve(_config?.AgyBinary ?? "agy"),
+            LlmProviderCatalog.Codex => new CodexBinaryLocator().ResolvePreferredPath() ?? string.Empty,
+            _ => CliBinaryResolver.Resolve(provider),
+        };
         if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved))
         {
             return string.Empty;
@@ -332,7 +571,8 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
     private static IReadOnlyList<string> BuildCommand(string provider, string binary) => provider switch
     {
         LlmProviderCatalog.Agy => [binary, "models"],
-        LlmProviderCatalog.Omp => [binary, "models", "--json"],
+        LlmProviderCatalog.Codex => [binary, "debug", "models"],
+        LlmProviderCatalog.Pi => [binary, "--offline", "--list-models"],
         _ => throw new ArgumentOutOfRangeException(nameof(provider)),
     };
 
@@ -383,111 +623,236 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
         return models;
     }
 
-    private static IReadOnlyList<DiscoveredLlmModel> ParseOmpModels(string stdout)
+    internal static IReadOnlyList<DiscoveredLlmModel> ParsePiModels(string stdout)
     {
-        using JsonDocument doc = JsonDocument.Parse(stdout ?? string.Empty);
-        if (doc.RootElement.ValueKind != JsonValueKind.Object
-            || !doc.RootElement.TryGetProperty("models", out JsonElement array)
-            || array.ValueKind != JsonValueKind.Array)
-        {
-            throw new FormatException(
-                "Malformed omp models output: expected an object with a 'models' array.");
-        }
-
         var models = new List<DiscoveredLlmModel>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonElement item in array.EnumerateArray())
+        string normalized = (stdout ?? string.Empty)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n');
+        bool sawHeader = false;
+        bool sawNoModelsNotice = false;
+        int lineNumber = 0;
+        foreach (string rawLine in normalized.Split('\n'))
         {
-            if (item.ValueKind != JsonValueKind.Object)
+            lineNumber++;
+            string line = rawLine.Trim();
+            if (line.Length == 0)
             {
                 continue;
             }
 
-            string kind = GetString(item, "kind");
-            if (!string.Equals(kind, "chat", StringComparison.Ordinal))
+            if (IsPiInformationalLine(line))
+            {
+                sawNoModelsNotice = true;
+                continue;
+            }
+
+            string[] tokens = line.Split(
+                (char[]?)null,
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (tokens.Length == 0)
             {
                 continue;
             }
 
-            string provider = GetString(item, "provider");
-            string id = GetString(item, "selector");
-            string elementId = GetString(item, "id");
-            if (id.Length == 0 && provider.Length > 0 && elementId.Length > 0)
+            if (!sawHeader)
             {
-                id = $"{provider}/{elementId}";
-            }
-
-            if (id.Length == 0)
-            {
-                id = elementId;
-            }
-
-            if (id.Length == 0)
-            {
-                continue;
-            }
-
-            string label = GetString(item, "name");
-            if (label.Length == 0)
-            {
-                label = elementId.Length > 0 ? elementId : id;
-            }
-
-            long? contextWindow = null;
-            if (item.TryGetProperty("contextWindow", out JsonElement cw)
-                && cw.ValueKind == JsonValueKind.Number
-                && cw.TryGetInt64(out long parsedCw)
-                && parsedCw > 0)
-            {
-                contextWindow = parsedCw;
-            }
-
-            IReadOnlyList<string>? thinking = null;
-            if (item.TryGetProperty("thinking", out JsonElement thinkingElement)
-                && thinkingElement.ValueKind == JsonValueKind.Array)
-            {
-                var levels = new List<string>();
-                foreach (JsonElement level in thinkingElement.EnumerateArray())
+                if (IsPiTableHeader(tokens))
                 {
-                    if (level.ValueKind == JsonValueKind.String)
-                    {
-                        string text = (level.GetString() ?? string.Empty).Trim();
-                        if (text.Length > 0)
-                        {
-                            levels.Add(text);
-                        }
-                    }
+                    sawHeader = true;
+                    continue;
                 }
 
-                if (levels.Count > 0)
+                if (sawNoModelsNotice)
                 {
-                    thinking = levels;
+                    continue;
                 }
+
+                throw new FormatException(
+                    $"Malformed pi models output at line {lineNumber}: expected the 'provider model' table header.");
             }
 
+            if (tokens.Length < 2)
+            {
+                throw new FormatException(
+                    $"Malformed pi models output at line {lineNumber}: expected a 'provider model' table row.");
+            }
+
+            string provider = tokens[0].Trim();
+            string model = tokens[1].Trim();
+            if (provider.Length == 0 || model.Length == 0)
+            {
+                throw new FormatException(
+                    $"Malformed pi models output at line {lineNumber}: empty provider or model.");
+            }
+
+            string id = $"{provider}/{model}";
             if (!seen.Add(id))
             {
                 continue;
             }
 
-            models.Add(new DiscoveredLlmModel(
-                LlmProviderCatalog.Omp,
-                id,
-                label,
-                contextWindow,
-                thinking));
+            long? contextWindow = null;
+            if (tokens.Length > 2 && TryParseContextTokens(tokens[2], out long parsedContext))
+            {
+                contextWindow = parsedContext;
+            }
+
+            models.Add(new DiscoveredLlmModel(LlmProviderCatalog.Pi, id, id, contextWindow));
         }
 
         return models;
     }
 
-    private static string GetString(JsonElement element, string propertyName)
-        => element.TryGetProperty(propertyName, out JsonElement value)
-            && value.ValueKind == JsonValueKind.String
-            ? (value.GetString() ?? string.Empty).Trim()
-            : string.Empty;
+    internal static IReadOnlyList<DiscoveredLlmModel> ParseCodexModels(string stdout)
+    {
+        var models = new List<DiscoveredLlmModel>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string trimmed = (stdout ?? string.Empty).Trim().TrimStart('\uFEFF');
+        if (trimmed.Length == 0)
+        {
+            throw new FormatException("Malformed codex models output: expected JSON.");
+        }
 
-    private LlmModelDiscoverySnapshot Failure(string provider, string message, Exception? exception = null)
+        using JsonDocument document = JsonDocument.Parse(trimmed);
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("models", out JsonElement entries)
+            || entries.ValueKind != JsonValueKind.Array)
+        {
+            throw new FormatException(
+                "Malformed codex models output: expected an object with a 'models' array.");
+        }
+
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            string? visibility = ReadJsonString(entry, "visibility");
+            if (string.Equals(visibility, "hide", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string slug = (ReadJsonString(entry, "slug") ?? string.Empty).Trim();
+            if (slug.Length == 0 || !seen.Add(slug))
+            {
+                continue;
+            }
+
+            string label = (ReadJsonString(entry, "display_name") ?? string.Empty).Trim();
+            if (label.Length == 0)
+            {
+                label = slug;
+            }
+
+            models.Add(new DiscoveredLlmModel(
+                LlmProviderCatalog.Codex,
+                slug,
+                label,
+                ReadPositiveInt64(entry, "context_window")));
+        }
+
+        return models;
+    }
+
+    private static string? ReadJsonString(JsonElement element, string property)
+    {
+        if (element.TryGetProperty(property, out JsonElement value)
+            && value.ValueKind == JsonValueKind.String)
+        {
+            return value.GetString();
+        }
+
+        return null;
+    }
+
+    private static long? ReadPositiveInt64(JsonElement element, string property)
+    {
+        if (element.TryGetProperty(property, out JsonElement value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt64(out long number)
+            && number > 0)
+        {
+            return number;
+        }
+
+        return null;
+    }
+
+    private static bool IsPiTableHeader(string[] tokens)
+        => tokens.Length >= 2
+            && string.Equals(tokens[0], "provider", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(tokens[1], "model", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPiInformationalLine(string line)
+        => line.StartsWith("No models available", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("No models matching", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryParseContextTokens(string raw, out long tokens)
+    {
+        tokens = 0;
+        string text = (raw ?? string.Empty).Trim();
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        char suffix = char.ToUpperInvariant(text[^1]);
+        double multiplier = 1d;
+        string numberPart = text;
+        if (suffix is 'K' or 'M' or 'G')
+        {
+            multiplier = suffix switch
+            {
+                'K' => 1_000d,
+                'M' => 1_000_000d,
+                _ => 1_000_000_000d,
+            };
+            numberPart = text[..^1];
+        }
+
+        if (!double.TryParse(
+                numberPart,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out double value)
+            || !double.IsFinite(value)
+            || value <= 0)
+        {
+            return false;
+        }
+
+        double scaled = value * multiplier;
+        tokens = scaled >= long.MaxValue ? long.MaxValue : (long)Math.Round(scaled);
+        return tokens > 0;
+    }
+
+    private static HttpClient CreateLocalHttpClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        return new HttpClient(handler, disposeHandler: true)
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+    }
+
+    private LlmModelDiscoverySnapshot FailureCore(
+        string provider,
+        string cacheKey,
+        string message,
+        Exception? exception = null)
     {
         if (exception is null)
         {
@@ -507,7 +872,7 @@ public sealed class LlmModelDiscoveryService : ILlmModelDiscoveryService, IDispo
 
         lock (_gate)
         {
-            if (_cache.TryGetValue(provider, out CacheEntry? entry))
+            if (_cache.TryGetValue(cacheKey, out CacheEntry? entry))
             {
                 return new LlmModelDiscoverySnapshot(
                     provider,

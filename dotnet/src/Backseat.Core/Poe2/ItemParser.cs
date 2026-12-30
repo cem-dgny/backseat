@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Backseat.Core.Imaging;
+using Backseat.Core.Memory;
 
 namespace Backseat.Core.Poe2;
 
@@ -292,7 +293,10 @@ public static partial class ItemParser
         return cleaned;
     }
 
-    /// <summary>Return true when text could forge Backseat prompt block markers.</summary>
+    /// <summary>
+    /// Return true when text could forge Backseat prompt block markers or
+    /// contains a prompt-injection lure (including marker-free override lures).
+    /// </summary>
     public static bool HasReservedPromptMarkers(string? value)
     {
         if (string.IsNullOrEmpty(value))
@@ -300,7 +304,9 @@ public static partial class ItemParser
             return false;
         }
 
-        return PromptMarkerRegex().IsMatch(value) || value.Contains("```", StringComparison.Ordinal);
+        return PromptMarkerRegex().IsMatch(value)
+            || value.Contains("```", StringComparison.Ordinal)
+            || MemoryDefenseFilter.ContainsInjection(value);
     }
 
     /// <summary>Render a transcribed item as PoE2 clipboard-compatible text.</summary>

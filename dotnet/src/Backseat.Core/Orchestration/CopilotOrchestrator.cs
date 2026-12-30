@@ -1164,8 +1164,27 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         string context;
         try
         {
+            BuildSnapshotStaleness? staleness = null;
+            if (snapshot is not null && _clientLog is not null)
+            {
+                try
+                {
+                    Poe2LiveState liveState = _clientLog.Poll();
+                    int? pob2Level = snapshot.Build is { Level: > 0 } build
+                        ? build.Level
+                        : null;
+                    staleness = BuildSnapshotReconciler.EvaluateSnapshotStaleness(
+                        pob2Level,
+                        liveState.Level);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _logger.LogDebug(ex, "Could not read live level for PoB2 staleness");
+                }
+            }
+
             context = snapshot is not null
-                ? Pob2PromptFormatter.Format(snapshot, _clock.UtcNow)
+                ? Pob2PromptFormatter.Format(snapshot, _clock.UtcNow, staleness)
                 : Pob2PromptFormatter.FormatClearedNotice();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -1655,9 +1674,9 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 EmitError(new UiErrorInfo
                 {
                     Code = "llm_reload_failed",
-                    Title = "Could not switch Copilot model",
+                    Title = "Could not switch models",
                     Message = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message,
-                    Hint = "Check the selected provider CLI (agy, claude, codex, or omp) and its login, then retry or reset the session.",
+                    Hint = "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
                     Recoverable = true,
                 });
                 throw;
@@ -3440,7 +3459,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             IReadOnlyList<MemoryFactLine> facts;
             try
             {
-                facts = _memory.GetMemoryFacts(evt.ProfileKey);
+                facts = ObservationRefiner.RefineForPrompt(_memory.GetMemoryFacts(evt.ProfileKey));
             }
             catch (Exception ex)
             {
@@ -4842,6 +4861,11 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 }
             }
 
+            if (!token.IsCancellationRequested && !answered)
+            {
+                throw new InvalidOperationException("The model returned no visible response.");
+            }
+
             if (chunker is not null && !token.IsCancellationRequested)
             {
                 foreach (string sentence in chunker.Flush())
@@ -4987,7 +5011,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 EmitError(new UiErrorInfo
                 {
                     Code = "turn_failed",
-                    Title = "Copilot turn failed",
+                    Title = "Backseat could not respond",
                     Message = string.IsNullOrEmpty(ex.Message)
                         ? ex.GetType().Name
                         : ex.Message,

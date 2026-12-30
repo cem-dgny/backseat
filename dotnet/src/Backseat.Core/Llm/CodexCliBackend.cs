@@ -16,6 +16,19 @@ namespace Backseat.Core.Llm;
 public sealed class CodexCliBackend : ILlmBackend
 {
     private const double StaleShotAgeSeconds = 120.0;
+    private const string ModelUnavailableMessage =
+        "The configured Codex model is not available on this account. Pick another model in Settings -> AI & Model.";
+    private static readonly string[] ModelUnsupportedMarkers =
+    [
+        "not supported when using codex",
+        "model_not_found",
+        "unsupported model",
+        "unsupported_model",
+        "model is not supported",
+        "model not supported",
+        "model not found",
+        "model does not exist",
+    ];
 
     private readonly LlmConfig _cfg;
     private readonly ILogger _logger;
@@ -597,14 +610,81 @@ public sealed class CodexCliBackend : ILlmBackend
         ChannelWriter<string>? writer,
         CancellationToken ct)
     {
+        string? resumeThreadId = _threadId;
+        int previousTurnCount = TurnCount;
+        CodexTurnOutcome outcome = await ExecuteTurnAttemptAsync(
+            _cfg,
+            resumeThreadId,
+            promptText,
+            imagePaths,
+            includeSystemInstructions,
+            timeoutSeconds,
+            writer,
+            ct).ConfigureAwait(false);
+        if (outcome.Completed
+            || outcome.Canceled
+            || outcome.TimedOut
+            || !IsModelUnsupportedError(outcome.Error))
+        {
+            return outcome;
+        }
+
+        string configuredModel = (_cfg.Model ?? string.Empty).Trim();
+        if (configuredModel.Length == 0)
+        {
+            return outcome with { Error = ModelUnavailableMessage };
+        }
+
+        _logger.LogWarning(
+            "codex rejected configured model '{Model}'; retrying once with the account default model",
+            configuredModel);
+        CodexTurnOutcome retry = await ExecuteTurnAttemptAsync(
+            CopyConfigWithModel(_cfg, string.Empty),
+            resumeThreadId,
+            promptText,
+            imagePaths,
+            includeSystemInstructions,
+            timeoutSeconds,
+            writer,
+            ct).ConfigureAwait(false);
+        if (retry.Canceled)
+        {
+            return retry;
+        }
+
+        if (retry.Completed)
+        {
+            TurnCount = previousTurnCount;
+            if (_threadId is null && !string.IsNullOrEmpty(resumeThreadId))
+            {
+                _threadId = resumeThreadId;
+            }
+
+            return retry;
+        }
+
+        return retry with { Error = ModelUnavailableMessage };
+    }
+
+    private async Task<CodexTurnOutcome> ExecuteTurnAttemptAsync(
+        LlmConfig cfg,
+        string? resumeThreadId,
+        string promptText,
+        IReadOnlyList<string> imagePaths,
+        bool includeSystemInstructions,
+        double timeoutSeconds,
+        ChannelWriter<string>? writer,
+        CancellationToken ct)
+    {
         bool completed = false;
         bool canceled = false;
         bool timedOut = false;
         string? error = null;
+        string? streamedError = null;
         int toolCalls = 0;
         IReadOnlyDictionary<string, long>? usage = null;
         ContextUsageInfo? context = null;
-        string capturedThreadId = _threadId ?? string.Empty;
+        string capturedThreadId = resumeThreadId ?? string.Empty;
         var emittedByItem = new Dictionary<string, int>(StringComparer.Ordinal);
         var text = new StringBuilder();
         CodexProcessState? state = null;
@@ -617,10 +697,10 @@ public sealed class CodexCliBackend : ILlmBackend
             _resolvedBinary = resolved;
 
             List<string> command = CodexCliCommand.Build(
-                _cfg,
+                cfg,
                 promptText,
                 imagePaths,
-                _threadId,
+                resumeThreadId,
                 includeSystemInstructions,
                 _mcpEndpointUrl,
                 _mcpBearerToken,
@@ -719,7 +799,13 @@ public sealed class CodexCliBackend : ILlmBackend
                 {
                     await SettleStderrAsync(state).ConfigureAwait(false);
                     int exitCode = GetExitCode(state);
-                    error = WithStderr($"codex exited before turn.completed (exit {exitCode})");
+                    string exitMessage = $"codex exited before turn.completed (exit {exitCode})";
+                    if (!string.IsNullOrWhiteSpace(streamedError))
+                    {
+                        exitMessage += $": {streamedError}";
+                    }
+
+                    error = WithStderr(exitMessage);
                     break;
                 }
 
@@ -784,7 +870,7 @@ public sealed class CodexCliBackend : ILlmBackend
                             : null;
                         context = CliContextUsage.FromCodexTurnCompleted(
                             root,
-                            _cfg.Model ?? string.Empty);
+                            cfg.Model ?? string.Empty);
                         completed = true;
                         break;
                     }
@@ -813,6 +899,7 @@ public sealed class CodexCliBackend : ILlmBackend
                     if (type == "error")
                     {
                         string message = GetString(root, "message") ?? "codex error";
+                        streamedError = message;
                         _logger.LogWarning("codex reported error event: {Message}", message);
                         continue;
                     }
@@ -1228,6 +1315,44 @@ public sealed class CodexCliBackend : ILlmBackend
 
     private static string Truncate(string value, int maxLength)
         => value.Length <= maxLength ? value : value[..maxLength];
+
+    private static bool IsModelUnsupportedError(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return false;
+        }
+
+        foreach (string marker in ModelUnsupportedMarkers)
+        {
+            if (error.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static LlmConfig CopyConfigWithModel(LlmConfig source, string model) => new()
+    {
+        Backend = source.Backend,
+        Provider = source.Provider,
+        AgyBinary = source.AgyBinary,
+        Model = model,
+        Effort = source.Effort,
+        MaxTurns = source.MaxTurns,
+        IdleResetSeconds = source.IdleResetSeconds,
+        TurnTimeoutSeconds = source.TurnTimeoutSeconds,
+        AutoCompact = source.AutoCompact,
+        CompactAtTurns = source.CompactAtTurns,
+        CompactIdleSeconds = source.CompactIdleSeconds,
+        CompactTimeoutSeconds = source.CompactTimeoutSeconds,
+        CompactBargeWaitMs = source.CompactBargeWaitMs,
+        CompactPrewarm = source.CompactPrewarm,
+        GeminiSearchGrounding = source.GeminiSearchGrounding,
+        ApiBaseUrl = source.ApiBaseUrl,
+    };
 
     private static string DefaultWorkdir()
     {

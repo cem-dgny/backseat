@@ -1039,7 +1039,7 @@ public sealed class SettingsViewStaTests
                     .Single(combo => AutomationProperties.GetName(combo) == "Provider");
                 Assert.Equal("Value", providerCombo.SelectedValuePath);
                 Assert.Equal("Label", providerCombo.DisplayMemberPath);
-                Assert.Equal(7, providerCombo.Items.Count);
+                Assert.Equal(8, providerCombo.Items.Count);
                 Assert.Equal("agy", providerCombo.SelectedValue);
                 Assert.Equal("Choose your AI provider", providerCombo.ToolTip);
 

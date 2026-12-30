@@ -30,6 +30,72 @@ public sealed class GuideStore : IGuideService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    /// <summary>
+    /// Maps raw guide provenance (local paths, file names, links) to short player-facing labels.
+    /// </summary>
+    public static string FriendlySourceLabel(string? source)
+    {
+        string raw = (source ?? string.Empty).Trim();
+        if (raw.Length == 0)
+        {
+            return "Build guide";
+        }
+
+        if (raw.Contains("pobb.in", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Imported from pobb.in";
+        }
+
+        if (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Imported from link";
+        }
+
+        string normalized = raw.Replace('\\', '/');
+        if (normalized.Contains("profiles/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Saved in this profile";
+        }
+
+        if (LooksLikePathOrFileName(raw))
+        {
+            return "Imported file";
+        }
+
+        return raw;
+    }
+
+    private static bool LooksLikePathOrFileName(string value)
+    {
+        if (value.Contains('/') || value.Contains('\\') || value.Contains(':') || value.Contains(','))
+        {
+            return true;
+        }
+
+        int dot = value.LastIndexOf('.');
+        if (dot <= 0 || dot >= value.Length - 1)
+        {
+            return false;
+        }
+
+        string extension = value[(dot + 1)..];
+        if (extension.Length > 8)
+        {
+            return false;
+        }
+
+        foreach (char character in extension)
+        {
+            if (!char.IsLetterOrDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private readonly string _root;
     private readonly Func<string, GameProfile?> _profiles;
     private readonly IAtomicFileStore _fileStore;
@@ -135,9 +201,10 @@ public sealed class GuideStore : IGuideService
             : (imported.InferredName.Length > 0
                 ? imported.InferredName
                 : $"{profile.DisplayName} Guide");
-        string guideSource = payload.Source is not null
-            ? payload.Source.Trim()
-            : imported.InferredSource;
+        string guideSource = FriendlySourceLabel(
+            payload.Source is not null
+                ? payload.Source
+                : imported.InferredSource);
 
         string slug = UniqueSlug(guideDir, guideName, index);
         string guidePath = GuidePath.GuideFilePath(guideDir, slug);
@@ -226,7 +293,7 @@ public sealed class GuideStore : IGuideService
             entry.UpdatedAt = _clock.UnixSeconds;
             if (payload.Source is not null)
             {
-                entry.Source = payload.Source.Trim();
+                entry.Source = FriendlySourceLabel(payload.Source);
             }
             else if (payload.Files is not null)
             {
@@ -240,7 +307,7 @@ public sealed class GuideStore : IGuideService
                     }
                 }
 
-                entry.Source = string.Join(", ", fileNames);
+                entry.Source = FriendlySourceLabel(string.Join(", ", fileNames));
             }
 
             if (string.Equals(index.ActiveId, guideId, StringComparison.Ordinal))
@@ -251,7 +318,7 @@ public sealed class GuideStore : IGuideService
         }
         else if (payload.Source is not null)
         {
-            entry.Source = payload.Source.Trim();
+            entry.Source = FriendlySourceLabel(payload.Source);
         }
 
         if (nameProvided)
@@ -524,7 +591,7 @@ public sealed class GuideStore : IGuideService
                     }
 
                     string name = CoerceIndexString(Property(item, "name"), guideId);
-                    string source = CoerceIndexString(Property(item, "source"), "");
+                    string source = FriendlySourceLabel(CoerceIndexString(Property(item, "source"), ""));
                     double updatedAt = CoerceUpdatedAt(Property(item, "updated_at"));
                     index.Guides.Add(new GuideEntry
                     {
@@ -698,7 +765,7 @@ public sealed class GuideStore : IGuideService
         {
             Id = entry.Id,
             Name = entry.Name.Length > 0 ? entry.Name : entry.Id,
-            Source = entry.Source ?? "",
+            Source = FriendlySourceLabel(entry.Source),
             UpdatedAt = entry.UpdatedAt,
             SizeBytes = (int)Math.Min(sizeBytes, int.MaxValue),
             IsActive = string.Equals(entry.Id, activeId, StringComparison.Ordinal),
@@ -938,7 +1005,7 @@ public sealed class GuideStore : IGuideService
         {
             Id = slug,
             Name = name,
-            Source = RelativeSource(promptPath),
+            Source = FriendlySourceLabel(RelativeSource(promptPath)),
             UpdatedAt = _clock.UnixSeconds,
         };
         index.Guides.Add(entry);

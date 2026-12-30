@@ -101,11 +101,11 @@ public sealed class CliBinaryResolverTests
     public void Resolve_retries_with_expanded_variables_inside_path()
     {
         using var temp = new TempDirectory();
-        string expected = CreateStub(temp, "root/bin/omp.exe");
-        Dictionary<string, string?> environment = WindowsEnvironment(temp, path: @"%OMP_BIN_ROOT%\bin");
-        environment["OMP_BIN_ROOT"] = temp.Combine("root");
+        string expected = CreateStub(temp, "root/bin/pi.exe");
+        Dictionary<string, string?> environment = WindowsEnvironment(temp, path: @"%PI_BIN_ROOT%\bin");
+        environment["PI_BIN_ROOT"] = temp.Combine("root");
 
-        string resolved = CliBinaryResolver.Resolve("omp", null, environment, isWindows: true);
+        string resolved = CliBinaryResolver.Resolve("pi", null, environment, isWindows: true);
 
         Assert.Equal(Path.GetFullPath(expected), Path.GetFullPath(resolved), ignoreCase: true);
     }
@@ -135,10 +135,11 @@ public sealed class CliBinaryResolverTests
     [InlineData("claude", "home/.local/bin/claude.exe")]
     [InlineData("claude", "appdata/npm/claude.cmd")]
     [InlineData("claude", "local/Programs/Claude/claude.exe")]
-    [InlineData("omp", "local/omp/omp.exe")]
-    [InlineData("omp", "home/.local/bin/omp.exe")]
-    [InlineData("omp", "appdata/npm/omp.cmd")]
-    [InlineData("omp", "home/.bun/bin/omp.exe")]
+    [InlineData("pi", "appdata/npm/pi.cmd")]
+    [InlineData("pi", "local/pi/pi.exe")]
+    [InlineData("pi", "home/.local/bin/pi.exe")]
+    [InlineData("pi", "home/.bun/bin/pi.exe")]
+    [InlineData("pi", "local/Programs/pi/pi.exe")]
     [InlineData("codex", "home/.local/bin/codex.exe")]
     [InlineData("codex", "appdata/npm/codex.cmd")]
     [InlineData("codex", "local/Programs/codex/codex.exe")]
@@ -200,8 +201,50 @@ public sealed class CliBinaryResolverTests
 
         Assert.Equal("claude", CliBinaryResolver.Resolve("claude", null, environment, isWindows: true));
         Assert.Equal("agy", CliBinaryResolver.Resolve("agy", null, environment, isWindows: true));
-        Assert.Equal("omp", CliBinaryResolver.Resolve("omp", null, environment, isWindows: false));
+        Assert.Equal("pi", CliBinaryResolver.Resolve("pi", null, environment, isWindows: false));
         Assert.Equal("codex", AgyBinaryResolver.Resolve("codex", environment, isWindows: true));
+    }
+
+    [Fact]
+    public void Which_windows_prefers_pathext_cmd_over_extensionless_posix_shell_shim()
+    {
+        using var temp = new TempDirectory();
+        string bin = temp.CreateDirectory("bin");
+        string posixShim = Path.Combine(bin, "pi");
+        string cmdShim = Path.Combine(bin, "pi.cmd");
+        File.WriteAllText(posixShim, "#!/bin/sh\nexec node pi.js \"$@\"\n");
+        File.WriteAllText(cmdShim, "@echo off\r\nnode pi.js %*\r\n");
+        Dictionary<string, string?> environment = WindowsEnvironment(temp, path: bin);
+
+        string resolved = CliBinaryResolver.Resolve("pi", null, environment, isWindows: true);
+
+        Assert.Equal(Path.GetFullPath(cmdShim), resolved, ignoreCase: true);
+        Assert.False(
+            string.Equals(Path.GetFullPath(posixShim), resolved, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Which_windows_honors_pathext_order_and_skips_extensionless_shell_shim()
+    {
+        using var temp = new TempDirectory();
+        string bin = temp.CreateDirectory("bin");
+        string exe = Path.Combine(bin, "pi.exe");
+        string cmd = Path.Combine(bin, "pi.cmd");
+        File.WriteAllText(exe, "stub");
+        File.WriteAllText(cmd, "@echo off\r\n");
+        File.WriteAllText(Path.Combine(bin, "pi"), "#!/bin/sh\n");
+        Dictionary<string, string?> environment = WindowsEnvironment(temp, path: bin);
+
+        string resolved = CliBinaryResolver.Resolve("pi", null, environment, isWindows: true);
+        Assert.Equal(Path.GetFullPath(exe), resolved, ignoreCase: true);
+
+        File.Delete(exe);
+        string cmdOnly = CliBinaryResolver.Resolve("pi", null, environment, isWindows: true);
+        Assert.Equal(Path.GetFullPath(cmd), cmdOnly, ignoreCase: true);
+
+        File.Delete(cmd);
+        string shimOnly = CliBinaryResolver.Resolve("pi", null, environment, isWindows: true);
+        Assert.Equal("pi", shimOnly);
     }
 
     [Fact]

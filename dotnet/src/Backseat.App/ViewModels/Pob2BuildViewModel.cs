@@ -1,11 +1,104 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Text.Json.Nodes;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
+using Backseat.Core.Memory;
 using Backseat.Core.Poe2;
 using Microsoft.Win32;
 
 namespace Backseat.App.ViewModels;
+
+/// <summary>
+/// One player-facing conflict between a Confirmed My Build edit and a fresh
+/// PoB2 snapshot. Offers two calm choices: keep the player's edit or take PoB2.
+/// </summary>
+public sealed class BuildSyncConflictViewModel : ObservableObject
+{
+    public BuildSyncConflictViewModel(
+        BuildSyncConflict conflict,
+        Action<BuildSyncConflictViewModel> keepMyEdit,
+        Action<BuildSyncConflictViewModel> usePob2)
+    {
+        ArgumentNullException.ThrowIfNull(conflict);
+        ArgumentNullException.ThrowIfNull(keepMyEdit);
+        ArgumentNullException.ThrowIfNull(usePob2);
+        Conflict = conflict;
+        Target = conflict.Target;
+        Kind = conflict.Kind;
+        KindLabel = conflict.Kind switch
+        {
+            "skill_supports" => "Supports",
+            "skill_level" => "Gem level",
+            "passive_count" => "Passives",
+            _ => "Build fact",
+        };
+        Message = string.IsNullOrWhiteSpace(conflict.Message)
+            ? $"PoB2 has a different value for {Target}."
+            : conflict.Message;
+        ConfirmedDisplay = FormatValue(conflict.Kind, conflict.ConfirmedValue);
+        ObservedDisplay = FormatValue(conflict.Kind, conflict.ObservedValue);
+        ComparisonText = $"Your edit: {ConfirmedDisplay} \u00b7 PoB2: {ObservedDisplay}";
+        AutomationName = $"{KindLabel} conflict for {Target}";
+        IsCountOnlyPassiveConflict = string.Equals(Kind, "passive_count", StringComparison.Ordinal);
+        ShowUsePob2 = !IsCountOnlyPassiveConflict;
+        KeepMyEditLabel = IsCountOnlyPassiveConflict
+            ? "Keep my passives & update baseline"
+            : "Keep my edit";
+        KeepMyEditToolTip = IsCountOnlyPassiveConflict
+            ? "Keep your confirmed passives and refresh their confirmation time so this PoB2 snapshot stops asking."
+            : "Keep your confirmed My Build value and refresh its confirmation time.";
+        KeepMyEditCommand = new RelayCommand(() => keepMyEdit(this));
+        UsePob2Command = new RelayCommand(() => usePob2(this), () => ShowUsePob2);
+    }
+
+    public BuildSyncConflict Conflict { get; }
+
+    public string Target { get; }
+
+    public string Kind { get; }
+
+    public string KindLabel { get; }
+
+    public string Message { get; }
+
+    public string ConfirmedDisplay { get; }
+
+    public string ObservedDisplay { get; }
+
+    public string ComparisonText { get; }
+
+    public string AutomationName { get; }
+
+    public bool IsCountOnlyPassiveConflict { get; }
+
+    public bool ShowUsePob2 { get; }
+
+    public string KeepMyEditLabel { get; }
+
+    public string KeepMyEditToolTip { get; }
+
+    public RelayCommand KeepMyEditCommand { get; }
+
+    public RelayCommand UsePob2Command { get; }
+
+    private static string FormatValue(string kind, string raw)
+    {
+        string value = (raw ?? string.Empty).Trim();
+        if (kind == "skill_level")
+        {
+            return value.Length == 0 ? "No level" : $"Lv {value}";
+        }
+
+        if (kind == "passive_count")
+        {
+            return value.Length == 0 ? "Unknown" : $"{value} passives";
+        }
+
+        return value.Length == 0 ? "None" : value;
+    }
+}
 
 /// <summary>
 /// UI state for the Path of Building 2 build card shown on PoE2 profiles.
@@ -23,10 +116,12 @@ public sealed class Pob2BuildViewModel : ObservableObject
     private const string PobbInSourceLabel = "pobb.in";
 
     private readonly IPob2BuildService? _service;
+    private readonly IMemoryService? _memory;
     private readonly Func<string?> _pickXmlFile;
     private readonly IClock _clock;
     private readonly IPob2BuildDiscovery _buildDiscovery;
     private string _profileKey;
+    private int _profileGeneration;
     private Pob2BuildSummary? _summary;
     private bool _isSyncing;
     private string _statusMessage = string.Empty;
@@ -35,14 +130,18 @@ public sealed class Pob2BuildViewModel : ObservableObject
     private string _shareCodeText = string.Empty;
     private bool _isConfirmingClear;
 
+    public event Action? MemoryChanged;
+
     public Pob2BuildViewModel(
         IPob2BuildService? service = null,
         string profileKey = "poe2",
         Func<string?>? pickXmlFile = null,
         IClock? clock = null,
-        IPob2BuildDiscovery? buildDiscovery = null)
+        IPob2BuildDiscovery? buildDiscovery = null,
+        IMemoryService? memory = null)
     {
         _service = service;
+        _memory = memory;
         _profileKey = NormalizeProfileKey(profileKey);
         _buildDiscovery = buildDiscovery ?? new Pob2BuildDiscovery();
         _pickXmlFile = pickXmlFile ?? PickXmlFileWithDialog;
@@ -56,6 +155,8 @@ public sealed class Pob2BuildViewModel : ObservableObject
         RequestClearCommand = new RelayCommand(RequestClear, () => !IsSyncing && HasSummary);
         ConfirmClearCommand = new AsyncRelayCommand(ConfirmClearAsync, () => !IsSyncing && IsConfirmingClear, OnCommandError);
         CancelClearCommand = new RelayCommand(CancelClear);
+        Conflicts = [];
+        Conflicts.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasConflicts));
         LoadSummaryFromService();
     }
 
@@ -66,6 +167,10 @@ public sealed class Pob2BuildViewModel : ObservableObject
     public bool HasSummary => _summary is not null;
 
     public bool IsEmpty => _summary is null;
+
+    public ObservableCollection<BuildSyncConflictViewModel> Conflicts { get; }
+
+    public bool HasConflicts => Conflicts.Count > 0;
 
     public bool HasSourcePath => !string.IsNullOrWhiteSpace(_summary?.SourcePath);
 
@@ -295,6 +400,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
 
         _profileKey = next;
+        _profileGeneration++;
         OnPropertyChanged(nameof(ProfileKey));
         ResetTransientState();
         LoadSummaryFromService();
@@ -306,6 +412,33 @@ public sealed class Pob2BuildViewModel : ObservableObject
         {
             ErrorMessage = string.Empty;
             SetStatusMessage(string.Empty);
+            if (summary is null)
+            {
+                ApplyConflicts(null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Surfaces conflicts returned by a fresh PoB2 sync without nagging when
+    /// there is nothing to choose between.
+    /// </summary>
+    public void ApplyConflicts(IReadOnlyList<BuildSyncConflict>? conflicts)
+    {
+        Conflicts.Clear();
+        if (conflicts is null || conflicts.Count == 0)
+        {
+            return;
+        }
+
+        foreach (BuildSyncConflict conflict in conflicts)
+        {
+            if (conflict is null)
+            {
+                continue;
+            }
+
+            Conflicts.Add(new BuildSyncConflictViewModel(conflict, KeepMyEdit, UsePob2));
         }
     }
 
@@ -347,6 +480,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
 
         string targetProfileKey = _profileKey;
+        int targetGeneration = _profileGeneration;
         IsPasteCodeOpen = false;
         ShareCodeText = string.Empty;
         IsConfirmingClear = false;
@@ -358,7 +492,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
             Pob2DiscoveredBuild? latest = await Task
                 .Run(() => _buildDiscovery.FindLatestBuildXml())
                 .ConfigureAwait(true);
-            if (!string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+            if (IsStale(targetProfileKey, targetGeneration))
             {
                 return;
             }
@@ -368,7 +502,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
                 string? existingDir = await Task
                     .Run(() => _buildDiscovery.FindExistingBuildsDirectory())
                     .ConfigureAwait(true);
-                if (!string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+                if (IsStale(targetProfileKey, targetGeneration))
                 {
                     return;
                 }
@@ -380,7 +514,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
             }
 
             Pob2SyncResult result = await _service.ImportXmlFileAsync(targetProfileKey, latest.FilePath).ConfigureAwait(true);
-            if (!string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+            if (IsStale(targetProfileKey, targetGeneration))
             {
                 return;
             }
@@ -392,7 +526,7 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (string.Equals(_profileKey, targetProfileKey, StringComparison.Ordinal))
+            if (!IsStale(targetProfileKey, targetGeneration))
             {
                 ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
             }
@@ -423,17 +557,27 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
 
         string path = picked!.Trim();
+        string targetProfileKey = _profileKey;
+        int targetGeneration = _profileGeneration;
         IsSyncing = true;
         ErrorMessage = string.Empty;
         SetStatusMessage(string.Empty);
         try
         {
-            Pob2SyncResult result = await _service.ImportXmlFileAsync(_profileKey, path).ConfigureAwait(true);
+            Pob2SyncResult result = await _service.ImportXmlFileAsync(targetProfileKey, path).ConfigureAwait(true);
+            if (IsStale(targetProfileKey, targetGeneration))
+            {
+                return;
+            }
+
             ApplySyncResult(result);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            if (!IsStale(targetProfileKey, targetGeneration))
+            {
+                ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            }
         }
         finally
         {
@@ -478,12 +622,19 @@ public sealed class Pob2BuildViewModel : ObservableObject
             return;
         }
 
+        string targetProfileKey = _profileKey;
+        int targetGeneration = _profileGeneration;
         IsSyncing = true;
         ErrorMessage = string.Empty;
         SetStatusMessage(string.Empty);
         try
         {
-            Pob2SyncResult result = await _service.ImportShareCodeAsync(_profileKey, code).ConfigureAwait(true);
+            Pob2SyncResult result = await _service.ImportShareCodeAsync(targetProfileKey, code).ConfigureAwait(true);
+            if (IsStale(targetProfileKey, targetGeneration))
+            {
+                return;
+            }
+
             if (ApplySyncResult(result))
             {
                 IsPasteCodeOpen = false;
@@ -492,7 +643,10 @@ public sealed class Pob2BuildViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            if (!IsStale(targetProfileKey, targetGeneration))
+            {
+                ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            }
         }
         finally
         {
@@ -513,17 +667,27 @@ public sealed class Pob2BuildViewModel : ObservableObject
             return;
         }
 
+        string targetProfileKey = _profileKey;
+        int targetGeneration = _profileGeneration;
         IsSyncing = true;
         ErrorMessage = string.Empty;
         SetStatusMessage(string.Empty);
         try
         {
-            Pob2SyncResult result = await _service.SyncFromConfiguredPathAsync(_profileKey).ConfigureAwait(true);
+            Pob2SyncResult result = await _service.SyncFromConfiguredPathAsync(targetProfileKey).ConfigureAwait(true);
+            if (IsStale(targetProfileKey, targetGeneration))
+            {
+                return;
+            }
+
             ApplySyncResult(result);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            if (!IsStale(targetProfileKey, targetGeneration))
+            {
+                ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            }
         }
         finally
         {
@@ -557,21 +721,32 @@ public sealed class Pob2BuildViewModel : ObservableObject
             return;
         }
 
+        string targetProfileKey = _profileKey;
+        int targetGeneration = _profileGeneration;
         IsSyncing = true;
         ErrorMessage = string.Empty;
         SetStatusMessage(string.Empty);
         try
         {
-            await _service.ClearAsync(_profileKey).ConfigureAwait(true);
+            await _service.ClearAsync(targetProfileKey).ConfigureAwait(true);
+            if (IsStale(targetProfileKey, targetGeneration))
+            {
+                return;
+            }
+
             IsConfirmingClear = false;
             IsPasteCodeOpen = false;
             ShareCodeText = string.Empty;
             SetSummary(null);
+            ApplyConflicts(null);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             IsConfirmingClear = false;
-            ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            if (!IsStale(targetProfileKey, targetGeneration))
+            {
+                ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+            }
         }
         finally
         {
@@ -587,6 +762,15 @@ public sealed class Pob2BuildViewModel : ObservableObject
             if (result.Snapshot is not null)
             {
                 SetSummary(result.Snapshot.ToSummary());
+            }
+
+            if (result.Reconciliation is not null)
+            {
+                ApplyConflicts(result.Reconciliation.Conflicts);
+            }
+            else if (!result.Unchanged)
+            {
+                ApplyConflicts(null);
             }
 
             return true;
@@ -644,7 +828,440 @@ public sealed class Pob2BuildViewModel : ObservableObject
         ShareCodeText = string.Empty;
         IsConfirmingClear = false;
         ErrorMessage = string.Empty;
+        Conflicts.Clear();
         SetStatusMessage(string.Empty);
+    }
+
+    private void KeepMyEdit(BuildSyncConflictViewModel item)
+    {
+        if (_memory is null)
+        {
+            RemoveConflict(item);
+            return;
+        }
+
+        try
+        {
+            MemoryView view = _memory.View(_profileKey);
+            JsonObject? op = item.Kind switch
+            {
+                "skill_supports" or "skill_level" => BuildKeepSkillOp(item, view),
+                "passive_count" => BuildPassivesKeepOp(view),
+                _ => null,
+            };
+            if (op is not null)
+            {
+                _memory.Apply(_profileKey, new OpsRequest { Ops = [op] }, MemoryOrigin.Ui);
+            }
+
+            if (item.IsCountOnlyPassiveConflict)
+            {
+                SetStatusMessage("Kept your passives and updated the baseline time.");
+            }
+            else
+            {
+                string target = string.IsNullOrWhiteSpace(item.Target) ? "your build" : item.Target;
+                SetStatusMessage($"Kept your edit for {target}.");
+            }
+
+            RemoveConflict(item);
+            MemoryChanged?.Invoke();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+        }
+    }
+
+    private void UsePob2(BuildSyncConflictViewModel item)
+    {
+        if (item.IsCountOnlyPassiveConflict)
+        {
+            SetStatusMessage("PoB2 has no named passive nodes to apply for this count change.");
+            return;
+        }
+
+        if (_memory is null)
+        {
+            RemoveConflict(item);
+            return;
+        }
+
+        try
+        {
+            MemoryView view = _memory.View(_profileKey);
+            Pob2BuildSnapshot? snapshot = TryGetSnapshot();
+            string target = (item.Target ?? string.Empty).Trim();
+            JsonObject? op = item.Kind switch
+            {
+                "skill_supports" => BuildUsePob2SupportsOp(item, view, snapshot, target),
+                "skill_level" => BuildUsePob2LevelOp(item, view, snapshot, target),
+                _ => null,
+            };
+            if (op is not null)
+            {
+                _memory.Apply(_profileKey, new OpsRequest { Ops = [op] }, MemoryOrigin.Ui);
+            }
+
+            string label = string.IsNullOrWhiteSpace(target) ? "your build" : target;
+            SetStatusMessage($"Applied PoB2 values for {label}.");
+            RemoveConflict(item);
+            MemoryChanged?.Invoke();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ErrorMessage = RelativeTimeFormatter.ErrorText(ex);
+        }
+    }
+
+    private void RemoveConflict(BuildSyncConflictViewModel item)
+    {
+        if (ReferenceEquals(item, null))
+        {
+            return;
+        }
+
+        if (Conflicts.Remove(item))
+        {
+            OnPropertyChanged(nameof(HasConflicts));
+        }
+    }
+
+    private Pob2BuildSnapshot? TryGetSnapshot()
+    {
+        if (_service is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return _service.GetSnapshot(_profileKey);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    private JsonObject? BuildKeepSkillOp(BuildSyncConflictViewModel item, MemoryView view)
+    {
+        SkillView? skill = FindSkill(view, item.Target);
+        string name = skill?.Name ?? item.Target;
+        if (name.Length == 0)
+        {
+            return null;
+        }
+
+        IReadOnlyList<string> supports = skill?.Supports ?? SplitSupports(item.Conflict.ConfirmedValue);
+        int? level = skill?.Level;
+        if (level is null && item.Kind == "skill_level")
+        {
+            level = ParsePositiveInt(item.Conflict.ConfirmedValue);
+        }
+
+        return BuildSkillUpsertOp(
+            name,
+            skill?.Kind ?? "active",
+            level,
+            supports,
+            skill?.WeaponSet,
+            source: "manual",
+            confidence: FactConfidence.Confirmed,
+            clearDeviation: false);
+    }
+
+    private JsonObject BuildUsePob2SupportsOp(
+        BuildSyncConflictViewModel item,
+        MemoryView view,
+        Pob2BuildSnapshot? snapshot,
+        string target)
+    {
+        SkillView? skill = FindSkill(view, target);
+        string name = skill?.Name ?? target;
+        IReadOnlyList<string> supports = [];
+        int? level = skill?.Level;
+        if (snapshot is not null
+            && TryFindObservedSkill(snapshot, name, out IReadOnlyList<string> observedSupports, out int? observedLevel))
+        {
+            supports = observedSupports;
+            level = observedLevel ?? level;
+        }
+        else
+        {
+            supports = SplitSupports(item.Conflict.ObservedValue);
+        }
+
+        return BuildSkillUpsertOp(
+            name,
+            skill?.Kind ?? "active",
+            level,
+            supports,
+            skill?.WeaponSet,
+            source: "manual",
+            confidence: FactConfidence.Confirmed,
+            clearDeviation: true);
+    }
+
+    private JsonObject BuildUsePob2LevelOp(
+        BuildSyncConflictViewModel item,
+        MemoryView view,
+        Pob2BuildSnapshot? snapshot,
+        string target)
+    {
+        SkillView? skill = FindSkill(view, target);
+        string name = skill?.Name ?? target;
+        int? level = null;
+        if (snapshot is not null
+            && TryFindObservedSkill(snapshot, name, out _, out int? observedLevel))
+        {
+            level = observedLevel;
+        }
+
+        level ??= ParsePositiveInt(item.Conflict.ObservedValue);
+        return BuildSkillUpsertOp(
+            name,
+            skill?.Kind ?? "active",
+            level,
+            skill?.Supports ?? [],
+            skill?.WeaponSet,
+            source: "manual",
+            confidence: FactConfidence.Confirmed,
+            clearDeviation: true);
+    }
+
+    private JsonObject? BuildPassivesKeepOp(MemoryView view)
+    {
+        PassivesView? passives = view.Passives;
+        if (passives is null)
+        {
+            return null;
+        }
+
+        var op = new JsonObject
+        {
+            ["op"] = "passives.set",
+            ["keystones"] = PassiveArray(passives.Keystones),
+            ["notables"] = PassiveArray(passives.Notables),
+            ["ascendancy"] = PassiveArray(passives.Ascendancy),
+            ["confidence"] = BuildProvenance.ToWire(passives.Confidence),
+            ["updated_at_utc"] = BuildProvenance.FormatTimestamp(_clock.UtcNow),
+        };
+        if (IsKnownSource(passives.Source))
+        {
+            op["source"] = passives.Source.Trim().ToLowerInvariant();
+        }
+
+        if (passives.Note.Length > 0)
+        {
+            op["note"] = passives.Note;
+        }
+
+        if (passives.DeviationReason.Length > 0)
+        {
+            op["deviation_reason"] = passives.DeviationReason;
+        }
+
+        if (passives.IntentOrigin != IntentOrigin.Unspecified)
+        {
+            op["intent_origin"] = BuildProvenance.ToWire(passives.IntentOrigin);
+        }
+
+        return op;
+    }
+
+    private static JsonObject BuildSkillUpsertOp(
+        string name,
+        string kind,
+        int? level,
+        IReadOnlyList<string> supports,
+        int? weaponSet,
+        string source,
+        FactConfidence confidence,
+        bool clearDeviation)
+    {
+        var supportsArray = new JsonArray();
+        foreach (string support in supports)
+        {
+            if (!string.IsNullOrWhiteSpace(support))
+            {
+                supportsArray.Add(JsonValue.Create(support.Trim()));
+            }
+        }
+
+        var skill = new JsonObject
+        {
+            ["name"] = name,
+            ["kind"] = kind,
+            ["level"] = level.HasValue ? JsonValue.Create(level.Value) : null,
+            ["supports"] = supportsArray,
+            ["weapon_set"] = weaponSet.HasValue ? JsonValue.Create(weaponSet.Value) : null,
+            ["source"] = source,
+            ["confidence"] = BuildProvenance.ToWire(confidence),
+            ["updated_at_utc"] = BuildProvenance.FormatTimestamp(DateTimeOffset.UtcNow),
+        };
+        if (clearDeviation)
+        {
+            skill["deviation_reason"] = null;
+            skill["intent_origin"] = BuildProvenance.WireUnspecified;
+        }
+
+        return new JsonObject
+        {
+            ["op"] = "skills.upsert",
+            ["skills"] = new JsonArray(skill),
+        };
+    }
+
+    private static JsonArray PassiveArray(IReadOnlyList<PassiveNodeView> nodes)
+    {
+        var array = new JsonArray();
+        foreach (PassiveNodeView node in nodes)
+        {
+            var item = new JsonObject
+            {
+                ["name"] = node.Name,
+                ["weapon_set"] = node.WeaponSet.HasValue ? JsonValue.Create(node.WeaponSet.Value) : null,
+                ["confidence"] = BuildProvenance.ToWire(node.Confidence),
+            };
+            if (IsKnownSource(node.Source))
+            {
+                item["source"] = node.Source.Trim().ToLowerInvariant();
+            }
+
+            if (node.UpdatedAtUtc.HasValue)
+            {
+                item["updated_at_utc"] = BuildProvenance.FormatTimestamp(node.UpdatedAtUtc.Value);
+            }
+
+            if (node.DeviationReason.Length > 0)
+            {
+                item["deviation_reason"] = node.DeviationReason;
+            }
+
+            if (node.Note.Length > 0)
+            {
+                item["note"] = node.Note;
+            }
+
+            if (node.IntentOrigin != IntentOrigin.Unspecified)
+            {
+                item["intent_origin"] = BuildProvenance.ToWire(node.IntentOrigin);
+            }
+
+            array.Add(item);
+        }
+
+        return array;
+    }
+
+    private static bool IsKnownSource(string? source)
+    {
+        string value = (source ?? string.Empty).Trim().ToLowerInvariant();
+        return value is "screenshot" or "clipboard" or "voice" or "ui" or "import" or "chat" or "manual" or "pob2";
+    }
+
+    private static SkillView? FindSkill(MemoryView view, string target)
+    {
+        string name = (target ?? string.Empty).Trim();
+        if (name.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (SkillView skill in view.Skills)
+        {
+            if (string.Equals(skill.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return skill;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryFindObservedSkill(
+        Pob2BuildSnapshot snapshot,
+        string target,
+        out IReadOnlyList<string> supports,
+        out int? level)
+    {
+        supports = [];
+        level = null;
+        string name = (target ?? string.Empty).Trim();
+        if (name.Length == 0 || snapshot.Skills?.Groups is null)
+        {
+            return false;
+        }
+
+        foreach (Pob2SkillGroup group in snapshot.Skills.Groups)
+        {
+            if (group is null || !group.Enabled)
+            {
+                continue;
+            }
+
+            Pob2GemInfo? primary = null;
+            foreach (Pob2GemInfo gem in group.ActiveGems ?? [])
+            {
+                if (gem is not null && gem.Enabled)
+                {
+                    primary = gem;
+                    break;
+                }
+            }
+
+            if (primary is null || !string.Equals(primary.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var list = new List<string>();
+            foreach (Pob2GemInfo support in group.SupportGems ?? [])
+            {
+                if (support is not null
+                    && support.Enabled
+                    && !string.IsNullOrWhiteSpace(support.Name)
+                    && !list.Contains(support.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    list.Add(support.Name);
+                }
+            }
+
+            supports = list;
+            level = primary.Level > 0 ? primary.Level : null;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static IReadOnlyList<string> SplitSupports(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        var result = new List<string>();
+        foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string value = part.Trim();
+            if (value.Length > 0)
+            {
+                result.Add(value);
+            }
+        }
+
+        return result;
+    }
+
+    private static int? ParsePositiveInt(string? raw)
+    {
+        return int.TryParse((raw ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
+            && value > 0
+            ? value
+            : null;
     }
 
     private void SetStatusMessage(string message)
@@ -680,6 +1297,12 @@ public sealed class Pob2BuildViewModel : ObservableObject
     {
         string trimmed = (profileKey ?? string.Empty).Trim();
         return trimmed.Length == 0 ? "poe2" : trimmed;
+    }
+
+    private bool IsStale(string profileKey, int generation)
+    {
+        return generation != _profileGeneration
+            || !string.Equals(_profileKey, profileKey, StringComparison.Ordinal);
     }
 
     private static void AddStat(List<string> parts, string label, double? value)

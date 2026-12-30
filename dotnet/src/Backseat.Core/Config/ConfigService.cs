@@ -1097,11 +1097,11 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             return LlmProviderCatalog.DefaultProviderKey;
         }
 
-        string normalized = raw.ToLowerInvariant();
+        string normalized = LlmProviderCatalog.NormalizeKey(raw);
         if (!LlmProviderCatalog.IsKnown(normalized))
         {
             throw new ConfigValidationException(
-                $"llm.provider must be one of agy, claude, codex, omp, gemini, openai, openrouter, got '{raw}'");
+                $"llm.provider must be one of {LlmProviderCatalog.ProviderListText}, got '{raw}'");
         }
 
         return normalized;

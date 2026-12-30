@@ -1223,7 +1223,7 @@ public sealed class ProfileManagerServiceTests
         string promptPath = h.PromptPath("elden-ring");
         Assert.True(File.Exists(promptPath));
         string prompt = File.ReadAllText(promptPath);
-        Assert.Contains("# Elden Ring Copilot Profile", prompt, StringComparison.Ordinal);
+        Assert.Contains("# Elden Ring Companion Profile", prompt, StringComparison.Ordinal);
         Assert.Contains("Elden Ring", prompt, StringComparison.Ordinal);
         Assert.Contains("on-demand screenshots", prompt, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("live gameplay video", prompt, StringComparison.OrdinalIgnoreCase);

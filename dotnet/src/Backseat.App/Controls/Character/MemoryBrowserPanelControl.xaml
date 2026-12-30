@@ -181,7 +181,7 @@
                         Padding="{StaticResource PadButtonSm}"
                         Command="{Binding BackCommand}"
                         AutomationProperties.Name="Back to soul and memory"
-                        ToolTip="Return to the Soul and Saved Notes overview."
+                        ToolTip="Return to the Soul and Memory overview."
                         VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <common:IconView Icon="IconChevronLeft"
@@ -196,7 +196,7 @@
                                    Margin="4,0,0,0" />
                     </StackPanel>
                 </Button>
-                <TextBlock Text="Saved Notes"
+                <TextBlock Text="Memory"
                            FontFamily="{StaticResource FontDisplay}"
                            FontSize="{StaticResource FsLg}"
                            FontWeight="SemiBold"
@@ -212,10 +212,10 @@
             </StackPanel>
             <Button x:Name="PersonalizeMemoryButton"
                     Grid.Column="2"
-                    Content="Personalize coach"
+                    Content="Personalize"
                     Style="{StaticResource PillButtonStyle}"
                     Command="{Binding StartInterviewCommand}"
-                    AutomationProperties.Name="Personalize coach"
+                    AutomationProperties.Name="Personalize"
                     ToolTip="Start a guided chat interview to teach Backseat how you play."
                     VerticalAlignment="Center" />
         </Grid>
@@ -878,7 +878,7 @@
                                     ToolTip="Merge duplicates, retire outdated progress notes, and archive overflow safely with undo."
                                     VerticalAlignment="Center" />
                         </Grid>
-                        <TextBlock Text="No key facts yet. Add one below, or personalize your coach."
+                        <TextBlock Text="No key facts yet. Add one below, or personalize Backseat."
                                    Style="{StaticResource BodyTextStyle}"
                                    Margin="0,6,0,0"
                                    Visibility="{Binding ShowFactsEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />

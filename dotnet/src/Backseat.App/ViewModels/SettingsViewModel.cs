@@ -12,6 +12,7 @@ using Backseat.App.Themes;
 using Backseat.App.Views.Diagnostics;
 using Backseat.Core.Config;
 using Backseat.Core.Contracts;
+using Backseat.Core.Diagnostics;
 using Backseat.Core.Hotkeys;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
@@ -556,7 +557,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private IReadOnlyList<VoiceOption>? _voiceCatalogCache;
     private Dictionary<string, ProviderAvailability>? _availabilityByProvider;
     private readonly Dictionary<string, LlmModelDiscoverySnapshot> _httpDiscoveredSnapshots = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _verifiedApiKeyProviders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _verifiedApiKeyScopes = new(StringComparer.OrdinalIgnoreCase);
 
     private bool _codexIsInstalled;
     private bool _codexIsSignedIn;
@@ -566,6 +567,21 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private bool _codexUpdateAvailable;
     private string _codexUpdateBadgeText = string.Empty;
     private string _codexErrorText = string.Empty;
+    private bool _codexDeviceCodeActive;
+    private string _codexDeviceVerificationUrl = string.Empty;
+    private string _codexDeviceCode = string.Empty;
+    private string _codexDeviceCodeStatusText = string.Empty;
+    private bool _codexDeviceCodeCopied;
+    private CancellationTokenSource? _codexAuthCts;
+    private int _codexAuthVersion;
+    private int _codexStatusVersion;
+
+    private const string CodexDeviceCodeRequestingText = "Requesting a one-time sign-in code...";
+    private const string CodexDeviceCodeReadyText = "Open the link below, enter this code, then return to Backseat.";
+    private const string FriendlyLocalBaseUrlMessage =
+        "Use a loopback URL like http://localhost:11434/v1, http://127.0.0.1:11434/v1, or http://[::1]:11434/v1.";
+    private const string FriendlyRemoteApiBaseUrlMessage =
+        "Use an https:// URL or a localhost http:// URL.";
 
     private bool _isTestingApiKey;
     private string _apiKeyStatusText = "Not saved";
@@ -636,8 +652,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private bool _loaded;
     private bool _isRefreshingModels;
     private int _modelRefreshVersion;
+    private int _apiKeyTestVersion;
     private string? _modelRefreshError;
     private LlmModelDiscoverySnapshot? _modelDiscoverySnapshot;
+    private string _modelDiscoverySnapshotScopeKey = string.Empty;
+    private string _selectedLocalPreset = LlmModelCatalog.LocalPresetOllama;
+    private bool _localEndpointRefreshPendingAfterSave;
 
     private bool _isLoading = true;
     private bool _isSaving;
@@ -817,12 +837,28 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private ICommand? _clearChatCommand;
     private bool _isConfirmingClearChat;
     private AsyncRelayCommand? _codexSignInOrOutCommand;
+    private AsyncRelayCommand? _codexUseDeviceCodeCommand;
+    private RelayCommand? _codexCancelAuthCommand;
+    private RelayCommand? _codexCopyDeviceCodeCommand;
+    private RelayCommand? _codexOpenDeviceVerificationUrlCommand;
     private AsyncRelayCommand? _checkCodexUpdateCommand;
     private RelayCommand? _clearApiKeyCommand;
     private AsyncRelayCommand? _testApiKeyCommand;
     private RelayCommand? _openApiKeyUrlCommand;
     private RelayCommand? _openOnboardingWizardCommand;
     private RelayCommand? _openFullOnboardingCommand;
+    private readonly Action<Uri> _openExternalUri;
+    private readonly FeedbackLinkOptions _feedbackLinks;
+    private readonly IInstallModeDetector? _installModeDetector;
+    private readonly IAppUpdateService? _updateService;
+    private readonly RelayCommand _copyFeedbackDebugInfoCommand;
+    private readonly RelayCommand _openFeedbackGitHubCommand;
+    private readonly RelayCommand _openFeedbackWebFormCommand;
+    private readonly RelayCommand _openFeedbackDiscordCommand;
+    private bool _feedbackStatusIsError;
+    private string _feedbackStatusText = string.Empty;
+    private bool _isFeedbackPreviewOpen;
+    private string _feedbackDebugInfoPreview = string.Empty;
 
     private ClientLogState? _clientLog;
     private EngineStatus? _engine;
@@ -862,7 +898,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Action<Uri>? openExternalUri = null,
         IClock? clock = null,
         IZonosModelManager? zonosModelManager = null,
-        Action<string>? copyToClipboard = null)
+        Action<string>? copyToClipboard = null,
+        FeedbackLinkOptions? feedbackLinks = null,
+        IInstallModeDetector? installModeDetector = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -881,6 +919,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _supertonicModelManager = supertonicModelManager;
         _zonosModelManager = zonosModelManager;
         _copyToClipboard = copyToClipboard;
+        _openExternalUri = openExternalUri ?? DefaultFeedbackOpenExternalUri;
+        _feedbackLinks = feedbackLinks ?? FeedbackLinkOptions.Default;
+        _installModeDetector = installModeDetector;
+        _updateService = updateService;
         _vad = vad;
         _providerDetector = providerDetector;
         _modelDiscovery = modelDiscovery;
@@ -943,6 +985,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _backToOverviewCommand = new RelayCommand(
             () => ActiveSection = SettingsSection.Overview,
             () => !IsOverview);
+        _copyFeedbackDebugInfoCommand = new RelayCommand(CopyFeedbackDebugInfo);
+        _openFeedbackGitHubCommand = new RelayCommand(
+            () => OpenFeedbackLink(_feedbackLinks.GitHubNewIssueUrl, "GitHub Issues"),
+            () => FeedbackLinks.TryParseExternalHttpsUri(_feedbackLinks.GitHubNewIssueUrl, out _));
+        _openFeedbackWebFormCommand = new RelayCommand(
+            () => OpenFeedbackLink(_feedbackLinks.WebFormUrl, "web feedback form"),
+            () => HasWebFormUrl);
+        _openFeedbackDiscordCommand = new RelayCommand(
+            () => OpenFeedbackLink(_feedbackLinks.DiscordInviteUrl, "Discord invite"),
+            () => HasDiscordInviteUrl);
 
         foreach (HotkeyDefinition definition in HotkeyDefinitions)
         {
@@ -1099,16 +1151,28 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnCommandError);
         RefreshModelsCommand = new AsyncRelayCommand(
             () => RefreshModelsAsync(forceRefresh: true),
-            () => _modelDiscovery is not null && IsCliProvider);
+            () => _modelDiscovery is not null && (IsCliProvider || IsLocalProvider));
         _codexSignInOrOutCommand = new AsyncRelayCommand(
             () => CodexSignInOrOutAsync(),
             () => _codexRuntime is not null && !_codexIsBusy);
+        _codexUseDeviceCodeCommand = new AsyncRelayCommand(
+            () => CodexUseDeviceCodeAsync(),
+            () => _codexRuntime is not null && !_codexIsBusy);
+        _codexCancelAuthCommand = new RelayCommand(
+            CancelPendingCodexAuth,
+            () => _codexIsBusy);
+        _codexCopyDeviceCodeCommand = new RelayCommand(
+            CopyCodexDeviceCode,
+            () => !string.IsNullOrWhiteSpace(_codexDeviceCode));
+        _codexOpenDeviceVerificationUrlCommand = new RelayCommand(
+            OpenCodexDeviceVerificationUrl,
+            () => !string.IsNullOrWhiteSpace(_codexDeviceVerificationUrl));
         _checkCodexUpdateCommand = new AsyncRelayCommand(
             () => CheckCodexUpdateAsync(),
             () => _codexRuntime is not null && !_codexIsBusy);
         _clearApiKeyCommand = new RelayCommand(
             ClearApiKey,
-            () => IsHttpApiProvider && _secretStore is not null && HasSavedApiKey);
+            () => (IsHttpApiProvider || IsLocalProvider) && _secretStore is not null && HasSavedApiKey);
         _testApiKeyCommand = new AsyncRelayCommand(
             () => TestApiKeyConnectionAsync(rawApiKey: null),
             () => CanTestApiKey);
@@ -1413,6 +1477,73 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public SettingsSoulEditorViewModel SoulEditor { get; }
 
     public UpdateViewModel Updates { get; }
+
+    public bool HasWebFormUrl =>
+        FeedbackLinks.TryParseExternalHttpsUri(_feedbackLinks.WebFormUrl, out _);
+
+    public bool HasDiscordInviteUrl =>
+        FeedbackLinks.TryParseExternalHttpsUri(_feedbackLinks.DiscordInviteUrl, out _);
+
+    public string FeedbackDebugInfoPreview
+    {
+        get => _feedbackDebugInfoPreview;
+        private set
+        {
+            if (SetProperty(ref _feedbackDebugInfoPreview, value))
+            {
+                OnPropertyChanged(nameof(HasFeedbackDebugInfoPreview));
+            }
+        }
+    }
+
+    public bool HasFeedbackDebugInfoPreview => _feedbackDebugInfoPreview.Length > 0;
+
+    public bool IsFeedbackPreviewOpen
+    {
+        get => _isFeedbackPreviewOpen;
+        set
+        {
+            if (SetProperty(ref _isFeedbackPreviewOpen, value))
+            {
+                OnPropertyChanged(nameof(FeedbackPreviewToggleLabel));
+                if (value)
+                {
+                    RefreshFeedbackPreview();
+                }
+            }
+        }
+    }
+
+    public string FeedbackPreviewToggleLabel =>
+        _isFeedbackPreviewOpen ? "Hide debug info" : "Preview debug info";
+
+    public string FeedbackStatusText
+    {
+        get => _feedbackStatusText;
+        private set
+        {
+            if (SetProperty(ref _feedbackStatusText, value))
+            {
+                OnPropertyChanged(nameof(HasFeedbackStatus));
+            }
+        }
+    }
+
+    public bool HasFeedbackStatus => _feedbackStatusText.Length > 0;
+
+    public bool FeedbackStatusIsError
+    {
+        get => _feedbackStatusIsError;
+        private set => SetProperty(ref _feedbackStatusIsError, value);
+    }
+
+    public ICommand CopyFeedbackDebugInfoCommand => _copyFeedbackDebugInfoCommand;
+
+    public ICommand OpenFeedbackGitHubCommand => _openFeedbackGitHubCommand;
+
+    public ICommand OpenFeedbackWebFormCommand => _openFeedbackWebFormCommand;
+
+    public ICommand OpenFeedbackDiscordCommand => _openFeedbackDiscordCommand;
 
     public SettingsSection ActiveSection
     {
@@ -1739,19 +1870,61 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            bool targetLocal = string.Equals(next, LlmProviderCatalog.Local, StringComparison.Ordinal);
+            bool leavingLocal = string.Equals(current, LlmProviderCatalog.Local, StringComparison.Ordinal)
+                && !targetLocal;
+            ResetModelDiscoveryForScopeChange();
+            if (targetLocal)
+            {
+                string currentBase = (Draft.Llm.ApiBaseUrl ?? string.Empty).Trim();
+                if (currentBase.Length == 0 || !LlmModelCatalog.IsLocalLoopbackBaseUrl(currentBase))
+                {
+                    Draft.Llm.ApiBaseUrl = LlmProviderCatalog.LocalDefaultBaseEndpoint;
+                }
+
+                SyncSelectedLocalPreset(Draft.Llm.ApiBaseUrl);
+                _localEndpointRefreshPendingAfterSave = true;
+            }
+            else if (leavingLocal)
+            {
+                string currentBase = (Draft.Llm.ApiBaseUrl ?? string.Empty).Trim();
+                if (LlmModelCatalog.IsLocalLoopbackBaseUrl(currentBase))
+                {
+                    Draft.Llm.ApiBaseUrl = string.Empty;
+                }
+
+                _localEndpointRefreshPendingAfterSave = false;
+            }
+            else
+            {
+                _localEndpointRefreshPendingAfterSave = false;
+            }
+
             string previousModel = Draft.Llm.Model;
             Draft.Llm.Provider = next;
+            if (string.Equals(current, LlmProviderCatalog.Codex, StringComparison.Ordinal)
+                && !string.Equals(next, LlmProviderCatalog.Codex, StringComparison.Ordinal))
+            {
+                CancelPendingCodexAuth();
+            }
+
             string resolvedModel = LlmProviderCatalog.ResolveModelAfterProviderSwitch(
                 current,
                 next,
                 previousModel,
                 keepCustomModel: true);
+            if (targetLocal && !leavingLocal)
+            {
+                // Never leak a remote custom model ID into the Local model box.
+                resolvedModel = string.Empty;
+            }
+
             Draft.Llm.Model = resolvedModel;
             Draft.Llm.Effort = LlmProviderCatalog.ResolveEffortAfterModelSwitch(
                 next,
                 resolvedModel,
                 Draft.Llm.Effort);
-            _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(next);
+            ResolveAndStoreModelDiscoverySnapshot(next);
             SyncModelPresetOptions();
             RefreshApiKeyStatusForCurrentProvider();
 
@@ -1769,7 +1942,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SelectedProviderStatusText));
             OnPropertyChanged(nameof(SelectedProviderInstalled));
             OnPropertyChanged(nameof(HasSelectedProviderStatus));
-            OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+            NotifyModelDiscoveryUi();
             OnPropertyChanged(nameof(AiModelSummaryText));
             OnPropertyChanged(nameof(EngineLlmProviderLabel));
             NotifyAiProviderModeChanged();
@@ -1789,6 +1962,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             {
                 _ = RefreshCodexStatusAsync();
             }
+
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -1796,7 +1971,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public bool IsHttpApiProvider => LlmProviderCatalog.IsHttpApiProvider(Provider);
 
-    public bool IsCliProvider => !IsHttpApiProvider;
+    public bool IsLocalProvider => LlmProviderCatalog.IsLocalProvider(Provider);
+
+    public bool IsCliProvider => LlmProviderCatalog.IsCliProvider(Provider);
 
     public bool IsCodexProvider =>
         string.Equals(NormalizedProvider(), LlmProviderCatalog.Codex, StringComparison.Ordinal);
@@ -1805,17 +1982,88 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string.Equals(NormalizedProvider(), LlmProviderCatalog.Gemini, StringComparison.Ordinal);
 
     public bool IsOpenAiCompatibleProvider =>
-        NormalizedProvider() is LlmProviderCatalog.OpenAi or LlmProviderCatalog.OpenRouter;
+        NormalizedProvider() is LlmProviderCatalog.OpenAi
+            or LlmProviderCatalog.OpenRouter
+            or LlmProviderCatalog.Local;
 
     public bool ShowCodexSection => IsCodexProvider;
 
     public bool HasCodexRuntime => _codexRuntime is not null;
 
-    public bool ShowHttpApiKeySection => IsHttpApiProvider;
+    public bool ShowHttpApiKeySection => IsHttpApiProvider || IsLocalProvider;
 
     public bool ShowGeminiSearchGrounding => IsGeminiProvider;
 
     public bool ShowApiBaseUrl => IsOpenAiCompatibleProvider;
+
+    public bool ShowRemoteApiBaseUrlRow => ShowApiBaseUrl && !IsLocalProvider;
+
+    public bool ShowLocalServerSection => IsLocalProvider;
+
+    public IReadOnlyList<LocalServerPresetOption> LocalServerPresets => LlmModelCatalog.LocalServerPresets;
+
+    public string SelectedLocalPreset
+    {
+        get => _selectedLocalPreset;
+        set
+        {
+            if (Draft is null)
+            {
+                return;
+            }
+
+            string next = (value ?? string.Empty).Trim();
+            LocalServerPresetOption? preset = LlmModelCatalog.FindLocalServerPreset(next);
+            if (preset is null)
+            {
+                return;
+            }
+
+            if (string.Equals(preset.Key, LlmModelCatalog.LocalPresetCustom, StringComparison.Ordinal))
+            {
+                SetSelectedLocalPreset(preset.Key);
+                return;
+            }
+
+            string target = preset.BaseUrl;
+            bool urlChanged = !string.Equals(
+                LlmModelCatalog.ResolveLocalServerPresetKey(Draft.Llm.ApiBaseUrl),
+                preset.Key,
+                StringComparison.Ordinal)
+                || !string.Equals(
+                    (Draft.Llm.ApiBaseUrl ?? string.Empty).Trim().TrimEnd('/'),
+                    target,
+                    StringComparison.OrdinalIgnoreCase);
+            if (urlChanged)
+            {
+                ApplyLocalPresetUrl(target);
+            }
+            else
+            {
+                SetSelectedLocalPreset(preset.Key);
+                if (!TryValidateLocalEndpoint(Draft.Llm.ApiBaseUrl, out _, out string validationError))
+                {
+                    _localEndpointRefreshPendingAfterSave = false;
+                    SetModelDiscoverySnapshot(null, string.Empty);
+                    _modelRefreshError = validationError;
+                    IsRefreshingModels = false;
+                    ApplyModelCatalogUpdate();
+                    return;
+                }
+
+                if (IsLocalDraftEndpointSaved())
+                {
+                    _localEndpointRefreshPendingAfterSave = false;
+                    StartModelDiscoveryRefresh(forceRefresh: true);
+                }
+                else
+                {
+                    _localEndpointRefreshPendingAfterSave = true;
+                    RequestAutoSave(immediate: true);
+                }
+            }
+        }
+    }
 
     public bool HasRunOnboardingWizard => _openOnboardingWizard is not null;
 
@@ -1823,17 +2071,39 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public bool CanRunFullOnboarding => _openFullOnboarding is not null;
 
-    public string ProviderRowDescription => IsHttpApiProvider
-        ? "Direct API connection using your own key. Keys stay in Windows Credential Manager."
-        : "Subscription CLI backend. No API key needed. Switches live without restart.";
+    public string ProviderRowDescription => IsLocalProvider
+        ? "Local server on this PC. No key needed for Ollama or LM Studio; add one only if your server requires a token."
+        : IsHttpApiProvider
+            ? "Direct API connection using your own key. Keys stay in Windows Credential Manager."
+            : "Subscription CLI backend. No API key needed. Switches live without restart.";
 
-    public string ModelRowDescription => IsHttpApiProvider
-        ? "Uses your API key directly. Click Test connection to load live models."
-        : "Runs through your subscription CLI. No API key needed.";
+    public string ModelRowDescription => IsLocalProvider
+        ? "Models come from your local server. Click Detect models to load them."
+        : IsHttpApiProvider
+            ? "Uses your API key directly. Click Test connection to load live models."
+            : "Runs through your subscription CLI. No API key needed.";
 
-    public string EffortRowDescription => IsHttpApiProvider
-        ? "Optional reasoning effort override for models that support it."
-        : "Optional reasoning effort override passed to the selected provider CLI. Leave on Model default when the model ID already includes an effort suffix.";
+    public string EffortRowDescription => IsLocalProvider
+        ? "Optional reasoning effort override for local models that support it."
+        : IsHttpApiProvider
+            ? "Optional reasoning effort override for models that support it."
+            : "Optional reasoning effort override passed to the selected provider CLI. Leave on Model default when the model ID already includes an effort suffix.";
+
+    public string ApiKeyTitle => IsLocalProvider ? "API key (optional)" : "API key";
+
+    public string ApiKeyPlaceholder => IsLocalProvider ? "Not required for Ollama or LM Studio" : string.Empty;
+
+    public bool ShowApiKeyGetKeyLink => IsHttpApiProvider && !string.IsNullOrWhiteSpace(ApiKeyGetKeyUrl);
+
+    public string ModelRefreshButtonText => IsLocalProvider ? "Detect models" : "Refresh";
+
+    public string ModelRefreshButtonAccessibleName => IsLocalProvider ? "Detect models" : "Refresh models";
+
+    public string ModelRefreshToolTip => IsLocalProvider
+        ? "Check your local server for available models"
+        : "Probe the selected provider CLI for live model IDs";
+
+    public string LocalModelCaption => LlmModelCatalog.LocalVisionCaption;
 
     // ----- Codex runtime status & sign-in -----
 
@@ -1845,6 +2115,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _codexIsInstalled, value))
             {
                 OnPropertyChanged(nameof(CodexPrimaryButtonText));
+                OnPropertyChanged(nameof(ShowCodexUseDeviceCode));
             }
         }
     }
@@ -1857,6 +2128,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _codexIsSignedIn, value))
             {
                 OnPropertyChanged(nameof(CodexPrimaryButtonText));
+                OnPropertyChanged(nameof(ShowCodexUseDeviceCode));
             }
         }
     }
@@ -1869,7 +2141,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _codexIsBusy, value))
             {
                 OnPropertyChanged(nameof(CodexPrimaryButtonText));
+                OnPropertyChanged(nameof(ShowCodexUseDeviceCode));
                 _codexSignInOrOutCommand?.NotifyCanExecuteChanged();
+                _codexUseDeviceCodeCommand?.NotifyCanExecuteChanged();
+                _codexCancelAuthCommand?.NotifyCanExecuteChanged();
                 _checkCodexUpdateCommand?.NotifyCanExecuteChanged();
             }
         }
@@ -1931,7 +2206,84 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool ShowCodexUseDeviceCode => CodexIsInstalled && !CodexIsSignedIn && !CodexIsBusy;
+
+    public bool CodexDeviceCodeActive
+    {
+        get => _codexDeviceCodeActive;
+        private set
+        {
+            if (SetProperty(ref _codexDeviceCodeActive, value))
+            {
+                OnPropertyChanged(nameof(ShowCodexDeviceCodePanel));
+            }
+        }
+    }
+
+    public string CodexDeviceVerificationUrl
+    {
+        get => _codexDeviceVerificationUrl;
+        private set
+        {
+            if (SetProperty(ref _codexDeviceVerificationUrl, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasCodexDeviceVerificationUrl));
+                OnPropertyChanged(nameof(ShowCodexDeviceCodePanel));
+                _codexOpenDeviceVerificationUrlCommand?.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool HasCodexDeviceVerificationUrl => !string.IsNullOrWhiteSpace(CodexDeviceVerificationUrl);
+
+    public string CodexDeviceCode
+    {
+        get => _codexDeviceCode;
+        private set
+        {
+            if (SetProperty(ref _codexDeviceCode, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasCodexDeviceCode));
+                OnPropertyChanged(nameof(ShowCodexDeviceCodePanel));
+                _codexCopyDeviceCodeCommand?.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool HasCodexDeviceCode => !string.IsNullOrWhiteSpace(CodexDeviceCode);
+
+    public string CodexDeviceCodeStatusText
+    {
+        get => _codexDeviceCodeStatusText;
+        private set => SetProperty(ref _codexDeviceCodeStatusText, value ?? string.Empty);
+    }
+
+    public bool ShowCodexDeviceCodePanel =>
+        CodexDeviceCodeActive || HasCodexDeviceCode || HasCodexDeviceVerificationUrl;
+
+    public bool CodexDeviceCodeCopied
+    {
+        get => _codexDeviceCodeCopied;
+        private set
+        {
+            if (SetProperty(ref _codexDeviceCodeCopied, value))
+            {
+                OnPropertyChanged(nameof(CodexCopyDeviceCodeButtonText));
+            }
+        }
+    }
+
+    public string CodexCopyDeviceCodeButtonText => CodexDeviceCodeCopied ? "Copied" : "Copy code";
+
     public ICommand CodexSignInOrOutCommand => _codexSignInOrOutCommand!;
+
+    public ICommand CodexUseDeviceCodeCommand => _codexUseDeviceCodeCommand!;
+
+    public ICommand CodexCancelAuthCommand => _codexCancelAuthCommand!;
+
+    public ICommand CodexCopyDeviceCodeCommand => _codexCopyDeviceCodeCommand!;
+
+    public ICommand CodexOpenDeviceVerificationUrlCommand => _codexOpenDeviceVerificationUrlCommand!;
 
     public ICommand CheckCodexUpdateCommand => _checkCodexUpdateCommand!;
 
@@ -1942,25 +2294,46 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        int version = Interlocked.Increment(ref _codexStatusVersion);
         try
         {
             CodexRuntimeStatus status = await _codexRuntime.GetStatusAsync(ct).ConfigureAwait(false);
-            if (_disposed)
+            if (_disposed
+                || version != Volatile.Read(ref _codexStatusVersion)
+                || !IsCodexProvider)
             {
                 return;
             }
 
-            DispatchToUi(() => ApplyCodexRuntimeStatus(status));
+            DispatchToUi(() =>
+            {
+                if (!_disposed
+                    && version == Volatile.Read(ref _codexStatusVersion)
+                    && IsCodexProvider)
+                {
+                    ApplyCodexRuntimeStatus(status);
+                }
+            });
 
             if (status.IsInstalled && !_disposed)
             {
                 CodexUpdateCheckResult update = await _codexRuntime.CheckForUpdateAsync(ct).ConfigureAwait(false);
-                if (_disposed)
+                if (_disposed
+                    || version != Volatile.Read(ref _codexStatusVersion)
+                    || !IsCodexProvider)
                 {
                     return;
                 }
 
-                DispatchToUi(() => ApplyCodexUpdateResult(update));
+                DispatchToUi(() =>
+                {
+                    if (!_disposed
+                        && version == Volatile.Read(ref _codexStatusVersion)
+                        && IsCodexProvider)
+                    {
+                        ApplyCodexUpdateResult(update);
+                    }
+                });
             }
         }
         catch (OperationCanceledException)
@@ -1974,7 +2347,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public async Task CodexSignInOrOutAsync(CancellationToken ct = default)
     {
-        if (_codexRuntime is null || _disposed || _codexIsBusy)
+        if (!TryBeginCodexAuth(ct, out int version, out CancellationTokenSource operationCts, out CancellationToken token))
         {
             return;
         }
@@ -1985,16 +2358,24 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             if (CodexIsSignedIn)
             {
-                CodexLoginResult logout = await _codexRuntime.LogoutAsync(ct).ConfigureAwait(false);
+                CodexLoginResult logout = await _codexRuntime!.LogoutAsync(token).ConfigureAwait(false);
+                if (!CanApplyCodexAuthCompletion(version, operationCts, token))
+                {
+                    return;
+                }
+
                 DispatchToUi(() =>
                 {
-                    CodexIsSignedIn = logout.AuthState == CodexAuthState.SignedIn;
-                    CodexAuthSummaryText = logout.Success
-                        ? "Signed out"
-                        : SecretRedactor.Shared.Redact(logout.Summary);
-                    if (!logout.Success)
+                    if (CanApplyCodexAuthCompletion(version, operationCts, token))
                     {
-                        CodexErrorText = SecretRedactor.Shared.Redact(logout.FriendlyHint ?? logout.Summary);
+                        CodexIsSignedIn = logout.AuthState == CodexAuthState.SignedIn;
+                        CodexAuthSummaryText = logout.Success
+                            ? "Signed out"
+                            : SecretRedactor.Shared.Redact(logout.Summary);
+                        if (!logout.Success)
+                        {
+                            CodexErrorText = SecretRedactor.Shared.Redact(logout.FriendlyHint ?? logout.Summary);
+                        }
                     }
                 });
                 return;
@@ -2002,42 +2383,404 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             if (!CodexIsInstalled)
             {
-                CodexRuntimeStatus installed = await _codexRuntime.InstallOrUpdateAsync(progress: null, ct).ConfigureAwait(false);
-                DispatchToUi(() => ApplyCodexRuntimeStatus(installed));
+                CodexRuntimeStatus installed = await _codexRuntime!
+                    .InstallOrUpdateAsync(progress: null, token)
+                    .ConfigureAwait(false);
+                if (!CanApplyCodexAuthCompletion(version, operationCts, token))
+                {
+                    return;
+                }
+
+                DispatchToUi(() =>
+                {
+                    if (CanApplyCodexAuthCompletion(version, operationCts, token))
+                    {
+                        ApplyCodexRuntimeStatus(installed);
+                    }
+                });
                 if (!installed.IsInstalled)
                 {
                     DispatchToUi(() =>
                     {
-                        CodexErrorText = SecretRedactor.Shared.Redact(
-                            installed.FriendlyHint ?? "Could not install the ChatGPT helper.");
+                        if (CanApplyCodexAuthCompletion(version, operationCts, token))
+                        {
+                            CodexErrorText = SecretRedactor.Shared.Redact(
+                                installed.FriendlyHint ?? "Could not install the ChatGPT helper.");
+                        }
                     });
                     return;
                 }
             }
 
-            CodexLoginResult login = await _codexRuntime.StartBrowserLoginAsync(ct).ConfigureAwait(false);
+            CodexLoginResult login = await _codexRuntime!.StartBrowserLoginAsync(token).ConfigureAwait(false);
+            if (!CanApplyCodexAuthCompletion(version, operationCts, token))
+            {
+                return;
+            }
+
             DispatchToUi(() =>
             {
-                CodexIsSignedIn = login.AuthState == CodexAuthState.SignedIn;
-                CodexAuthSummaryText = SecretRedactor.Shared.Redact(login.Summary);
-                if (!login.Success && !login.Cancelled)
+                if (CanApplyCodexAuthCompletion(version, operationCts, token))
                 {
-                    CodexErrorText = SecretRedactor.Shared.Redact(login.FriendlyHint ?? login.Summary);
+                    ApplyCodexLoginResult(login);
+                    ClearCodexDeviceCodeState();
                 }
             });
         }
         catch (OperationCanceledException)
         {
-            DispatchToUi(() => CodexAuthSummaryText = "Cancelled");
+            ApplyCodexAuthCanceledIfCurrent(version, operationCts);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            string scrubbed = SecretRedactor.Shared.Redact(ex.Message);
-            DispatchToUi(() => CodexErrorText = scrubbed);
+            if (CanApplyCodexAuthCompletion(version, operationCts, token))
+            {
+                string scrubbed = SecretRedactor.Shared.Redact(ex.Message);
+                DispatchToUi(() =>
+                {
+                    if (CanApplyCodexAuthCompletion(version, operationCts, token))
+                    {
+                        CodexErrorText = scrubbed;
+                    }
+                });
+            }
         }
         finally
         {
-            DispatchToUi(() => CodexIsBusy = false);
+            FinishCodexAuth(version, operationCts, token);
+        }
+    }
+
+    public async Task CodexUseDeviceCodeAsync(CancellationToken ct = default)
+    {
+        if (!TryBeginCodexAuth(ct, out int version, out CancellationTokenSource operationCts, out CancellationToken token))
+        {
+            return;
+        }
+
+        CodexIsBusy = true;
+        CodexErrorText = string.Empty;
+        DispatchToUi(() =>
+        {
+            CodexDeviceVerificationUrl = string.Empty;
+            CodexDeviceCode = string.Empty;
+            CodexDeviceCodeCopied = false;
+            CodexDeviceCodeStatusText = CodexDeviceCodeRequestingText;
+            CodexDeviceCodeActive = true;
+        });
+
+        try
+        {
+            CodexLoginResult login = await _codexRuntime!
+                .StartDeviceAuthLoginAsync(
+                    line => DispatchToUi(() => ApplyCodexDeviceCodeLine(line, version, operationCts, token)),
+                    token)
+                .ConfigureAwait(false);
+            if (!CanApplyCodexAuthCompletion(version, operationCts, token))
+            {
+                return;
+            }
+
+            DispatchToUi(() =>
+            {
+                if (!CanApplyCodexAuthCompletion(version, operationCts, token))
+                {
+                    return;
+                }
+
+                CodexDeviceCodeActive = false;
+                if (!string.IsNullOrWhiteSpace(login.VerificationUrl))
+                {
+                    CodexDeviceVerificationUrl = login.VerificationUrl;
+                }
+
+                if (!string.IsNullOrWhiteSpace(login.DeviceCode))
+                {
+                    CodexDeviceCode = login.DeviceCode;
+                }
+
+                ApplyCodexLoginResult(login);
+                ClearCodexDeviceCodeState();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyCodexAuthCanceledIfCurrent(version, operationCts);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (CanApplyCodexAuthCompletion(version, operationCts, token))
+            {
+                string scrubbed = SecretRedactor.Shared.Redact(ex.Message);
+                DispatchToUi(() =>
+                {
+                    if (CanApplyCodexAuthCompletion(version, operationCts, token))
+                    {
+                        CodexDeviceCodeActive = false;
+                        ClearCodexDeviceCodeState();
+                        CodexErrorText = scrubbed;
+                    }
+                });
+            }
+        }
+        finally
+        {
+            FinishCodexAuth(version, operationCts, token);
+        }
+    }
+
+    private bool TryBeginCodexAuth(
+        CancellationToken outerToken,
+        out int version,
+        out CancellationTokenSource operationCts,
+        out CancellationToken token)
+    {
+        version = 0;
+        operationCts = null!;
+        token = default;
+        if (_codexRuntime is null || _disposed || _codexIsBusy)
+        {
+            return false;
+        }
+
+        version = Interlocked.Increment(ref _codexAuthVersion);
+        operationCts = CancellationTokenSource.CreateLinkedTokenSource(outerToken);
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _codexAuthCts, operationCts);
+        if (previous is not null)
+        {
+            CancelAndDisposeCodexAuthCts(previous);
+        }
+
+        token = operationCts.Token;
+        return true;
+    }
+
+    private static void CancelAndDisposeCodexAuthCts(CancellationTokenSource cts)
+    {
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    private bool IsCodexAuthCurrent(int version, CancellationTokenSource operationCts)
+    {
+        return !_disposed
+            && version == Volatile.Read(ref _codexAuthVersion)
+            && ReferenceEquals(Volatile.Read(ref _codexAuthCts), operationCts);
+    }
+
+    private bool CanApplyCodexAuthCompletion(
+        int version,
+        CancellationTokenSource operationCts,
+        CancellationToken token)
+    {
+        return IsCodexAuthCurrent(version, operationCts) && !token.IsCancellationRequested;
+    }
+
+    private void FinishCodexAuth(int version, CancellationTokenSource operationCts, CancellationToken token)
+    {
+        CancellationTokenSource? owned = Interlocked.CompareExchange(ref _codexAuthCts, null, operationCts);
+        if (!ReferenceEquals(owned, operationCts))
+        {
+            return;
+        }
+
+        operationCts.Dispose();
+        if (_disposed)
+        {
+            return;
+        }
+
+        DispatchToUi(() =>
+        {
+            if (version != Volatile.Read(ref _codexAuthVersion))
+            {
+                return;
+            }
+
+            if (token.IsCancellationRequested)
+            {
+                ApplyCodexAuthCanceledState();
+            }
+
+            CodexIsBusy = false;
+            NotifyCodexAuthCommands();
+        });
+    }
+
+    private void ApplyCodexAuthCanceledIfCurrent(int version, CancellationTokenSource operationCts)
+    {
+        if (!IsCodexAuthCurrent(version, operationCts))
+        {
+            return;
+        }
+
+        DispatchToUi(() =>
+        {
+            if (!IsCodexAuthCurrent(version, operationCts))
+            {
+                return;
+            }
+
+            ApplyCodexAuthCanceledState();
+        });
+    }
+
+    private void ApplyCodexAuthCanceledState()
+    {
+        CodexDeviceCodeActive = false;
+        ClearCodexDeviceCodeState();
+        if (IsCodexProvider)
+        {
+            CodexAuthSummaryText = "Sign-in canceled.";
+        }
+    }
+
+    private void CancelPendingCodexAuth()
+    {
+        Interlocked.Increment(ref _codexAuthVersion);
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _codexAuthCts, null);
+        bool hadPendingAuth = previous is not null || _codexIsBusy;
+        if (previous is not null)
+        {
+            CancelAndDisposeCodexAuthCts(previous);
+        }
+
+        if (_disposed)
+        {
+            CodexIsBusy = false;
+            CodexDeviceCodeActive = false;
+            ClearCodexDeviceCodeState();
+            NotifyCodexAuthCommands();
+            return;
+        }
+
+        DispatchToUi(() =>
+        {
+            CodexIsBusy = false;
+            CodexDeviceCodeActive = false;
+            ClearCodexDeviceCodeState();
+            if (hadPendingAuth && IsCodexProvider)
+            {
+                CodexAuthSummaryText = "Sign-in canceled.";
+            }
+
+            NotifyCodexAuthCommands();
+        });
+    }
+
+    private void NotifyCodexAuthCommands()
+    {
+        _codexSignInOrOutCommand?.NotifyCanExecuteChanged();
+        _codexUseDeviceCodeCommand?.NotifyCanExecuteChanged();
+        _codexCancelAuthCommand?.NotifyCanExecuteChanged();
+        _checkCodexUpdateCommand?.NotifyCanExecuteChanged();
+    }
+
+    private void ApplyCodexLoginResult(CodexLoginResult login)
+    {
+        CodexIsSignedIn = login.AuthState == CodexAuthState.SignedIn;
+        CodexAuthSummaryText = SecretRedactor.Shared.Redact(login.Summary);
+        if (!login.Success && !login.Cancelled)
+        {
+            CodexErrorText = SecretRedactor.Shared.Redact(login.FriendlyHint ?? login.Summary);
+        }
+    }
+
+    private void ApplyCodexDeviceCodeLine(
+        string line,
+        int version,
+        CancellationTokenSource operationCts,
+        CancellationToken token)
+    {
+        if (!CanApplyCodexAuthCompletion(version, operationCts, token))
+        {
+            return;
+        }
+
+        (string? url, string? code) = OnboardingViewModel.ParseDeviceCodeLine(line);
+        if (url is null && code is null)
+        {
+            return;
+        }
+
+        if (url is not null)
+        {
+            CodexDeviceVerificationUrl = url;
+        }
+
+        if (code is not null)
+        {
+            CodexDeviceCode = code;
+            CodexDeviceCodeCopied = false;
+            CodexDeviceCodeStatusText = CodexDeviceCodeReadyText;
+        }
+    }
+
+    private void ClearCodexDeviceCodeState()
+    {
+        CodexDeviceVerificationUrl = string.Empty;
+        CodexDeviceCode = string.Empty;
+        CodexDeviceCodeCopied = false;
+        CodexDeviceCodeStatusText = string.Empty;
+    }
+
+    private void CopyCodexDeviceCode()
+    {
+        string code = CodexDeviceCode;
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return;
+        }
+
+        try
+        {
+            if (_copyToClipboard is not null)
+            {
+                _copyToClipboard(code);
+            }
+            else
+            {
+                System.Windows.Clipboard.SetText(code);
+            }
+
+            CodexDeviceCodeCopied = true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Failed to copy Codex one-time code: {ex.Message}");
+        }
+    }
+
+    private void OpenCodexDeviceVerificationUrl()
+    {
+        string url = CodexDeviceVerificationUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return;
+        }
+
+        try
+        {
+            _openExternalUri(uri);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Failed to open Codex sign-in link: {ex.Message}");
         }
     }
 
@@ -2128,7 +2871,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         get
         {
-            if (!IsHttpApiProvider || _secretStore is null)
+            if ((!IsHttpApiProvider && !IsLocalProvider) || _secretStore is null)
             {
                 return false;
             }
@@ -2158,7 +2901,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool CanTestApiKey => IsHttpApiProvider && !_isTestingApiKey && _testHttpApiConnectionAsync is not null;
+    public bool CanTestApiKey =>
+        (IsHttpApiProvider || IsLocalProvider)
+        && !_isTestingApiKey
+        && _testHttpApiConnectionAsync is not null;
 
     public string ApiKeyTestButtonText => IsTestingApiKey ? "Testing..." : "Test connection";
 
@@ -2192,7 +2938,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public string ApiKeyPrivacyNote => IsGeminiProvider
         ? "Free tier has daily limits and Google may review prompts. Stored in Windows Credential Manager."
-        : string.Empty;
+        : IsLocalProvider
+            ? "Optional. Only needed if your local server requires a bearer token. Stored in Windows Credential Manager."
+            : string.Empty;
 
     public bool HasApiKeyPrivacyNote => !string.IsNullOrWhiteSpace(ApiKeyPrivacyNote);
 
@@ -2210,7 +2958,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public bool SaveApiKey(string? rawApiKey)
     {
-        if (!IsHttpApiProvider)
+        if (!IsHttpApiProvider && !IsLocalProvider)
         {
             return false;
         }
@@ -2233,7 +2981,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             SecretRedactor.Shared.RegisterSecret(trimmed);
             _secretStore.SetSecret(SecretKeys.ForLlmProvider(provider), trimmed);
-            _verifiedApiKeyProviders.Remove(provider);
+            _verifiedApiKeyScopes.Remove(ApiKeyScopeKey(provider));
             string storeDesc = string.IsNullOrWhiteSpace(_secretStore.StoreDescription)
                 ? "Windows Credential Manager"
                 : _secretStore.StoreDescription;
@@ -2252,7 +3000,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public void ClearApiKey()
     {
-        if (!IsHttpApiProvider || _secretStore is null)
+        if ((!IsHttpApiProvider && !IsLocalProvider) || _secretStore is null)
         {
             return;
         }
@@ -2261,7 +3009,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         try
         {
             _secretStore.DeleteSecret(SecretKeys.ForLlmProvider(provider));
-            _verifiedApiKeyProviders.Remove(provider);
+            _verifiedApiKeyScopes.Remove(ApiKeyScopeKey(provider));
             SetApiKeyStatus("Not saved", isError: false, isVerified: false);
             OnPropertyChanged(nameof(HasSavedApiKey));
             _clearApiKeyCommand?.NotifyCanExecuteChanged();
@@ -2277,7 +3025,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string? rawApiKey = null,
         CancellationToken ct = default)
     {
-        if (!IsHttpApiProvider || _disposed)
+        if ((!IsHttpApiProvider && !IsLocalProvider) || _disposed)
         {
             return null;
         }
@@ -2289,13 +3037,31 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
 
         string provider = NormalizedProvider();
+        bool localProvider = LlmProviderCatalog.IsLocalProvider(provider);
+        string? expectedLocalEndpoint = null;
+        if (localProvider
+            && !TryValidateLocalEndpoint(Draft?.Llm.ApiBaseUrl, out expectedLocalEndpoint, out string validationError))
+        {
+            _apiKeyTestVersion++;
+            IsTestingApiKey = false;
+            SetApiKeyStatus(validationError, isError: true, isVerified: false);
+            return new HttpConnectionTestResult(
+                Ok: false,
+                Summary: validationError,
+                Models: [],
+                ErrorCode: HttpLlmErrorCodes.BadRequest);
+        }
+
+        string scopeKey = localProvider
+            ? DiscoveryScopeKey(provider, expectedLocalEndpoint)
+            : provider;
         string key = (rawApiKey ?? string.Empty).Trim();
         if (key.Length == 0 && _secretStore is not null)
         {
             key = (_secretStore.GetSecret(SecretKeys.ForLlmProvider(provider)) ?? string.Empty).Trim();
         }
 
-        if (key.Length == 0)
+        if (key.Length == 0 && !localProvider)
         {
             SetApiKeyStatus("Paste an API key or save one first.", isError: true, isVerified: false);
             return new HttpConnectionTestResult(
@@ -2305,12 +3071,52 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 ErrorCode: HttpLlmErrorCodes.MissingKey);
         }
 
-        SecretRedactor.Shared.RegisterSecret(key);
+        if (key.Length > 0)
+        {
+            SecretRedactor.Shared.RegisterSecret(key);
+        }
+
+        int testVersion = ++_apiKeyTestVersion;
         IsTestingApiKey = true;
         SetApiKeyStatus("Testing connection...", isError: false, isVerified: false);
 
         try
         {
+            if (localProvider)
+            {
+                // Persist the validated draft Local URL before the connection test reads config.
+                _localEndpointRefreshPendingAfterSave = false;
+                await FlushPendingSaveAsync().ConfigureAwait(false);
+                if (_disposed)
+                {
+                    return null;
+                }
+
+                if (!IsApiKeyTestCurrent(testVersion, provider, expectedLocalEndpoint))
+                {
+                    return null;
+                }
+
+                if (!SavedConfigMatchesLocalEndpoint(expectedLocalEndpoint!, out _))
+                {
+                    string saveFailure = string.IsNullOrWhiteSpace(SaveError)
+                        ? "Local server URL could not be saved."
+                        : SaveError;
+                    DispatchToUi(() =>
+                    {
+                        if (IsApiKeyTestCurrent(testVersion, provider, expectedLocalEndpoint))
+                        {
+                            SetApiKeyStatus(saveFailure, isError: true, isVerified: false);
+                        }
+                    });
+                    return new HttpConnectionTestResult(
+                        Ok: false,
+                        Summary: saveFailure,
+                        Models: [],
+                        ErrorCode: HttpLlmErrorCodes.BadRequest);
+                }
+            }
+
             HttpConnectionTestResult result = await _testHttpApiConnectionAsync(provider, key, ct).ConfigureAwait(false);
             if (_disposed)
             {
@@ -2319,14 +3125,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             DispatchToUi(() =>
             {
-                if (!ProviderMatches(provider))
+                if (!IsApiKeyTestCurrent(testVersion, provider, expectedLocalEndpoint))
                 {
                     return;
                 }
 
                 if (result.Ok)
                 {
-                    _verifiedApiKeyProviders.Add(provider);
+                    _verifiedApiKeyScopes.Add(scopeKey);
                     if (result.Models.Count > 0)
                     {
                         var snapshot = new LlmModelDiscoverySnapshot(
@@ -2336,11 +3142,23 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                             FromCache: false,
                             Stale: false,
                             Error: null);
-                        _httpDiscoveredSnapshots[provider] = snapshot;
-                        _modelDiscoverySnapshot = snapshot;
+                        _httpDiscoveredSnapshots[scopeKey] = snapshot;
+                        _modelRefreshVersion++;
+                        IsRefreshingModels = false;
                         _modelRefreshError = null;
+                        SetModelDiscoverySnapshot(snapshot, scopeKey);
                         ApplyModelCatalogUpdate();
-                        SetApiKeyStatus($"Verified ({result.Models.Count} models loaded)", isError: false, isVerified: true);
+                        SetApiKeyStatus(
+                            localProvider
+                                ? $"Local server reachable - {result.Models.Count} models"
+                                : $"Verified ({result.Models.Count} models loaded)",
+                            isError: false,
+                            isVerified: true);
+                    }
+                    else if (localProvider)
+                    {
+                        SetApiKeyStatus("Local server reachable - 0 models", isError: false, isVerified: true);
+                        ClearLocalTestDiscoveryState(scopeKey, error: null);
                     }
                     else
                     {
@@ -2349,10 +3167,28 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 }
                 else
                 {
-                    _verifiedApiKeyProviders.Remove(provider);
+                    _verifiedApiKeyScopes.Remove(scopeKey);
                     string scrubbed = SecretRedactor.Shared.Redact(
                         string.IsNullOrWhiteSpace(result.Summary) ? "Connection test failed." : result.Summary);
-                    SetApiKeyStatus(scrubbed, isError: true, isVerified: false);
+                    if (localProvider)
+                    {
+                        bool unreachable = string.Equals(result.ErrorCode, HttpLlmErrorCodes.Network, StringComparison.Ordinal)
+                            || scrubbed.Contains("Couldn't reach", StringComparison.OrdinalIgnoreCase)
+                            || scrubbed.Contains("Connection refused", StringComparison.OrdinalIgnoreCase)
+                            || scrubbed.Contains("actively refused", StringComparison.OrdinalIgnoreCase);
+                        string localFailureStatus = unreachable
+                            ? "Couldn't reach your local server. Start Ollama or LM Studio and check the Local server URL."
+                            : scrubbed;
+                        SetApiKeyStatus(
+                            localFailureStatus,
+                            isError: true,
+                            isVerified: false);
+                        ClearLocalTestDiscoveryState(scopeKey, localFailureStatus);
+                    }
+                    else
+                    {
+                        SetApiKeyStatus(scrubbed, isError: true, isVerified: false);
+                    }
                 }
             });
             return result;
@@ -2361,7 +3197,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             DispatchToUi(() =>
             {
-                if (ProviderMatches(provider))
+                if (IsApiKeyTestCurrent(testVersion, provider, expectedLocalEndpoint))
                 {
                     SetApiKeyStatus("Test cancelled", isError: false, isVerified: false);
                 }
@@ -2373,9 +3209,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             string scrubbed = SecretRedactor.Shared.Redact(ex.Message);
             DispatchToUi(() =>
             {
-                if (ProviderMatches(provider))
+                if (IsApiKeyTestCurrent(testVersion, provider, expectedLocalEndpoint))
                 {
-                    _verifiedApiKeyProviders.Remove(provider);
+                    _verifiedApiKeyScopes.Remove(scopeKey);
+                    if (localProvider)
+                    {
+                        ClearLocalTestDiscoveryState(scopeKey, scrubbed);
+                    }
+
                     SetApiKeyStatus(scrubbed, isError: true, isVerified: false);
                 }
             });
@@ -2387,7 +3228,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            DispatchToUi(() => IsTestingApiKey = false);
+            if (testVersion == _apiKeyTestVersion)
+            {
+                DispatchToUi(() =>
+                {
+                    if (testVersion == _apiKeyTestVersion)
+                    {
+                        IsTestingApiKey = false;
+                    }
+                });
+            }
         }
     }
 
@@ -2427,10 +3277,77 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             Draft.Llm.ApiBaseUrl = next;
             _serverApiBaseUrlError = null;
             ValidateApiBaseUrl(next);
+            SyncSelectedLocalPreset(next);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedLocalPreset));
+            if (IsLocalProvider)
+            {
+                ResetModelDiscoveryForScopeChange();
+                if (TryValidateLocalEndpoint(next, out _, out string validationError))
+                {
+                    _localEndpointRefreshPendingAfterSave = true;
+                }
+                else
+                {
+                    _localEndpointRefreshPendingAfterSave = false;
+                    _modelRefreshError = validationError;
+                }
+
+                ResolveAndStoreModelDiscoverySnapshot(Provider);
+                RefreshApiKeyStatusForCurrentProvider();
+                ApplyModelCatalogUpdate();
+            }
+
             RefreshErrors();
             RequestAutoSave(immediate: false);
         }
+    }
+
+    private void ApplyLocalPresetUrl(string target)
+    {
+        if (Draft is null)
+        {
+            return;
+        }
+
+        Draft.Llm.ApiBaseUrl = target;
+        _serverApiBaseUrlError = null;
+        ValidateApiBaseUrl(target);
+        SyncSelectedLocalPreset(target);
+        OnPropertyChanged(nameof(ApiBaseUrl));
+        OnPropertyChanged(nameof(SelectedLocalPreset));
+        ResetModelDiscoveryForScopeChange();
+        if (TryValidateLocalEndpoint(target, out _, out string validationError))
+        {
+            _localEndpointRefreshPendingAfterSave = true;
+        }
+        else
+        {
+            _localEndpointRefreshPendingAfterSave = false;
+            _modelRefreshError = validationError;
+        }
+
+        ResolveAndStoreModelDiscoverySnapshot(Provider);
+        RefreshApiKeyStatusForCurrentProvider();
+        ApplyModelCatalogUpdate();
+        RefreshErrors();
+        RequestAutoSave(immediate: true);
+    }
+
+    private void SyncSelectedLocalPreset(string? apiBaseUrl)
+    {
+        SetSelectedLocalPreset(LlmModelCatalog.ResolveLocalServerPresetKey(apiBaseUrl));
+    }
+
+    private void SetSelectedLocalPreset(string key)
+    {
+        if (string.Equals(_selectedLocalPreset, key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _selectedLocalPreset = key;
+        OnPropertyChanged(nameof(SelectedLocalPreset));
     }
 
     public string? ApiBaseUrlError
@@ -2443,18 +3360,29 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         try
         {
-            _ = ConfigValidator.ValidateApiBaseUrlValue(raw);
+            if (IsLocalProvider)
+            {
+                _ = ConfigValidator.ValidateLocalApiBaseUrlValue(raw);
+            }
+            else
+            {
+                _ = ConfigValidator.ValidateApiBaseUrlValue(raw);
+            }
+
             _apiBaseUrlParseError = null;
         }
         catch (ConfigValidationException ex)
         {
-            _apiBaseUrlParseError = ex.Message;
+            Trace.TraceWarning($"API base URL validation failed: {ex.Message}");
+            _apiBaseUrlParseError = IsLocalProvider
+                ? FriendlyLocalBaseUrlMessage
+                : FriendlyRemoteApiBaseUrlMessage;
         }
     }
 
     private void RefreshApiKeyStatusForCurrentProvider()
     {
-        if (!IsHttpApiProvider)
+        if (!IsHttpApiProvider && !IsLocalProvider)
         {
             SetApiKeyStatus(string.Empty, isError: false, isVerified: false);
             return;
@@ -2462,7 +3390,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         string provider = NormalizedProvider();
         bool hasKey = HasSavedApiKey;
-        if (_verifiedApiKeyProviders.Contains(provider))
+        if (IsLocalProvider && !hasKey)
+        {
+            SetApiKeyStatus("Optional for local servers", isError: false, isVerified: false);
+            return;
+        }
+
+        if (_verifiedApiKeyScopes.Contains(ApiKeyScopeKey(provider)))
         {
             SetApiKeyStatus("Verified", isError: false, isVerified: true);
         }
@@ -2507,6 +3441,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private void NotifyAiProviderModeChanged()
     {
         OnPropertyChanged(nameof(IsHttpApiProvider));
+        OnPropertyChanged(nameof(IsLocalProvider));
         OnPropertyChanged(nameof(IsCliProvider));
         OnPropertyChanged(nameof(IsCodexProvider));
         OnPropertyChanged(nameof(IsGeminiProvider));
@@ -2515,6 +3450,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowHttpApiKeySection));
         OnPropertyChanged(nameof(ShowGeminiSearchGrounding));
         OnPropertyChanged(nameof(ShowApiBaseUrl));
+        OnPropertyChanged(nameof(ShowRemoteApiBaseUrlRow));
+        OnPropertyChanged(nameof(ShowLocalServerSection));
+        OnPropertyChanged(nameof(SelectedLocalPreset));
+        OnPropertyChanged(nameof(ApiKeyTitle));
+        OnPropertyChanged(nameof(ApiKeyPlaceholder));
+        OnPropertyChanged(nameof(ShowApiKeyGetKeyLink));
+        OnPropertyChanged(nameof(ModelRefreshButtonText));
+        OnPropertyChanged(nameof(ModelRefreshButtonAccessibleName));
+        OnPropertyChanged(nameof(ModelRefreshToolTip));
         OnPropertyChanged(nameof(ProviderRowDescription));
         OnPropertyChanged(nameof(ModelRowDescription));
         OnPropertyChanged(nameof(EffortRowDescription));
@@ -2549,7 +3493,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public IReadOnlyList<string> ModelPresets => LlmModelCatalog.IdsFor(Provider, _modelDiscoverySnapshot);
+    public IReadOnlyList<string> ModelPresets => LlmModelCatalog.IdsFor(Provider, CurrentModelDiscoverySnapshot);
 
     public IReadOnlyList<SettingOption> ModelPresetOptions => _modelPresetOptions;
 
@@ -2560,11 +3504,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _isRefreshingModels, value))
             {
-                OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+                NotifyModelDiscoveryUi();
                 RefreshModelsCommand.NotifyCanExecuteChanged();
             }
         }
     }
+
+    public bool ModelRefreshButtonUsesSecondaryStyle =>
+        CurrentModelDiscoverySnapshot is { Models.Count: > 0 }
+        && string.IsNullOrWhiteSpace(_modelRefreshError);
 
     public string ModelDiscoveryStatusText
     {
@@ -2572,7 +3520,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             if (_isRefreshingModels)
             {
-                return "Refreshing...";
+                return IsLocalProvider ? "Checking local server..." : "Refreshing...";
             }
 
             if (_modelDiscovery is null)
@@ -2582,18 +3530,45 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             if (!string.IsNullOrWhiteSpace(_modelRefreshError))
             {
+                if (IsLocalProvider)
+                {
+                    string error = _modelRefreshError!;
+                    bool unreachable = error.Contains("Couldn't reach", StringComparison.OrdinalIgnoreCase)
+                        || error.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+                        || error.Contains("Connection refused", StringComparison.OrdinalIgnoreCase)
+                        || error.Contains("actively refused", StringComparison.OrdinalIgnoreCase);
+                    return unreachable
+                        ? "Local server not reachable. Start Ollama or LM Studio and check the Local server URL."
+                        : $"Local server problem: {CompactStatusText(error)}";
+                }
+
                 return $"Discovery failed: {CompactStatusText(_modelRefreshError)}";
             }
 
-            if (_modelDiscoverySnapshot is { } snapshot
-                && ProviderMatches(snapshot.Provider)
+            if (CurrentModelDiscoverySnapshot is { } snapshot
                 && snapshot.Models.Count > 0)
             {
+                if (IsLocalProvider)
+                {
+                    return $"Local server reachable - {snapshot.Models.Count} models";
+                }
+
                 return $"Live \u00b7 {snapshot.Models.Count} models";
+            }
+
+            if (IsLocalProvider)
+            {
+                return "No local models found. Load a model in Ollama or LM Studio, then click Detect models.";
             }
 
             return "Static list";
         }
+    }
+
+    private void NotifyModelDiscoveryUi()
+    {
+        OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+        OnPropertyChanged(nameof(ModelRefreshButtonUsesSecondaryStyle));
     }
 
     public AsyncRelayCommand RefreshModelsCommand { get; }
@@ -2631,12 +3606,80 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
 
         string provider = NormalizedProvider();
+        bool localProvider = LlmProviderCatalog.IsLocalProvider(provider);
+        string localEndpoint = string.Empty;
+        string scopeKey;
         int version = ++_modelRefreshVersion;
+        if (localProvider)
+        {
+            if (!TryValidateLocalEndpoint(Draft?.Llm.ApiBaseUrl, out localEndpoint, out string validationError))
+            {
+                _modelRefreshError = validationError;
+                IsRefreshingModels = false;
+                SetModelDiscoverySnapshot(null, string.Empty);
+                NotifyModelDiscoveryUi();
+                return;
+            }
+
+            scopeKey = DiscoveryScopeKey(provider, localEndpoint);
+        }
+        else
+        {
+            scopeKey = provider;
+        }
+
         _modelRefreshError = null;
         IsRefreshingModels = true;
-        OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+        NotifyModelDiscoveryUi();
         try
         {
+            if (localProvider)
+            {
+                _localEndpointRefreshPendingAfterSave = false;
+                if (!IsLocalDraftEndpointSaved())
+                {
+                    // Persist the validated draft Local URL before discovery reads config.
+                    await FlushPendingSaveAsync().ConfigureAwait(false);
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    if (version != _modelRefreshVersion)
+                    {
+                        return;
+                    }
+
+                    if (!ProviderMatches(provider) || !ScopeKeyMatchesCurrent(provider, scopeKey))
+                    {
+                        return;
+                    }
+                }
+
+                if (!IsLocalDraftEndpointSaved()
+                    || !SavedConfigMatchesLocalEndpoint(localEndpoint, out _))
+                {
+                    string saveFailure = string.IsNullOrWhiteSpace(SaveError)
+                        ? "Local server URL could not be saved."
+                        : SaveError;
+                    DispatchToUi(() =>
+                    {
+                        if (_disposed
+                            || version != _modelRefreshVersion
+                            || !ProviderMatches(provider)
+                            || !ScopeKeyMatchesCurrent(provider, scopeKey))
+                        {
+                            return;
+                        }
+
+                        _modelRefreshError = saveFailure;
+                        IsRefreshingModels = false;
+                        NotifyModelDiscoveryUi();
+                    });
+                    return;
+                }
+            }
+
             LlmModelDiscoverySnapshot snapshot = await service
                 .RefreshAsync(provider, forceRefresh, CancellationToken.None)
                 .ConfigureAwait(false);
@@ -2647,11 +3690,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             if (!_dispatcher.CheckAccess())
             {
-                _dispatcher.BeginInvoke(() => ApplyModelDiscoverySnapshot(provider, snapshot, version));
+                _dispatcher.BeginInvoke(() => ApplyModelDiscoverySnapshot(provider, scopeKey, snapshot, version));
                 return;
             }
 
-            ApplyModelDiscoverySnapshot(provider, snapshot, version);
+            ApplyModelDiscoverySnapshot(provider, scopeKey, snapshot, version);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -2663,40 +3706,70 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             Trace.TraceWarning($"Model discovery refresh failed: {ex}");
             if (!_dispatcher.CheckAccess())
             {
-                _dispatcher.BeginInvoke(() => ApplyModelDiscoveryFailure(provider, version, ex.Message));
+                _dispatcher.BeginInvoke(() => ApplyModelDiscoveryFailure(provider, scopeKey, version, ex.Message));
                 return;
             }
 
-            ApplyModelDiscoveryFailure(provider, version, ex.Message);
+            ApplyModelDiscoveryFailure(provider, scopeKey, version, ex.Message);
         }
     }
 
     private void ApplyModelDiscoverySnapshot(
         string provider,
+        string scopeKey,
         LlmModelDiscoverySnapshot snapshot,
         int version)
     {
-        if (_disposed || version != _modelRefreshVersion || !ProviderMatches(provider))
+        if (_disposed
+            || version != _modelRefreshVersion
+            || !ProviderMatches(provider)
+            || !ScopeKeyMatchesCurrent(provider, scopeKey))
         {
             return;
         }
 
-        _modelDiscoverySnapshot = snapshot;
+        if (string.Equals(
+                LlmProviderCatalog.NormalizeKey(provider),
+                LlmProviderCatalog.Local,
+                StringComparison.Ordinal))
+        {
+            if (string.IsNullOrWhiteSpace(snapshot.Error) && snapshot.Models.Count > 0)
+            {
+                _httpDiscoveredSnapshots[scopeKey] = snapshot;
+            }
+            else
+            {
+                _httpDiscoveredSnapshots.Remove(scopeKey);
+            }
+        }
+
+        SetModelDiscoverySnapshot(snapshot, scopeKey);
         _modelRefreshError = string.IsNullOrWhiteSpace(snapshot.Error) ? null : snapshot.Error;
         IsRefreshingModels = false;
         ApplyModelCatalogUpdate();
     }
 
-    private void ApplyModelDiscoveryFailure(string provider, int version, string message)
+    private void ApplyModelDiscoveryFailure(string provider, string scopeKey, int version, string message)
     {
-        if (_disposed || version != _modelRefreshVersion || !ProviderMatches(provider))
+        if (_disposed
+            || version != _modelRefreshVersion
+            || !ProviderMatches(provider)
+            || !ScopeKeyMatchesCurrent(provider, scopeKey))
         {
             return;
         }
 
+        if (string.Equals(
+                LlmProviderCatalog.NormalizeKey(provider),
+                LlmProviderCatalog.Local,
+                StringComparison.Ordinal))
+        {
+            _httpDiscoveredSnapshots.Remove(scopeKey);
+        }
+
         _modelRefreshError = string.IsNullOrWhiteSpace(message) ? "Model discovery failed." : message;
         IsRefreshingModels = false;
-        OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+        NotifyModelDiscoveryUi();
     }
 
     private void OnModelsChanged(object? sender, LlmModelDiscoverySnapshot snapshot)
@@ -2725,7 +3798,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _modelDiscoverySnapshot = snapshot;
+        if (LlmProviderCatalog.IsLocalProvider(snapshot.Provider))
+        {
+            // Local snapshots are applied only by endpoint-scoped refresh/test completions.
+            return;
+        }
+
+        SetModelDiscoverySnapshot(snapshot, DiscoveryScopeKey(snapshot.Provider, null));
         _modelRefreshError = string.IsNullOrWhiteSpace(snapshot.Error) ? null : snapshot.Error;
         IsRefreshingModels = false;
         ApplyModelCatalogUpdate();
@@ -2741,14 +3820,35 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedModelPresetOption));
         OnPropertyChanged(nameof(ModelDisplayText));
         OnPropertyChanged(nameof(IsModelDefaultPlaceholder));
-        OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+        NotifyModelDiscoveryUi();
         OnPropertyChanged(nameof(AiModelSummaryText));
+    }
+
+    private LlmModelDiscoverySnapshot? CurrentModelDiscoverySnapshot
+    {
+        get
+        {
+            if (_modelDiscoverySnapshot is not { } snapshot
+                || !TryGetCurrentDiscoveryScopeKey(NormalizedProvider(), out string currentScope)
+                || !string.Equals(_modelDiscoverySnapshotScopeKey, currentScope, StringComparison.OrdinalIgnoreCase)
+                || !ProviderMatches(snapshot.Provider))
+            {
+                return null;
+            }
+
+            return snapshot;
+        }
     }
 
     private LlmModelDiscoverySnapshot? ResolveModelDiscoverySnapshot(string? provider)
     {
         string key = LlmProviderCatalog.NormalizeKey(provider);
-        if (_httpDiscoveredSnapshots.TryGetValue(key, out LlmModelDiscoverySnapshot? httpSnapshot)
+        if (!TryGetCurrentDiscoveryScopeKey(key, out string scopeKey))
+        {
+            return null;
+        }
+
+        if (_httpDiscoveredSnapshots.TryGetValue(scopeKey, out LlmModelDiscoverySnapshot? httpSnapshot)
             && httpSnapshot.Models.Count > 0)
         {
             return httpSnapshot;
@@ -2760,13 +3860,239 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
 
         if (_modelDiscoverySnapshot is { } current
+            && string.Equals(_modelDiscoverySnapshotScopeKey, scopeKey, StringComparison.OrdinalIgnoreCase)
             && string.Equals(LlmProviderCatalog.NormalizeKey(current.Provider), key, StringComparison.Ordinal)
             && current.Models.Count > 0)
         {
             return current;
         }
 
-        return _modelDiscovery.GetCached(key);
+        // Local snapshots are cached by endpoint scope above, never by provider alone.
+        return string.Equals(key, LlmProviderCatalog.Local, StringComparison.Ordinal)
+            ? null
+            : _modelDiscovery.GetCached(key);
+    }
+
+    private void ResolveAndStoreModelDiscoverySnapshot(string? provider)
+    {
+        string key = LlmProviderCatalog.NormalizeKey(provider);
+        if (TryGetCurrentDiscoveryScopeKey(key, out string scopeKey))
+        {
+            SetModelDiscoverySnapshot(ResolveModelDiscoverySnapshot(key), scopeKey);
+        }
+        else
+        {
+            SetModelDiscoverySnapshot(null, string.Empty);
+        }
+    }
+
+    private void SetModelDiscoverySnapshot(LlmModelDiscoverySnapshot? snapshot, string scopeKey)
+    {
+        _modelDiscoverySnapshot = snapshot;
+        _modelDiscoverySnapshotScopeKey = snapshot is null ? string.Empty : scopeKey;
+    }
+
+    private void ResetModelDiscoveryForScopeChange()
+    {
+        _modelRefreshVersion++;
+        _apiKeyTestVersion++;
+        IsRefreshingModels = false;
+        IsTestingApiKey = false;
+        _localEndpointRefreshPendingAfterSave = false;
+        _modelRefreshError = null;
+        SetModelDiscoverySnapshot(null, string.Empty);
+        NotifyModelDiscoveryUi();
+    }
+
+    private void ClearLocalTestDiscoveryState(string scopeKey, string? error)
+    {
+        _httpDiscoveredSnapshots.Remove(scopeKey);
+        _modelRefreshVersion++;
+        IsRefreshingModels = false;
+        _modelRefreshError = string.IsNullOrWhiteSpace(error) ? null : error;
+        SetModelDiscoverySnapshot(null, string.Empty);
+        ApplyModelCatalogUpdate();
+    }
+
+    private static string NormalizeLocalEndpointForScope(string? raw, bool useDefaultWhenEmpty)
+    {
+        string trimmed = (raw ?? string.Empty).Trim();
+        try
+        {
+            string validated = ConfigValidator.ValidateLocalApiBaseUrlValue(trimmed);
+            if (validated.Length > 0)
+            {
+                return validated.TrimEnd('/');
+            }
+
+            if (useDefaultWhenEmpty)
+            {
+                return LlmProviderCatalog.LocalDefaultBaseEndpoint;
+            }
+        }
+        catch (ConfigValidationException)
+        {
+        }
+
+        string fallback = trimmed.TrimEnd('/');
+        return fallback.Length > 0 || !useDefaultWhenEmpty
+            ? fallback
+            : LlmProviderCatalog.LocalDefaultBaseEndpoint;
+    }
+
+    private static bool TryValidateLocalEndpoint(
+        string? raw,
+        out string normalizedEndpoint,
+        out string error)
+    {
+        try
+        {
+            string validated = ConfigValidator.ValidateLocalApiBaseUrlValue(raw);
+            normalizedEndpoint = (validated.Length > 0
+                ? validated
+                : LlmProviderCatalog.LocalDefaultBaseEndpoint).TrimEnd('/');
+            error = string.Empty;
+            return true;
+        }
+        catch (ConfigValidationException ex)
+        {
+            normalizedEndpoint = string.Empty;
+            Trace.TraceWarning($"Local endpoint validation failed: {ex.Message}");
+            error = FriendlyLocalBaseUrlMessage;
+            return false;
+        }
+    }
+
+    private static string DiscoveryScopeKey(string provider, string? apiBaseUrl)
+    {
+        string key = LlmProviderCatalog.NormalizeKey(provider);
+        return string.Equals(key, LlmProviderCatalog.Local, StringComparison.Ordinal)
+            ? $"{key}|{NormalizeLocalEndpointForScope(apiBaseUrl, useDefaultWhenEmpty: true)}"
+            : key;
+    }
+
+    private static string ConfigScopeKey(ConfigView? view)
+    {
+        if (view is null)
+        {
+            return string.Empty;
+        }
+
+        string provider = LlmProviderCatalog.NormalizeKey(view.Llm.Provider);
+        return provider.Length == 0 ? string.Empty : DiscoveryScopeKey(provider, view.Llm.ApiBaseUrl);
+    }
+
+    private string ApiKeyScopeKey(string provider)
+    {
+        string key = LlmProviderCatalog.NormalizeKey(provider);
+        return string.Equals(key, LlmProviderCatalog.Local, StringComparison.Ordinal)
+            ? DiscoveryScopeKey(key, Draft?.Llm.ApiBaseUrl)
+            : key;
+    }
+
+    private bool TryGetCurrentDiscoveryScopeKey(string provider, out string scopeKey)
+    {
+        string key = LlmProviderCatalog.NormalizeKey(provider);
+        if (string.Equals(key, LlmProviderCatalog.Local, StringComparison.Ordinal))
+        {
+            if (!TryValidateLocalEndpoint(Draft?.Llm.ApiBaseUrl, out string endpoint, out _))
+            {
+                scopeKey = string.Empty;
+                return false;
+            }
+
+            scopeKey = DiscoveryScopeKey(key, endpoint);
+            return true;
+        }
+
+        scopeKey = key;
+        return true;
+    }
+
+    private bool ScopeKeyMatchesCurrent(string provider, string scopeKey)
+    {
+        if (!ProviderMatches(provider))
+        {
+            return false;
+        }
+
+        return TryGetCurrentDiscoveryScopeKey(provider, out string currentScope)
+            && string.Equals(currentScope, scopeKey, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsApiKeyTestCurrent(int testVersion, string provider, string? expectedLocalEndpoint)
+    {
+        if (testVersion != _apiKeyTestVersion || !ProviderMatches(provider))
+        {
+            return false;
+        }
+
+        if (LlmProviderCatalog.IsLocalProvider(provider))
+        {
+            if (expectedLocalEndpoint is null
+                || !TryGetCurrentDiscoveryScopeKey(provider, out string currentScope))
+            {
+                return false;
+            }
+
+            return string.Equals(
+                currentScope,
+                DiscoveryScopeKey(provider, expectedLocalEndpoint),
+                StringComparison.OrdinalIgnoreCase);
+        }
+
+        return true;
+    }
+
+    private bool SavedConfigMatchesLocalEndpoint(string expectedEndpoint, out string savedEndpoint)
+    {
+        savedEndpoint = string.Empty;
+        static bool TryMatch(LlmConfigView llm, string expected, out string saved)
+        {
+            if (!string.Equals(
+                    LlmProviderCatalog.NormalizeKey(llm.Provider),
+                    LlmProviderCatalog.Local,
+                    StringComparison.Ordinal)
+                || !TryValidateLocalEndpoint(llm.ApiBaseUrl, out string normalized, out _))
+            {
+                saved = string.Empty;
+                return false;
+            }
+
+            saved = normalized;
+            return string.Equals(normalized, expected, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (_config is not null)
+        {
+            try
+            {
+                if (TryMatch(_config.GetView().Llm, expectedEndpoint, out savedEndpoint))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Trace.TraceWarning($"Could not read saved Local LLM endpoint: {ex.Message}");
+            }
+        }
+
+        return Baseline is not null
+            && TryMatch(Baseline.Llm, expectedEndpoint, out savedEndpoint);
+    }
+
+    private bool IsLocalDraftEndpointSaved()
+    {
+        string provider = NormalizedProvider();
+        if (!LlmProviderCatalog.IsLocalProvider(provider)
+            || !TryGetCurrentDiscoveryScopeKey(provider, out _)
+            || !TryValidateLocalEndpoint(Draft?.Llm.ApiBaseUrl, out string endpoint, out _))
+        {
+            return false;
+        }
+
+        return SavedConfigMatchesLocalEndpoint(endpoint, out _);
     }
 
     private string NormalizedProvider()
@@ -2784,7 +4110,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void SyncModelPresetOptions()
     {
-        IReadOnlyList<SettingOption> desired = LlmModelCatalog.OptionsFor(Provider, _modelDiscoverySnapshot);
+        IReadOnlyList<SettingOption> desired = LlmModelCatalog.OptionsFor(Provider, CurrentModelDiscoverySnapshot);
         if (_modelPresetOptions.Count == desired.Count)
         {
             bool matches = true;
@@ -2810,15 +4136,26 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string DefaultModelPlaceholder => LlmModelCatalog.DefaultModelFor(Provider);
+    public string DefaultModelPlaceholder
+    {
+        get
+        {
+            string placeholder = LlmModelCatalog.DefaultModelFor(Provider);
+            return placeholder.Length > 0
+                ? placeholder
+                : IsLocalProvider
+                    ? "Choose a model"
+                    : IsCodexProvider ? "Codex default" : "default";
+        }
+    }
 
     public string SelectedProviderStatusText =>
-        IsHttpApiProvider
+        IsHttpApiProvider || IsLocalProvider
             ? string.Empty
             : TryDetectProvider(Provider) is { } availability ? availability.StatusText : string.Empty;
 
     public bool SelectedProviderInstalled =>
-        IsHttpApiProvider
+        IsHttpApiProvider || IsLocalProvider
         || TryDetectProvider(Provider) is not { } availability
         || availability.Installed;
 
@@ -3951,6 +5288,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             ThemePaletteService.ApplyTheme(next);
             OnPropertyChanged();
             RequestAutoSave(immediate: true);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -4045,6 +5383,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             bool catalogSelected = _modelPresetOptions.Any(
                 option => string.Equals(option.Value, next, StringComparison.Ordinal));
             RequestAutoSave(immediate: catalogSelected);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -4094,7 +5433,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         get
         {
             string model = Model;
-            foreach (SettingOption option in LlmModelCatalog.OptionsFor(Provider, _modelDiscoverySnapshot))
+            foreach (SettingOption option in LlmModelCatalog.OptionsFor(Provider, CurrentModelDiscoverySnapshot))
             {
                 if (string.Equals(option.Value, model, StringComparison.Ordinal))
                 {
@@ -4258,6 +5597,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(AreAutoCompactThresholdsVisible));
             RefreshErrors();
             RequestAutoSave(immediate: true);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -4497,6 +5837,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             RaiseTtsEngineDependentProperties();
             RefreshErrors();
             RequestAutoSave(immediate: true);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -4578,6 +5919,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(VoiceAudioSummaryText));
             RefreshErrors();
             RequestAutoSave(immediate: true);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -4606,6 +5948,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(VoiceAudioSummaryText));
             RefreshErrors();
             RequestAutoSave(immediate: true);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -4680,6 +6023,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(VoiceAudioSummaryText));
             RefreshErrors();
             RequestAutoSave(immediate: true);
+            RefreshFeedbackPreviewIfOpen();
             EnsureZonosVoiceDownloadedInBackground(next);
         }
     }
@@ -4945,6 +6289,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             RefreshErrors();
             RequestAutoSave(immediate: catalogSelected);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -5092,6 +6437,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(EngineComputeDevicesText));
             RefreshErrors();
             RequestAutoSave(immediate: true);
+            RefreshFeedbackPreviewIfOpen();
         }
     }
 
@@ -5906,6 +7252,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         IsConfirmingClearChat = false;
         try
         {
+            string previousScopeKey = ConfigScopeKey(Draft);
+            string nextScopeKey = ConfigScopeKey(view);
+            if (!string.Equals(previousScopeKey, nextScopeKey, StringComparison.OrdinalIgnoreCase))
+            {
+                ResetModelDiscoveryForScopeChange();
+            }
+
             string? preservedTradeLeague = null;
             if (preserveTradeLeagueDraft
                 && Draft?.Poe2.TradeLeague is { Length: > 0 } currentLeague
@@ -6007,8 +7360,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _ttsVolumePercent = Math.Round(
             Math.Clamp(ttsVolume * 100.0, 0, 200),
             MidpointRounding.AwayFromZero);
-        _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(Provider);
+        ResolveAndStoreModelDiscoverySnapshot(Provider);
         _modelRefreshError = _modelDiscoverySnapshot?.Error;
+        SyncSelectedLocalPreset(view.Llm.ApiBaseUrl);
         RefreshApiKeyStatusForCurrentProvider();
         NotifyAiProviderModeChanged();
         if (IsCodexProvider && _codexRuntime is not null && !_codexIsBusy)
@@ -6035,6 +7389,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
 
         RefreshErrors();
+        RefreshFeedbackPreview();
         TriggerVadWarmup();
     }
 
@@ -6714,6 +8069,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedModelPresetOption));
         OnPropertyChanged(nameof(ModelDisplayText));
         OnPropertyChanged(nameof(IsModelDefaultPlaceholder));
+        OnPropertyChanged(nameof(ShowRemoteApiBaseUrlRow));
+        OnPropertyChanged(nameof(ShowLocalServerSection));
+        OnPropertyChanged(nameof(SelectedLocalPreset));
+        OnPropertyChanged(nameof(ApiKeyTitle));
+        OnPropertyChanged(nameof(ApiKeyPlaceholder));
+        OnPropertyChanged(nameof(ShowApiKeyGetKeyLink));
+        OnPropertyChanged(nameof(ModelRefreshButtonText));
+        OnPropertyChanged(nameof(ModelRefreshButtonAccessibleName));
+        OnPropertyChanged(nameof(ModelRefreshToolTip));
         OnPropertyChanged(nameof(Effort));
         OnPropertyChanged(nameof(IsEffortEditable));
         OnPropertyChanged(nameof(ScreenMaxWidth));
@@ -6722,7 +8086,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedProviderStatusText));
         OnPropertyChanged(nameof(SelectedProviderInstalled));
         OnPropertyChanged(nameof(HasSelectedProviderStatus));
-        OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+        NotifyModelDiscoveryUi();
         OnPropertyChanged(nameof(AutoCompact));
         OnPropertyChanged(nameof(MaxTurnsText));
         OnPropertyChanged(nameof(IdleResetSecondsText));
@@ -6838,6 +8202,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             _lastSoulProfileKey = snapshot.ActiveProfile;
             Soul.RefreshActiveProfile();
+            RefreshFeedbackPreviewIfOpen();
         }
 
         UpdateLive(snapshot.ClientLog, snapshot.Engine);
@@ -6878,13 +8243,21 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        string previousProvider = LlmProviderCatalog.NormalizeKey(Draft.Llm.Provider);
+        bool providerChanged = !string.Equals(previousProvider, provider, StringComparison.Ordinal);
+        if (providerChanged)
+        {
+            ResetModelDiscoveryForScopeChange();
+            _localEndpointRefreshPendingAfterSave = false;
+        }
+
         Draft.Llm.Provider = provider;
         Draft.Llm.Model = model;
         Draft.Llm.Effort = effort;
         Baseline.Llm.Provider = provider;
         Baseline.Llm.Model = model;
         Baseline.Llm.Effort = effort;
-        _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(provider);
+        ResolveAndStoreModelDiscoverySnapshot(provider);
         SyncModelPresetOptions();
         OnPropertyChanged(nameof(Provider));
         OnPropertyChanged(nameof(ModelPresetOptions));
@@ -6900,7 +8273,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ScreenMaxWidth));
         OnPropertyChanged(nameof(ScreenResolutionGuidance));
         OnPropertyChanged(nameof(ScreenResolutionSummaryText));
-        OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+        NotifyModelDiscoveryUi();
         OnPropertyChanged(nameof(SelectedProviderStatusText));
         OnPropertyChanged(nameof(SelectedProviderInstalled));
         OnPropertyChanged(nameof(HasSelectedProviderStatus));
@@ -7552,6 +8925,136 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public void RefreshFeedbackPreview()
+    {
+        FeedbackDebugInfoPreview = BuildFeedbackDebugInfo();
+    }
+
+    private void RefreshFeedbackPreviewIfOpen()
+    {
+        if (_isFeedbackPreviewOpen)
+        {
+            RefreshFeedbackPreview();
+        }
+    }
+
+    private string BuildFeedbackDebugInfo()
+    {
+        ConfigView? draft = Draft;
+        string profileKey = (draft?.ActiveProfile ?? _config.Config.ActiveProfileKey ?? string.Empty).Trim();
+        string ttsEngineKey = TtsEngineCatalog.NormalizeKey(draft?.Tts.Engine);
+        string ttsEngineName = TtsEngineCatalog.DisplayName(ttsEngineKey);
+        string ttsVoice = ttsEngineKey switch
+        {
+            TtsEngineCatalog.PocketTts => TtsEngineCatalog.NormalizePocketVoice(draft?.Tts.PocketVoice),
+            TtsEngineCatalog.Supertonic => TtsEngineCatalog.NormalizeSupertonicVoice(draft?.Tts.SupertonicVoice),
+            TtsEngineCatalog.Zonos => TtsEngineCatalog.NormalizeZonosVoice(draft?.Tts.ZonosVoice),
+            _ => (draft?.Tts.Voice ?? string.Empty).Trim(),
+        };
+        string sttModel = (draft?.Stt.Model ?? Engine?.SttModel ?? string.Empty).Trim();
+        string themeLabel = ThemeCatalog.GetDescriptor(draft?.Ui.Theme).Label;
+
+        return SanitizedDebugInfoBuilder.Build(new SanitizedDebugInfoInput
+        {
+            InstallMode = ResolveInstallModeLabel(),
+            GameName = Soul.ActiveGameDisplayName,
+            ProfileKey = profileKey,
+            ProviderId = draft?.Llm.Provider ?? LlmProviderCatalog.DefaultProviderKey,
+            Model = draft?.Llm.Model ?? string.Empty,
+            SttEngine = "Whisper",
+            SttModel = sttModel,
+            TtsEngine = ttsEngineName,
+            TtsVoice = ttsVoice,
+            Theme = themeLabel,
+            AutoCompact = draft?.Llm.AutoCompact ?? true,
+        });
+    }
+
+    private string ResolveInstallModeLabel()
+    {
+        try
+        {
+            UpdateInstallMode mode = _updateService is not null
+                ? _updateService.InstallMode
+                : (_installModeDetector ?? new InstallModeDetector()).Detect();
+            return mode == UpdateInstallMode.InnoSetupPerUser
+                ? "Installer"
+                : "Portable / Development";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Could not resolve install mode for feedback: {ex.Message}");
+            return string.Empty;
+        }
+    }
+
+    private void CopyFeedbackDebugInfo()
+    {
+        string debugInfo = BuildFeedbackDebugInfo();
+        FeedbackDebugInfoPreview = debugInfo;
+        try
+        {
+            if (_copyToClipboard is not null)
+            {
+                _copyToClipboard(debugInfo);
+            }
+            else
+            {
+                System.Windows.Clipboard.SetText(debugInfo);
+            }
+
+            SetFeedbackStatus("Copied safe debug info to clipboard.", isError: false);
+            _toasts.ShowSuccess("Copied safe debug info to clipboard.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            SetFeedbackStatus("Could not copy debug info. Please try again.", isError: true);
+            _toasts.ShowError("Could not copy debug info. Please try again.");
+        }
+    }
+
+    private void OpenFeedbackLink(string? rawUrl, string label)
+    {
+        if (!FeedbackLinks.TryParseExternalHttpsUri(rawUrl, out Uri? uri) || uri is null)
+        {
+            string message = $"Could not open the {label} link because it is not a valid HTTPS address.";
+            SetFeedbackStatus(message, isError: true);
+            _toasts.ShowError(message);
+            return;
+        }
+
+        try
+        {
+            _openExternalUri(uri);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            string message = $"Could not open the {label} link in your browser.";
+            SetFeedbackStatus(message, isError: true);
+            _toasts.ShowError(message);
+        }
+    }
+
+    private void SetFeedbackStatus(string message, bool isError)
+    {
+        FeedbackStatusIsError = isError;
+        FeedbackStatusText = message;
+    }
+
+    private static void DefaultFeedbackOpenExternalUri(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (!FeedbackLinks.TryParseExternalHttpsUri(uri.AbsoluteUri, out Uri? validated) || validated is null)
+        {
+            return;
+        }
+
+        using Process? process = Process.Start(new ProcessStartInfo(validated.AbsoluteUri)
+        {
+            UseShellExecute = true,
+        });
+    }
+
     private void HandleZonosSidecarMissing(string engineKey)
     {
         _ = engineKey;
@@ -8149,6 +9652,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         IsConfirmingClearChat = false;
         CancelDebounce();
         CancelZonosVoiceEnsure(clearDownloadingStatus: false);
+        CancelPendingCodexAuth();
 
         foreach (DownloadableEngineState state in _downloadableEngines.Values)
         {
@@ -8203,6 +9707,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Updates.Dispose();
 
         _modelRefreshVersion++;
+        _apiKeyTestVersion++;
+        Interlocked.Increment(ref _codexStatusVersion);
         _vadWarmupCts.Dispose();
         StopVoicePreview();
         StopMicTest();
@@ -9477,7 +10983,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                         _hasSavedThisSession = true;
                         _justResetToDefaults = false;
                         IReadOnlyList<string> restart = MergeRestartRequired(result.RestartRequired, result.Config);
-                        if (generation == _saveGeneration)
+                        bool generationCurrent = generation == _saveGeneration;
+                        if (generationCurrent)
                         {
                             AdoptConfig(result.Config, restart, preserveTradeLeagueDraft: true);
                         }
@@ -9489,6 +10996,31 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                         if (notify)
                         {
                             _toasts.ShowSuccess("Settings saved");
+                        }
+
+                        if (generationCurrent
+                            && _localEndpointRefreshPendingAfterSave
+                            && IsLocalProvider)
+                        {
+                            _localEndpointRefreshPendingAfterSave = false;
+                            if (TryValidateLocalEndpoint(
+                                    Draft?.Llm.ApiBaseUrl,
+                                    out string endpoint,
+                                    out string validationError)
+                                && SavedConfigMatchesLocalEndpoint(endpoint, out _))
+                            {
+                                StartModelDiscoveryRefresh(forceRefresh: true);
+                            }
+                            else
+                            {
+                                _modelRefreshError = !string.IsNullOrWhiteSpace(validationError)
+                                    ? validationError
+                                    : string.IsNullOrWhiteSpace(SaveError)
+                                        ? "Local server URL could not be saved."
+                                        : SaveError;
+                                IsRefreshingModels = false;
+                                NotifyModelDiscoveryUi();
+                            }
                         }
                     }).ConfigureAwait(false);
                 }
@@ -9505,9 +11037,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
                         _notifySaveSuccess = false;
                         SaveError = message;
+                        _localEndpointRefreshPendingAfterSave = false;
                         if (patch!.Llm is not null && ex is not ConfigValidationException)
                         {
                             RestoreLlmFromLiveConfig();
+                        }
+                        else if (patch!.Llm is not null)
+                        {
+                            ResetModelDiscoveryForScopeChange();
                         }
 
                         ApplyInferredServerError(message);
@@ -9920,14 +11457,21 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         string model = (live.Model ?? string.Empty).Trim();
         string effort = (live.Effort ?? string.Empty).Trim().ToLowerInvariant();
+        string apiBaseUrl = (live.ApiBaseUrl ?? string.Empty).Trim();
         Draft.Llm.Provider = provider;
         Draft.Llm.Model = model;
         Draft.Llm.Effort = effort;
+        Draft.Llm.ApiBaseUrl = apiBaseUrl;
         Baseline.Llm.Provider = provider;
         Baseline.Llm.Model = model;
         Baseline.Llm.Effort = effort;
-        _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(provider);
+        Baseline.Llm.ApiBaseUrl = apiBaseUrl;
+        ResetModelDiscoveryForScopeChange();
+        _localEndpointRefreshPendingAfterSave = false;
+        ResolveAndStoreModelDiscoverySnapshot(provider);
+        _modelRefreshError = _modelDiscoverySnapshot?.Error;
         SyncModelPresetOptions();
+        SyncSelectedLocalPreset(apiBaseUrl);
         OnPropertyChanged(nameof(Provider));
         OnPropertyChanged(nameof(ModelPresetOptions));
         OnPropertyChanged(nameof(ModelPresets));
@@ -9937,12 +11481,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedModelPresetOption));
         OnPropertyChanged(nameof(ModelDisplayText));
         OnPropertyChanged(nameof(IsModelDefaultPlaceholder));
+        OnPropertyChanged(nameof(ApiBaseUrl));
+        OnPropertyChanged(nameof(SelectedLocalPreset));
         OnPropertyChanged(nameof(Effort));
         OnPropertyChanged(nameof(IsEffortEditable));
         OnPropertyChanged(nameof(ScreenMaxWidth));
         OnPropertyChanged(nameof(ScreenResolutionGuidance));
         OnPropertyChanged(nameof(ScreenResolutionSummaryText));
-        OnPropertyChanged(nameof(ModelDiscoveryStatusText));
+        NotifyModelDiscoveryUi();
         OnPropertyChanged(nameof(SelectedProviderStatusText));
         OnPropertyChanged(nameof(SelectedProviderInstalled));
         OnPropertyChanged(nameof(HasSelectedProviderStatus));
@@ -10095,7 +11641,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 _serverScreenMaxWidthError = message;
                 break;
             case "llm.api_base_url":
-                _serverApiBaseUrlError = message;
+                _serverApiBaseUrlError = IsLocalProvider
+                    ? FriendlyLocalBaseUrlMessage
+                    : FriendlyRemoteApiBaseUrlMessage;
                 break;
             case "poe2.trade_league":
                 _serverTradeLeagueError = message;
@@ -10160,10 +11708,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             LlmProviderCatalog.Agy => "Antigravity",
             LlmProviderCatalog.Claude => "Claude Code",
             LlmProviderCatalog.Codex => "Codex",
-            LlmProviderCatalog.Omp => "Oh My Pi",
+            LlmProviderCatalog.Pi => "pi",
             LlmProviderCatalog.Gemini => "Google Gemini",
             LlmProviderCatalog.OpenAi => "OpenAI",
             LlmProviderCatalog.OpenRouter => "OpenRouter",
+            LlmProviderCatalog.Local => "Local LLM",
             string other => other,
         };
 
@@ -10173,7 +11722,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             LlmProviderCatalog.Agy => "Antigravity CLI",
             LlmProviderCatalog.Claude => "Claude Code CLI",
             LlmProviderCatalog.Codex => "Codex CLI",
-            LlmProviderCatalog.Omp => "Oh My Pi CLI",
+            LlmProviderCatalog.Pi => "pi CLI",
+            LlmProviderCatalog.Local => "Local LLM",
             string other => LlmProviderCatalog.IsKnown(other) ? LlmProviderCatalog.LabelForProvider(other) : other,
         };
 

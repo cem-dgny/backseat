@@ -64,7 +64,7 @@ public sealed class ProviderSwitchOrchestratorTests
             context.RunAll();
             events.Clear();
 
-            cfg.Llm.Provider = "omp";
+            cfg.Llm.Provider = "pi";
             cfg.Llm.Model = "opencode-go/deepseek-v4.1-flash";
             cfg.Llm.Effort = "high";
 
@@ -87,7 +87,7 @@ public sealed class ProviderSwitchOrchestratorTests
             Assert.Single(staging.Clips);
 
             UiSnapshot snapshot = bus.GetSnapshot();
-            Assert.Equal("omp", snapshot.Engine.LlmProvider);
+            Assert.Equal("pi", snapshot.Engine.LlmProvider);
             Assert.Equal("opencode-go/deepseek-v4.1-flash", snapshot.Engine.LlmModel);
             Assert.Equal("high", snapshot.Engine.LlmEffort);
             Assert.Equal(1_048_576, snapshot.ContextUsage!.ContextWindowTokens);
@@ -95,7 +95,7 @@ public sealed class ProviderSwitchOrchestratorTests
             Assert.Equal(2_490, snapshot.ContextUsage.TotalTokens);
 
             UiLlmConfigEvent evt = Assert.Single(events.OfType<UiLlmConfigEvent>());
-            Assert.Equal("omp", evt.Provider);
+            Assert.Equal("pi", evt.Provider);
             Assert.Equal("opencode-go/deepseek-v4.1-flash", evt.Model);
             Assert.Equal("high", evt.Effort);
             Assert.Equal(0, evt.TurnCount);
@@ -183,7 +183,7 @@ public sealed class ProviderSwitchOrchestratorTests
             Assert.Equal(1, h.Orch.TurnCount);
             Assert.Empty(h.Llm.CompactCalls);
 
-            h.Cfg.Llm.Provider = "omp";
+            h.Cfg.Llm.Provider = "pi";
             h.Cfg.Llm.Model = "opencode-go/deepseek-v4.1-flash";
             h.Cfg.Llm.Effort = "high";
             await h.Orch.ReloadLlmConfigurationAsync();
@@ -266,7 +266,7 @@ public sealed class ProviderSwitchOrchestratorTests
             int epoch = h.Orch.ContextEpoch;
             h.Orch.Context.Enqueue("[GEAR UPDATE] keep me");
             llm.ResetError = new InvalidOperationException("switch failed");
-            cfg.Llm.Provider = "omp";
+            cfg.Llm.Provider = "pi";
             cfg.Llm.Model = "opencode-go/deepseek-v4.1-flash";
             cfg.Llm.Effort = "high";
 

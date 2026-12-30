@@ -193,14 +193,14 @@
                                               Margin="0,20,0,0">
                     <StackPanel>
                         <common:GroupedRowControl IconKey="IconBrain"
-                                                  Title="Saved Notes"
+                                                  Title="Memory"
                                                   ValueText="{Binding MemoryRowValueText}"
                                                   ShowChevron="True"
                                                   IsClickable="True"
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.Memory}"
                                                   ToolTip="Long-term notes Backseat saves between play sessions (goals, playstyle, and build decisions)."
-                                                  AutomationProperties.Name="Saved Notes"
+                                                  AutomationProperties.Name="Memory"
                                                   AutomationProperties.HelpText="Long-term notes Backseat saves between play sessions (goals, playstyle, and build decisions)." />
                         <common:GroupedRowControl IconKey="IconLayers"
                                                   Title="Session Handoff"
@@ -246,17 +246,17 @@
                 <common:SubViewHeaderControl.RightContent>
                     <Grid>
                         <Button Style="{StaticResource LinkButtonStyle}"
-                                Content="Open full guide"
+                                Content="{Binding BuildGuideActionLabel}"
                                 Command="{Binding OpenGuidesCommand}"
                                 Visibility="{Binding IsBuildGuideSubView, Converter={StaticResource BoolToVisibilityConverter}}"
-                                AutomationProperties.Name="Open full guide"
-                                ToolTip="Open Build Guide" />
+                                AutomationProperties.Name="{Binding BuildGuideActionLabel}"
+                                ToolTip="{Binding BuildGuideActionToolTip}" />
                         <Button Style="{StaticResource LinkButtonStyle}"
                                 Content="Open Gear"
                                 Command="{Binding OpenCharacterGearCommand}"
                                 Visibility="{Binding IsEquippedGearSubView, Converter={StaticResource BoolToVisibilityConverter}}"
-                                AutomationProperties.Name="Open Gear in Character"
-                                ToolTip="Open Gear in Character" />
+                                AutomationProperties.Name="Open Gear in My Build"
+                                ToolTip="Open Gear in My Build" />
                         <Button Style="{StaticResource PillButtonStyle}"
                                 Content="Personalize"
                                 Command="{Binding SoulMemory.StartInterviewCommand}"
@@ -281,7 +281,7 @@
                     <StackPanel x:Name="SessionSubView"
                                 Visibility="{Binding IsSessionSubView, Converter={StaticResource BoolToVisibilityConverter}}">
                         <TextBlock x:Name="SessionIntroText"
-                                   Text="Your active chat with Backseat. After 20 turns (or when you click Compact), Backseat summarizes older messages so replies stay fast."
+                                   Text="{Binding SessionIntroText}"
                                    Style="{StaticResource MutedTextStyle}"
                                    Margin="0,0,0,12" />
                         <common:GroupedSectionControl Title="Context">
@@ -347,6 +347,14 @@
                                               AutomationProperties.Name="Switch model"
                                               ToolTip="{Binding ModelSwitcherTooltip}" />
                                 </Grid>
+                                <TextBlock Text="{Binding LocalModelHint}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="14,0,14,12"
+                                           AutomationProperties.LiveSetting="Polite"
+                                           Visibility="{Binding HasLocalModelHint, Converter={StaticResource BoolToVisibilityConverter}}" />
                             </StackPanel>
                         </common:GroupedSectionControl>
 
@@ -583,8 +591,8 @@
                                     Command="{Binding OpenCharacterGearCommand}"
                                     HorizontalAlignment="Left"
                                     Padding="0"
-                                    AutomationProperties.Name="Open Gear in Character"
-                                    ToolTip="Open Gear in Character" />
+                                    AutomationProperties.Name="Open Gear in My Build"
+                                    ToolTip="Open Gear in My Build" />
                         </Border>
 
                         <common:GroupedSectionControl Visibility="{Binding HasGear, Converter={StaticResource BoolToVisibilityConverter}}">

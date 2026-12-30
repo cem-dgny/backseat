@@ -160,3 +160,20 @@ public sealed class StringEqualsConverter : IValueConverter
         return Binding.DoNothing;
     }
 }
+
+public sealed class BoolToStyleConverter : IValueConverter
+{
+    public Style? TrueStyle { get; set; }
+
+    public Style? FalseStyle { get; set; }
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value is bool flag && flag ? TrueStyle : FalseStyle;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return Binding.DoNothing;
+    }
+}

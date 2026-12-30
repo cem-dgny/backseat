@@ -2,6 +2,8 @@
 
 This guide covers building Backseat from source, running verification tests, publishing portable Windows releases, speech engine runtimes, AI provider CLI details, and `config.toml` configuration.
 
+Backseat is free & source-available under the **PolyForm Noncommercial 1.0.0** license ([LICENSE](../LICENSE)) for personal, non-commercial use, with an explicit Content Creator Permission for monetized streams and videos.
+
 For everyday usage, hotkeys, voice setup, and troubleshooting, see the [User Manual](../USER_MANUAL.md).
 
 ## Solution Layout
@@ -89,29 +91,37 @@ See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for full model licenses 
 
 ## AI Providers, Write Guards & Memory MCP
 
-Backseat supports four subscription CLIs (`agy`, `claude`, `codex`, `omp`) and three optional HTTP API providers (`gemini`, `openai`, `openrouter`), all switchable live without restart.
+Backseat supports four subscription CLIs (`agy`, `claude`, `codex`, `pi`), a zero-account Local LLM provider (`local`: Ollama / LM Studio / custom loopback), and three optional HTTP API providers (`gemini`, `openai`, `openrouter`), all switchable live without restart.
 
 ### Subscription CLIs
 
-Backseat never edits global tool configs (`~/.claude`, `~/.codex`, `~/.omp`, `~/.pi`, `~/.gemini`, `~/.agents`). `agy` uses its shared session workdir; `claude`, `codex`, and `omp` use isolated per-provider session workdirs under the app session folder. For `codex`, Backseat checks the app-managed `%LOCALAPPDATA%\game-copilot\runtimes\codex\codex.exe` first, then falls back to a system install.
+Backseat never edits global tool configs (`~/.claude`, `~/.codex`, `~/.omp`, `~/.pi`, `~/.gemini`, `~/.agents`). `agy` uses its shared session workdir; `claude`, `codex`, and `pi` use isolated per-provider session workdirs under the app session folder. For `codex`, Backseat checks the app-managed `%LOCALAPPDATA%\game-copilot\runtimes\codex\codex.exe` first, then falls back to a system install.
 
 Write guards and loopback Streamable HTTP `/mcp` isolation per provider:
 
 - **`agy`**: blocks `write_file(...)` on `SOUL.md`, `profiles/`, and `profiles/memory/` via `--settings` `permissions.deny`; connects to `/mcp` via workspace plugin config (`.agents/plugins/backseat/`). Note: `agy` v1.6.1 has no `--strict-mcp-config` flag and inherits global MCP servers; disable unused ones with `agy mcp disable <name>`.
 - **`claude`**: `--safe-mode --strict-mcp-config --mcp-config <file> --tools Read,Bash,WebSearch --disallowedTools Write,Edit,NotebookEdit`.
-- **`omp`**: `--only-mcp=backseat --no-tools --tools read,bash,grep,glob,web_search`.
+- **`pi`**: `-e builtin:mcp --approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files --tools read,bash,powershell,grep,find,ls,mcp__backseat__*` (project MCP config stays inside the session workdir, never `~/.pi`).
 - **`codex`**: `--sandbox read-only --ignore-user-config` with `-c mcp_servers.backseat.url=...`.
 
 The loopback `/mcp` endpoint exposes 8 typed tools directly against `IMemoryService` (zero extra stdio processes): `backseat_memory_list`, `backseat_memory_read`, `backseat_memory_search`, `backseat_memory_history`, `backseat_character_show`, `backseat_memory_apply`, `backseat_memory_undo`, and `backseat_session_compact`.
 
-### Optional HTTP API Providers
+### Local LLM & Optional HTTP API Providers
+
+`local` is a zero-account provider for OpenAI-compatible servers on this PC:
+
+- **Loopback-only boundary**: only `http://localhost`, `http://127.0.0.1`, or bracketed loopback IPv6 `http://[::1]` URLs are accepted (with an optional port). User info, queries, fragments, redirects, numeric/hex aliases, and non-loopback hosts are rejected; redirects from the local server are never followed.
+- **Server presets and URL**: defaults to `http://localhost:11434/v1` (Ollama) with an `http://localhost:1234/v1` (LM Studio) preset or a custom loopback URL in `[llm] api_base_url`. Empty `api_base_url` uses the Ollama default.
+- **Models and optional key**: discovery reads `GET /models`; Settings **Detect models** and **Test connection** work without an API key. An optional bearer token can be saved in Windows Credential Manager under the local provider secret. Use a vision-capable model for screenshots; text-only models answer without them.
+- **Safe switching**: Settings and Companion replace a non-loopback `api_base_url` with the Ollama default when switching to `local`, and clear a loopback `api_base_url` plus custom local model when switching from `local` to a remote provider in the same config patch. Companion auto-selects the first discovered local model or rolls back with a hint pointing to **Settings -> AI & Model**.
+- **No local shell or MCP tools**: the local provider uses the OpenAI-compatible HTTP transport, reads `SOUL.md`, `MEMORY.md`, `RESOURCES.md`, and the profile prompt, and uses the inline `<backseat-mem>` side-channel for automatic memory capture.
 
 `gemini`, `openai`, and `openrouter` call each provider's REST API directly with zero local shell or MCP tools:
 
 - API keys are stored exclusively in **Windows Credential Manager**, never in `config.toml`, UI state, memory, or logs (and logs redact accidental key text).
 - Google Gemini uses `x-goog-api-key`; OpenAI and OpenRouter use `Authorization: Bearer` (OpenRouter adds the `https://github.com/cem-dgny/backseat` attribution header).
 - `[llm] gemini_search_grounding` defaults to `false` because newer Gemini keys require a billed Google AI Studio project for Search grounding.
-- `[llm] api_base_url` supports `https://` or loopback `http://` OpenAI-compatible gateways.
+- `[llm] api_base_url` supports `https://` or loopback `http://` OpenAI-compatible gateways for HTTP API providers, and loopback-only `http://` URLs for `local`.
 - HTTP API providers load `SOUL.md`, `MEMORY.md`, `RESOURCES.md`, and the profile prompt on start/compaction, and use the inline `<backseat-mem>` side-channel (stripped before UI/TTS and routed through `MemoryGuardrails`) for automatic memory capture.
 
 ## Configuration Reference (`config.toml`)

@@ -207,11 +207,11 @@ public sealed class LlmReloadTests
             Assert.Equal(UiState.Error, snapshot.State);
             Assert.NotNull(snapshot.Error);
             Assert.Equal("llm_reload_failed", snapshot.Error!.Code);
-            Assert.Equal("Could not switch Copilot model", snapshot.Error.Title);
+            Assert.Equal("Could not switch models", snapshot.Error.Title);
             Assert.Equal("agy missing", snapshot.Error.Message);
             Assert.True(snapshot.Error.Recoverable);
             Assert.Equal(
-                "Check the selected provider CLI (agy, claude, codex, or omp) and its login, then retry or reset the session.",
+                "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
                 snapshot.Error.Hint);
             Assert.Empty(events.OfType<UiLlmConfigEvent>());
             Assert.Equal("gemini-4-neon-low", snapshot.Engine.LlmModel);
@@ -314,14 +314,14 @@ public sealed class LlmReloadTests
             context.RunAll();
             events.Clear();
 
-            cfg.Llm.Provider = "omp";
+            cfg.Llm.Provider = "pi";
             cfg.Llm.Model = "opencode-go/deepseek-v4.1-flash";
             cfg.Llm.Effort = "high";
             await h.Orch.ReloadLlmConfigurationAsync();
             context.RunAll();
 
             UiLlmConfigEvent ompEvent = Assert.Single(events.OfType<UiLlmConfigEvent>());
-            Assert.Equal("omp", ompEvent.Provider);
+            Assert.Equal("pi", ompEvent.Provider);
             Assert.Equal("opencode-go/deepseek-v4.1-flash", ompEvent.Model);
             Assert.Equal("high", ompEvent.Effort);
             Assert.NotNull(ompEvent.ContextUsage);

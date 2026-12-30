@@ -57,8 +57,10 @@
             <Setter Property="Margin" Value="0,0,8,8" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsActive}" Value="True">
-                    <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
-                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter Property="Opacity" Value="1" />
                     <Setter Property="FontWeight" Value="SemiBold" />
                 </DataTrigger>
             </Style.Triggers>
@@ -297,7 +299,7 @@
                                         <StackPanel Orientation="Horizontal">
                                             <common:IconView Icon="IconCheck"
                                                              Size="14"
-                                                             Foreground="{StaticResource AccentBrush}"
+                                                             Foreground="{DynamicResource AccentInkBrush}"
                                                              VerticalAlignment="Center"
                                                              Margin="0,0,4,0"
                                                              Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibilityConverter}}" />
@@ -315,6 +317,150 @@
                         <guides:GuideImportPanel x:Name="GuideImportPanel"
                                                  Visibility="{Binding IsGuidePanelOpen, Converter={StaticResource BoolToVisibilityConverter}}"
                                                  Margin="0,0,0,16" />
+
+                        <Border x:Name="BuildComparisonCard"
+                                Style="{StaticResource CardBorderStyle}"
+                                Margin="0,0,0,16"
+                                Visibility="{Binding BuildComparison.HasComparison, Converter={StaticResource BoolToVisibilityConverter}}"
+                                AutomationProperties.Name="Build guide comparison">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Center">
+                                        <common:IconView Icon="IconCompare"
+                                                         Size="16"
+                                                         Foreground="{StaticResource AccentBrush}"
+                                                         VerticalAlignment="Center"
+                                                         Margin="0,0,8,0" />
+                                        <TextBlock Text="Build guide comparison"
+                                                   FontFamily="{StaticResource FontDisplay}"
+                                                   FontSize="{StaticResource FsMd}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <Border Grid.Column="1"
+                                            Background="{StaticResource FillKeyBrush}"
+                                            CornerRadius="{StaticResource RXl}"
+                                            Padding="8,2"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="Read-only"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsXs}"
+                                                   Foreground="{StaticResource TextMutedBrush}" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="{Binding BuildComparison.Subtitle}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                                <WrapPanel Margin="0,4,0,0">
+                                    <TextBlock Text="{Binding BuildComparison.StageLabel}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding BuildComparison.StageLabel, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                    <TextBlock Text="{Binding BuildComparison.SummaryText}"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="8,0,0,0" />
+                                </WrapPanel>
+                                <ItemsControl ItemsSource="{Binding BuildComparison.Rows}"
+                                              Margin="0,8,0,0"
+                                              Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{StaticResource DividerBrush}"
+                                                    BorderThickness="0,1,0,0"
+                                                    Padding="0,8,0,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0"
+                                                                Margin="0,0,8,0">
+                                                        <TextBlock Text="{Binding Title}"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsSm}"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                                   TextWrapping="Wrap" />
+                                                        <TextBlock Text="{Binding Detail}"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                                   TextWrapping="Wrap"
+                                                                   Margin="0,2,0,0"
+                                                                   Visibility="{Binding Detail, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                                    </StackPanel>
+                                                    <Border Grid.Column="1"
+                                                            CornerRadius="{StaticResource RXl}"
+                                                            Padding="8,2"
+                                                            VerticalAlignment="Top">
+                                                        <Border.Style>
+                                                            <Style TargetType="{x:Type Border}">
+                                                                <Setter Property="Background" Value="{DynamicResource FillKeyBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                                                        <Setter Property="Background" Value="{DynamicResource AscendancyTintBrush}" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsDeviation}" Value="True">
+                                                                        <Setter Property="Background" Value="{DynamicResource AscendancyTintBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <common:IconView Icon="IconWarning"
+                                                                             Size="12"
+                                                                             Foreground="{DynamicResource StateThinkingBrush}"
+                                                                             VerticalAlignment="Center"
+                                                                             Margin="0,0,4,0"
+                                                                             Visibility="{Binding IsMissing, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                            <TextBlock Text="{Binding StatusLabel}"
+                                                                       FontFamily="{StaticResource FontUi}"
+                                                                       FontSize="{StaticResource FsXs}"
+                                                                       VerticalAlignment="Center">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="{x:Type TextBlock}">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsMatch}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource StateThinkingBrush}" />
+                                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsDeviation}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource AscendancyAccentBrush}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
 
                         <common:EmptyStateCard Icon="IconGuides"
                                                Title="No build guide active"

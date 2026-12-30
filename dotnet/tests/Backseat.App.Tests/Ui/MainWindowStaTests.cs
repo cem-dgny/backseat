@@ -650,7 +650,7 @@ public sealed class MainWindowStaTests
                     ?? throw new InvalidOperationException("Tray menu was not opened.");
                 List<MenuItem> items = menu.Items.OfType<MenuItem>().ToList();
                 int conversationIndex = items.FindIndex(item =>
-                    string.Equals(item.Header as string, "Start Conversation", StringComparison.Ordinal));
+                    string.Equals(item.Header as string, "Talk to Backseat", StringComparison.Ordinal));
                 int stopIndex = items.FindIndex(item =>
                     string.Equals(item.Header as string, "Stop Speaking", StringComparison.Ordinal));
                 Assert.DoesNotContain(
@@ -1333,7 +1333,7 @@ public sealed class MainWindowStaTests
                     Error = new UiErrorInfo
                     {
                         Code = "turn_failed",
-                        Title = "Copilot turn failed",
+                        Title = "Backseat could not respond",
                         Message = "The backend returned an error.",
                         Hint = "Check agy auth or retry your question.",
                         Recoverable = true,

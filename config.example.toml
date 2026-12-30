@@ -75,7 +75,7 @@ device = "cuda"                # "cuda" or "cpu"
 
 [llm]
 backend = "agy"
-provider = "agy"               # Subscription CLI backend: agy, claude, codex, or omp (no API key)
+provider = "agy"               # Subscription CLI backend: agy, claude, codex, or pi (no API key)
 agy_binary = "agy"
 model = "gemini-4-neon-low"     # Fast default (also: gemini-4-neon-high, gemini-4-hydrogen-low, claude-sonnet-5-5-high)
 effort = ""                     # Optional agy --effort override: none, low, medium, high, xhigh, max. Leave empty when the model already includes an effort suffix

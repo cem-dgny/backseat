@@ -739,7 +739,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        item.Header = shell.Snapshot.ConversationActive ? "End Conversation" : "Start Conversation";
+        item.Header = shell.Snapshot.ConversationActive ? "End Conversation" : "Talk to Backseat";
         item.IsEnabled = shell.Snapshot.State != UiState.Starting;
     }
 
@@ -763,7 +763,7 @@ public partial class MainWindow : Window
                 _characterView ??= new CharacterView();
                 _characterView.DataContext = _shell.Character;
                 AutomationProperties.SetAutomationId(_characterView, "CharacterView");
-                AutomationProperties.SetName(_characterView, "Character view");
+                AutomationProperties.SetName(_characterView, "My Build view");
                 view = _characterView;
                 break;
             case AppView.Guides:

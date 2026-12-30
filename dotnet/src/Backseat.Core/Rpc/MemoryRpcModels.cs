@@ -215,6 +215,9 @@ public static class MemoryJson
             ["level"] = view.Character.Level is int level ? JsonValue.Create(level) : null,
             ["league"] = view.Character.League,
             ["summary"] = view.Character.Summary,
+            ["confidence"] = BuildProvenance.ToWire(view.Character.Confidence),
+            ["source"] = view.Character.Source,
+            ["updated_at_utc"] = TimestampJson(view.Character.UpdatedAtUtc),
         };
 
         var skills = new JsonArray();
@@ -229,6 +232,11 @@ public static class MemoryJson
                 ["weapon_set"] = skill.WeaponSet is int weaponSet ? JsonValue.Create(weaponSet) : null,
                 ["source"] = skill.Source,
                 ["updated_at"] = skill.UpdatedAt,
+                ["updated_at_utc"] = TimestampJson(skill.UpdatedAtUtc),
+                ["confidence"] = BuildProvenance.ToWire(skill.Confidence),
+                ["deviation_reason"] = skill.DeviationReason,
+                ["note"] = skill.Note,
+                ["intent_origin"] = BuildProvenance.ToWire(skill.IntentOrigin),
             };
             skills.Add(item);
         }
@@ -243,6 +251,12 @@ public static class MemoryJson
                 ["ascendancy"] = PassiveNodesJson(view.Passives.Ascendancy),
                 ["points_total"] = view.Passives.PointsTotal is int points ? JsonValue.Create(points) : null,
                 ["updated_at"] = view.Passives.UpdatedAt,
+                ["updated_at_utc"] = TimestampJson(view.Passives.UpdatedAtUtc),
+                ["confidence"] = BuildProvenance.ToWire(view.Passives.Confidence),
+                ["source"] = view.Passives.Source,
+                ["deviation_reason"] = view.Passives.DeviationReason,
+                ["note"] = view.Passives.Note,
+                ["intent_origin"] = BuildProvenance.ToWire(view.Passives.IntentOrigin),
             };
         }
 
@@ -253,6 +267,12 @@ public static class MemoryJson
             {
                 ["label"] = entry.Label,
                 ["value"] = entry.Value,
+                ["confidence"] = BuildProvenance.ToWire(entry.Confidence),
+                ["source"] = entry.Source,
+                ["updated_at_utc"] = TimestampJson(entry.UpdatedAtUtc),
+                ["intent_origin"] = BuildProvenance.ToWire(entry.IntentOrigin),
+                ["deviation_reason"] = entry.DeviationReason,
+                ["note"] = entry.Note,
             });
         }
 
@@ -276,6 +296,26 @@ public static class MemoryJson
                 ["id"] = note.Id,
                 ["text"] = note.Text,
                 ["created_at"] = note.CreatedAt,
+                ["kind"] = note.Kind,
+                ["confidence"] = BuildProvenance.ToWire(note.Confidence),
+                ["source"] = note.Source,
+                ["updated_at_utc"] = TimestampJson(note.UpdatedAtUtc),
+                ["intent_origin"] = BuildProvenance.ToWire(note.IntentOrigin),
+                ["deviation_reason"] = note.DeviationReason,
+            });
+        }
+
+        var deviations = new JsonArray();
+        foreach (BuildDeviationView deviation in view.Deviations)
+        {
+            deviations.Add(new JsonObject
+            {
+                ["target"] = deviation.Target,
+                ["target_kind"] = deviation.TargetKind,
+                ["reason"] = deviation.Reason,
+                ["intent_origin"] = BuildProvenance.ToWire(deviation.IntentOrigin),
+                ["confidence"] = BuildProvenance.ToWire(deviation.Confidence),
+                ["updated_at_utc"] = TimestampJson(deviation.UpdatedAtUtc),
             });
         }
 
@@ -305,9 +345,51 @@ public static class MemoryJson
             ["goals"] = goals,
             ["notes"] = notes,
             ["player_profile"] = StringArray(view.PlayerProfile),
+            ["deviations"] = deviations,
             ["updated_at"] = view.UpdatedAt,
             ["load_error"] = loadError,
         };
+    }
+
+    public static JsonObject SkillSupportMutationJson(SkillSupportMutationResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var payload = new JsonObject
+        {
+            ["ok"] = true,
+            ["ambiguous"] = result.Ambiguous,
+            ["ambiguous_skill_matches"] = StringArray(result.AmbiguousSkillMatches),
+            ["question"] = result.Question,
+            ["skill"] = result.SkillName,
+            ["action"] = SkillSupportMutations.KindToWire(result.Kind),
+            ["support"] = result.SupportGem,
+            ["replacement"] = string.IsNullOrEmpty(result.ReplacementGem)
+                ? null
+                : JsonValue.Create(result.ReplacementGem),
+            ["deviation_reason"] = result.DeviationReason,
+            ["intent_origin"] = BuildProvenance.ToWire(result.IntentOrigin),
+            ["confidence"] = BuildProvenance.ToWire(result.Confidence),
+            ["source"] = result.Source,
+            ["no_op"] = result.NoOp,
+        };
+        if (result.Apply is not null)
+        {
+            JsonObject apply = ApplyResultJson(result.Apply, richChanges: true);
+            foreach (KeyValuePair<string, JsonNode?> pair in apply)
+            {
+                if (!payload.ContainsKey(pair.Key))
+                {
+                    payload[pair.Key] = pair.Value?.DeepClone();
+                }
+            }
+        }
+        else
+        {
+            payload["summary"] = result.Summary;
+            payload["changes"] = new JsonArray();
+        }
+
+        return payload;
     }
 
     public static JsonObject MemoryFileJson(MemoryFileEntry entry) => new()
@@ -504,9 +586,20 @@ public static class MemoryJson
             {
                 ["name"] = node.Name,
                 ["weapon_set"] = node.WeaponSet is int weaponSet ? JsonValue.Create(weaponSet) : null,
+                ["confidence"] = BuildProvenance.ToWire(node.Confidence),
+                ["source"] = node.Source,
+                ["updated_at_utc"] = TimestampJson(node.UpdatedAtUtc),
+                ["deviation_reason"] = node.DeviationReason,
+                ["note"] = node.Note,
+                ["intent_origin"] = BuildProvenance.ToWire(node.IntentOrigin),
             });
         }
 
         return array;
     }
+
+    private static JsonNode? TimestampJson(DateTimeOffset? value) =>
+        value.HasValue
+            ? JsonValue.Create(BuildProvenance.FormatTimestamp(value.Value))
+            : null;
 }

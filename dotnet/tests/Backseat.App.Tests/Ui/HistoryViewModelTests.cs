@@ -45,7 +45,7 @@ public sealed class HistoryViewModelTests
 
         HistoryEntryViewModel note = harness.Vm.Entries[1];
         Assert.Equal("IconFile", note.KindIcon);
-        Assert.Equal("You, Character view", note.OriginLabel);
+        Assert.Equal("You, Backseat", note.OriginLabel);
         Assert.True(note.Undone);
         Assert.False(note.CanUndo);
         Assert.False(note.ShowUndoButton);
@@ -77,7 +77,7 @@ public sealed class HistoryViewModelTests
         Assert.Equal("IconFile", HistoryEntryViewModel.KindIconFor([]));
 
         Assert.Equal("Backseat in chat", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Agent));
-        Assert.Equal("You, Character view", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Ui));
+        Assert.Equal("You, Backseat", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Ui));
         Assert.Equal("Ctrl+Shift+G", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Hotkey));
         Assert.Equal("Command line", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Cli));
         Assert.Equal("Undo", HistoryEntryViewModel.OriginLabelFor(MemoryOrigin.Undo));

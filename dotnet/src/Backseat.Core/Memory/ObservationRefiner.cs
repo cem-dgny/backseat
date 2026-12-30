@@ -81,6 +81,66 @@ public sealed class ObservationRefiner
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         RegexTimeout);
 
+    private static readonly Regex BossTargetPrefixRegex = new(
+        @"\A(?:(?:current|active|next|target|main|primary)[ \t]+boss(?:[ \t]+target)?|boss[ \t]+target)[ \t]*[:=\-][ \t]*(?<value>.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex BossTargetIsRegex = new(
+        @"\A(?:(?:current|active|next|target|main|primary)[ \t]+boss(?:[ \t]+target)?|boss[ \t]+target)[ \t]+is[ \t]+(?<value>.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex BossColonCueRegex = new(
+        @"\A(?:act[ \t]+\d+[ \t]+)?boss(?:[ \t]+target)?[ \t]*[:=\-][ \t]*(?<value>.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex BossActIsRegex = new(
+        @"\Aact[ \t]+\d+[ \t]+boss(?:[ \t]+target)?[ \t]+is[ \t]+(?<value>.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex BossTargetingNextRegex = new(
+        @"\A(?:currently[ \t]+|now[ \t]+)?targeting[ \t]+(?<value>.+?)[ \t]+next\b[.!?]*\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex BossTargetGoalRegex = new(
+        @"\A(?:(?:my|our|the|current|active|new|next|main|primary|long[ \t-]?term)[ \t]+)*goal[ \t]*(?:[:=\-][ \t]*|\bis[ \t]+(?:now[ \t]+)?(?:to[ \t]+)?)(?:beat|beating|defeat|defeating|kill|killing|fight|fighting)[ \t]+(?<value>.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex BossTargetProgressRegex = new(
+        @"\A(?:(?:currently|now|still)[ \t]+)?(?:(?:working|stuck)[ \t]+on|moving[ \t]+on[ \t]+to)[ \t]+(?<value>.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex ProgressTargetLeadVerbRegex = new(
+        @"\A(?:(?:beat|beating|defeat|defeating|kill|killing|fight|fighting)[ \t]+)?(?<target>.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex ProgressTargetDeterminerRegex = new(
+        @"\A(?:(?:the|a|an|my|our|this|that)[ \t]+)+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex NonBossObjectiveHeadRegex = new(
+        @"\A(?:(?:the|a|an|my|our|his|her|their|this|that|next|current|new|all|any|some)[ \t]+)*(?:trials?|maps?|atlas|campaigns?|quests?|objectives?|monoliths?|echoes?|timelines?|dungeons?|delves?|raids?|waves?|floors?|rounds?|acts?|zones?|areas?|rooms?|waypoints?|currency|gear|builds?|levels?|ascendanc(?:y|ies)|crafting|farming|farms?|trading|saving|getting|gearing|leveling|levelling|unlocking|clearing|completing|capping|fixing|building|improving|reaching|doing|handling|mechanics?|monsters?|mobs?|enemies?|dps|defen[cs]es?|resistances?|skills?|spells?|passives?|auras?|items?|loot|game|endgame)\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex NonBossProgressDetailRegex = new(
+        @"\b(?:builds?|gears?|trees?|skills?|spells?|passives?|defen[cs]es?|resistances?|dps|class(?:es)?|master(?:y|ies)|ascendanc(?:y|ies)|levels?|loot|items?|flasks?|gems?|supports?|auras?|crafting|farming|currency|maps?|trials?|campaigns?|monsters?|mobs?|enemies?|mechanics?)\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex BossWordRegex = new(
+        @"\bboss(?:es)?\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
     private static readonly Regex LevelPrefixRegex = new(
         @"\A(?:currently\s+(?:at|in)\s+|now\s+(?:at\s+)?)?(?:player\s+|character\s+|char\s+)?(?:level|lvl)\s*[:=#\-]?\s*(?<value>\d{1,3})\b",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
@@ -348,13 +408,16 @@ public sealed class ObservationRefiner
         // 2. Keyed state prefixes superseded by the latest dated entry per key.
         SupersedeKeyedPrefixes(active, changes, ref supersededCount);
 
-        // 3. Monotonic level and act progression supersession.
+        // 3. Active boss-target updates superseded by the latest dated target.
+        SupersedeBossTargets(active, changes, ref supersededCount);
+
+        // 4. Monotonic level and act progression supersession.
         SupersedeMonotonic(active, changes, ref supersededCount);
 
-        // 4. Near-duplicate token Jaccard merging.
+        // 5. Near-duplicate token Jaccard merging.
         List<FactItem> kept = MergeNearDuplicates(active, changes, ref mergedDuplicateCount);
 
-        // 5. Active-fact budget cap with archive of the oldest non-pinned lines.
+        // 6. Active-fact budget cap with archive of the oldest non-pinned lines.
         List<FactItem> ordered = kept
             .OrderByDescending(item => item.Fact.Date, StringComparer.Ordinal)
             .ThenBy(item => item.Index)
@@ -438,6 +501,29 @@ public sealed class ObservationRefiner
     {
         ArgumentNullException.ThrowIfNull(memory);
         return Preview(memory.GetMemoryFacts(profileKey), maxActiveFacts, today);
+    }
+
+    /// <summary>
+    /// Applies deterministic active-state supersession to facts before they are
+    /// injected into a prompt or brief, without modifying durable storage. This
+    /// keeps stale active targets (for example an older boss goal) out of the
+    /// model context even when both old and replacement lines exist on disk.
+    /// </summary>
+    public static IReadOnlyList<MemoryFactLine> RefineForPrompt(IReadOnlyList<MemoryFactLine>? facts)
+    {
+        if (facts is null || facts.Count == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            return new ObservationRefiner().BuildPlan(facts, int.MaxValue).KeptFacts;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return facts;
+        }
     }
 
     /// <summary>
@@ -772,6 +858,230 @@ public sealed class ObservationRefiner
         }
 
         active.RemoveAll(removed.Contains);
+    }
+
+    private static void SupersedeBossTargets(
+        List<FactItem> active,
+        List<RefinementChange> changes,
+        ref int supersededCount)
+    {
+        var targets = new List<FactItem>();
+        foreach (FactItem item in active)
+        {
+            if (item.IsPinned)
+            {
+                continue;
+            }
+
+            bool isTarget;
+            try
+            {
+                string display = LeadingBulletRegex.Replace(StripLeadingDate(item.Fact.Text), "", 1).Trim();
+                isTarget = TryMatchBossTarget(display);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                continue;
+            }
+
+            if (isTarget)
+            {
+                targets.Add(item);
+            }
+        }
+
+        if (targets.Count < 2)
+        {
+            return;
+        }
+
+        FactItem winner = PickLatest(targets);
+        var removed = new HashSet<FactItem>();
+        foreach (FactItem item in targets)
+        {
+            if (ReferenceEquals(item, winner) || item.IsPinned)
+            {
+                continue;
+            }
+
+            removed.Add(item);
+            supersededCount++;
+            changes.Add(new RefinementChange(
+                RefinementChangeKinds.Superseded,
+                item.Fact,
+                winner.Fact,
+                "Superseded by the latest boss target entry."));
+        }
+
+        active.RemoveAll(removed.Contains);
+    }
+
+    private static bool TryMatchBossTarget(string display)
+    {
+        try
+        {
+            if (TryMatchBossTargetRegex(BossTargetPrefixRegex, display, out _)
+                || TryMatchBossTargetRegex(BossColonCueRegex, display, out _))
+            {
+                return true;
+            }
+
+            if (TryMatchBossTargetRegex(BossTargetingNextRegex, display, out string nextValue))
+            {
+                return !IsNonBossObjective(nextValue);
+            }
+
+            if (TryMatchBossTargetRegex(BossTargetIsRegex, display, out string isValue))
+            {
+                return !IsNonBossObjective(isValue) && LooksLikeNamedTarget(isValue);
+            }
+
+            if (TryMatchBossTargetRegex(BossActIsRegex, display, out string actIsValue))
+            {
+                return !IsNonBossObjective(actIsValue) && LooksLikeNamedTarget(actIsValue);
+            }
+
+            if (TryMatchBossTargetRegex(BossTargetGoalRegex, display, out string goalValue))
+            {
+                return !IsNonBossObjective(goalValue);
+            }
+
+            if (TryMatchBossTargetRegex(BossTargetProgressRegex, display, out string progressValue))
+            {
+                if (BossWordRegex.IsMatch(progressValue))
+                {
+                    return true;
+                }
+
+                if (IsNonBossObjective(progressValue))
+                {
+                    return false;
+                }
+
+                return LooksLikeCapitalizedProgressTarget(progressValue);
+            }
+
+            return false;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryMatchBossTargetRegex(Regex regex, string display, out string value)
+    {
+        Match match = regex.Match(display);
+        value = match.Success && match.Groups["value"].Success
+            ? match.Groups["value"].Value
+            : "";
+        return match.Success;
+    }
+
+    private static bool LooksLikeNamedTarget(string value)
+    {
+        string candidate = value.Trim();
+        if (candidate.Length == 0)
+        {
+            return false;
+        }
+
+        Match verb = ProgressTargetLeadVerbRegex.Match(candidate);
+        if (verb.Success)
+        {
+            candidate = verb.Groups["target"].Value.Trim();
+        }
+
+        string stripped = ProgressTargetDeterminerRegex.Replace(candidate, "", 1).TrimStart();
+        if (stripped.Length > 0)
+        {
+            candidate = stripped;
+        }
+
+        if (IsNonBossObjective(candidate))
+        {
+            return false;
+        }
+
+        return IsCapitalizedToken(candidate);
+    }
+
+    private static bool LooksLikeCapitalizedProgressTarget(string value)
+    {
+        string candidate = value.Trim();
+        if (candidate.Length == 0)
+        {
+            return false;
+        }
+
+        Match verb = ProgressTargetLeadVerbRegex.Match(candidate);
+        if (verb.Success)
+        {
+            candidate = verb.Groups["target"].Value.Trim();
+        }
+
+        if (candidate.Length == 0
+            || NonBossProgressDetailRegex.IsMatch(candidate)
+            || IsNonBossObjective(candidate)
+            || !char.IsUpper(candidate[0]))
+        {
+            return false;
+        }
+
+        return IsCapitalizedToken(candidate);
+    }
+
+    private static bool IsCapitalizedToken(string candidate)
+    {
+        if (candidate.Length == 0 || !char.IsUpper(candidate[0]))
+        {
+            return false;
+        }
+
+        int length = 0;
+        while (length < candidate.Length)
+        {
+            char current = candidate[length];
+            if (char.IsLetter(current) || char.IsDigit(current) || current is '\'' or '-')
+            {
+                length++;
+                continue;
+            }
+
+            break;
+        }
+
+        if (length == 0)
+        {
+            return false;
+        }
+
+        string firstToken = candidate[..length];
+        if (firstToken.Length > 1 && !firstToken.Any(char.IsLower))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsNonBossObjective(string value)
+    {
+        try
+        {
+            if (!NonBossObjectiveHeadRegex.IsMatch(value))
+            {
+                return false;
+            }
+
+            // Goals that explicitly mention a boss (for example "Act 2 boss")
+            // remain active boss targets even when they start with a location.
+            return !BossWordRegex.IsMatch(value);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true;
+        }
     }
 
     private static void SupersedeMonotonic(

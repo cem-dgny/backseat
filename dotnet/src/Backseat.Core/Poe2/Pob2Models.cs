@@ -1,3 +1,5 @@
+using Backseat.Core.Memory;
+
 namespace Backseat.Core.Poe2;
 
 public static class Pob2Limits
@@ -250,6 +252,8 @@ public sealed record Pob2SyncResult
     public Pob2BuildSnapshot? Snapshot { get; init; }
 
     public string ErrorMessage { get; init; } = "";
+
+    public Pob2SnapshotSyncResult? Reconciliation { get; init; }
 }
 
 public interface IPob2BuildService : IDisposable
@@ -267,6 +271,12 @@ public interface IPob2BuildService : IDisposable
     Task ClearAsync(string profileKey, CancellationToken ct = default);
 
     string RenderPromptBlock(string profileKey, DateTimeOffset? nowUtc = null);
+
+    string RenderPromptBlock(
+        string profileKey,
+        DateTimeOffset nowUtc,
+        int? liveClientLevel) =>
+        RenderPromptBlock(profileKey, nowUtc);
 
     void WatchConfiguredPath(string profileKey, string? filePath);
 

@@ -308,6 +308,35 @@ public sealed class OrchestratorSoulMemoryTests
     }
 
     [Fact]
+    public async Task Hot_reload_durable_memory_context_refines_superseded_boss_targets()
+    {
+        using var temp = new TempDirectory();
+        await using var h = new SoulHarness(temp);
+        h.Memory.AddMemoryFact("poe2", "[PIN] Never spoil the final boss", "2026-12-01");
+        h.Memory.AddMemoryFact("poe2", "Goal: beat Count Geonor", "2026-12-02");
+        h.Memory.AddMemoryFact("poe2", "Beat Count Geonor in Act 1", "2026-12-03");
+        h.Orch.Context.Take();
+        h.Orch.MarkReady();
+
+        h.Memory.AddMemoryFact("poe2", "Next boss target: Jamanra in Act 2", "2026-12-10");
+
+        string queued = Assert.Single(h.Orch.Context.Snapshot());
+        Assert.StartsWith("[DURABLE MEMORY UPDATED rev ", queued, StringComparison.Ordinal);
+        Assert.DoesNotContain("Goal: beat Count Geonor", queued, StringComparison.Ordinal);
+        Assert.Contains("[PIN] Never spoil the final boss", queued, StringComparison.Ordinal);
+        Assert.Contains("Beat Count Geonor in Act 1", queued, StringComparison.Ordinal);
+        Assert.Contains("Next boss target: Jamanra in Act 2", queued, StringComparison.Ordinal);
+
+        Assert.True(await h.Orch.SubmitTextTurnAsync("which boss next?", false));
+        await h.Orch.WaitForTurnIdleAsync();
+        string context = Assert.Single(h.Llm.Requests).ExtraContext;
+        Assert.Contains("Next boss target: Jamanra in Act 2", context, StringComparison.Ordinal);
+        Assert.DoesNotContain("Goal: beat Count Geonor", context, StringComparison.Ordinal);
+        Assert.Contains("[PIN] Never spoil the final boss", context, StringComparison.Ordinal);
+        Assert.Contains("Beat Count Geonor in Act 1", context, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Agent_current_session_memory_write_is_not_echoed_into_pending_context()
     {
         using var temp = new TempDirectory();

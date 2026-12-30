@@ -26,18 +26,19 @@ public sealed class CharacterViewModelTests
         using var harness = new CharacterHarness(TestData.Snapshot(memory: memory, gearSlots: TestData.GearSlots()));
 
         string[] ids = harness.Vm.Tabs.Select(tab => tab.Id).ToArray();
-        Assert.Equal(["gear", "skills", "passives", "guides"], ids);
+        Assert.Equal(["gear", "mybuild", "guides"], ids);
         Assert.Equal(
-            ["Gear", "Skills & gems", "Passives", "Build Guide"],
+            ["Gear", "My Build", "Build Guide"],
             harness.Vm.Tabs.Select(tab => tab.Label).ToArray());
         Assert.Equal(0, harness.Vm.Tabs[0].Count);
-        Assert.Equal(1, harness.Vm.Tabs[1].Count);
-        Assert.Equal("1", harness.Vm.Tabs[1].CountText);
+        Assert.Equal(3, harness.Vm.Tabs[1].Count);
+        Assert.Equal("3", harness.Vm.Tabs[1].CountText);
         Assert.True(harness.Vm.Tabs[1].HasCount);
-        Assert.Equal(2, harness.Vm.Tabs[2].Count);
+        Assert.Equal(0, harness.Vm.Tabs[2].Count);
         Assert.True(harness.Vm.Tabs[0].IsSelected);
         Assert.Equal("gear", harness.Vm.ActiveTabId);
         Assert.True(harness.Vm.IsGearTabActive);
+        Assert.False(harness.Vm.IsMyBuildTabActive);
         Assert.False(harness.Vm.IsSkillsTabActive);
         Assert.Equal("Path of Exile 2 · Witch, Lich · Lv 42", harness.Vm.HeaderSummary);
     }
@@ -100,6 +101,8 @@ public sealed class CharacterViewModelTests
         Assert.False(ready.Vm.IsLoading);
         Assert.False(ready.Vm.HasMemory);
         Assert.Contains(ready.Vm.Tabs, tab => tab.Id == "gear");
+        Assert.Contains(ready.Vm.Tabs, tab => tab.Id == "mybuild" && tab.Label == "My Build");
+        Assert.Contains(ready.Vm.Tabs, tab => tab.Id == "guides" && tab.Label == "Build Guide");
         Assert.Equal(17, ready.Vm.Gear.TotalCount);
         Assert.True(ready.Vm.Gear.SelectSlot("Weapon Swap"));
         Assert.Equal("Brimstone Weaver", ready.Vm.Gear.DetailItemName);
@@ -152,6 +155,13 @@ public sealed class CharacterViewModelTests
     {
         using var harness = new CharacterHarness(
             TestData.Snapshot(memory: TestData.Poe2Memory(), gearSlots: TestData.GearSlots()));
+
+        Assert.True(harness.Vm.SelectTab("skills"));
+        Assert.Equal("mybuild", harness.Vm.ActiveTabId);
+        Assert.True(harness.Vm.IsMyBuildTabActive);
+        Assert.True(harness.Vm.SelectTab("passives"));
+        Assert.Equal("mybuild", harness.Vm.ActiveTabId);
+        Assert.True(harness.Vm.IsMyBuildTabActive);
 
         Assert.True(harness.Vm.SelectTab("guides"));
         Assert.True(harness.Vm.IsGuidesTabActive);
@@ -281,6 +291,34 @@ public sealed class CharacterViewModelTests
         Assert.Equal(2, bolt.WeaponSet);
         Assert.Equal("From voice", bolt.SourceText);
         Assert.Equal("IconGem", bolt.IconName);
+    }
+
+    [Fact]
+    public void Skill_source_labels_map_pob2_chat_manual_and_fallback_to_saved()
+    {
+        MemoryView memory = TestData.Poe2Memory() with
+        {
+            Skills =
+            [
+                TestData.Skill("PoB Skill", kind: "active", level: 20, supports: [], source: "pob2", updatedAt: ""),
+                TestData.Skill("Chat Skill", kind: "active", level: 10, supports: [], source: "chat", updatedAt: ""),
+                TestData.Skill("Manual Skill", kind: "active", level: 5, supports: [], source: "manual", updatedAt: ""),
+                TestData.Skill("Unknown Skill", kind: "active", level: 1, supports: [], source: "internal-token", updatedAt: ""),
+            ],
+        };
+        using var harness = new CharacterHarness(TestData.Snapshot(memory: memory, gearSlots: TestData.GearSlots()));
+
+        Assert.Equal("From PoB2", harness.Vm.Skills[0].SourceText);
+        Assert.Equal("From PoB2", harness.Vm.Skills[0].ConfidenceLabel);
+        Assert.Equal("From chat", harness.Vm.Skills[1].SourceText);
+        Assert.Equal("Added by you", harness.Vm.Skills[2].SourceText);
+        Assert.Equal("Saved", harness.Vm.Skills[3].SourceText);
+        Assert.NotEqual("pob2", harness.Vm.Skills[0].SourceText);
+        Assert.NotEqual("chat", harness.Vm.Skills[1].SourceText);
+        Assert.NotEqual("manual", harness.Vm.Skills[2].SourceText);
+        Assert.DoesNotContain("internal-token", harness.Vm.Skills[3].SourceText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Added by you", SkillItemViewModel.SourceLabelFor("manual"));
+        Assert.Equal("Saved", SkillItemViewModel.SourceLabelFor("fresh-token"));
     }
 
     [Fact]
@@ -627,7 +665,7 @@ public sealed class CharacterViewModelTests
         MemoryView memory = TestData.Poe2Memory();
         harness.Events.Emit(new UiMemoryUpdatedEvent(memory, [], null, HandoffProvided: true, Handoff: handoff));
         Assert.True(vm.HasMemory);
-        Assert.Equal(["gear", "skills", "passives", "guides"], vm.Tabs.Select(tab => tab.Id).ToArray());
+        Assert.Equal(["gear", "mybuild", "guides"], vm.Tabs.Select(tab => tab.Id).ToArray());
         Assert.True(vm.HasHandoff);
         Assert.Equal("poe2", vm.ProfileKey);
 
@@ -1008,7 +1046,8 @@ internal sealed class CharacterHarness : IDisposable
         FakeOrchestrator? orchestrator = null,
         bool nullMemory = false,
         SoulStore? soulStore = null,
-        Pob2BuildViewModel? pob2Build = null)
+        Pob2BuildViewModel? pob2Build = null,
+        GuidesViewModel? guidesViewModel = null)
     {
         Dispatcher = new ImmediateUiDispatcher();
         Toasts = new ToastService(Dispatcher, timerFactory: (_, _) => new NoopDisposable());
@@ -1024,7 +1063,8 @@ internal sealed class CharacterHarness : IDisposable
             Clipboard,
             Events,
             pob2Build: pob2Build,
-            soulStore: soulStore);
+            soulStore: soulStore,
+            guidesViewModel: guidesViewModel);
     }
 
     public ImmediateUiDispatcher Dispatcher { get; }
@@ -1119,11 +1159,13 @@ internal sealed record AppliedCall(string ProfileKey, OpsRequest Request, Memory
 
 internal sealed record UndoCall(string ProfileKey, int? Rev, MemoryOrigin Origin);
 
-internal sealed class FakeMemoryService : IMemoryService
+internal class FakeMemoryService : IMemoryService
 {
     public List<AppliedCall> Applied { get; } = [];
 
     public List<UndoCall> UndoCalls { get; } = [];
+
+    public List<(string Profile, string? Skill, SkillSupportMutationKind Kind, string Support, string? Replacement, string? Reason, IntentOrigin? ReasonOrigin, MemoryOrigin Origin)> SkillSupportMutationCalls { get; } = [];
 
     public List<(string Profile, IReadOnlyList<string> Bullets, MemoryOrigin Origin)> PlayerProfileCalls { get; } = [];
 
@@ -1218,11 +1260,11 @@ internal sealed class FakeMemoryService : IMemoryService
         NextClearHandoffResult = result;
     }
 
-    public MemoryView View(string profileKey) => ViewResult;
+    public virtual MemoryView View(string profileKey) => ViewResult;
 
     public IReadOnlyList<GearSlotInfo> GearSlots(string profileKey) => GearSlotsResult;
 
-    public ApplyResult Apply(string profileKey, OpsRequest request, MemoryOrigin origin, string? sessionId = null)
+    public virtual ApplyResult Apply(string profileKey, OpsRequest request, MemoryOrigin origin, string? sessionId = null)
     {
         Applied.Add(new AppliedCall(profileKey, request, origin));
         if (ApplyError is not null)
@@ -1418,7 +1460,7 @@ internal sealed class FakeMemoryService : IMemoryService
         };
     }
 
-    public ApplyResult Undo(string profileKey, int? rev = null, MemoryOrigin origin = MemoryOrigin.Undo)
+    public virtual ApplyResult Undo(string profileKey, int? rev = null, MemoryOrigin origin = MemoryOrigin.Undo)
     {
         UndoCalls.Add(new UndoCall(profileKey, rev, origin));
         OnUndo?.Invoke();
@@ -1428,6 +1470,36 @@ internal sealed class FakeMemoryService : IMemoryService
         }
 
         return NextUndoResult;
+    }
+
+    public virtual SkillSupportMutationResult MutateSkillSupport(
+        string profileKey,
+        string? skillName,
+        SkillSupportMutationKind kind,
+        string supportGem,
+        string? replacementGem = null,
+        string? reason = null,
+        FactConfidence confidence = FactConfidence.Confirmed,
+        string source = "chat",
+        IntentOrigin? reasonOrigin = null,
+        MemoryOrigin origin = MemoryOrigin.Ui,
+        string? sessionId = null,
+        bool dryRun = false)
+    {
+        SkillSupportMutationCalls.Add((
+            profileKey,
+            skillName,
+            kind,
+            supportGem,
+            replacementGem,
+            reason,
+            reasonOrigin,
+            origin));
+        return new SkillSupportMutationResult
+        {
+            Succeeded = false,
+            Question = "Skill support mutations are not configured.",
+        };
     }
 
     public IReadOnlyList<MemoryHistoryEntry> History(string profileKey, int limit = 20)

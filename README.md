@@ -10,7 +10,8 @@ A lightweight Windows voice and screen co-pilot for PC games. Press one key or a
 
 - **One-key voice + screen questions**: Talk hands-free (`F8`), hold to ask with a screenshot (`F9`), stage extra screenshots or items (`Ctrl+F9` / `Ctrl+F10`), or enable passive XInput controller chords (Xbox, PlayStation, Nintendo).
 - **Fast local speech**: Offline GPU or CPU speech-to-text (`Whisper`) and local streaming text-to-speech (`Kokoro-82M`, `Kyutai Pocket TTS`, or `Supertonic 3`) with instant barge-in.
-- **Simple AI setup**: 1-click **Sign in with ChatGPT** (Plus, Pro, Team, or Enterprise) in the first-run wizard, auto-detection for existing `agy`, `claude`, `codex`, or `omp` installs, or optional API keys (Gemini, OpenAI, OpenRouter) stored only in Windows Credential Manager.
+- **Simple AI setup**: 1-click **Sign in with ChatGPT** (Plus, Pro, Team, or Enterprise) in the first-run wizard, auto-detection for existing `agy`, `claude`, `codex`, or `pi` installs, a quiet **Local LLM** option, or optional API keys (Gemini, OpenAI, OpenRouter) stored only in Windows Credential Manager.
+- **Zero-account local models**: Connect **Ollama** (`http://localhost:11434/v1`), **LM Studio** (`http://localhost:1234/v1`), or a custom loopback server with no account and no cloud calls. Local LLM is loopback-only for privacy; use a vision-capable model for screenshots, since text-only models answer without them.
 - **Per-game profiles and memory**: One-step Quick Add Game, editable Markdown prompts, local two-tier memory with one-click Undo, customizable `SOUL.md` coach style, and per-game trusted wiki links.
 - **Path of Exile 2 helpers**: Live `Client.txt` zone and build-stage tracking, `Ctrl+C` gear locker with item diff cards, voice gear saves, and `build.md` guide support.
 - **Native Windows desktop app**: Pure `.NET 10` WPF application with no Python, Node, or WebView2 runtime required.
@@ -18,7 +19,7 @@ A lightweight Windows voice and screen co-pilot for PC games. Press one key or a
 ## Screenshots
 
 ### First-Run Setup Wizard
-Connect ChatGPT, an existing Antigravity (`agy`), Claude Code, Codex, or Oh My Pi (`omp`) install, or an optional API key in one guided flow.
+Connect ChatGPT, an existing Antigravity (`agy`), Claude Code, Codex, or `pi` install, a local Ollama or LM Studio model, or an optional API key in one guided flow.
 
 ![Backseat First-Run Setup Wizard showing provider-neutral AI connection options](docs/screenshots/03-first-run-onboarding.png)
 
@@ -47,7 +48,7 @@ Switch live between offline `Kokoro-82M`, `Kyutai Pocket TTS`, and `Supertonic 3
    ```
 
 2. **Connect an AI provider**
-   On a fresh PC, the **First-Run Setup Wizard** walks you through signing in with ChatGPT, connecting an existing coding CLI, or pasting an optional Gemini / OpenAI / OpenRouter API key. Existing installs skip straight to Live.
+   On a fresh PC, the **First-Run Setup Wizard** walks you through signing in with ChatGPT, connecting an existing coding CLI, using a local Ollama or LM Studio model, or pasting an optional Gemini / OpenAI / OpenRouter API key. Existing installs skip straight to Live.
 
 3. **Pick a voice and game profile**
    Choose `Kokoro-82M`, `Kyutai Pocket TTS`, or `Supertonic 3` under **Settings -> Voice & Audio**, and pick or add your game from the sidebar profile switcher.

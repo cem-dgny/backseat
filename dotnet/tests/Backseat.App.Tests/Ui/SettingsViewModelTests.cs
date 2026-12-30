@@ -404,7 +404,7 @@ internal sealed class FakeProviderDetector : ICliProviderDetector
             Detect(LlmProviderCatalog.Agy),
             Detect(LlmProviderCatalog.Claude),
             Detect(LlmProviderCatalog.Codex),
-            Detect(LlmProviderCatalog.Omp),
+            Detect(LlmProviderCatalog.Pi),
         ];
     }
 }
@@ -1159,7 +1159,7 @@ public sealed class SettingsViewModelTests
             {
                 LlmConfigPatch llm = Assert.IsType<LlmConfigPatch>(patch.Llm);
                 Assert.Equal("codex", llm.Provider);
-                Assert.Equal("gpt-5.4", llm.Model);
+                Assert.Equal("", llm.Model);
                 return Task.FromException<ConfigPatchResult>(new InvalidOperationException(message));
             };
 
@@ -2877,17 +2877,18 @@ public sealed class SettingsViewModelTests
             new ConfigValidationException("blocked"));
 
         Assert.Equal(
-            ["agy", "claude", "codex", "omp", "gemini", "openai", "openrouter"],
+            ["agy", "claude", "codex", "pi", "gemini", "openai", "openrouter", "local"],
             vm.ProviderOptions.Select(option => option.Value));
         Assert.Equal(
             [
                 "Antigravity (agy)",
                 "Claude Code (claude)",
                 "Codex CLI (codex)",
-                "Oh My Pi (omp)",
+                "pi",
                 "Google Gemini (API Key)",
                 "OpenAI (API Key)",
                 "OpenRouter (API Key)",
+                "Local LLM (Ollama / LM Studio)",
             ],
             vm.ProviderOptions.Select(option => option.Label));
         Assert.Equal("agy", vm.Provider);
@@ -2911,6 +2912,67 @@ public sealed class SettingsViewModelTests
         LlmConfigPatch llm = Assert.IsType<LlmConfigPatch>(vm.BuildPatch()!.Llm);
         Assert.Equal("claude", llm.Provider);
         Assert.Equal("sonnet", llm.Model);
+    }
+
+    [Fact]
+    public void Provider_switch_to_codex_leaves_model_empty_and_shows_codex_default_placeholder()
+    {
+        (SettingsViewModel vm, FakeConfigService configService, _, ToastService toasts) =
+            SettingsHarness.CreateLoaded();
+        using (vm)
+        using (toasts)
+        {
+            configService.PatchHandler = _ => Task.FromException<ConfigPatchResult>(
+                new ConfigValidationException("blocked"));
+
+            vm.Provider = "codex";
+
+            Assert.Equal("codex", vm.Provider);
+            Assert.Equal("", vm.Model);
+            Assert.Null(vm.SelectedModelPreset);
+            Assert.Equal("Codex default", vm.DefaultModelPlaceholder);
+            Assert.Equal("Codex default", vm.ModelDisplayText);
+            Assert.True(vm.IsModelDefaultPlaceholder);
+            Assert.Equal(["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"], vm.ModelPresets);
+            Assert.Equal(
+                ["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"],
+                vm.ModelPresetOptions.Select(option => option.Value));
+        }
+    }
+
+    [Fact]
+    public void Codex_model_catalog_uses_discovered_models_and_falls_back_to_curated()
+    {
+        var discovered = new LlmModelDiscoverySnapshot(
+            LlmProviderCatalog.Codex,
+            [
+                new DiscoveredLlmModel(LlmProviderCatalog.Codex, "gpt-6.3-astra", "GPT-6.3-Astra"),
+                new DiscoveredLlmModel(LlmProviderCatalog.Codex, "gpt-6.2-sol", "GPT-6.2-Sol"),
+            ],
+            DateTimeOffset.UtcNow,
+            FromCache: false,
+            Stale: false,
+            Error: null);
+        Assert.Equal(
+            ["gpt-6.3-astra", "gpt-6.2-sol"],
+            LlmModelCatalog.IdsFor(LlmProviderCatalog.Codex, discovered));
+
+        var failed = new LlmModelDiscoverySnapshot(
+            LlmProviderCatalog.Codex,
+            [],
+            DateTimeOffset.UtcNow,
+            FromCache: false,
+            Stale: false,
+            Error: "timed out");
+        Assert.Equal(
+            ["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"],
+            LlmModelCatalog.IdsFor(LlmProviderCatalog.Codex, failed));
+        Assert.Equal(
+            ["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"],
+            LlmModelCatalog.IdsFor(LlmProviderCatalog.Codex));
+        Assert.Equal(
+            ["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"],
+            LlmModelCatalog.IdsFor(LlmProviderCatalog.Codex, null));
     }
 
     [Fact]
@@ -4438,8 +4500,8 @@ public sealed class SettingsViewModelTests
             vm.Update(SettingsHarness.CreateSnapshot(engine: SettingsHarness.CreateEngine(llmModel: "gpt-5.4") with { LlmProvider = "codex" }));
             Assert.Equal("Codex CLI", vm.EngineLlmProviderLabel);
 
-            vm.Update(SettingsHarness.CreateSnapshot(engine: SettingsHarness.CreateEngine(llmModel: "opencode-go/deepseek-v4.1-flash") with { LlmProvider = "omp" }));
-            Assert.Equal("Oh My Pi CLI", vm.EngineLlmProviderLabel);
+            vm.Update(SettingsHarness.CreateSnapshot(engine: SettingsHarness.CreateEngine(llmModel: "opencode-go/deepseek-v4.1-flash") with { LlmProvider = "pi" }));
+            Assert.Equal("pi CLI", vm.EngineLlmProviderLabel);
         }
     }
 

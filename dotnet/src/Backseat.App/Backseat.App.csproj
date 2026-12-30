@@ -18,6 +18,7 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\Backseat.ico" />
+    <Resource Include="Assets\BackseatMark.png" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Backseat.App.Tests" />

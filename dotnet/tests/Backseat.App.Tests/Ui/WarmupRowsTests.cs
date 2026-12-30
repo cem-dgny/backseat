@@ -133,7 +133,7 @@ public sealed class WarmupRowsTests
             });
 
             Assert.Equal(4, vm.WarmupRows.Count);
-            Assert.Equal(["Client.txt", "Speech to text", "Text to speech", "Copilot model"], vm.WarmupRows.Select(row => row.Label));
+            Assert.Equal(["Client.txt", "Speech to text", "Text to speech", "Backseat model"], vm.WarmupRows.Select(row => row.Label));
             Assert.Equal(["Ready", "Ready", "Loading", "Waiting"], vm.WarmupRows.Select(row => row.StatusText));
             Assert.Equal("af_heart", vm.WarmupRows[2].Detail);
             Assert.Equal("Warming up agy session", vm.WarmupRows[3].Detail);

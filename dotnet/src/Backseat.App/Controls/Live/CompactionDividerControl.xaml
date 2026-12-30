@@ -41,7 +41,7 @@
                     Padding="{StaticResource PadControlSm}"
                     Margin="8,0,0,0"
                     AutomationProperties.Name="View handoff"
-                    ToolTip="Open the session handoff in Character notes"
+                    ToolTip="Open the session handoff in Companion"
                     Visibility="{Binding ShowViewHandoff, ElementName=Root, Converter={StaticResource BoolToVisibilityConverter}}" />
         </StackPanel>
         <Rectangle Grid.Column="2"

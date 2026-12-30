@@ -200,10 +200,10 @@ public sealed class SoulMemoryCardStaTests
                         Assert.Equal(Visibility.Collapsed, FindNamed<ComboBox>(browser, "CompactPicker").Visibility);
 
                         Button personalize = FindNamed<Button>(browser, "PersonalizeMemoryButton");
-                        Assert.Equal("Personalize coach", personalize.Content);
+                        Assert.Equal("Personalize", personalize.Content);
                         Assert.Same(soul.StartInterviewCommand, personalize.Command);
                         List<string> memoryTexts = CollectVisibleText(browser);
-                        Assert.Contains("Saved Notes", memoryTexts);
+                        Assert.Contains("Memory", memoryTexts);
                         Assert.Contains("3 saved notes", memoryTexts);
                         Assert.Contains("Key Facts", memoryTexts);
                         Assert.Contains("Boss Notes", memoryTexts);

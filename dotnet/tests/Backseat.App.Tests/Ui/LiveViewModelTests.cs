@@ -792,9 +792,9 @@ public sealed class LiveViewModelTests
 
         vm.ApplySnapshot(LiveTestData.Ready() with
         {
-            Engine = LiveTestData.ReadyEngine("opencode-go/deepseek-v4.1-flash", "low") with { LlmProvider = "omp" },
+            Engine = LiveTestData.ReadyEngine("opencode-go/deepseek-v4.1-flash", "low") with { LlmProvider = "pi" },
         });
-        Assert.Equal("Path of Exile 2 \u00b7 omp/opencode-go/deepseek-v4.1-flash", vm.HeaderSubtitle);
+        Assert.Equal("Path of Exile 2 \u00b7 pi/opencode-go/deepseek-v4.1-flash", vm.HeaderSubtitle);
 
         vm.ApplySnapshot(LiveTestData.Ready() with
         {
@@ -849,13 +849,13 @@ public sealed class LiveViewModelTests
 
         Assert.Equal(4, vm.WarmupRows.Count);
         Assert.Equal("Warming up claude session", vm.WarmupRows[3].Detail);
-        Assert.Equal("Copilot model", vm.WarmupRows[3].Label);
+        Assert.Equal("Backseat model", vm.WarmupRows[3].Label);
 
         vm.ApplySnapshot(starting with
         {
-            Engine = starting.Engine! with { LlmProvider = "omp" },
+            Engine = starting.Engine! with { LlmProvider = "pi" },
         });
-        Assert.Equal("Warming up omp session", vm.WarmupRows[3].Detail);
+        Assert.Equal("Warming up pi session", vm.WarmupRows[3].Detail);
 
         vm.ApplySnapshot(starting with
         {
@@ -1085,7 +1085,7 @@ public sealed class LiveViewModelTests
             Error = new UiErrorInfo
             {
                 Code = "turn_failed",
-                Title = "Copilot turn failed",
+                Title = "Backseat could not respond",
                 Message = "Quota reached.",
             },
         });
@@ -1118,7 +1118,7 @@ public sealed class LiveViewModelTests
         {
             State = UiState.Error,
             Turns = [emptyFailed],
-            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+            Error = new UiErrorInfo { Title = "Backseat could not respond", Message = "Quota reached." },
         });
         TurnItemViewModel empty = Assert.Single(vm.Turns);
         Assert.True(empty.IsFailed);
@@ -1149,7 +1149,7 @@ public sealed class LiveViewModelTests
         {
             State = UiState.Error,
             Turns = [restored],
-            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+            Error = new UiErrorInfo { Title = "Backseat could not respond", Message = "Quota reached." },
         });
 
         TurnItemViewModel failed = Assert.Single(vm.Turns);
@@ -1178,7 +1178,7 @@ public sealed class LiveViewModelTests
         {
             State = UiState.Error,
             Turns = [failedRecord],
-            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+            Error = new UiErrorInfo { Title = "Backseat could not respond", Message = "Quota reached." },
         });
         TurnItemViewModel failed = Assert.Single(vm.Turns);
         Assert.True(failed.CanRetry);
@@ -1290,7 +1290,7 @@ public sealed class LiveViewModelTests
             Error = new UiErrorInfo
             {
                 Code = "turn_failed",
-                Title = "Copilot turn failed",
+                Title = "Backseat could not respond",
                 Message = message,
                 Hint = "Check agy auth or retry your question.",
             },
@@ -1358,7 +1358,7 @@ public sealed class LiveViewModelTests
         {
             State = UiState.Error,
             Turns = [failedRecord],
-            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+            Error = new UiErrorInfo { Title = "Backseat could not respond", Message = "Quota reached." },
         });
         TurnItemViewModel failed = Assert.Single(vm.Turns);
         Assert.True(failed.CanRetry);
@@ -1397,7 +1397,7 @@ public sealed class LiveViewModelTests
         {
             State = UiState.Error,
             Turns = [failedRecord],
-            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+            Error = new UiErrorInfo { Title = "Backseat could not respond", Message = "Quota reached." },
         };
         vm.ApplySnapshot(failedSnapshot);
         TurnItemViewModel failed = Assert.Single(vm.Turns);

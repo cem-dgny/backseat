@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Backseat.Core.Contracts;
 using Backseat.Core.Hotkeys;
+using Backseat.Core.Llm;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -689,7 +690,17 @@ public sealed class ConfigLoader : IConfigLoader
                     cfg.Backend = ConfigValidator.CoerceString("llm", key, value);
                     break;
                 case "provider":
-                    cfg.Provider = ConfigValidator.CoerceString("llm", key, value);
+                    string providerValue = ConfigValidator.CoerceString("llm", key, value);
+                    if (string.Equals(
+                            providerValue.Trim(),
+                            LlmProviderCatalog.LegacyOmp,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        _logger.LogInformation("Migrating legacy llm.provider 'omp' to 'pi'");
+                        providerValue = LlmProviderCatalog.Pi;
+                    }
+
+                    cfg.Provider = providerValue;
                     break;
                 case "agy_binary":
                     cfg.AgyBinary = ConfigValidator.CoerceString("llm", key, value);

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Backseat.Core.Contracts;
+using Backseat.Core.Memory;
 using Backseat.Core.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -26,6 +27,7 @@ public sealed class Pob2BuildService : IPob2BuildService
     private readonly IClock _clock;
     private readonly ILogger _logger;
     private readonly IPob2LinkFetcher? _linkFetcher;
+    private readonly Func<string, Pob2BuildSnapshot, Pob2SnapshotSyncResult?>? _snapshotReconciler;
     private readonly object _gate = new();
     private readonly object _watchGate = new();
     private readonly SemaphoreSlim _importGate = new(1, 1);
@@ -40,12 +42,14 @@ public sealed class Pob2BuildService : IPob2BuildService
         IAtomicFileStore? fileStore = null,
         ILogger? logger = null,
         IClock? clock = null,
-        IPob2LinkFetcher? linkFetcher = null)
+        IPob2LinkFetcher? linkFetcher = null,
+        Func<string, Pob2BuildSnapshot, Pob2SnapshotSyncResult?>? snapshotReconciler = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(profilesDirectory);
         _logger = logger ?? NullLogger.Instance;
         _clock = clock ?? new SystemClock();
         _linkFetcher = linkFetcher;
+        _snapshotReconciler = snapshotReconciler;
         _store = new Pob2SnapshotStore(profilesDirectory, fileStore, _logger);
     }
 
@@ -213,6 +217,23 @@ public sealed class Pob2BuildService : IPob2BuildService
         }
 
         return Pob2PromptFormatter.Format(snapshot, nowUtc ?? _clock.UtcNow);
+    }
+
+    public string RenderPromptBlock(
+        string profileKey,
+        DateTimeOffset nowUtc,
+        int? liveClientLevel)
+    {
+        Pob2BuildSnapshot? snapshot = GetSnapshot(profileKey);
+        if (snapshot is null)
+        {
+            return "";
+        }
+
+        BuildSnapshotStaleness staleness = BuildSnapshotReconciler.EvaluateSnapshotStaleness(
+            snapshot.Build?.Level,
+            liveClientLevel);
+        return Pob2PromptFormatter.Format(snapshot, nowUtc, staleness);
     }
 
     public void WatchConfiguredPath(string profileKey, string? filePath)
@@ -494,12 +515,29 @@ public sealed class Pob2BuildService : IPob2BuildService
                 _cache[key] = snapshot;
             }
 
+            Pob2SnapshotSyncResult? reconciliation = null;
+            if (_snapshotReconciler is not null)
+            {
+                try
+                {
+                    reconciliation = _snapshotReconciler(key, snapshot);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "PoB2 snapshot reconciliation failed for profile {Profile}",
+                        key);
+                }
+            }
+
             NotifySnapshotChanged(key, snapshot);
             return new Pob2SyncResult
             {
                 Succeeded = true,
                 Unchanged = false,
                 Snapshot = snapshot,
+                Reconciliation = reconciliation,
             };
         }
         finally
