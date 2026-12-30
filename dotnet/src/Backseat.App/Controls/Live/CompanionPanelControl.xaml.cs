@@ -134,6 +134,7 @@ public partial class CompanionPanelControl : UserControl
         providerCombo.BringIntoView();
         providerCombo.Focus();
         Keyboard.Focus(providerCombo);
+        FocusManager.SetFocusedElement(FocusManager.GetFocusScope(providerCombo), providerCombo);
     }
 
     private static ComboBox? FindProviderPickerCombo(DependencyObject root)

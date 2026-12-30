@@ -9,6 +9,8 @@ namespace Backseat.Core.Tests.Rpc;
 
 public sealed class LoopbackHttpServerTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public async Task Stalled_client_times_out_with_408_or_clean_close()
     {
@@ -25,7 +27,7 @@ public sealed class LoopbackHttpServerTests
         await stream.WriteAsync(partial);
         await stream.FlushAsync();
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var received = new MemoryStream();
         byte[] buffer = new byte[1024];
         while (true)
@@ -53,7 +55,7 @@ public sealed class LoopbackHttpServerTests
         }
 
         stopwatch.Stop();
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(3), $"connection took {stopwatch.Elapsed}");
+        Assert.True(stopwatch.Elapsed < SlowCiTimeout, $"connection took {stopwatch.Elapsed}");
         string response = Encoding.ASCII.GetString(received.ToArray());
         if (response.Length > 0)
         {

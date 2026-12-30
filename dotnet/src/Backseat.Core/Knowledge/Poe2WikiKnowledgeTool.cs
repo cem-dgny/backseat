@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -11,7 +10,7 @@ namespace Backseat.Core.Knowledge;
 /// Structured Path of Exile 2 wiki knowledge tool backed by a 24-hour local
 /// cache, bounded icon cache, and fail-soft network lookups.
 /// </summary>
-public sealed class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposable
+public sealed partial class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposable
 {
     public const string Poe2GameId = "poe2";
     public const int MaxPromptBlockChars = 1200;
@@ -19,102 +18,30 @@ public sealed class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposable
     public const string PromptBlockOpening = "[GAME KNOWLEDGE]";
     public const string PromptBlockClosing = "[/GAME KNOWLEDGE]";
 
-    private static readonly TimeSpan ExtractorRegexTimeout = TimeSpan.FromMilliseconds(250);
+    private const int ExtractorRegexTimeoutMilliseconds = 1000;
 
     private static readonly Regex[] RejectPatterns =
     [
-        new(
-            @"\A\s*(?:find|search|show|list|get|need|want|buy|sell|trade|price|craft|upgrade|fix|looking)\b",
-            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-            ExtractorRegexTimeout),
-        new(
-            @"\b(?:under|below|less\s+than|max|budget)\s*\d+\s*(?:exalts?|divines?|divs?|chaos|ex|orbs?|exalted\s+orbs?|chaos\s+orbs?)\b",
-            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-            ExtractorRegexTimeout),
-        new(
-            @"\b(?:with|having|for)\s+\d+\s*%?\s*(?:to\s+)?(?:life|mana|energy\s+shield|es|resistance|resistances?|resist|spirit|dex|str|int|dexterity|strength|intelligence|damage|armour|armor|evasion)\b",
-            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-            ExtractorRegexTimeout),
-        new(
-            @"\A\s*(?:what\s+should\s+i\s+do(?:\s+next)?|what\s+do\s+i\s+do(?:\s+next)?|what\s+next|thanks|thank\s+you|hello|hi|hey|ok|okay|yes|no|cool|nice|great|sure|how\s+are\s+you|good\s+(?:morning|evening|afternoon))\b[\s\S]*\z",
-            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-            ExtractorRegexTimeout),
+        RejectFindListRegex(),
+        RejectPriceCapRegex(),
+        RejectStatThresholdRegex(),
+        RejectGenericChatRegex(),
     ];
 
     private static readonly (Regex Pattern, GameKnowledgeKind Kind)[] PositivePatterns =
     [
-        (
-            new Regex(
-                @"(?:\A|\b)(?:check\s+|look\s+up\s+|lookup\s+|search\s+|ask\s+|query\s+|consult\s+|use\s+)?(?:the\s+)?(?:poe\s*2\s+|path\s+of\s+exile\s*2\s+)?wiki\b(?:\s+(?:for|about|on))?\s+(?<q>[A-Za-z0-9][A-Za-z0-9'’\-, ]{0,80}?)\s*[?!.,;:]*\s*\z",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Unknown),
-        (
-            new Regex(
-                @"\bhow\s+(?:do\s+i|to|can\s+i|should\s+i)\s+(?:beat|kill|defeat|fight|handle|counter)\s+(?:the\s+|a\s+|an\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)(?:\s+boss)?(?:\s+(?:in|on|as|with|during|at)\b|\s*[?!.,;:]*\s*\z)",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Boss),
-        (
-            new Regex(
-                @"\b(?:what\s+(?:are|is)|tell\s+me\s+about|explain|describe|what\s+about)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)(?:'s|’s|\s+boss'’?s?)\s+(?:boss\s+)?(?:mechanics?|fight|abilities|attacks|phases?|patterns?)\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Boss),
-        (
-            new Regex(
-                @"\b(?:what\s+are|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?boss\s+mechanics\s+(?:of|for)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s*[?!.,;:]*\s*\z",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Boss),
-        (
-            new Regex(
-                @"\b(?:what\s+(?:are|is)|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+boss\s+(?:mechanics?|fight|abilities|attacks|phases?)\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Boss),
-        (
-            new Regex(
-                @"\b(?:what\s+are|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?mechanics\s+(?:of|for)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s*[?!.,;:]*\s*\z",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Mechanic),
-        (
-            new Regex(
-                @"\b(?:how\s+does|how\s+do|what\s+does|what\s+do|tell\s+me\s+about|explain|describe|what\s+is|what's)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+(?:gem|skill)(?:\s+work|\s+scale|\s+function)?\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.SkillGem),
-        (
-            new Regex(
-                @"\bhow\s+does\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+work\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Unknown),
-        (
-            new Regex(
-                @"\bwhat\s+does\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+do\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Item),
-        (
-            new Regex(
-                @"\b(?:tell\s+me\s+about|explain|describe|what\s+is|what's)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+(?:body\s+armour|body\s+armor|quarterstaff|crossbow|helmet|helm|boots|gloves|belt|ring|amulet|chest|shield|focus|quiver|wand|bow|staff|mace|sword|axe|dagger|claw|sceptre|scepter|spear|flask|charm|jewel|unique\s+item|unique|item|base)\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Item),
-        (
-            new Regex(
-                @"\b(?:what\s+are|what\s+is|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+(?:mechanics?|mechanic|league|event|system)\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Mechanic),
-        (
-            new Regex(
-                @"\b(?:how\s+do|how\s+does|what\s+are|explain|describe)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+mechanics?\s+work\b",
-                RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-                ExtractorRegexTimeout),
-            GameKnowledgeKind.Mechanic),
+        (WikiLookupRegex(), GameKnowledgeKind.Unknown),
+        (HowToBeatBossRegex(), GameKnowledgeKind.Boss),
+        (BossMechanicsPossessiveRegex(), GameKnowledgeKind.Boss),
+        (BossMechanicsOfRegex(), GameKnowledgeKind.Boss),
+        (BossMechanicsAfterNameRegex(), GameKnowledgeKind.Boss),
+        (MechanicsOfRegex(), GameKnowledgeKind.Mechanic),
+        (SkillGemRegex(), GameKnowledgeKind.SkillGem),
+        (HowDoesWorkRegex(), GameKnowledgeKind.Unknown),
+        (WhatDoesDoRegex(), GameKnowledgeKind.Item),
+        (ItemKeywordRegex(), GameKnowledgeKind.Item),
+        (MechanicKeywordRegex(), GameKnowledgeKind.Mechanic),
+        (MechanicWorkRegex(), GameKnowledgeKind.Mechanic),
     ];
 
     private static readonly HashSet<int> AdditionalHiddenCodePoints =
@@ -205,14 +132,8 @@ public sealed class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposable
             return false;
         }
 
-        var stopwatch = Stopwatch.StartNew();
         foreach (Regex reject in RejectPatterns)
         {
-            if (stopwatch.Elapsed >= ExtractorRegexTimeout)
-            {
-                return false;
-            }
-
             try
             {
                 if (reject.IsMatch(normalized))
@@ -228,11 +149,6 @@ public sealed class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposable
 
         foreach ((Regex pattern, GameKnowledgeKind kind) in PositivePatterns)
         {
-            if (stopwatch.Elapsed >= ExtractorRegexTimeout)
-            {
-                return false;
-            }
-
             Match match;
             try
             {
@@ -938,6 +854,102 @@ public sealed class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposable
 
         return !UnusableQueries.Contains(query);
     }
+
+    [GeneratedRegex(
+        @"\A\s*(?:find|search|show|list|get|need|want|buy|sell|trade|price|craft|upgrade|fix|looking)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex RejectFindListRegex();
+
+    [GeneratedRegex(
+        @"\b(?:under|below|less\s+than|max|budget)\s*\d+\s*(?:exalts?|divines?|divs?|chaos|ex|orbs?|exalted\s+orbs?|chaos\s+orbs?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex RejectPriceCapRegex();
+
+    [GeneratedRegex(
+        @"\b(?:with|having|for)\s+\d+\s*%?\s*(?:to\s+)?(?:life|mana|energy\s+shield|es|resistance|resistances?|resist|spirit|dex|str|int|dexterity|strength|intelligence|damage|armour|armor|evasion)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex RejectStatThresholdRegex();
+
+    [GeneratedRegex(
+        @"\A\s*(?:what\s+should\s+i\s+do(?:\s+next)?|what\s+do\s+i\s+do(?:\s+next)?|what\s+next|thanks|thank\s+you|hello|hi|hey|ok|okay|yes|no|cool|nice|great|sure|how\s+are\s+you|good\s+(?:morning|evening|afternoon))\b[\s\S]*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex RejectGenericChatRegex();
+
+    [GeneratedRegex(
+        @"(?:\A|\b)(?:check\s+|look\s+up\s+|lookup\s+|search\s+|ask\s+|query\s+|consult\s+|use\s+)?(?:the\s+)?(?:poe\s*2\s+|path\s+of\s+exile\s*2\s+)?wiki\b(?:\s+(?:for|about|on))?\s+(?<q>[A-Za-z0-9][A-Za-z0-9'’\-, ]{0,80}?)\s*[?!.,;:]*\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex WikiLookupRegex();
+
+    [GeneratedRegex(
+        @"\bhow\s+(?:do\s+i|to|can\s+i|should\s+i)\s+(?:beat|kill|defeat|fight|handle|counter)\s+(?:the\s+|a\s+|an\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)(?:\s+boss)?(?:\s+(?:in|on|as|with|during|at)\b|\s*[?!.,;:]*\s*\z)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex HowToBeatBossRegex();
+
+    [GeneratedRegex(
+        @"\b(?:what\s+(?:are|is)|tell\s+me\s+about|explain|describe|what\s+about)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)(?:'s|’s|\s+boss'’?s?)\s+(?:boss\s+)?(?:mechanics?|fight|abilities|attacks|phases?|patterns?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex BossMechanicsPossessiveRegex();
+
+    [GeneratedRegex(
+        @"\b(?:what\s+are|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?boss\s+mechanics\s+(?:of|for)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s*[?!.,;:]*\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex BossMechanicsOfRegex();
+
+    [GeneratedRegex(
+        @"\b(?:what\s+(?:are|is)|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+boss\s+(?:mechanics?|fight|abilities|attacks|phases?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex BossMechanicsAfterNameRegex();
+
+    [GeneratedRegex(
+        @"\b(?:what\s+are|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?mechanics\s+(?:of|for)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s*[?!.,;:]*\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex MechanicsOfRegex();
+
+    [GeneratedRegex(
+        @"\b(?:how\s+does|how\s+do|what\s+does|what\s+do|tell\s+me\s+about|explain|describe|what\s+is|what's)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+(?:gem|skill)(?:\s+work|\s+scale|\s+function)?\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex SkillGemRegex();
+
+    [GeneratedRegex(
+        @"\bhow\s+does\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+work\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex HowDoesWorkRegex();
+
+    [GeneratedRegex(
+        @"\bwhat\s+does\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+do\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex WhatDoesDoRegex();
+
+    [GeneratedRegex(
+        @"\b(?:tell\s+me\s+about|explain|describe|what\s+is|what's)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+(?:body\s+armour|body\s+armor|quarterstaff|crossbow|helmet|helm|boots|gloves|belt|ring|amulet|chest|shield|focus|quiver|wand|bow|staff|mace|sword|axe|dagger|claw|sceptre|scepter|spear|flask|charm|jewel|unique\s+item|unique|item|base)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex ItemKeywordRegex();
+
+    [GeneratedRegex(
+        @"\b(?:what\s+are|what\s+is|tell\s+me\s+about|explain|describe)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+(?:mechanics?|mechanic|league|event|system)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex MechanicKeywordRegex();
+
+    [GeneratedRegex(
+        @"\b(?:how\s+do|how\s+does|what\s+are|explain|describe)\s+(?:the\s+)?(?<q>[A-Za-z][A-Za-z0-9'’\-, ]{0,60}?)\s+mechanics?\s+work\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        ExtractorRegexTimeoutMilliseconds)]
+    private static partial Regex MechanicWorkRegex();
 
     private sealed class OperationLease : IDisposable
     {

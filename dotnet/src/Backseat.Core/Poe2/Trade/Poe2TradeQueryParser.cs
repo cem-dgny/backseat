@@ -14,7 +14,7 @@ public sealed class Poe2TradeQueryParser : IPoe2TradeQueryParser
 {
     public const int MaxQueryChars = 500;
 
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(1000);
 
     private static readonly TimeSpan ParseRegexTimeout = TimeSpan.FromMilliseconds(1000);
 

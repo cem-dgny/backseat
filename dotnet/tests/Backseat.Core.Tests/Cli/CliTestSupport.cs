@@ -102,10 +102,17 @@ internal sealed class SubprocessResult
     public string Stdout { get; init; } = "";
 
     public string Stderr { get; init; } = "";
+
+    public string Diagnostics =>
+        $"exit code: {ExitCode}\n"
+        + $"stdout: {(Stdout.Length == 0 ? "(empty)" : Stdout.TrimEnd())}\n"
+        + $"stderr: {(Stderr.Length == 0 ? "(empty)" : Stderr.TrimEnd())}";
 }
 
 internal static class CliTestSupport
 {
+    public static readonly TimeSpan SubprocessTimeout = TimeSpan.FromSeconds(60);
+
     public static string WriteConfig(TempDirectory temp)
     {
         temp.CreateDirectory("profiles");
@@ -265,8 +272,43 @@ internal static class CliTestSupport
         }
 
         process.StandardInput.Close();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await process.WaitForExitAsync(cts.Token);
+        using var cts = new CancellationTokenSource(SubprocessTimeout);
+        try
+        {
+            await process.WaitForExitAsync(cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            if (!process.HasExited)
+            {
+                await process.WaitForExitAsync();
+            }
+
+            string timedOutStdout = await stdoutTask;
+            string timedOutStderr = await stderrTask;
+            var timedOut = new SubprocessResult
+            {
+                ExitCode = process.ExitCode,
+                Stdout = timedOutStdout,
+                Stderr = timedOutStderr,
+            };
+            throw new TimeoutException(
+                $"backseat-mem {string.Join(' ', args)} did not exit within "
+                + $"{SubprocessTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)}s.\n"
+                + timedOut.Diagnostics);
+        }
+
         string stdout = await stdoutTask;
         string stderr = await stderrTask;
         return new SubprocessResult
@@ -275,6 +317,27 @@ internal static class CliTestSupport
             Stdout = stdout,
             Stderr = stderr,
         };
+    }
+
+    public static void AssertExitCode(int expected, SubprocessResult result, string context)
+    {
+        Assert.True(
+            result.ExitCode == expected,
+            $"{context}: expected exit code {expected}, got {result.ExitCode}.\n{result.Diagnostics}");
+    }
+
+    public static void AssertCleanStderr(SubprocessResult result, string context)
+    {
+        Assert.True(
+            result.Stderr.Length == 0,
+            $"{context}: expected empty stderr.\n{result.Diagnostics}");
+    }
+
+    public static void AssertEmptyStdout(SubprocessResult result, string context)
+    {
+        Assert.True(
+            result.Stdout.Length == 0,
+            $"{context}: expected empty stdout.\n{result.Diagnostics}");
     }
 
     public static JsonObject SingleLineJson(string output)
@@ -382,7 +445,13 @@ internal static class CliTestSupport
 
         string dotnetDir = Path.Combine(current.FullName, "dotnet");
         string exeName = OperatingSystem.IsWindows() ? "backseat-mem.exe" : "backseat-mem";
-        foreach (string configuration in new[] { "Debug", "Release" })
+        string baseDirectory = AppContext.BaseDirectory;
+        string[] configurations = baseDirectory.Contains(
+            $"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}Release{Path.DirectorySeparatorChar}",
+            StringComparison.OrdinalIgnoreCase)
+            ? ["Release", "Debug"]
+            : ["Debug", "Release"];
+        foreach (string configuration in configurations)
         {
             string outputDir = Path.Combine(
                 dotnetDir,

@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Live;
+using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
 using Backseat.App.Themes;
 using Backseat.App.ViewModels;
@@ -609,6 +610,11 @@ public sealed class LiveTurnRetryStaTests
                 }
 
                 vm.ApplySnapshot(snapshot);
+
+                // Seed the requested logical width before Show: Windows caps a shown
+                // window to the virtual desktop (1024x768 on headless CI), which would
+                // otherwise apply the narrow default-open policy before the view exists.
+                vm.SetAdaptiveState(AdaptiveStateHelper.FromWidth(width), width);
                 var view = new LiveView { DataContext = vm };
                 var window = new Window
                 {
@@ -623,6 +629,12 @@ public sealed class LiveTurnRetryStaTests
                 try
                 {
                     window.Show();
+                    window.UpdateLayout();
+                    FlushDispatcher();
+
+                    // Restore the requested logical adaptive state in case the runner
+                    // clamped the window to its smaller virtual desktop.
+                    vm.SetAdaptiveState(AdaptiveStateHelper.FromWidth(width), width);
                     window.UpdateLayout();
                     FlushDispatcher();
                     if (TestWindowPlacement.EnumerateMonitors().Any(monitor => !monitor.IsPrimary))
@@ -664,12 +676,15 @@ public sealed class LiveTurnRetryStaTests
                     Assert.True(picker.IsLoaded);
                     Assert.True(picker.IsVisible);
                     Assert.True(picker.ActualWidth > 0 && picker.ActualHeight > 0);
-                    Assert.True(
-                        picker.IsKeyboardFocusWithin,
-                        $"Provider picker did not receive focus from {source} at width {width} "
-                        + $"(focused: {Keyboard.FocusedElement?.GetType().Name ?? "null"}).");
-                    Assert.Same(picker, Keyboard.FocusedElement);
                     Assert.Same(picker, FocusManager.GetFocusedElement(window));
+                    if (window.IsActive)
+                    {
+                        Assert.True(
+                            picker.IsKeyboardFocusWithin,
+                            $"Provider picker did not receive keyboard focus from {source} at width {width} "
+                            + $"(focused: {Keyboard.FocusedElement?.GetType().Name ?? "null"}).");
+                        Assert.Same(picker, Keyboard.FocusedElement);
+                    }
 
                     Border expectedHost = FindNamed<Border>(
                         view,

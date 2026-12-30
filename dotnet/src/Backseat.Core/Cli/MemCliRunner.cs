@@ -40,8 +40,13 @@ public sealed class MemCliRunner
     private static readonly UTF8Encoding StrictUtf8 =
         new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    private static readonly TimeSpan StandardTimeout = TimeSpan.FromSeconds(3.0);
-    private static readonly TimeSpan CompactTimeout = TimeSpan.FromSeconds(2.0);
+    // Loopback RPC should answer in milliseconds once warm, but each CLI
+    // invocation is a cold process that JITs the HTTP client before the first
+    // request. On 2-core CI runners under parallel load that cold start can take
+    // several seconds, so keep a bounded timeout with headroom for CPU
+    // contention instead of misreporting a slow response as a dead server.
+    internal static readonly TimeSpan StandardTimeout = TimeSpan.FromSeconds(15.0);
+    internal static readonly TimeSpan CompactTimeout = TimeSpan.FromSeconds(10.0);
 
     private readonly MemCliRunnerOptions _options;
 

@@ -36,6 +36,54 @@ public sealed class MemCliRunnerTests
     }
 
     [Fact]
+    public void DefaultRpcTimeouts_leave_headroom_for_cold_start_on_loaded_runners()
+    {
+        Assert.True(
+            MemCliRunner.StandardTimeout >= TimeSpan.FromSeconds(10),
+            $"standard timeout too tight: {MemCliRunner.StandardTimeout}");
+        Assert.True(
+            MemCliRunner.CompactTimeout >= TimeSpan.FromSeconds(5),
+            $"compact timeout too tight: {MemCliRunner.CompactTimeout}");
+    }
+
+    [Fact]
+    public async Task MemoryRpcClient_slow_response_still_maps_to_timeout_exit5()
+    {
+        using var client = new MemoryRpcClient(
+            "http://127.0.0.1:1",
+            "mem-token-abc",
+            new DelayedResponseHandler(TimeSpan.FromSeconds(5)));
+
+        MemoryOpError error = await Assert.ThrowsAsync<MemoryOpError>(
+            () => client.GetAsync("/api/memory", TimeSpan.FromMilliseconds(100)));
+
+        Assert.Equal(MemoryErrorCodes.Timeout, error.Code);
+        Assert.Equal(ExitCodes.Unreachable, error.ExitCode);
+        Assert.Equal("Backseat did not answer in time", error.Message);
+    }
+
+    private sealed class DelayedResponseHandler : HttpMessageHandler
+    {
+        private readonly TimeSpan _delay;
+
+        public DelayedResponseHandler(TimeSpan delay)
+        {
+            _delay = delay;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(_delay, cancellationToken).ConfigureAwait(false);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true}", Encoding.UTF8, "application/json"),
+            };
+        }
+    }
+
+    [Fact]
     public async Task OnlineShowSendsFlagsAndFormatsSections()
     {
         using var temp = new TempDirectory();

@@ -28,14 +28,14 @@ public sealed class MemCliSubprocessTests
         };
 
         SubprocessResult help = await CliTestSupport.RunSubprocessAsync(["--help"], env);
-        Assert.Equal(0, help.ExitCode);
+        CliTestSupport.AssertExitCode(0, help, "online help");
         Assert.Contains("usage: backseat-mem", help.Stdout, StringComparison.Ordinal);
 
         SubprocessResult show = await CliTestSupport.RunSubprocessAsync(
             ["show", "--section", "character"],
             env);
-        Assert.Equal(0, show.ExitCode);
-        Assert.Equal("", show.Stderr);
+        CliTestSupport.AssertExitCode(0, show, "online show");
+        CliTestSupport.AssertCleanStderr(show, "online show");
         JsonObject showJson = CliTestSupport.SingleLineJson(show.Stdout);
         Assert.True(showJson["ok"]!.GetValue<bool>());
         Assert.Equal("poe2", showJson["profile"]!.GetValue<string>());
@@ -47,7 +47,7 @@ public sealed class MemCliSubprocessTests
         SubprocessResult raw = await CliTestSupport.RunSubprocessAsync(
             ["show", "--raw", "--section", "gear"],
             env);
-        Assert.Equal(0, raw.ExitCode);
+        CliTestSupport.AssertExitCode(0, raw, "online raw show");
         JsonObject rawJson = CliTestSupport.SingleLineJson(raw.Stdout);
         Assert.Equal("gear", rawJson["section"]!.GetValue<string>());
         Assert.Equal("# subprocess raw\n", rawJson["data"]!.GetValue<string>());
@@ -56,8 +56,8 @@ public sealed class MemCliSubprocessTests
             "inbox/op-1.json",
             "{\"op\":\"notes.add\",\"text\":\"Subprocess note\"}");
         SubprocessResult apply = await CliTestSupport.RunSubprocessAsync(["apply", opFile], env);
-        Assert.Equal(0, apply.ExitCode);
-        Assert.Equal("", apply.Stderr);
+        CliTestSupport.AssertExitCode(0, apply, "online apply");
+        CliTestSupport.AssertCleanStderr(apply, "online apply");
         JsonObject applyJson = CliTestSupport.SingleLineJson(apply.Stdout);
         Assert.True(applyJson["ok"]!.GetValue<bool>());
         Assert.True(applyJson["rev"]!.GetValue<int>() > 0);
@@ -87,7 +87,7 @@ public sealed class MemCliSubprocessTests
         SubprocessResult result = await CliTestSupport.RunSubprocessAsync(
             ["session", "compact"],
             env);
-        Assert.Equal(4, result.ExitCode);
+        CliTestSupport.AssertExitCode(4, result, "online compact busy");
         JsonObject json = CliTestSupport.SingleLineJson(result.Stdout);
         Assert.False(json["ok"]!.GetValue<bool>());
         Assert.Equal("busy", json["code"]!.GetValue<string>());
@@ -105,8 +105,8 @@ public sealed class MemCliSubprocessTests
 
         SubprocessResult validate = await CliTestSupport.RunSubprocessAsync(
             ["validate", opsFile, "--config", configPath]);
-        Assert.Equal(0, validate.ExitCode);
-        Assert.Equal("", validate.Stderr);
+        CliTestSupport.AssertExitCode(0, validate, "offline validate");
+        CliTestSupport.AssertCleanStderr(validate, "offline validate");
         JsonObject validateJson = CliTestSupport.SingleLineJson(validate.Stdout);
         Assert.True(validateJson["ok"]!.GetValue<bool>());
         Assert.True(validateJson["valid"]!.GetValue<bool>());
@@ -114,14 +114,14 @@ public sealed class MemCliSubprocessTests
 
         SubprocessResult apply = await CliTestSupport.RunSubprocessAsync(
             ["apply", opsFile, "--offline", "--config", configPath]);
-        Assert.Equal(0, apply.ExitCode);
+        CliTestSupport.AssertExitCode(0, apply, "offline apply");
         JsonObject applyJson = CliTestSupport.SingleLineJson(apply.Stdout);
         Assert.True(applyJson["ok"]!.GetValue<bool>());
         Assert.Equal(1, applyJson["rev"]!.GetValue<int>());
 
         SubprocessResult show = await CliTestSupport.RunSubprocessAsync(
             ["show", "--offline", "--config", configPath]);
-        Assert.Equal(0, show.ExitCode);
+        CliTestSupport.AssertExitCode(0, show, "offline show");
         JsonObject showJson = CliTestSupport.SingleLineJson(show.Stdout);
         Assert.True(showJson["ok"]!.GetValue<bool>());
         Assert.Equal("poe2", showJson["profile"]!.GetValue<string>());
@@ -131,8 +131,8 @@ public sealed class MemCliSubprocessTests
             Assert.Single(notes)!["text"]!.GetValue<string>());
 
         SubprocessResult bad = await CliTestSupport.RunSubprocessAsync([]);
-        Assert.Equal(2, bad.ExitCode);
-        Assert.Equal("", bad.Stdout);
+        CliTestSupport.AssertExitCode(2, bad, "missing command");
+        CliTestSupport.AssertEmptyStdout(bad, "missing command");
         Assert.Contains("usage: backseat-mem", bad.Stderr, StringComparison.Ordinal);
     }
 }
