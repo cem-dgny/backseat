@@ -69,6 +69,7 @@ public sealed class WarmupProgressTracker
         {
             TtsEngineCatalog.PocketTts => "Pocket TTS model cache",
             TtsEngineCatalog.Supertonic => "Supertonic 3 CPU cache",
+            TtsEngineCatalog.Zonos => "ZONOS3-Mini sidecar cache",
             _ => "Kokoro voice cache",
         };
 
@@ -77,6 +78,7 @@ public sealed class WarmupProgressTracker
         {
             TtsEngineCatalog.PocketTts => TtsEngineCatalog.DisplayName(TtsEngineCatalog.PocketTts),
             TtsEngineCatalog.Supertonic => TtsEngineCatalog.DisplayName(TtsEngineCatalog.Supertonic),
+            TtsEngineCatalog.Zonos => TtsEngineCatalog.DisplayName(TtsEngineCatalog.Zonos),
             _ => "Kokoro TTS",
         };
 
@@ -85,6 +87,7 @@ public sealed class WarmupProgressTracker
         {
             TtsEngineCatalog.PocketTts => "Pocket TTS",
             TtsEngineCatalog.Supertonic => "Supertonic 3",
+            TtsEngineCatalog.Zonos => "ZONOS3-Mini",
             _ => "Kokoro TTS",
         };
 

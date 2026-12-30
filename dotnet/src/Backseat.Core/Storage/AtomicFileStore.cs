@@ -26,6 +26,14 @@ public sealed class AtomicFileStore : IAtomicFileStore
 
     public void WriteText(string path, string content)
     {
+        WriteText(path, content, verifyTempPath: null);
+    }
+
+    internal void WriteText(
+        string path,
+        string content,
+        Action<string>? verifyTempPath)
+    {
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(content);
 
@@ -47,6 +55,7 @@ public sealed class AtomicFileStore : IAtomicFileStore
         bool moved = false;
         try
         {
+            verifyTempPath?.Invoke(tempPath);
             using (var stream = new FileStream(
                 tempPath,
                 FileMode.CreateNew,
@@ -66,6 +75,7 @@ public sealed class AtomicFileStore : IAtomicFileStore
 
             for (int attempt = 0; ; attempt++)
             {
+                verifyTempPath?.Invoke(tempPath);
                 try
                 {
                     File.Move(tempPath, fullPath, overwrite: true);

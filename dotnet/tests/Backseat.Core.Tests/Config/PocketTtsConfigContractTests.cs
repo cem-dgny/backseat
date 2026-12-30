@@ -76,7 +76,7 @@ public sealed class PocketTtsConfigContractTests
             () => new ConfigLoader().Load(path));
 
         Assert.Contains(
-            "tts.engine must be 'kokoro', 'pocket_tts', or 'supertonic'",
+            "tts.engine must be 'kokoro', 'pocket_tts', 'supertonic', or 'zonos'",
             error.Message,
             StringComparison.Ordinal);
         Assert.Contains($"got '{rawEngine.Trim()}'", error.Message, StringComparison.Ordinal);
@@ -203,7 +203,7 @@ public sealed class PocketTtsConfigContractTests
             }));
 
         Assert.Contains(
-            "tts.engine must be 'kokoro', 'pocket_tts', or 'supertonic', got 'piper'",
+            "tts.engine must be 'kokoro', 'pocket_tts', 'supertonic', or 'zonos', got 'piper'",
             error.Message,
             StringComparison.Ordinal);
         Assert.Equal("kokoro", cfg.Tts.Engine);
@@ -403,9 +403,9 @@ public sealed class PocketTtsConfigContractTests
     [Fact]
     public void Catalog_exposes_system_usage_metadata_for_all_engines()
     {
-        Assert.Equal(3, TtsEngineCatalog.Engines.Count);
+        Assert.Equal(4, TtsEngineCatalog.Engines.Count);
         Assert.Equal(
-            ["kokoro", "pocket_tts", "supertonic"],
+            ["kokoro", "pocket_tts", "supertonic", "zonos"],
             TtsEngineCatalog.Engines.Select(static e => e.Key).ToArray());
 
         TtsEngineDescriptor kokoro = TtsEngineCatalog.GetDescriptor(TtsEngineCatalog.Kokoro);

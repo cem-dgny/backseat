@@ -56,6 +56,22 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="QuestionActionsRowStyle" TargetType="{x:Type StackPanel}" BasedOn="{StaticResource RevealActionsRowStyle}">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanCopyQuestion}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding HasError}" Value="True" />
+                        <Condition Binding="{Binding HasRetryableContent}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Setter Property="Opacity" Value="1" />
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
         <DataTemplate x:Key="AttachmentImageChipTemplate">
             <Button Command="{Binding OpenImageCommand}"
                     Style="{StaticResource ComposerToolButtonStyle}"
@@ -255,19 +271,50 @@
             </StackPanel>
 
             <StackPanel x:Name="QuestionActionsPanel"
-                        Style="{StaticResource RevealActionsRowStyle}"
-                        HorizontalAlignment="Right"
-                        Visibility="{Binding CanCopyQuestion, Converter={StaticResource BoolToVisibilityConverter}}">
+                        Style="{StaticResource QuestionActionsRowStyle}"
+                        HorizontalAlignment="Right">
                 <Button Style="{StaticResource InlineActionButtonStyle}"
                         Command="{Binding CopyQuestionCommand}"
                         AutomationProperties.Name="Copy question"
-                        ToolTip="Copy question">
+                        ToolTip="Copy question"
+                        Visibility="{Binding CanCopyQuestion, Converter={StaticResource BoolToVisibilityConverter}}">
                     <StackPanel Orientation="Horizontal">
                         <common:IconView Icon="IconCopy"
                                         Size="13"
                                         Foreground="{StaticResource TextMutedBrush}"
                                         VerticalAlignment="Center" />
                         <TextBlock Text="Copy" Margin="5,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="RetryQuestionButton"
+                        Command="{Binding RetryCommand}"
+                        IsEnabled="{Binding CanRetry}"
+                        AutomationProperties.Name="Retry failed message"
+                        ToolTip="Resend this message and its original attachments using the current AI model">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource InlineActionButtonStyle}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Setter Property="Margin" Value="0" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding HasError}" Value="True" />
+                                        <Condition Binding="{Binding HasRetryableContent}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                                <DataTrigger Binding="{Binding CanCopyQuestion}" Value="True">
+                                    <Setter Property="Margin" Value="4,0,0,0" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                        <common:IconView Icon="IconRefresh"
+                                        Size="13"
+                                        Foreground="{StaticResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                        <TextBlock Text="Retry" Margin="5,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
             </StackPanel>
@@ -452,6 +499,10 @@
                         Visibility="{Binding ShowStreamingCaret, Converter={StaticResource BoolToVisibilityConverter}}" />
             </Grid>
 
+            <live:Trade2SearchCardControl />
+
+            <live:WikiKnowledgeCardControl />
+
             <live:MemoryChipBar />
 
             <TextBlock Text="{Binding ErrorMessageDisplay}"
@@ -463,6 +514,20 @@
                        LineHeight="19.5"
                        LineStackingStrategy="BlockLineHeight"
                        Visibility="{Binding HasErrorMessage, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+            <StackPanel Margin="0,6,0,0"
+                        Visibility="{Binding ShowSwitchProvider, Converter={StaticResource BoolToVisibilityConverter}}">
+                <TextBlock Text="Switch providers, then retry this question."
+                           TextWrapping="Wrap"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsSm}"
+                           Foreground="{StaticResource TextSecondaryBrush}" />
+                <Button Content="Switch provider"
+                        HorizontalAlignment="Left"
+                        Margin="0,6,0,0"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Command="{Binding SwitchProviderCommand}" />
+            </StackPanel>
 
             <StackPanel x:Name="AssistantActionsPanel"
                         Style="{StaticResource RevealActionsRowStyle}"

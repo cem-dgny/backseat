@@ -195,7 +195,7 @@
                         Visibility="{Binding IsBuildGuideHintExpanded, Converter={StaticResource BoolToVisibilityConverter}}"
                         SnapsToDevicePixels="True">
                     <StackPanel>
-                        <TextBlock Text="Bring in any online build guide in a few seconds."
+                        <TextBlock Text="{Binding GuideHintTitle}"
                                    FontFamily="{StaticResource FontUi}"
                                    FontSize="{StaticResource FsSm}"
                                    FontWeight="SemiBold"
@@ -211,7 +211,7 @@
                                    LineStackingStrategy="BlockLineHeight"
                                    Margin="0,0,0,6">
                             <Run Text="1. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
-                            <Run Text="Copy a guide from Mobalytics, Maxroll, or poe.ninja, click Copy prompt, paste both into ChatGPT, Claude, Gemini, or Backseat, then paste the result below or save it as a text file to upload." />
+                            <Run Text="{Binding GuideHintStepOne, Mode=OneWay}" />
                         </TextBlock>
 
                         <TextBlock TextWrapping="Wrap"
@@ -222,7 +222,7 @@
                                    LineStackingStrategy="BlockLineHeight"
                                    Margin="0,0,0,10">
                             <Run Text="2. " Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" />
-                            <Run Text="Upload the saved text file above, or paste the formatted guide straight into the box below." />
+                            <Run Text="{Binding GuideHintStepTwo, Mode=OneWay}" />
                         </TextBlock>
 
                         <Border Background="{StaticResource BgCardBrush}"
@@ -275,7 +275,7 @@
             </StackPanel>
 
             <StackPanel Margin="0,0,0,16">
-                <TextBlock Text="Or paste your build notes"
+                <TextBlock Text="{Binding GuidePanelNotesLabel}"
                            FontFamily="{StaticResource FontUi}"
                            FontSize="{StaticResource FsSm}"
                            FontWeight="SemiBold"
@@ -285,8 +285,9 @@
                     <TextBox Style="{StaticResource GuideNotesTextBoxStyle}"
                              Text="{Binding GuidePanelNotes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              SpellCheck.IsEnabled="False"
-                             AutomationProperties.Name="Or paste your build notes" />
-                    <TextBlock Text="Paste skills, gear priorities, or leveling tips here..."
+                             AutomationProperties.Name="{Binding GuidePanelNotesLabel}" />
+                    <TextBlock x:Name="GuideNotesPlaceholderText"
+                               Text="{Binding GuidePanelNotesPlaceholder}"
                                FontFamily="{StaticResource FontUi}"
                                FontSize="{StaticResource FsSm}"
                                Foreground="{StaticResource TextMutedBrush}"
@@ -308,7 +309,7 @@
                         Style="{StaticResource PrimaryButtonStyle}"
                         Margin="0,0,8,8"
                         AutomationProperties.Name="Save guide"
-                        ToolTip="Save this build guide and set it as active for this profile." />
+                        ToolTip="{Binding GuidePanelSaveTooltip}" />
                 <Button Content="Cancel"
                         Command="{Binding CancelGuidePanelCommand}"
                         Style="{StaticResource QuietButtonStyle}"

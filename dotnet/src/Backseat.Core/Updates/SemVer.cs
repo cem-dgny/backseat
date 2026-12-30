@@ -11,7 +11,7 @@ namespace Backseat.Core.Updates;
 /// </summary>
 public readonly record struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
 {
-    private static readonly SemVer FallbackVersion = new(0, 1, 0, ["alpha", "1"]);
+    private static readonly SemVer FallbackVersion = new(0, 1, 0, ["alpha", "3"]);
 
     public SemVer(
         int major,

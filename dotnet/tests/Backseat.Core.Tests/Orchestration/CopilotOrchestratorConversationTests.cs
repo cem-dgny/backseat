@@ -765,7 +765,7 @@ public sealed class CopilotOrchestratorConversationTests
         var h = CreateHarness(cfg, sink, clock);
         try
         {
-            h.Clipboard.Value = "Item A";
+            h.Clipboard.Value = TestItems.Item("Item A");
             await h.Orch.ToggleConversationAsync();
             Assert.Equal(1, h.Recorder.Begins);
 

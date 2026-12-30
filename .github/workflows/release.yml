@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and publish (for example v0.1.0-alpha.1)"
+        description: "Release tag to build and publish (for example v0.1.0-alpha.3)"
         required: true
         type: string
       prerelease:
@@ -78,7 +78,7 @@ jobs:
           $tag = $rawTag.Trim()
 
           if ($tag -cnotmatch '\Av(?<major>0|[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?:-(?<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\z') {
-            throw "Invalid release tag '$tag'. Expected strict SemVer starting with lowercase 'v' (for example v0.1.0 or v0.1.0-alpha.1)."
+            throw "Invalid release tag '$tag'. Expected strict SemVer starting with lowercase 'v' (for example v0.1.0 or v0.1.0-alpha.3)."
           }
 
           $major = $Matches["major"]
@@ -642,7 +642,7 @@ jobs:
           ### Quick Start
 
           - **Recommended (1-Click Installer):** Download and run ``$env:INSTALLER_NAME`` (per-user install, no admin rights; preserves your config, memory, and customized profiles on upgrade).
-            - *Unsigned open-source alpha: if Windows SmartScreen says "Windows protected your PC", click **More info** -> **Run anyway**, or verify build provenance with ``gh attestation verify`` below.*
+            - *Unsigned free & source-available alpha: if Windows SmartScreen says "Windows protected your PC", click **More info** -> **Run anyway**, or verify build provenance with ``gh attestation verify`` below.*
           - **Portable:** Download ``$env:ZIP_NAME``, extract it anywhere, and launch ``Backseat.App.exe``.
           - On first launch, ``config.example.toml`` is copied to ``config.toml`` automatically and the First-Run Setup Wizard guides you through connecting an AI provider. See ``USER_MANUAL.md`` for full setup details.
 

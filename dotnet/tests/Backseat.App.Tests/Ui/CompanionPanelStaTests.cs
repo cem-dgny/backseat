@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Backseat.App.Controls.Character;
 using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Live;
@@ -195,6 +197,111 @@ public sealed class CompanionPanelStaTests
                     new Rect(0, 0, row.ActualWidth, row.ActualHeight));
                 Assert.True(bounds.Left >= -0.5, $"Row '{row.Title}' clipped left.");
                 Assert.True(bounds.Right <= 320.5, $"Row '{row.Title}' clipped right ({bounds.Right}).");
+            }
+        });
+    }
+
+    [Fact]
+    public void LiveView_generic_profile_companion_copy_switches_live_and_renders_cleanly_across_themes_and_widths()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new LiveHarness();
+            LiveViewModel vm = harness.ViewModel;
+            UiSnapshot poe2 = LiveTestData.Ready() with
+            {
+                ActiveProfile = "poe2",
+                Profiles = [new ProfileSummary { Key = "poe2", DisplayName = "Path of Exile 2" }],
+                Memory = new MemoryView { Profile = "poe2", SchemaKey = "poe2" },
+            };
+            UiSnapshot chess = poe2 with
+            {
+                ActiveProfile = "chess",
+                Profiles = [new ProfileSummary { Key = "chess", DisplayName = "Chess" }],
+                Memory = new MemoryView { Profile = "chess", SchemaKey = "generic" },
+            };
+            vm.ApplySnapshot(poe2);
+            vm.IsCompanionOpen = true;
+            var view = new LiveView { DataContext = vm };
+            Layout(view, 1280, 800);
+
+            CompanionPanelControl panel = FindVisualChildren<CompanionPanelControl>(view)
+                .First(candidate => IsEffectivelyVisible(candidate, view));
+            GroupedRowControl buildRow = FindVisualChildren<GroupedRowControl>(panel)
+                .Single(row => IsEffectivelyVisible(row, panel)
+                    && string.Equals(row.Title, "Build Guide", StringComparison.Ordinal));
+            Assert.Contains("build advice", Assert.IsType<string>(buildRow.ToolTip), StringComparison.Ordinal);
+
+            vm.Companion.NavigateTo(CompanionSubView.BuildGuide);
+            Layout(view, 1280, 800);
+            TextBlock intro = FindNamed<TextBlock>(panel, "BuildGuideIntroText");
+            Assert.Contains("gem, passive, or gear questions", intro.Text, StringComparison.Ordinal);
+
+            // Switching to Chess updates the existing bound copy live without rebuilding the view.
+            vm.ApplySnapshot(chess);
+            Layout(view, 1280, 800);
+            panel = FindVisualChildren<CompanionPanelControl>(view)
+                .First(candidate => IsEffectivelyVisible(candidate, view));
+            Assert.Contains("Strategy notes", intro.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("gem", intro.Text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("passive", intro.Text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("gear", intro.Text, StringComparison.OrdinalIgnoreCase);
+
+            vm.Companion.NavigateTo(CompanionSubView.Overview);
+            Layout(view, 1280, 800);
+            buildRow = FindVisualChildren<GroupedRowControl>(panel)
+                .Single(row => IsEffectivelyVisible(row, panel)
+                    && string.Equals(row.Title, "Build Guide", StringComparison.Ordinal));
+            Assert.Contains("Strategy notes", Assert.IsType<string>(buildRow.ToolTip), StringComparison.Ordinal);
+            Assert.DoesNotContain("gem", Assert.IsType<string>(buildRow.ToolTip), StringComparison.OrdinalIgnoreCase);
+
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_QA_LIVE_COPY_DIR");
+            string previousTheme = Backseat.App.Themes.ThemePaletteService.CurrentThemeKey;
+            try
+            {
+                foreach (string theme in new[]
+                         {
+                             ThemeCatalog.CarbonCobalt,
+                             ThemeCatalog.ObsidianAzure,
+                         })
+                {
+                    Backseat.App.Themes.ThemePaletteService.ApplyTheme(theme);
+                    foreach (int width in new[] { 1280, 760, 560 })
+                    {
+                        vm.IsCompanionOpen = true;
+                        vm.Companion.NavigateTo(CompanionSubView.BuildGuide);
+                        Layout(view, width, 800);
+                        byte[] png = VisualFixture.RenderPng(view, width, 800);
+                        Assert.NotEmpty(png);
+                        if (!string.IsNullOrWhiteSpace(captureDir))
+                        {
+                            Directory.CreateDirectory(captureDir);
+                            File.WriteAllBytes(
+                                Path.Combine(captureDir, $"companion-build-{theme}-{width}.png"),
+                                png);
+                        }
+
+                        Assert.True(view.ActualWidth <= width + 0.5, $"View overflowed at {width} ({theme}).");
+                        Assert.True(view.DesiredSize.Width <= width + 0.5, $"Desired width overflowed at {width} ({theme}).");
+                        Assert.Equal(
+                            Visibility.Collapsed,
+                            FindNamed<ScrollViewer>(view, "StreamScroll").ComputedHorizontalScrollBarVisibility);
+
+                        CompanionPanelControl activePanel = FindVisualChildren<CompanionPanelControl>(view)
+                            .First(candidate => IsEffectivelyVisible(candidate, view));
+                        string[] texts = VisibleTexts(activePanel);
+                        Assert.Contains(texts, text => text.Contains("Strategy notes", StringComparison.Ordinal));
+                        Assert.DoesNotContain(texts, text => text.Contains("gem", StringComparison.OrdinalIgnoreCase));
+                        Assert.DoesNotContain(texts, text => text.Contains("passive", StringComparison.OrdinalIgnoreCase));
+                        Assert.DoesNotContain(texts, text => text.Contains("gear", StringComparison.OrdinalIgnoreCase));
+                        Assert.DoesNotContain(texts, text => text.Contains('\u2014'));
+                        Assert.True(activePanel.DesiredSize.Width <= activePanel.ActualWidth + 0.5);
+                    }
+                }
+            }
+            finally
+            {
+                Backseat.App.Themes.ThemePaletteService.ApplyTheme(previousTheme);
             }
         });
     }
@@ -597,6 +704,96 @@ public sealed class CompanionPanelStaTests
                 Assert.True(view.DesiredSize.Width <= 560.5, $"LiveView overlay overflowed at 560 on {subView}.");
             }
         });
+    }
+
+    [Fact]
+    public void Provider_picker_focus_signal_fires_only_for_switch_provider_navigation()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            using var harness = new LiveHarness();
+            CompanionViewModel companion = harness.ViewModel.Companion;
+            int requests = 0;
+            companion.ProviderPickerFocusRequested += () => requests++;
+
+            companion.NavigateTo(CompanionSubView.Session);
+            companion.NavigateTo(CompanionSubView.Overview);
+            companion.NavigateTo(CompanionSubView.Session);
+            Assert.Equal(0, requests);
+            Assert.True(companion.IsSessionSubView);
+
+            companion.OpenProviderPicker();
+            Assert.Equal(1, requests);
+            Assert.True(companion.IsSessionSubView);
+            Assert.True(companion.ShowProviderSwitcher);
+
+            companion.NavigateTo(CompanionSubView.Overview);
+            companion.OpenProviderPicker();
+            Assert.Equal(2, requests);
+            Assert.True(companion.IsSessionSubView);
+        });
+    }
+
+    [Fact]
+    public void CompanionPanel_unsubscribes_provider_picker_focus_requests_on_unload_and_datacontext_change()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            using var harness = new LiveHarness();
+            CompanionViewModel companion = harness.ViewModel.Companion;
+            var panel = new CompanionPanelControl { DataContext = companion };
+            var window = new Window
+            {
+                Content = panel,
+                Width = 500,
+                Height = 600,
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+            };
+            TestWindowPlacement.PositionOnSecondaryMonitor(window, allowActivation: true);
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                Assert.Equal(1, CountProviderPickerFocusSubscribers(companion));
+
+                panel.DataContext = null;
+                Assert.Equal(0, CountProviderPickerFocusSubscribers(companion));
+
+                panel.DataContext = companion;
+                Assert.Equal(1, CountProviderPickerFocusSubscribers(companion));
+
+                window.Close();
+                FlushDispatcher();
+                Assert.Equal(0, CountProviderPickerFocusSubscribers(companion));
+            }
+            finally
+            {
+                if (window.IsLoaded)
+                {
+                    window.Close();
+                }
+            }
+        });
+    }
+
+    private static int CountProviderPickerFocusSubscribers(CompanionViewModel companion)
+    {
+        FieldInfo? field = typeof(CompanionViewModel).GetField(
+            nameof(CompanionViewModel.ProviderPickerFocusRequested),
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        return (field?.GetValue(companion) as Action)?.GetInvocationList().Length ?? 0;
+    }
+
+    private static void FlushDispatcher()
+    {
+        Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        var frame = new DispatcherFrame();
+        dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
     }
 
     private static void RunWithBindingTrace(Action action)

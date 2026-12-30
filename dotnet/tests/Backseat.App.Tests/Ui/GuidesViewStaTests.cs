@@ -112,6 +112,94 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
         });
     }
 
+    [Fact]
+    public void GuidesView_generic_profile_add_panel_copy_switches_live_and_renders_cleanly_across_themes_and_widths()
+    {
+        RunOnStaWithBindingTrace(() =>
+        {
+            using var toasts = CreateToastService();
+            var profiles = new StaticProfileService(key => new ProfileDocument
+            {
+                Key = key,
+                DisplayName = key == "chess" ? "Chess" : "Path of Exile 2",
+                PromptFile = $"profiles/{key}.md",
+                Content = string.Empty,
+            });
+            var guides = new StaticGuideService([]);
+            var viewModel = new GuidesViewModel(
+                new ImmediateUiDispatcher(),
+                toasts,
+                profiles,
+                guides);
+            viewModel.SetActiveProfile("poe2", "Path of Exile 2");
+            viewModel.EnsureLoadedAsync().GetAwaiter().GetResult();
+            viewModel.OpenAddGuideCommand.Execute(null);
+            var view = new GuidesView { DataContext = viewModel };
+
+            byte[] poe2Png = VisualFixture.RenderPng(view, 1280, 800);
+            Assert.NotEmpty(poe2Png);
+            Assert.True(HasVisibleText(view, "Add build guide"));
+            Assert.True(HasVisibleText(view, "Or paste your build notes"));
+            Assert.True(HasVisibleText(view, "Paste skills, gear priorities, or leveling tips here..."));
+
+            viewModel.SetActiveProfile("chess", "Chess");
+            viewModel.EnsureLoadedAsync().GetAwaiter().GetResult();
+            viewModel.OpenAddGuideCommand.Execute(null);
+            Assert.NotNull(GetRequired(view, "GuideImportPanel"));
+            var placeholder = (TextBlock)GetRequired(view, "GuideNotesPlaceholderText");
+            Assert.Equal("Paste a plan, strategy notes, or tips here...", placeholder.Text);
+
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_QA_LIVE_COPY_DIR");
+            string previousTheme = Backseat.App.Themes.ThemePaletteService.CurrentThemeKey;
+            try
+            {
+                foreach (string theme in new[]
+                         {
+                             ThemeCatalog.CarbonCobalt,
+                             ThemeCatalog.ObsidianAzure,
+                         })
+                {
+                    Backseat.App.Themes.ThemePaletteService.ApplyTheme(theme);
+                    foreach (int width in new[] { 1280, 760, 560 })
+                    {
+                        byte[] png = VisualFixture.RenderPng(view, width, 800);
+                        Assert.NotEmpty(png);
+                        if (!string.IsNullOrWhiteSpace(captureDir))
+                        {
+                            Directory.CreateDirectory(captureDir);
+                            File.WriteAllBytes(
+                                Path.Combine(captureDir, $"guides-add-chess-{theme}-{width}.png"),
+                                png);
+                        }
+
+                        AssertNoHorizontalOverflow(view, width);
+                        AssertNoLegacyMarkdownJargon(view, $"chess-add@{width}");
+                        Assert.True(HasVisibleText(view, "Add strategy notes"));
+                        Assert.True(HasVisibleText(view, "Or paste your strategy notes"));
+                        Assert.True(HasVisibleText(view, "Paste a plan, strategy notes, or tips here..."));
+                        string visibleText = CollectVisibleText(view);
+                        Assert.DoesNotContain("gem", visibleText, StringComparison.OrdinalIgnoreCase);
+                        Assert.DoesNotContain("passive", visibleText, StringComparison.OrdinalIgnoreCase);
+                        Assert.DoesNotContain("gear", visibleText, StringComparison.OrdinalIgnoreCase);
+                        Assert.DoesNotContain("poe2db.tw", visibleText, StringComparison.OrdinalIgnoreCase);
+                        Assert.DoesNotContain("Mobalytics", visibleText, StringComparison.OrdinalIgnoreCase);
+                        Assert.DoesNotContain('\u2014', visibleText);
+                    }
+                }
+            }
+            finally
+            {
+                Backseat.App.Themes.ThemePaletteService.ApplyTheme(previousTheme);
+            }
+
+            viewModel.SetActiveProfile("poe2", "Path of Exile 2");
+            viewModel.EnsureLoadedAsync().GetAwaiter().GetResult();
+            viewModel.OpenAddGuideCommand.Execute(null);
+            VisualFixture.RenderPng(view, 560, 800);
+            Assert.True(HasVisibleText(view, "Paste skills, gear priorities, or leveling tips here..."));
+        });
+    }
+
     [Theory]
     [InlineData(1280, 800)]
     [InlineData(560, 800)]
@@ -574,6 +662,31 @@ A long paragraph that should wrap cleanly inside the stage card at compact width
         }
 
         return false;
+    }
+
+    private static string CollectVisibleText(DependencyObject root)
+    {
+        var sb = new StringBuilder();
+        foreach (DependencyObject child in Descendants(root))
+        {
+            if (child is TextBlock block && IsEffectivelyVisible(block))
+            {
+                if (!string.IsNullOrEmpty(block.Text))
+                {
+                    sb.AppendLine(block.Text);
+                }
+
+                foreach (System.Windows.Documents.Inline inline in block.Inlines)
+                {
+                    if (inline is System.Windows.Documents.Run run && !string.IsNullOrEmpty(run.Text))
+                    {
+                        sb.Append(run.Text);
+                    }
+                }
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static bool IsEffectivelyVisible(DependencyObject element)

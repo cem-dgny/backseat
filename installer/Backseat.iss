@@ -4,11 +4,11 @@
 ; remains writable next to Backseat.App.exe without elevation.
 ;
 ; Expected command-line preprocessor defines (passed by release CI):
-;   /DMyAppVersion=0.1.0-alpha.1
+;   /DMyAppVersion=0.1.0-alpha.3
 ;   /DMyAppFileVersion=0.1.0.0        (optional numeric A.B.C.D version for EXE metadata)
 ;   /DSourceDir=C:\path\to\staged-dir
 ;   /DOutputDir=C:\path\to\dist
-;   /DOutputBaseFilename=Backseat-v0.1.0-alpha.1-Setup
+;   /DOutputBaseFilename=Backseat-v0.1.0-alpha.3-Setup
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"

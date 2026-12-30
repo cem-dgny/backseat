@@ -277,6 +277,7 @@ memory_schema = "generic"
             host.Shell.ShowGuides();
 
             OnboardingViewModel onboarding = Assert.IsType<OnboardingViewModel>(host.Shell.Onboarding);
+            onboarding.SelectDetectedProvider(new DetectedCliProvider("claude", "Claude Code", @"C:\bin\claude.exe", "sonnet"));
             await onboarding.ContinueFromAiCommand.ExecuteAsync();
             onboarding.SkipGameStep();
             onboarding.SkipVoiceStep();

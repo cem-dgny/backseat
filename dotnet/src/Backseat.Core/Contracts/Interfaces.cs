@@ -70,6 +70,19 @@ public interface IVoiceActivityDetector
 
 public interface IAudioPlayer : IDisposable
 {
+    /// <summary>
+    /// Linear playback gain applied to TTS speech chunks. Implementations that
+    /// do not support gain leave this at unity. Chime chunks bypass the gain.
+    /// </summary>
+    double Volume
+    {
+        get => 1.0;
+        set { }
+    }
+
+    /// <summary>Sets the playback gain, clamped by implementations to 0.0..2.0.</summary>
+    void SetVolume(double volume) => Volume = volume;
+
     void Start();
 
     void Enqueue(SpeechPcm pcm);
@@ -170,6 +183,23 @@ public interface ITtsModelManager
 /// </summary>
 public interface ISupertonicModelManager : ITtsModelManager
 {
+}
+
+/// <summary>
+/// Model manager contract for the ZONOS3-Mini local TTS engine. Extends
+/// <see cref="ITtsModelManager"/> with sidecar binary and weight readiness
+/// inspection so the UI can distinguish missing weights from a missing
+/// <c>zonos3-server.exe</c> executable without referencing Backseat.Speech.
+/// </summary>
+public interface IZonosModelManager : ITtsModelManager
+{
+    bool IsServerBinaryInstalled { get; }
+
+    bool AreWeightsInstalled { get; }
+
+    string ServerExecutablePath { get; }
+
+    string ModelsDirectory { get; }
 }
 
 public interface IVoiceCatalog
@@ -277,6 +307,26 @@ public interface IMemoryService : IDisposable
 
     IReadOnlyList<MemorySearchHit> SearchMemory(string profileKey, string query, int limit = 20) => [];
 
+    IReadOnlyList<MemorySearchHit> Search(
+        string profileKey,
+        string query,
+        int maxResults = 20) =>
+        SearchMemory(profileKey, query, maxResults);
+
+    IReadOnlyList<MemorySearchHit> Search(
+        string profileKey,
+        string query,
+        MemorySearchFilter filter) =>
+        SearchMemory(profileKey, query, filter?.MaxResults ?? 20);
+
+    MemoryRecallResult RecallForPrompt(
+        string profileKey,
+        string userText,
+        string? currentBriefText = null,
+        int maxHits = 3,
+        int maxChars = 700) =>
+        new([], "", false);
+
     ApplyResult AddMemoryFact(
         string profileKey,
         string fact,
@@ -323,6 +373,29 @@ public interface IMemoryService : IDisposable
         MemoryOrigin origin = MemoryOrigin.Ui,
         string? sessionId = null) =>
         throw new NotSupportedException("Memory journal is not supported by this memory service.");
+
+    PlaythroughBriefResult? GetPlaythroughBrief(
+        string profileKey,
+        PlaythroughSnapshot? snapshot = null) => null;
+
+    Task<PlaythroughBriefResult?> CompilePlaythroughBriefAsync(
+        string profileKey,
+        PlaythroughSnapshot? snapshot = null,
+        IPlaythroughBriefPolisher? polisher = null,
+        CancellationToken ct = default) => Task.FromResult<PlaythroughBriefResult?>(null);
+
+    MemoryRefinementReport PreviewRefinement(
+        string profileKey,
+        int? maxActiveFacts = null,
+        DateOnly? today = null) =>
+        new(0, 0, 0, 0, 0, [], Applied: false);
+
+    MemoryRefinementReport RefineMemory(
+        string profileKey,
+        int? maxActiveFacts = null,
+        DateOnly? today = null,
+        string? reason = null) =>
+        new(0, 0, 0, 0, 0, [], Applied: false);
 
     ApplyResult Undo(string profileKey, int? rev = null, MemoryOrigin origin = MemoryOrigin.Undo);
 
@@ -491,6 +564,10 @@ public interface IUiEventSink
     void EmitPob2Build(Pob2BuildSummary? build) { }
 
     void EmitPackLiveState(PackLiveState? state) { }
+
+    void EmitTrade2Search(string turnId, Trade2SearchOffer offer) { }
+
+    void EmitWikiKnowledge(string turnId, WikiKnowledgeCardInfo knowledge) { }
 }
 
 /// <summary>
@@ -561,6 +638,9 @@ public interface IOrchestrator : IAsyncDisposable
     void HandleBackendRecycle(string reason);
 
     Task<bool> SubmitTextTurnAsync(string text, bool speakReply, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    Task<bool> RetryTurnAsync(RetryTurnRequest request, CancellationToken ct = default) =>
         Task.FromResult(false);
 
     Task<bool> StartPlayerProfileInterviewAsync(bool speakReply, CancellationToken ct = default) =>

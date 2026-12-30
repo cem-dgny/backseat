@@ -1,17 +1,36 @@
 using Backseat.Core.Contracts;
 using Backseat.Speech.Kokoro;
 using Backseat.Speech.Supertonic;
+using Backseat.Speech.Zonos;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Backseat.Speech.PocketTts;
 
 /// <summary>
+/// Snapshot broadcast whenever the active TTS engine readiness or warmup error
+/// changes, including asynchronous background warmup completion and failure.
+/// </summary>
+public sealed record TtsEngineStateChange(string EngineKey, bool IsReady, string? WarmupError);
+
+/// <summary>
+/// Consistent point-in-time snapshot of the active TTS engine state, read under
+/// one lock so callers never mix fields from two concurrent engine switches.
+/// </summary>
+public sealed record TtsEngineRuntimeSnapshot(
+    string EngineKey,
+    string Voice,
+    string ConfiguredDevice,
+    string ActiveDevice,
+    bool IsReady,
+    string? WarmupError);
+
+/// <summary>
 /// Routes all text-to-speech calls to the active engine configured in
 /// <c>config.Tts.Engine</c>, supports live switching between Kokoro, Pocket
-/// TTS, and Supertonic 3 without restart, disposes the engine that becomes
-/// inactive to reclaim RAM, and isolates missing-model failures so speaking
-/// turns fail soft instead of stranding push-to-talk state.
+/// TTS, Supertonic 3, and ZONOS3-Mini without restart, disposes the engine that
+/// becomes inactive to reclaim RAM/VRAM, and isolates missing-model failures
+/// so speaking turns fail soft instead of stranding push-to-talk state.
 /// </summary>
 public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
 {
@@ -19,21 +38,34 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
     private readonly Func<ITextToSpeech> _kokoroFactory;
     private readonly Func<IStreamingTextToSpeech> _pocketFactory;
     private readonly Func<IStreamingTextToSpeech> _supertonicFactory;
+    private readonly Func<IStreamingTextToSpeech> _zonosFactory;
+    private readonly bool _ownsZonosInstance;
     private readonly IPocketTtsModelManager? _pocketModelManager;
     private readonly ISupertonicModelManager? _supertonicModelManager;
+    private readonly IZonosModelManager? _zonosModelManager;
     private readonly Func<bool> _isKokoroModelDownloaded;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly object _stateLock = new();
     private readonly HashSet<string> _loggedFailures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _warmupErrors = new(StringComparer.Ordinal);
     private ITextToSpeech? _kokoro;
     private IStreamingTextToSpeech? _pocket;
     private IStreamingTextToSpeech? _supertonic;
+    private IStreamingTextToSpeech? _zonos;
+    private Task? _pendingZonosStopTask;
+    private CancellationTokenSource? _backgroundWarmupCts;
+    private string? _backgroundWarmupKey;
+    private long _engineGeneration;
+    private long _switchRequestVersion;
     private string _activeEngineKey;
     private string _lastConfigEngineKey;
     private bool _disposed;
     private int _disposeRequested;
+
+    private const string ZonosShuttingDownMessage =
+        "Previous ZONOS3-Mini voice server is still shutting down; try again in a moment.";
 
     public SwitchableTextToSpeech(
         AppConfig config,
@@ -43,7 +75,10 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         IPocketTtsModelManager? pocketModelManager = null,
         Func<bool>? isKokoroModelDownloaded = null,
         Func<IStreamingTextToSpeech>? supertonicFactory = null,
-        ISupertonicModelManager? supertonicModelManager = null)
+        ISupertonicModelManager? supertonicModelManager = null,
+        Func<IStreamingTextToSpeech>? zonosFactory = null,
+        IZonosModelManager? zonosModelManager = null,
+        bool ownsZonosInstance = true)
     {
         ArgumentNullException.ThrowIfNull(config);
         _config = config;
@@ -58,98 +93,117 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
             supertonicModelManager = new SupertonicModelStore();
         }
 
+        if (zonosModelManager is null && zonosFactory is null)
+        {
+            zonosModelManager = new ZonosModelStore(logger: _logger);
+        }
+
         _pocketModelManager = pocketModelManager;
         _supertonicModelManager = supertonicModelManager;
+        _zonosModelManager = zonosModelManager;
         _kokoroFactory = kokoroFactory ?? (() => new KokoroTextToSpeech(config, _logger));
         _pocketFactory = pocketFactory
             ?? (() => new PocketTextToSpeech(config, _pocketModelManager, _logger));
         _supertonicFactory = supertonicFactory
             ?? (() => new SupertonicTextToSpeech(config, _supertonicModelManager, _logger));
+        _zonosFactory = zonosFactory
+            ?? (() => CreateDefaultZonosEngine(config, _zonosModelManager, _logger));
+        _ownsZonosInstance = ownsZonosInstance;
         _isKokoroModelDownloaded = isKokoroModelDownloaded ?? DefaultKokoroModelDownloaded;
         _activeEngineKey = TtsEngineCatalog.NormalizeKey(config.Tts.Engine);
         _lastConfigEngineKey = _activeEngineKey;
     }
 
-    public string ActiveEngineKey
+    /// <summary>
+    /// Raised after an engine switch, a background or explicit warmup finishes,
+    /// or a warmup fails. Handlers must treat it as a "refresh current state"
+    /// signal; payloads are snapshots and may be superseded by a newer switch.
+    /// </summary>
+    public event Action<TtsEngineStateChange>? StateChanged;
+
+    internal TimeSpan ZonosStopWaitTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    internal Action<Func<Task>>? BackgroundWorkScheduler { get; set; }
+
+    public TtsEngineRuntimeSnapshot GetRuntimeSnapshot()
     {
-        get
+        lock (_stateLock)
         {
-            lock (_stateLock)
-            {
-                return ResolveActiveKeyLocked();
-            }
+            return CreateRuntimeSnapshotLocked();
         }
     }
 
-    public string Voice
-    {
-        get
-        {
-            lock (_stateLock)
-            {
-                string key = ResolveActiveKeyLocked();
-                ITextToSpeech? engine = GetExistingEngineLocked(key);
-                if (engine is not null)
-                {
-                    return engine.Voice;
-                }
+    public string ActiveEngineKey => GetRuntimeSnapshot().EngineKey;
 
-                return key switch
-                {
-                    TtsEngineCatalog.PocketTts => TtsEngineCatalog.NormalizePocketVoice(_config.Tts.PocketVoice),
-                    TtsEngineCatalog.Supertonic => TtsEngineCatalog.NormalizeSupertonicVoice(_config.Tts.SupertonicVoice),
-                    _ => _config.Tts.Voice,
-                };
-            }
+    public string Voice => GetRuntimeSnapshot().Voice;
+
+    public string ConfiguredDevice => GetRuntimeSnapshot().ConfiguredDevice;
+
+    public string ActiveDevice => GetRuntimeSnapshot().ActiveDevice;
+
+    public bool IsReady => GetRuntimeSnapshot().IsReady;
+
+    /// <summary>
+    /// Last warmup error for the active engine, or null when the engine has not
+    /// failed. Cleared on the next switch to the engine or a successful warmup.
+    /// </summary>
+    public string? WarmupError => GetRuntimeSnapshot().WarmupError;
+
+    private TtsEngineRuntimeSnapshot CreateRuntimeSnapshotLocked()
+    {
+        string key = ResolveActiveKeyLocked();
+        ITextToSpeech? engine = GetExistingEngineLocked(key);
+        if (engine is not null)
+        {
+            return BuildSnapshotLocked(key, engine);
         }
+
+        return BuildSnapshotLocked(key, null);
     }
 
-    public string ConfiguredDevice
+    private TtsEngineRuntimeSnapshot BuildSnapshotLocked(string key, ITextToSpeech? engine)
     {
-        get
-        {
-            lock (_stateLock)
+        bool hasError = _warmupErrors.TryGetValue(key, out string? error)
+            && !string.IsNullOrWhiteSpace(error);
+        string voice = engine is not null
+            ? engine.Voice
+            : key switch
             {
-                string key = ResolveActiveKeyLocked();
-                if (TtsEngineCatalog.IsCpuOnly(key))
-                {
-                    return "cpu";
-                }
+                TtsEngineCatalog.PocketTts => TtsEngineCatalog.NormalizePocketVoice(_config.Tts.PocketVoice),
+                TtsEngineCatalog.Supertonic => TtsEngineCatalog.NormalizeSupertonicVoice(_config.Tts.SupertonicVoice),
+                TtsEngineCatalog.Zonos => TtsEngineCatalog.NormalizeZonosVoice(_config.Tts.ZonosVoice),
+                _ => _config.Tts.Voice,
+            };
 
-                return _kokoro is not null
-                    ? _kokoro.ConfiguredDevice
-                    : SpeechPaths.NormalizeDevice(_config.Tts.Device);
-            }
-        }
-    }
-
-    public string ActiveDevice
-    {
-        get
+        string configuredDevice;
+        string activeDevice;
+        if (TtsEngineCatalog.IsCpuOnly(key))
         {
-            lock (_stateLock)
-            {
-                string key = ResolveActiveKeyLocked();
-                if (TtsEngineCatalog.IsCpuOnly(key))
-                {
-                    return "cpu";
-                }
-
-                return _kokoro?.ActiveDevice ?? "cpu";
-            }
+            configuredDevice = "cpu";
+            activeDevice = "cpu";
         }
-    }
-
-    public bool IsReady
-    {
-        get
+        else if (key == TtsEngineCatalog.Zonos)
         {
-            lock (_stateLock)
-            {
-                string key = ResolveActiveKeyLocked();
-                return GetExistingEngineLocked(key)?.IsReady ?? false;
-            }
+            string fallbackDevice = _config.Tts.ZonosUseGpu ? "cuda" : "cpu";
+            configuredDevice = _zonos is not null ? _zonos.ConfiguredDevice : fallbackDevice;
+            activeDevice = _zonos is not null ? _zonos.ActiveDevice : fallbackDevice;
         }
+        else
+        {
+            configuredDevice = _kokoro is not null
+                ? _kokoro.ConfiguredDevice
+                : SpeechPaths.NormalizeDevice(_config.Tts.Device);
+            activeDevice = _kokoro?.ActiveDevice ?? "cpu";
+        }
+
+        bool isReady = !hasError && (engine?.IsReady ?? false);
+        return new TtsEngineRuntimeSnapshot(
+            key,
+            voice,
+            configuredDevice,
+            activeDevice,
+            isReady,
+            hasError ? error : null);
     }
 
     public IReadOnlyList<VoiceOption> ListVoices()
@@ -174,6 +228,7 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
                 {
                     TtsEngineCatalog.PocketTts => PocketVoiceCatalog.Options,
                     TtsEngineCatalog.Supertonic => SupertonicVoiceCatalog.Options,
+                    TtsEngineCatalog.Zonos => ZonosVoiceCatalog.Options,
                     _ => [],
                 };
             }
@@ -189,18 +244,34 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
     public void Warmup(IProgress<double>? progress)
     {
         ThrowIfDisposed();
+        bool stateChanged = false;
         _gate.Wait();
         try
         {
             ThrowIfDisposed();
             string key = ResolveActiveKey();
-            ITextToSpeech engine = GetOrCreateEngineLocked(key);
-            engine.Warmup(progress);
-            ClearFailure(key);
+            try
+            {
+                ITextToSpeech engine = GetOrCreateEngineLocked(key);
+                engine.Warmup(progress);
+                ClearFailure(key);
+                ClearWarmupError(key);
+                stateChanged = true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                RecordWarmupFailure(key, ex);
+                stateChanged = true;
+                throw;
+            }
         }
         finally
         {
             _gate.Release();
+            if (stateChanged)
+            {
+                PublishStateChanged();
+            }
         }
     }
 
@@ -210,16 +281,20 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
     public SpeechPcm SynthesizeWith(string text, string voice, double speed)
     {
         ThrowIfDisposed();
+        bool stateChanged = false;
         _gate.Wait();
         try
         {
             ThrowIfDisposed();
             string key = ResolveActiveKey();
+            bool wasReady = IsReady;
             try
             {
                 ITextToSpeech engine = GetOrCreateEngineLocked(key);
                 SpeechPcm pcm = engine.SynthesizeWith(text, voice, speed);
                 ClearFailure(key);
+                bool clearedError = ClearWarmupError(key);
+                stateChanged = clearedError || (!wasReady && IsReady);
                 return pcm;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -231,6 +306,10 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         finally
         {
             _gate.Release();
+            if (stateChanged)
+            {
+                PublishStateChanged();
+            }
         }
     }
 
@@ -243,12 +322,14 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
     {
         ArgumentNullException.ThrowIfNull(onChunk);
         ThrowIfDisposed();
+        bool stateChanged = false;
         _gate.Wait(cancellationToken);
         try
         {
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
             string key = ResolveActiveKey();
+            bool wasReady = IsReady;
             try
             {
                 ITextToSpeech engine = GetOrCreateEngineLocked(key);
@@ -266,6 +347,8 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
                 }
 
                 ClearFailure(key);
+                bool clearedError = ClearWarmupError(key);
+                stateChanged = clearedError || (!wasReady && IsReady);
             }
             catch (OperationCanceledException)
             {
@@ -279,6 +362,10 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         finally
         {
             _gate.Release();
+            if (stateChanged)
+            {
+                PublishStateChanged();
+            }
         }
     }
 
@@ -296,11 +383,13 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         string normalized = NormalizeEngineKeyOrThrow(engineKey);
         ThrowIfDisposed();
         ct.ThrowIfCancellationRequested();
+        bool stateChanged = false;
         _gate.Wait(ct);
         try
         {
             ThrowIfDisposed();
             ct.ThrowIfCancellationRequested();
+            bool wasReady = IsReady;
             try
             {
                 ITextToSpeech engine = GetOrCreateEngineLocked(normalized);
@@ -326,12 +415,16 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
                         },
                         ct);
                     ClearFailure(normalized);
+                    bool clearedStreamError = ClearWarmupError(normalized);
+                    stateChanged = clearedStreamError || (!wasReady && IsReady);
                     return new SpeechPcm(samples.ToArray(), sampleRate);
                 }
 
                 SpeechPcm pcm = engine.SynthesizeWith(text, voice, speed);
                 ct.ThrowIfCancellationRequested();
                 ClearFailure(normalized);
+                bool clearedError = ClearWarmupError(normalized);
+                stateChanged = clearedError || (!wasReady && IsReady);
                 return pcm;
             }
             catch (OperationCanceledException)
@@ -342,6 +435,61 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
             {
                 RecordFailure(normalized, "preview synthesis", ex);
                 return EmptyPcm(normalized);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+            if (stateChanged)
+            {
+                PublishStateChanged();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Updates ZONOS3-Mini compute mode and idle auto-unload timeout live.
+    /// If the sidecar is already running and the compute mode changed, the
+    /// sidecar stops cleanly so the next speaking turn uses the new mode.
+    /// </summary>
+    public async Task ReconfigureZonosAsync(
+        bool useGpu,
+        int idleUnloadMinutes,
+        CancellationToken ct = default)
+    {
+        if (Volatile.Read(ref _disposeRequested) != 0)
+        {
+            return;
+        }
+
+        ZonosComputeMode computeMode = useGpu
+            ? ZonosComputeMode.CudaWithCpuFallback
+            : ZonosComputeMode.CpuOnly;
+        TimeSpan idleTimeout = TimeSpan.FromMinutes(
+            TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(idleUnloadMinutes));
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposeRequested) != 0)
+            {
+                return;
+            }
+
+            ZonosTextToSpeech? zonos;
+            lock (_stateLock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                zonos = _zonos as ZonosTextToSpeech;
+            }
+
+            if (zonos is not null)
+            {
+                await zonos.ReconfigureAsync(computeMode, idleTimeout, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -359,15 +507,61 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
     {
         string normalized = NormalizeEngineKeyOrThrow(engineKey);
         ThrowIfDisposed();
+        long requestVersion = Interlocked.Increment(ref _switchRequestVersion);
+
+        // Cancel any queued background warmup for a different engine so a stale
+        // warmup cannot claim the gate after this switch and cannot create an
+        // inactive engine instance.
+        lock (_stateLock)
+        {
+            if (requestVersion == Volatile.Read(ref _switchRequestVersion)
+                && _backgroundWarmupCts is not null
+                && !string.Equals(_backgroundWarmupKey, normalized, StringComparison.Ordinal))
+            {
+                CancelBackgroundWarmupLocked();
+            }
+        }
+
+        if (normalized == TtsEngineCatalog.Zonos)
+        {
+            Task? pendingStop = null;
+            lock (_stateLock)
+            {
+                if (_zonos is null && _pendingZonosStopTask is { IsCompleted: false })
+                {
+                    pendingStop = _pendingZonosStopTask;
+                }
+            }
+
+            if (pendingStop is not null)
+            {
+                await WaitForPendingZonosStopAsync(pendingStop).ConfigureAwait(false);
+            }
+        }
+
+        if (requestVersion != Volatile.Read(ref _switchRequestVersion))
+        {
+            return;
+        }
+
         await _gate.WaitAsync(ct).ConfigureAwait(false);
-        var toDispose = new List<(ITextToSpeech? Engine, string Key)>(2);
+        var toDispose = new List<(ITextToSpeech? Engine, string Key)>(3);
+        long generation;
+        bool zonosStartBlocked = false;
         try
         {
             ThrowIfDisposed();
+            if (requestVersion != Volatile.Read(ref _switchRequestVersion))
+            {
+                return;
+            }
+
             lock (_stateLock)
             {
                 _activeEngineKey = normalized;
                 _lastConfigEngineKey = TtsEngineCatalog.NormalizeKey(_config.Tts.Engine);
+                generation = ++_engineGeneration;
+                _warmupErrors.Remove(normalized);
                 if (normalized != TtsEngineCatalog.Kokoro && _kokoro is not null)
                 {
                     toDispose.Add((_kokoro, TtsEngineCatalog.Kokoro));
@@ -385,6 +579,30 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
                     toDispose.Add((_supertonic, TtsEngineCatalog.Supertonic));
                     _supertonic = null;
                 }
+
+                if (normalized != TtsEngineCatalog.Zonos && _zonos is not null)
+                {
+                    IStreamingTextToSpeech zonosToStop = _zonos;
+                    _zonos = null;
+                    _pendingZonosStopTask = StopAndDisposeZonosInBackground(
+                        zonosToStop,
+                        _pendingZonosStopTask,
+                        _ownsZonosInstance);
+                }
+                else if (normalized == TtsEngineCatalog.Zonos
+                    && _zonos is null
+                    && _pendingZonosStopTask is not null)
+                {
+                    if (_pendingZonosStopTask.IsCompleted)
+                    {
+                        _pendingZonosStopTask = null;
+                    }
+                    else
+                    {
+                        _warmupErrors[TtsEngineCatalog.Zonos] = ZonosShuttingDownMessage;
+                        zonosStartBlocked = true;
+                    }
+                }
             }
 
             foreach ((ITextToSpeech? engine, string key) in toDispose)
@@ -399,9 +617,30 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
             _gate.Release();
         }
 
-        if (ShouldWarmInBackground(normalized))
+        PublishStateChanged();
+        if (!zonosStartBlocked && ShouldWarmInBackground(normalized))
         {
-            StartBackgroundWarmup(normalized);
+            StartBackgroundWarmup(normalized, generation);
+        }
+    }
+
+    private async Task WaitForPendingZonosStopAsync(Task pendingStop)
+    {
+        try
+        {
+            await pendingStop.WaitAsync(ZonosStopWaitTimeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning(
+                "Previous ZONOS3-Mini stop task did not finish within {Seconds:0.#} seconds; refusing to start an overlapping sidecar.",
+                ZonosStopWaitTimeout.TotalSeconds);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Previous ZONOS3-Mini stop task failed before restart.");
         }
     }
 
@@ -420,12 +659,14 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         {
         }
 
+        Task? pendingZonosStop = null;
         _gate.Wait();
         try
         {
             ITextToSpeech? kokoro;
             IStreamingTextToSpeech? pocket;
             IStreamingTextToSpeech? supertonic;
+            IStreamingTextToSpeech? zonos;
             bool alreadyDisposed;
             lock (_stateLock)
             {
@@ -434,9 +675,13 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
                 kokoro = _kokoro;
                 pocket = _pocket;
                 supertonic = _supertonic;
+                zonos = _zonos;
+                pendingZonosStop = _pendingZonosStopTask;
                 _kokoro = null;
                 _pocket = null;
                 _supertonic = null;
+                _zonos = null;
+                _pendingZonosStopTask = null;
             }
 
             if (!alreadyDisposed)
@@ -444,11 +689,41 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
                 DisposeEngine(kokoro, TtsEngineCatalog.Kokoro);
                 DisposeEngine(pocket, TtsEngineCatalog.PocketTts);
                 DisposeEngine(supertonic, TtsEngineCatalog.Supertonic);
+                if (zonos is not null)
+                {
+                    if (_ownsZonosInstance)
+                    {
+                        DisposeEngine(zonos, TtsEngineCatalog.Zonos);
+                    }
+                    else if (zonos is ZonosTextToSpeech zonosTts)
+                    {
+                        try
+                        {
+                            zonosTts.StopAsync().Wait(TimeSpan.FromSeconds(5));
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            _logger.LogWarning(ex, "Failed to stop injected ZONOS3-Mini instance during disposal.");
+                        }
+                    }
+                }
             }
         }
         finally
         {
             _gate.Release();
+        }
+
+        if (pendingZonosStop is not null)
+        {
+            try
+            {
+                pendingZonosStop.Wait(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Pending ZONOS3-Mini stop task did not complete cleanly during disposal.");
+            }
         }
 
         _disposeCts.Dispose();
@@ -478,6 +753,7 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
     {
         TtsEngineCatalog.PocketTts => _pocket,
         TtsEngineCatalog.Supertonic => _supertonic,
+        TtsEngineCatalog.Zonos => _zonos,
         _ => _kokoro,
     };
 
@@ -516,6 +792,44 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
             lock (_stateLock)
             {
                 _supertonic = created;
+            }
+
+            return created;
+        }
+
+        if (key == TtsEngineCatalog.Zonos)
+        {
+            Task? pendingStop;
+            lock (_stateLock)
+            {
+                if (_zonos is not null)
+                {
+                    return _zonos;
+                }
+
+                pendingStop = _pendingZonosStopTask;
+            }
+
+            if (pendingStop is not null)
+            {
+                if (!pendingStop.IsCompleted)
+                {
+                    throw new InvalidOperationException(ZonosShuttingDownMessage);
+                }
+
+                lock (_stateLock)
+                {
+                    if (ReferenceEquals(_pendingZonosStopTask, pendingStop))
+                    {
+                        _pendingZonosStopTask = null;
+                    }
+                }
+            }
+
+            IStreamingTextToSpeech created = _zonosFactory();
+            lock (_stateLock)
+            {
+                _zonos = created;
             }
 
             return created;
@@ -593,6 +907,24 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
             }
         }
 
+        if (key == TtsEngineCatalog.Zonos)
+        {
+            IZonosModelManager? manager = _zonosModelManager;
+            if (manager is null)
+            {
+                return false;
+            }
+
+            try
+            {
+                return manager.AreWeightsInstalled && manager.IsServerBinaryInstalled;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         lock (_stateLock)
         {
             if (_kokoro is not null)
@@ -617,36 +949,73 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         }
     }
 
-    private void StartBackgroundWarmup(string key)
+    private void StartBackgroundWarmup(string key, long generation)
     {
-        CancellationToken token;
+        CancellationToken disposeToken;
         try
         {
-            token = _disposeCts.Token;
+            disposeToken = _disposeCts.Token;
         }
         catch (ObjectDisposedException)
         {
             return;
         }
 
-        _ = Task.Run(async () =>
+        CancellationTokenSource warmupCts;
+        try
         {
+            warmupCts = CancellationTokenSource.CreateLinkedTokenSource(disposeToken);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            if (_disposed)
+            {
+                warmupCts.Dispose();
+                return;
+            }
+
+            _backgroundWarmupCts = warmupCts;
+            _backgroundWarmupKey = key;
+        }
+
+        Action<Func<Task>> schedule = BackgroundWorkScheduler
+            ?? (static work => { _ = Task.Run(work); });
+        schedule(async () =>
+        {
+            bool publishState = false;
             try
             {
-                await _gate.WaitAsync(token).ConfigureAwait(false);
+                await _gate.WaitAsync(warmupCts.Token).ConfigureAwait(false);
                 try
                 {
+                    bool current;
                     lock (_stateLock)
                     {
-                        if (_disposed)
-                        {
-                            return;
-                        }
+                        current = !_disposed
+                            && generation == _engineGeneration
+                            && string.Equals(_activeEngineKey, key, StringComparison.Ordinal);
+                    }
+
+                    if (!current)
+                    {
+                        return;
                     }
 
                     ITextToSpeech engine = GetOrCreateEngineLocked(key);
                     engine.Warmup();
                     ClearFailure(key);
+                    ClearWarmupError(key);
+                    lock (_stateLock)
+                    {
+                        publishState = !_disposed
+                            && generation == _engineGeneration
+                            && string.Equals(_activeEngineKey, key, StringComparison.Ordinal);
+                    }
                 }
                 finally
                 {
@@ -659,14 +1028,121 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
             catch (ObjectDisposedException)
             {
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                _logger.LogDebug(
+                bool current;
+                lock (_stateLock)
+                {
+                    current = !_disposed
+                        && generation == _engineGeneration
+                        && string.Equals(_activeEngineKey, key, StringComparison.Ordinal);
+                    if (current)
+                    {
+                        _warmupErrors[key] = DescribeWarmupFailure(ex);
+                    }
+                }
+
+                publishState = current;
+                _logger.LogWarning(
                     ex,
-                    "Background warmup for TTS engine '{Engine}' did not complete.",
+                    "Background warmup for TTS engine '{Engine}' failed; voice preview will stay unavailable until the engine starts.",
                     key);
             }
+            finally
+            {
+                lock (_stateLock)
+                {
+                    if (ReferenceEquals(_backgroundWarmupCts, warmupCts))
+                    {
+                        _backgroundWarmupCts = null;
+                        _backgroundWarmupKey = null;
+                    }
+                }
+
+                warmupCts.Dispose();
+                if (publishState)
+                {
+                    PublishStateChanged();
+                }
+            }
         });
+    }
+
+    private void CancelBackgroundWarmupLocked()
+    {
+        CancellationTokenSource? cts = _backgroundWarmupCts;
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void PublishStateChanged()
+    {
+        TtsEngineStateChange change;
+        lock (_stateLock)
+        {
+            if (_disposed || Volatile.Read(ref _disposeRequested) != 0)
+            {
+                return;
+            }
+
+            TtsEngineRuntimeSnapshot snapshot = CreateRuntimeSnapshotLocked();
+            change = new TtsEngineStateChange(
+                snapshot.EngineKey,
+                snapshot.IsReady,
+                snapshot.WarmupError);
+        }
+
+        if (Volatile.Read(ref _disposeRequested) != 0)
+        {
+            return;
+        }
+
+        Action<TtsEngineStateChange>? handler = StateChanged;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(change);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(ex, "TTS engine state change observer failed.");
+        }
+    }
+
+    private void RecordWarmupFailure(string key, Exception ex)
+    {
+        lock (_stateLock)
+        {
+            _warmupErrors[key] = DescribeWarmupFailure(ex);
+        }
+    }
+
+    private bool ClearWarmupError(string key)
+    {
+        lock (_stateLock)
+        {
+            return _warmupErrors.Remove(key);
+        }
+    }
+
+    private static string DescribeWarmupFailure(Exception ex)
+    {
+        string message = (ex.Message ?? string.Empty).Trim();
+        return message.Length > 0 ? message : ex.GetType().Name;
     }
 
     private void DisposeEngine(ITextToSpeech? engine, string key)
@@ -726,12 +1202,76 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         }
     }
 
+    private Task StopAndDisposeZonosInBackground(
+        IStreamingTextToSpeech zonos,
+        Task? previousStopTask,
+        bool disposeInstance)
+    {
+        return Task.Run(async () =>
+        {
+            if (previousStopTask is not null)
+            {
+                try
+                {
+                    await previousStopTask.ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _logger.LogWarning(ex, "Prior ZONOS3-Mini stop task failed.");
+                }
+            }
+
+            try
+            {
+                if (zonos is ZonosTextToSpeech zonosTts)
+                {
+                    await zonosTts.StopAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Failed to stop ZONOS3-Mini sidecar after switching TTS engine.");
+            }
+            finally
+            {
+                if (disposeInstance)
+                {
+                    DisposeEngine(zonos, TtsEngineCatalog.Zonos);
+                }
+            }
+        });
+    }
+
+    private static IStreamingTextToSpeech CreateDefaultZonosEngine(
+        AppConfig config,
+        IZonosModelManager? modelManager,
+        ILogger logger)
+    {
+        var options = new ZonosServerOptions(
+            modelsDirectory: modelManager?.ModelsDirectory,
+            serverExecutablePath: modelManager?.ServerExecutablePath,
+            computeMode: config.Tts.ZonosUseGpu
+                ? ZonosComputeMode.CudaWithCpuFallback
+                : ZonosComputeMode.CpuOnly,
+            idleUnloadTimeout: TimeSpan.FromMinutes(
+                TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(config.Tts.ZonosIdleUnloadMinutes)));
+        ZonosModelStore? store = modelManager as ZonosModelStore;
+        var processManager = new ZonosServerProcessManager(options, logger: logger);
+        return new ZonosTextToSpeech(
+            options,
+            store,
+            processManager,
+            logger: logger,
+            defaultVoice: TtsEngineCatalog.NormalizeZonosVoice(config.Tts.ZonosVoice),
+            defaultSpeed: config.Tts.Speed);
+    }
+
     private static string NormalizeEngineKeyOrThrow(string? engineKey)
     {
         if (!TtsEngineCatalog.IsKnown(engineKey))
         {
             throw new ArgumentException(
-                $"Unknown TTS engine '{engineKey}'. Expected '{TtsEngineCatalog.Kokoro}', '{TtsEngineCatalog.PocketTts}', or '{TtsEngineCatalog.Supertonic}'.",
+                $"Unknown TTS engine '{engineKey}'. Expected '{TtsEngineCatalog.Kokoro}', '{TtsEngineCatalog.PocketTts}', '{TtsEngineCatalog.Supertonic}', or '{TtsEngineCatalog.Zonos}'.",
                 nameof(engineKey));
         }
 
@@ -742,9 +1282,12 @@ public sealed class SwitchableTextToSpeech : IStreamingTextToSpeech, IDisposable
         [],
         DefaultSampleRate(TtsEngineCatalog.NormalizeKey(key)));
 
-    private static int DefaultSampleRate(string key) => key == TtsEngineCatalog.Supertonic
-        ? SupertonicTextToSpeech.SampleRate
-        : PocketTextToSpeech.SampleRate;
+    private static int DefaultSampleRate(string key) => key switch
+    {
+        TtsEngineCatalog.Supertonic => SupertonicTextToSpeech.SampleRate,
+        TtsEngineCatalog.Zonos => ZonosTextToSpeech.SampleRate,
+        _ => PocketTextToSpeech.SampleRate,
+    };
 
     private void ThrowIfDisposed()
     {

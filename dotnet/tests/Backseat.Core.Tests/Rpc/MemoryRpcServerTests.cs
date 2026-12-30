@@ -1518,6 +1518,114 @@ public sealed class MemoryRpcServerTests
         }
     }
 
+    [Fact]
+    public async Task Soul_routes_honor_explicit_profile_and_reject_session_profile_mismatch()
+    {
+        await using SoulRpcHost host = SoulRpcHost.Start();
+
+        (int generalStatus, JsonNode? generalBody) = await host.SendAsync(
+            HttpMethod.Post,
+            "/api/soul?profile=general",
+            new JsonObject
+            {
+                ["spoiler_guard"] = "no_spoilers",
+                ["add_custom_instruction"] = "General only rule",
+            });
+        Assert.Equal(200, generalStatus);
+        JsonObject generalUpdated = Assert.IsType<JsonObject>(generalBody);
+        Assert.Equal("no_spoilers", generalUpdated["soul"]!["spoiler_guard"]!.GetValue<string>());
+        Assert.Equal("- General only rule", generalUpdated["soul"]!["custom_instructions"]!.GetValue<string>());
+
+        (int generalGetStatus, JsonNode? generalGetBody) =
+            await host.SendAsync(HttpMethod.Get, "/api/soul?profile=general");
+        Assert.Equal(200, generalGetStatus);
+        JsonObject generalSoul = Assert.IsType<JsonObject>(
+            Assert.IsType<JsonObject>(generalGetBody)["soul"]);
+        Assert.Equal("no_spoilers", generalSoul["spoiler_guard"]!.GetValue<string>());
+        Assert.Equal("- General only rule", generalSoul["custom_instructions"]!.GetValue<string>());
+
+        (int poe2BeforeStatus, JsonNode? poe2BeforeBody) =
+            await host.SendAsync(HttpMethod.Get, "/api/soul?profile=poe2");
+        Assert.Equal(200, poe2BeforeStatus);
+        JsonObject poe2Before = Assert.IsType<JsonObject>(
+            Assert.IsType<JsonObject>(poe2BeforeBody)["soul"]);
+        Assert.Equal("light_hints", poe2Before["spoiler_guard"]!.GetValue<string>());
+        Assert.Equal("", poe2Before["custom_instructions"]!.GetValue<string>());
+
+        (int poe2Status, JsonNode? poe2Body) = await host.SendAsync(
+            HttpMethod.Post,
+            "/api/soul",
+            new JsonObject
+            {
+                ["profile"] = "poe2",
+                ["spoiler_guard"] = "full_info",
+                ["add_focus_areas"] = new JsonArray("Boss Mechanics"),
+                ["add_custom_instruction"] = "PoE2 only rule",
+            });
+        Assert.Equal(200, poe2Status);
+        JsonObject poe2Updated = Assert.IsType<JsonObject>(poe2Body);
+        Assert.Equal("full_info", poe2Updated["soul"]!["spoiler_guard"]!.GetValue<string>());
+        Assert.Equal(
+            ["Boss Mechanics"],
+            ((JsonArray)poe2Updated["soul"]!["focus_areas"]!).Select(node => node!.GetValue<string>()).ToArray());
+        Assert.Equal("- PoE2 only rule", poe2Updated["soul"]!["custom_instructions"]!.GetValue<string>());
+
+        (int generalAfterStatus, JsonNode? generalAfterBody) =
+            await host.SendAsync(HttpMethod.Get, "/api/soul?profile=general");
+        Assert.Equal(200, generalAfterStatus);
+        JsonObject generalAfter = Assert.IsType<JsonObject>(
+            Assert.IsType<JsonObject>(generalAfterBody)["soul"]);
+        Assert.Equal("no_spoilers", generalAfter["spoiler_guard"]!.GetValue<string>());
+        Assert.Empty(Assert.IsType<JsonArray>(generalAfter["focus_areas"]));
+        Assert.Equal("- General only rule", generalAfter["custom_instructions"]!.GetValue<string>());
+
+        host.RealMemory!.BindSession("s1", "poe2");
+
+        (int mismatchGetStatus, JsonNode? mismatchGetBody) = await host.SendAsync(
+            HttpMethod.Get,
+            "/api/soul?profile=general&session_id=s1");
+        await AssertErrorAsync(
+            (mismatchGetStatus, mismatchGetBody),
+            412,
+            MemoryErrorCodes.ProfileMismatch,
+            ExitCodes.NotApplicable);
+
+        (int mismatchPostStatus, JsonNode? mismatchPostBody) = await host.SendAsync(
+            HttpMethod.Post,
+            "/api/soul?profile=general",
+            new JsonObject
+            {
+                ["session_id"] = "s1",
+                ["tone"] = "dry_tactical",
+            });
+        await AssertErrorAsync(
+            (mismatchPostStatus, mismatchPostBody),
+            412,
+            MemoryErrorCodes.ProfileMismatch,
+            ExitCodes.NotApplicable);
+
+        (int mismatchUndoStatus, JsonNode? mismatchUndoBody) = await host.SendAsync(
+            HttpMethod.Post,
+            "/api/soul/undo?profile=general",
+            new JsonObject
+            {
+                ["session_id"] = "s1",
+            });
+        await AssertErrorAsync(
+            (mismatchUndoStatus, mismatchUndoBody),
+            412,
+            MemoryErrorCodes.ProfileMismatch,
+            ExitCodes.NotApplicable);
+
+        (int boundStatus, JsonNode? boundBody) =
+            await host.SendAsync(HttpMethod.Get, "/api/soul?session_id=s1");
+        Assert.Equal(200, boundStatus);
+        JsonObject boundSoul = Assert.IsType<JsonObject>(
+            Assert.IsType<JsonObject>(boundBody)["soul"]);
+        Assert.Equal("full_info", boundSoul["spoiler_guard"]!.GetValue<string>());
+        Assert.Equal("- PoE2 only rule", boundSoul["custom_instructions"]!.GetValue<string>());
+    }
+
     private sealed class SoulRpcHost : IAsyncDisposable
     {
         private readonly TempDirectory _temp;

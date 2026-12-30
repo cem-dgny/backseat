@@ -18,6 +18,12 @@ public sealed record ProfileTemplate
 
     public string StarterPrompt { get; init; } = "";
 
+    /// <summary>
+    /// Optional per-game coaching focus presets. Empty means the game does not
+    /// define coaching focus options and no Coaching focus chips are shown.
+    /// </summary>
+    public IReadOnlyList<string> CoachingFocusOptions { get; init; } = [];
+
     public override string ToString() => Label;
 }
 

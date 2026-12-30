@@ -142,10 +142,7 @@ public sealed class MemCliRunner
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!string.Equals(options.Command, "soul", StringComparison.Ordinal))
-        {
-            CheckProfileMismatch(options);
-        }
+        CheckProfileMismatch(options);
 
         string baseUrl = memUrl.TrimEnd('/');
         string profileEnv = Env("BACKSEAT_PROFILE").Trim();
@@ -167,7 +164,7 @@ public sealed class MemCliRunner
             case "memory":
                 return await OnlineMemoryAsync(options, client, profileKey, cancellationToken).ConfigureAwait(false);
             case "soul":
-                return await OnlineSoulAsync(options, client, cancellationToken).ConfigureAwait(false);
+                return await OnlineSoulAsync(options, client, profileKey, cancellationToken).ConfigureAwait(false);
             default:
                 throw new MemoryOpError(
                     MemoryErrorCodes.InternalError,
@@ -403,14 +400,28 @@ public sealed class MemCliRunner
     private async Task<int> OnlineSoulAsync(
         CliOptions options,
         MemoryRpcClient client,
+        string profileKey,
         CancellationToken cancellationToken)
     {
+        string sessionId = Env("BACKSEAT_SESSION_ID").Trim();
         switch (options.SoulCommand)
         {
             case "show":
             {
+                var query = new List<string>();
+                if (profileKey.Length > 0)
+                {
+                    query.Add("profile=" + Uri.EscapeDataString(profileKey));
+                }
+
+                if (sessionId.Length > 0)
+                {
+                    query.Add("session_id=" + Uri.EscapeDataString(sessionId));
+                }
+
+                string path = "/api/soul" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
                 RpcHttpResult result = await client
-                    .GetAsync("/api/soul", StandardTimeout, cancellationToken)
+                    .GetAsync(path, StandardTimeout, cancellationToken)
                     .ConfigureAwait(false);
                 JsonObject response = ParseRemoteResponse(result.Status, result.Body);
                 EmitJson(response);
@@ -420,6 +431,16 @@ public sealed class MemCliRunner
             case "update":
             {
                 JsonObject body = BuildSoulUpdateBody(options);
+                if (sessionId.Length > 0)
+                {
+                    body["session_id"] = sessionId;
+                }
+
+                if (profileKey.Length > 0)
+                {
+                    body["profile"] = profileKey;
+                }
+
                 RpcHttpResult result = await client
                     .PostJsonAsync("/api/soul", body, StandardTimeout, cancellationToken)
                     .ConfigureAwait(false);
@@ -434,6 +455,16 @@ public sealed class MemCliRunner
                 if (options.Rev is int rev)
                 {
                     body["soul_rev"] = rev;
+                }
+
+                if (sessionId.Length > 0)
+                {
+                    body["session_id"] = sessionId;
+                }
+
+                if (profileKey.Length > 0)
+                {
+                    body["profile"] = profileKey;
                 }
 
                 RpcHttpResult result = await client
@@ -488,7 +519,8 @@ public sealed class MemCliRunner
     private int OfflineSoul(CliOptions options, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _ = LoadOfflineConfig(options.ConfigPath);
+        AppConfig cfg = LoadOfflineConfig(options.ConfigPath);
+        string profile = OfflineProfile(cfg, options);
         string configDir = Path.GetDirectoryName(Path.GetFullPath(options.ConfigPath))
             ?? Directory.GetCurrentDirectory();
         var store = new SoulStore(Path.Combine(configDir, SoulStore.FileName));
@@ -496,7 +528,7 @@ public sealed class MemCliRunner
         {
             case "show":
             {
-                SoulStyleState state = store.ReadStyleState();
+                SoulStyleState state = store.ReadStyleState(profile);
                 EmitJson(new JsonObject
                 {
                     ["ok"] = true,
@@ -511,7 +543,8 @@ public sealed class MemCliRunner
             {
                 SoulUpdateResult result = store.ApplyStructuredUpdate(
                     BuildSoulUpdateRequest(options),
-                    MemoryOrigin.Cli);
+                    MemoryOrigin.Cli,
+                    profileKey: profile);
                 EmitJson(MemoryJson.SoulUpdateResultJson(result));
                 return ExitCodes.Ok;
             }

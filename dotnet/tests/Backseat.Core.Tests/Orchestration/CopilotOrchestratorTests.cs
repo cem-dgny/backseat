@@ -74,7 +74,7 @@ public sealed class CopilotOrchestratorTests
     [Fact]
     public async Task Clipboard_ptt_happy_path()
     {
-        string clip = "RARE BOOTS\n+30% movement speed";
+        string clip = TestItems.Item("Rare Boots");
         var h = new OrchestratorHarness(clipboard: clip);
         try
         {
@@ -549,7 +549,10 @@ public sealed class CopilotOrchestratorTests
         var h = new OrchestratorHarness();
         try
         {
-            foreach (string text in new[] { "Item A", "Item B" })
+            string itemA = TestItems.Item("Item A");
+            string itemB = TestItems.Item("Item B");
+            string itemC = TestItems.Item("Item C");
+            foreach (string text in new[] { itemA, itemB })
             {
                 h.Clipboard.Value = text;
                 await h.Orch.HandleActionAsync(
@@ -560,17 +563,17 @@ public sealed class CopilotOrchestratorTests
 
             await h.RunPttAsync(PttMode.Clipboard);
             FakeLlm llm = (FakeLlm)h.Llm;
-            Assert.Equal(["Item A", "Item B"], llm.Requests[0].ClipboardItems);
+            Assert.Equal([itemA, itemB], llm.Requests[0].ClipboardItems);
             Assert.Equal(
                 ["ptt_clipboard_start", "ptt_stop"],
                 h.Chimes.Cues.Skip(2).ToList());
 
-            h.Clipboard.Value = "Item A";
+            h.Clipboard.Value = itemA;
             await h.Orch.HandleActionAsync(
                 new ActionEvent(HotkeyActionKind.SnapClipboard, 2.0));
-            h.Clipboard.Value = "Item C";
+            h.Clipboard.Value = itemC;
             await h.RunPttAsync(PttMode.Clipboard, 3.0, 4.0);
-            Assert.Equal(["Item A", "Item C"], llm.Requests[1].ClipboardItems);
+            Assert.Equal([itemA, itemC], llm.Requests[1].ClipboardItems);
             Assert.Equal(0, h.Staging.ClipCount);
         }
         finally
@@ -1256,7 +1259,7 @@ public sealed class CopilotOrchestratorTests
     [Fact]
     public async Task Ptt_chime_sequence_per_mode()
     {
-        var h = new OrchestratorHarness(clipboard: "Item");
+        var h = new OrchestratorHarness(clipboard: TestItems.Item("Item"));
         try
         {
             await h.RunPttAsync(PttMode.Voice);

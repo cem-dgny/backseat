@@ -52,6 +52,7 @@ public sealed class ConfigDefaultsCatalogTests
         data.Add("tts.voice");
         data.Add("tts.pocket_voice");
         data.Add("tts.speed");
+        data.Add("tts.volume");
         data.Add("tts.device");
         data.Add("ui.speak_typed_replies");
         return data;
@@ -102,6 +103,7 @@ public sealed class ConfigDefaultsCatalogTests
         data.Add("poe2.client_log_path");
         data.Add("poe2.auto_stage_copied_items");
         data.Add("poe2.pob2_build_path");
+        data.Add("poe2.require_poe2_item_on_f10");
         return data;
     }
 
@@ -581,6 +583,7 @@ public sealed class ConfigDefaultsCatalogTests
             "tts.voice" => new ConfigPatch { Tts = new TtsConfigPatch { Voice = "af_bella" } },
             "tts.pocket_voice" => new ConfigPatch { Tts = new TtsConfigPatch { PocketVoice = "marius" } },
             "tts.speed" => new ConfigPatch { Tts = new TtsConfigPatch { Speed = 1.2 } },
+            "tts.volume" => new ConfigPatch { Tts = new TtsConfigPatch { Volume = 1.6 } },
             "tts.device" => new ConfigPatch { Tts = new TtsConfigPatch { Device = "cpu" } },
             "ui.speak_typed_replies" => new ConfigPatch { Ui = new UiConfigPatch { SpeakTypedReplies = true } },
             "hotkeys.ptt_vision" => new ConfigPatch { Hotkeys = new HotkeysConfigPatch { PttVision = "F10" } },
@@ -613,6 +616,7 @@ public sealed class ConfigDefaultsCatalogTests
             "poe2.client_log_path" => new ConfigPatch { Poe2 = new Poe2ConfigPatch { ClientLogPath = "C:/logs/Client.txt" } },
             "poe2.auto_stage_copied_items" => new ConfigPatch { Poe2 = new Poe2ConfigPatch { AutoStageCopiedItems = true } },
             "poe2.pob2_build_path" => new ConfigPatch { Poe2 = new Poe2ConfigPatch { Pob2BuildPath = "C:/builds/test.xml" } },
+            "poe2.require_poe2_item_on_f10" => new ConfigPatch { Poe2 = new Poe2ConfigPatch { RequirePoe2ItemOnF10 = false } },
             "ui.minimize_to_tray" => new ConfigPatch { Ui = new UiConfigPatch { MinimizeToTray = true } },
             "ui.close_to_tray" => new ConfigPatch { Ui = new UiConfigPatch { CloseToTray = true } },
             _ => throw new ArgumentOutOfRangeException(nameof(field), field, "Unknown test field."),
@@ -679,6 +683,7 @@ public sealed class ConfigDefaultsCatalogTests
                 Voice = "af_bella",
                 PocketVoice = "marius",
                 Speed = 1.2,
+                Volume = 1.6,
                 Device = "cpu",
             },
             Llm = new LlmConfigPatch
@@ -710,6 +715,7 @@ public sealed class ConfigDefaultsCatalogTests
                 ClientLogPath = "C:/logs/Client.txt",
                 AutoStageCopiedItems = true,
                 Pob2BuildPath = "C:/builds/test.xml",
+                RequirePoe2ItemOnF10 = false,
             },
             Ui = new UiConfigPatch
             {
@@ -797,6 +803,7 @@ public sealed class ConfigDefaultsCatalogTests
         Assert.Equal("af_heart", view.Tts.Voice);
         Assert.Equal("alba", view.Tts.PocketVoice);
         Assert.Equal(1.08, view.Tts.Speed);
+        Assert.Equal(1.0, view.Tts.Volume);
         Assert.Equal("cuda", view.Tts.Device);
         Assert.False(view.Ui.SpeakTypedReplies);
     }
@@ -823,6 +830,7 @@ public sealed class ConfigDefaultsCatalogTests
         Assert.Equal("af_bella", view.Tts.Voice);
         Assert.Equal("marius", view.Tts.PocketVoice);
         Assert.Equal(1.2, view.Tts.Speed);
+        Assert.Equal(1.6, view.Tts.Volume);
         Assert.Equal("cpu", view.Tts.Device);
         Assert.True(view.Ui.SpeakTypedReplies);
     }
@@ -910,6 +918,7 @@ public sealed class ConfigDefaultsCatalogTests
         Assert.Equal("", view.Poe2.ClientLogPath);
         Assert.False(view.Poe2.AutoStageCopiedItems);
         Assert.Equal("", view.Poe2.Pob2BuildPath);
+        Assert.True(view.Poe2.RequirePoe2ItemOnF10);
     }
 
     private static void AssertGamesNonDefault(ConfigView view)
@@ -919,6 +928,7 @@ public sealed class ConfigDefaultsCatalogTests
         Assert.Equal("C:/logs/Client.txt", view.Poe2.ClientLogPath);
         Assert.True(view.Poe2.AutoStageCopiedItems);
         Assert.Equal("C:/builds/test.xml", view.Poe2.Pob2BuildPath);
+        Assert.False(view.Poe2.RequirePoe2ItemOnF10);
     }
 
     private static void AssertSystemDefaults(ConfigView view)

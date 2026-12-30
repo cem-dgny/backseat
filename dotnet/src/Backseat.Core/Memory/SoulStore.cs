@@ -18,6 +18,9 @@ public sealed record SoulDocument(
 /// <summary>
 /// Owner-controlled global SOUL.md storage. Seeds from the embedded canonical
 /// template exactly once and never overwrites an existing file on seed.
+/// Global personality (Tone, Reply length) lives in SOUL.md. Profile-scoped
+/// coaching (Spoiler guard, Coaching focus, Custom instructions) is routed to
+/// <see cref="GameCoachingStore"/> when a profile key is supplied.
 /// </summary>
 public sealed class SoulStore
 {
@@ -38,6 +41,7 @@ public sealed class SoulStore
     private readonly object _lock = new();
     private readonly IAtomicFileStore _fileStore;
     private readonly ILogger _logger;
+    private readonly GameCoachingStore _coachingStore;
     private readonly List<SoulRevision> _undoRevisions = [];
     private SoulDocument? _lastDocument;
     private (long MtimeTicks, long Size)? _lastStat;
@@ -46,7 +50,8 @@ public sealed class SoulStore
     public SoulStore(
         string soulPath,
         IAtomicFileStore? fileStore = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        GameCoachingStore? coachingStore = null)
     {
         if (string.IsNullOrWhiteSpace(soulPath))
         {
@@ -56,9 +61,19 @@ public sealed class SoulStore
         SoulPath = Path.GetFullPath(soulPath);
         _fileStore = fileStore ?? new AtomicFileStore();
         _logger = logger ?? NullLogger.Instance;
+        string configDirectory = Path.GetDirectoryName(SoulPath) ?? Directory.GetCurrentDirectory();
+        string defaultMemoryRoot = Path.Combine(configDirectory, "profiles", "memory");
+        _coachingStore = coachingStore
+            ?? new GameCoachingStore(
+                defaultMemoryRoot,
+                _fileStore,
+                _logger,
+                legacySoulStore: this);
     }
 
     public string SoulPath { get; }
+
+    public GameCoachingStore CoachingStore => _coachingStore;
 
     public event Action<SoulDocument>? SoulChanged;
 
@@ -132,12 +147,31 @@ public sealed class SoulStore
         }
     }
 
-    public SoulStyleState ReadStyleState()
+    /// <summary>
+    /// Reads the combined Soul style state. With no profile key this returns
+    /// the legacy unified SOUL.md state. With a profile key, Tone and Reply
+    /// length come from SOUL.md while Spoiler guard, Coaching focus, and
+    /// Custom instructions come from that profile's coaching.md (falling back
+    /// to legacy SOUL.md fields only when the profile has no coaching file).
+    /// </summary>
+    public SoulStyleState ReadStyleState(string? profileKey = null)
     {
-        lock (_lock)
+        SoulDocument document = Read();
+        if (string.IsNullOrWhiteSpace(profileKey))
         {
-            return SoulStyleCodec.Parse(ReadCore().Content);
+            return SoulStyleCodec.Parse(document.Content);
         }
+
+        SoulStyleState globalState = SoulStyleCodec.Parse(document.Content);
+        GameCoachingState coaching = _coachingStore.ReadState(
+            profileKey.Trim(),
+            legacySoulContent: document.Content);
+        return new SoulStyleState(
+            globalState.Tone,
+            globalState.ReplyLength,
+            coaching.SpoilerGuard,
+            coaching.FocusAreas,
+            coaching.CustomInstructions);
     }
 
     public SoulDocument Save(string content)
@@ -196,10 +230,218 @@ public sealed class SoulStore
         return changedDocument;
     }
 
+    /// <summary>
+    /// Applies a structured Soul update. With no profile key, behavior remains
+    /// the legacy unified SOUL.md write used by direct callers. With a profile
+    /// key, global Tone/Reply length write strictly to SOUL.md via the global
+    /// personality codec, while per-game Spoiler guard, Coaching focus, and
+    /// Custom instructions write strictly to that profile's coaching.md.
+    /// </summary>
     public SoulUpdateResult ApplyStructuredUpdate(
         SoulUpdateRequest request,
         MemoryOrigin origin = MemoryOrigin.Agent,
-        string? turnId = null)
+        string? turnId = null,
+        string? profileKey = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(profileKey))
+        {
+            return ApplyStructuredUpdateLegacy(request, origin, turnId);
+        }
+
+        return ApplyStructuredUpdateForProfile(
+            request,
+            profileKey.Trim(),
+            origin,
+            turnId);
+    }
+
+    private SoulUpdateResult ApplyStructuredUpdateForProfile(
+        SoulUpdateRequest request,
+        string profileKey,
+        MemoryOrigin origin,
+        string? turnId)
+    {
+        IReadOnlyList<string> focusOptions = _coachingStore.GetFocusOptions(profileKey);
+        PreparedSoulRequest prepared = PrepareRequest(request, focusOptions);
+
+        SoulUpdateResult result;
+        SoulUpdateEvent? updateEvent = null;
+        lock (_lock)
+        {
+            SoulDocument existingDocument = ReadCore();
+            string existingContent = existingDocument.Content;
+            SoulStyleState globalCurrent = SoulStyleCodec.Parse(existingContent);
+            GameCoachingState currentCoaching = _coachingStore.ReadState(
+                profileKey,
+                focusOptions: focusOptions,
+                legacySoulContent: existingContent);
+
+            var autoSummary = new List<string>();
+
+            SoulTone nextTone = globalCurrent.Tone;
+            if (prepared.Tone.HasValue && prepared.Tone.Value != nextTone)
+            {
+                nextTone = prepared.Tone.Value;
+                autoSummary.Add($"Tone -> {ToneLabel(nextTone)}");
+            }
+
+            SoulReplyLength nextLength = globalCurrent.ReplyLength;
+            if (prepared.ReplyLength.HasValue && prepared.ReplyLength.Value != nextLength)
+            {
+                nextLength = prepared.ReplyLength.Value;
+                autoSummary.Add($"Reply length -> {ReplyLengthLabel(nextLength)}");
+            }
+
+            SoulSpoilerGuard nextGuard = currentCoaching.SpoilerGuard;
+            if (prepared.SpoilerGuard.HasValue && prepared.SpoilerGuard.Value != nextGuard)
+            {
+                nextGuard = prepared.SpoilerGuard.Value;
+                autoSummary.Add($"Spoiler guard -> {SpoilerGuardLabel(nextGuard)}");
+            }
+
+            List<string> nextFocus = ComputeNextFocusAreas(
+                currentCoaching.FocusAreas,
+                prepared,
+                autoSummary);
+            string nextCustom = ResolveNextCustomInstructions(
+                currentCoaching.CustomInstructions,
+                prepared,
+                autoSummary);
+
+            var nextCoaching = new GameCoachingState(nextGuard, nextFocus, nextCustom);
+            bool globalChanged = nextTone != globalCurrent.Tone
+                || nextLength != globalCurrent.ReplyLength;
+            bool coachingChanged = !CoachingStatesEqual(currentCoaching, nextCoaching);
+            if (!globalChanged && !coachingChanged)
+            {
+                var unchangedState = new SoulStyleState(
+                    globalCurrent.Tone,
+                    globalCurrent.ReplyLength,
+                    currentCoaching.SpoilerGuard,
+                    currentCoaching.FocusAreas,
+                    currentCoaching.CustomInstructions);
+                return new SoulUpdateResult(
+                    0,
+                    true,
+                    "No changes",
+                    unchangedState,
+                    existingDocument,
+                    null);
+            }
+
+            string nextMarkdown = globalChanged
+                ? SoulStyleCodec.ApplyGlobal(existingContent, nextTone, nextLength)
+                : existingContent;
+            if (globalChanged)
+            {
+                VerifyProtectedSections(existingContent, nextMarkdown);
+            }
+
+            string summary = prepared.Reason ?? string.Join("; ", autoSummary);
+            if (string.IsNullOrWhiteSpace(summary))
+            {
+                summary = "Updated Soul";
+            }
+
+            GameCoachingSnapshot? previousCoaching = coachingChanged
+                ? _coachingStore.CaptureSnapshot(profileKey)
+                : null;
+            string? newCoachingContent = null;
+            if (coachingChanged)
+            {
+                GameCoachingDocument savedCoaching = _coachingStore.SaveStateCore(
+                    profileKey,
+                    nextCoaching,
+                    focusOptions);
+                newCoachingContent = savedCoaching.Content;
+                nextCoaching = savedCoaching.State;
+            }
+
+            SoulDocument document;
+            if (globalChanged)
+            {
+                try
+                {
+                    document = WriteContentLocked(nextMarkdown, out _);
+                }
+                catch
+                {
+                    if (coachingChanged && previousCoaching is not null)
+                    {
+                        TryRestoreCoachingSnapshot(profileKey, previousCoaching);
+                    }
+
+                    throw;
+                }
+            }
+            else
+            {
+                document = existingDocument;
+            }
+
+            var combinedState = new SoulStyleState(
+                nextTone,
+                nextLength,
+                nextCoaching.SpoilerGuard,
+                nextCoaching.FocusAreas,
+                nextCoaching.CustomInstructions);
+            int rev = ++_currentRevision;
+            var change = new ChangeSummary
+            {
+                Kind = ChangeKind.Soul,
+                Label = summary,
+                Rev = rev,
+                Origin = origin,
+                Undoable = true,
+                Undoes = null,
+            };
+            var revision = new SoulRevision(
+                rev,
+                existingContent,
+                nextMarkdown,
+                summary,
+                origin,
+                turnId,
+                null,
+                false,
+                DateTimeOffset.UtcNow)
+            {
+                ProfileKey = profileKey,
+                CoachingChanged = coachingChanged,
+                PreviousCoachingContent = previousCoaching?.Content,
+                PreviousCoachingExisted = previousCoaching?.Exists ?? false,
+                NewCoachingContent = newCoachingContent,
+                NewCoachingExisted = coachingChanged,
+            };
+            PushRevisionLocked(revision);
+
+            result = new SoulUpdateResult(
+                rev,
+                false,
+                summary,
+                combinedState,
+                document,
+                change);
+            updateEvent = new SoulUpdateEvent(document, change, turnId)
+            {
+                ProfileKey = profileKey,
+                CombinedState = combinedState,
+            };
+        }
+
+        if (updateEvent is not null)
+        {
+            SoulUpdated?.Invoke(updateEvent);
+        }
+
+        return result;
+    }
+
+    private SoulUpdateResult ApplyStructuredUpdateLegacy(
+        SoulUpdateRequest request,
+        MemoryOrigin origin,
+        string? turnId)
     {
         ArgumentNullException.ThrowIfNull(request);
         PreparedSoulRequest prepared = PrepareRequest(request);
@@ -406,6 +648,23 @@ public sealed class SoulStore
             SoulRevision target = _undoRevisions[index];
             SoulDocument currentDocument = ReadCore();
             string currentContent = currentDocument.Content;
+            GameCoachingSnapshot? currentCoaching = null;
+            if (!string.IsNullOrWhiteSpace(target.ProfileKey) && target.CoachingChanged)
+            {
+                currentCoaching = _coachingStore.CaptureSnapshot(target.ProfileKey);
+                if (currentCoaching.Exists != target.NewCoachingExisted
+                    || !string.Equals(
+                        currentCoaching.Content ?? "",
+                        target.NewCoachingContent ?? "",
+                        StringComparison.Ordinal))
+                {
+                    throw new MemoryOpError(
+                        MemoryErrorCodes.HistoryConflict,
+                        $"{GameCoachingStore.FileName} changed since that update. Undo the newest Soul change first.",
+                        "Undo the newest Soul change first, or edit the file directly in Settings -> Soul.");
+                }
+            }
+
             if (!string.Equals(currentContent, target.NewContent, StringComparison.Ordinal))
             {
                 throw new MemoryOpError(
@@ -414,7 +673,42 @@ public sealed class SoulStore
                     "Undo the newest Soul change first, or edit the file directly in Settings -> Soul.");
             }
 
-            SoulDocument restored = WriteContentLocked(target.PreviousContent, out bool changed);
+            SoulDocument restored;
+            bool changed;
+            bool restoreGlobal = !string.Equals(
+                currentContent,
+                target.PreviousContent,
+                StringComparison.Ordinal);
+            if (restoreGlobal)
+            {
+                restored = WriteContentLocked(target.PreviousContent, out changed);
+            }
+            else
+            {
+                restored = currentDocument;
+                changed = false;
+            }
+
+            if (currentCoaching is not null)
+            {
+                try
+                {
+                    _coachingStore.RestoreSnapshot(
+                        target.ProfileKey!,
+                        target.PreviousCoachingExisted,
+                        target.PreviousCoachingContent);
+                }
+                catch
+                {
+                    if (restoreGlobal)
+                    {
+                        TryRollbackSoulContent(currentContent);
+                    }
+
+                    throw;
+                }
+            }
+
             _undoRevisions[index] = target with { Undone = true };
 
             int rev = ++_currentRevision;
@@ -440,17 +734,47 @@ public sealed class SoulStore
                 turnId,
                 target.Rev,
                 false,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow)
+            {
+                ProfileKey = target.ProfileKey,
+                CoachingChanged = target.CoachingChanged,
+                PreviousCoachingContent = currentCoaching?.Content,
+                PreviousCoachingExisted = currentCoaching?.Exists ?? false,
+                NewCoachingContent = target.PreviousCoachingContent,
+                NewCoachingExisted = target.PreviousCoachingExisted,
+            };
             PushRevisionLocked(undoRevision);
 
-            SoulStyleState state = SoulStyleCodec.Parse(target.PreviousContent);
+            SoulStyleState state;
+            if (!string.IsNullOrWhiteSpace(target.ProfileKey))
+            {
+                SoulStyleState globalState = SoulStyleCodec.Parse(target.PreviousContent);
+                GameCoachingState coaching = _coachingStore.ReadState(
+                    target.ProfileKey,
+                    legacySoulContent: target.PreviousContent);
+                state = new SoulStyleState(
+                    globalState.Tone,
+                    globalState.ReplyLength,
+                    coaching.SpoilerGuard,
+                    coaching.FocusAreas,
+                    coaching.CustomInstructions);
+            }
+            else
+            {
+                state = SoulStyleCodec.Parse(target.PreviousContent);
+            }
+
             result = new SoulUpdateResult(rev, false, undoSummary, state, restored, change);
             if (changed)
             {
                 documentToNotify = restored;
             }
 
-            updateEvent = new SoulUpdateEvent(restored, change, turnId);
+            updateEvent = new SoulUpdateEvent(restored, change, turnId)
+            {
+                ProfileKey = target.ProfileKey,
+                CombinedState = !string.IsNullOrWhiteSpace(target.ProfileKey) ? state : null,
+            };
         }
 
         if (documentToNotify is not null)
@@ -518,6 +842,34 @@ public sealed class SoulStore
         }
     }
 
+    private void TryRestoreCoachingSnapshot(string profileKey, GameCoachingSnapshot snapshot)
+    {
+        try
+        {
+            _coachingStore.RestoreSnapshot(profileKey, snapshot.Exists, snapshot.Content);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not roll back {FileName} for profile '{ProfileKey}'",
+                GameCoachingStore.FileName,
+                profileKey);
+        }
+    }
+
+    private void TryRollbackSoulContent(string content)
+    {
+        try
+        {
+            WriteContentLocked(content, out _);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(ex, "Could not roll back {FileName} after coaching restore failure", FileName);
+        }
+    }
+
     private int FindUndoTargetLocked(int? soulRev)
     {
         if (soulRev.HasValue)
@@ -581,7 +933,9 @@ public sealed class SoulStore
         }
     }
 
-    private static PreparedSoulRequest PrepareRequest(SoulUpdateRequest request)
+    private static PreparedSoulRequest PrepareRequest(
+        SoulUpdateRequest request,
+        IReadOnlyList<string>? allowedFocusAreas = null)
     {
         SoulTone? tone = request.Tone is null ? null : ParseToneOption(request.Tone);
         SoulReplyLength? replyLength = request.ReplyLength is null
@@ -593,10 +947,12 @@ public sealed class SoulStore
 
         IReadOnlyList<string> addFocus = NormalizeRequestedFocusAreas(
             request.AddFocusAreas,
-            "add_focus_areas");
+            "add_focus_areas",
+            allowedFocusAreas);
         IReadOnlyList<string> removeFocus = NormalizeRequestedFocusAreas(
             request.RemoveFocusAreas,
-            "remove_focus_areas");
+            "remove_focus_areas",
+            allowedFocusAreas);
 
         bool hasMutatingField = tone.HasValue
             || replyLength.HasValue
@@ -710,7 +1066,8 @@ public sealed class SoulStore
 
     private static IReadOnlyList<string> NormalizeRequestedFocusAreas(
         IReadOnlyList<string>? areas,
-        string fieldName)
+        string fieldName,
+        IReadOnlyList<string>? allowedFocusAreas = null)
     {
         var result = new List<string>();
         if (areas is null)
@@ -722,17 +1079,47 @@ public sealed class SoulStore
         {
             if (area is null || string.IsNullOrWhiteSpace(area))
             {
+                if (allowedFocusAreas is not null && allowedFocusAreas.Count == 0)
+                {
+                    throw new MemoryOpError(
+                        MemoryErrorCodes.ValidationError,
+                        $"{fieldName}: this game does not define coaching focus options");
+                }
+
+                string allowedSuffix = allowedFocusAreas is null
+                    ? "Builds & Gear, Boss Mechanics, Economy & Crafting, Story & Quests"
+                    : string.Join(", ", allowedFocusAreas);
                 throw new MemoryOpError(
                     MemoryErrorCodes.ValidationError,
-                    $"{fieldName}: focus area must be a non-empty string; allowed: Builds & Gear, Boss Mechanics, Economy & Crafting, Story & Quests");
+                    $"{fieldName}: focus area must be a non-empty string; allowed: {allowedSuffix}");
             }
 
-            string? canonical = CanonicalFocusArea(area.Trim());
+            string trimmed = area.Trim();
+            string? canonical;
+            if (allowedFocusAreas is null)
+            {
+                canonical = CanonicalFocusArea(trimmed);
+            }
+            else
+            {
+                canonical = MatchAllowedFocusArea(trimmed, allowedFocusAreas);
+            }
+
             if (canonical is null)
             {
+                if (allowedFocusAreas is not null && allowedFocusAreas.Count == 0)
+                {
+                    throw new MemoryOpError(
+                        MemoryErrorCodes.ValidationError,
+                        $"{fieldName}: this game does not define coaching focus options");
+                }
+
+                string allowedText = allowedFocusAreas is null
+                    ? "Builds & Gear, Boss Mechanics, Economy & Crafting, Story & Quests"
+                    : string.Join(", ", allowedFocusAreas);
                 throw new MemoryOpError(
                     MemoryErrorCodes.ValidationError,
-                    $"{fieldName}: unknown focus area '{area.Trim()}'; allowed: Builds & Gear, Boss Mechanics, Economy & Crafting, Story & Quests");
+                    $"{fieldName}: unknown focus area '{trimmed}'; allowed: {allowedText}");
             }
 
             if (!ContainsIgnoreCase(result, canonical))
@@ -742,6 +1129,35 @@ public sealed class SoulStore
         }
 
         return result;
+    }
+
+    private static string? MatchAllowedFocusArea(
+        string value,
+        IReadOnlyList<string> allowedFocusAreas)
+    {
+        foreach (string option in allowedFocusAreas)
+        {
+            if (string.Equals(option, value, StringComparison.OrdinalIgnoreCase))
+            {
+                return option;
+            }
+        }
+
+        string? canonical = CanonicalFocusArea(value);
+        if (canonical is null)
+        {
+            return null;
+        }
+
+        foreach (string option in allowedFocusAreas)
+        {
+            if (string.Equals(option, canonical, StringComparison.OrdinalIgnoreCase))
+            {
+                return option;
+            }
+        }
+
+        return null;
     }
 
     private static string? CanonicalFocusArea(string value)
@@ -891,6 +1307,119 @@ public sealed class SoulStore
         }
 
         return collapsed;
+    }
+
+    private static List<string> ComputeNextFocusAreas(
+        IReadOnlyList<string> currentFocus,
+        PreparedSoulRequest prepared,
+        List<string> autoSummary)
+    {
+        var nextFocus = new List<string>(currentFocus);
+        foreach (string area in prepared.RemoveFocusAreas)
+        {
+            int removed = nextFocus.RemoveAll(
+                existing => string.Equals(existing, area, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0)
+            {
+                autoSummary.Add($"Removed focus: {area}");
+            }
+        }
+
+        foreach (string area in prepared.AddFocusAreas)
+        {
+            if (!ContainsIgnoreCase(nextFocus, area))
+            {
+                nextFocus.Add(area);
+                autoSummary.Add($"Added focus: {area}");
+            }
+        }
+
+        return nextFocus;
+    }
+
+    private static string ResolveNextCustomInstructions(
+        string currentCustom,
+        PreparedSoulRequest prepared,
+        List<string> autoSummary)
+    {
+        string nextCustom = currentCustom;
+        if (prepared.SetInstructions is not null)
+        {
+            nextCustom = prepared.SetInstructions;
+            autoSummary.Add(nextCustom.Length == 0
+                ? "Cleared custom instructions"
+                : "Updated custom instructions");
+            return nextCustom;
+        }
+
+        if (prepared.RemoveInstruction is not null)
+        {
+            List<string> lines = SplitCustomLines(nextCustom);
+            int matchIndex = FindInstructionMatchIndex(
+                lines,
+                prepared.RemoveInstruction,
+                out bool ambiguous);
+            if (ambiguous)
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    "remove_custom_instruction: matches multiple custom instructions; be more specific");
+            }
+
+            if (matchIndex < 0)
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    "remove_custom_instruction: no matching custom instruction found");
+            }
+
+            lines.RemoveAt(matchIndex);
+            nextCustom = JoinCustomLines(lines);
+            autoSummary.Add("Removed custom instruction");
+        }
+
+        if (prepared.AddInstruction is not null)
+        {
+            List<string> lines = SplitCustomLines(nextCustom);
+            if (!ContainsInstruction(lines, prepared.AddInstruction))
+            {
+                lines.Add("- " + prepared.AddInstruction);
+                nextCustom = JoinCustomLines(lines);
+                autoSummary.Add("Added custom instruction");
+            }
+        }
+
+        if (Normalization.RuneLength(nextCustom.Trim()) > MaxCustomInstructionsTotalChars)
+        {
+            throw new MemoryOpError(
+                MemoryErrorCodes.ValidationError,
+                $"custom_instructions must be at most {MaxCustomInstructionsTotalChars} characters");
+        }
+
+        return nextCustom;
+    }
+
+    private static bool CoachingStatesEqual(GameCoachingState left, GameCoachingState right)
+    {
+        if (left.SpoilerGuard != right.SpoilerGuard
+            || !string.Equals(left.CustomInstructions, right.CustomInstructions, StringComparison.Ordinal)
+            || left.FocusAreas.Count != right.FocusAreas.Count)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < left.FocusAreas.Count; index++)
+        {
+            if (!string.Equals(
+                    left.FocusAreas[index],
+                    right.FocusAreas[index],
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static List<string> SplitCustomLines(string custom)

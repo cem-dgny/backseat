@@ -1,3 +1,4 @@
+using Backseat.Core.Poe2.Trade;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -142,7 +143,15 @@ public sealed class TtsConfig
 
     public int SupertonicSteps { get; set; } = TtsEngineCatalog.DefaultSupertonicSteps;
 
+    public string ZonosVoice { get; set; } = TtsEngineCatalog.DefaultZonosVoice;
+
+    public bool ZonosUseGpu { get; set; } = TtsEngineCatalog.DefaultZonosUseGpu;
+
+    public int ZonosIdleUnloadMinutes { get; set; } = TtsEngineCatalog.DefaultZonosIdleUnloadMinutes;
+
     public double Speed { get; set; } = 1.08;
+
+    public double Volume { get; set; } = 1.0;
 
     public string Device { get; set; } = "cuda";
 }
@@ -204,6 +213,14 @@ public sealed class Poe2Config
     public bool AutoStageCopiedItems { get; set; }
 
     public string Pob2BuildPath { get; set; } = "";
+
+    public string TradeLeague { get; set; } = Poe2TradeLeagues.DefaultSeasonalLeague;
+
+    public bool WikiLookupEnabled { get; set; } = true;
+
+    public bool WikiCacheIcons { get; set; } = true;
+
+    public bool RequirePoe2ItemOnF10 { get; set; } = true;
 }
 
 public sealed class GameProfile

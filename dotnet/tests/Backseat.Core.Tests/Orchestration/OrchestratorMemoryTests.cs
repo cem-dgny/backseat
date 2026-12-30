@@ -65,7 +65,8 @@ public sealed class OrchestratorMemoryTests
     public async Task Begin_turn_and_end_turn_with_images_and_clipboard()
     {
         var memory = new FakeMemory();
-        var h = Harness(memory, clipboard: "Item A");
+        string item = TestItems.Item("Item A");
+        var h = Harness(memory, clipboard: item);
         try
         {
             await h.RunPttAsync(PttMode.Vision, 0.0, 1.0);
@@ -80,7 +81,7 @@ public sealed class OrchestratorMemoryTests
             Assert.Equal(1, visionCtx.ImageCount);
             Assert.True(visionCtx.StartedAt > 0);
             Assert.Equal(PttMode.Clipboard, clipCtx.Mode);
-            Assert.Equal(["Item A"], clipCtx.ClipboardItems);
+            Assert.Equal([item], clipCtx.ClipboardItems);
             Assert.Equal(0, clipCtx.ImageCount);
 
             Assert.Null(h.Orch.ActiveTurnId);

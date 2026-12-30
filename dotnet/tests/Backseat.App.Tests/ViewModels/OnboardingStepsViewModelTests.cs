@@ -5,6 +5,7 @@ using System.Text.Json;
 using Backseat.App.Infrastructure;
 using Backseat.App.ViewModels;
 using Backseat.Core.Contracts;
+using Backseat.Core.Security;
 using Backseat.Core.State;
 using Backseat.Windows.Audio;
 using Xunit;
@@ -13,6 +14,542 @@ namespace Backseat.App.Tests.ViewModels;
 
 public sealed class OnboardingStepsViewModelTests
 {
+    [Fact]
+    public void Chooser_privacy_copy_separates_setup_calls_from_live_sharing()
+    {
+        using var vm = new OnboardingViewModel();
+        string setup = vm.PrivacySetupNoteText;
+        string live = vm.PrivacyLiveNoteText;
+
+        Assert.Equal(OnboardingViewModel.SetupPrivacyNoteText, setup);
+        Assert.Equal(OnboardingViewModel.LivePrivacyNoteText, live);
+        Assert.DoesNotContain('\u2014', setup + live);
+        Assert.DoesNotContain("Nothing is sent to any server", setup + live, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("until you press Talk", setup + live, StringComparison.OrdinalIgnoreCase);
+
+        Assert.StartsWith("Setup: ", setup, StringComparison.Ordinal);
+        Assert.Contains("Signing in", setup, StringComparison.Ordinal);
+        Assert.Contains("Test & Connect", setup, StringComparison.Ordinal);
+        Assert.Contains("chosen AI provider", setup, StringComparison.Ordinal);
+        Assert.Contains("verify access", setup, StringComparison.Ordinal);
+
+        Assert.StartsWith("Live: ", live, StringComparison.Ordinal);
+        Assert.Contains("Pressing \"Send\"", live, StringComparison.Ordinal);
+        Assert.Contains("voice shortcut", live, StringComparison.Ordinal);
+        Assert.Contains("screenshots", live, StringComparison.Ordinal);
+        Assert.Contains("clipboard items", live, StringComparison.Ordinal);
+        Assert.Contains("Nothing is captured or sent in the background", live, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Skipping_ai_allows_live_without_recommending_or_starting_an_interview()
+    {
+        bool completed = false;
+        using var vm = new OnboardingViewModel(
+            onFullWizardCompleted: () => completed = true,
+            onCompleteAndPersonalize: () => Assert.Fail("Interview requires a coach"));
+        await vm.ContinueFromAiAsync();
+        vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
+        vm.SkipGameStep();
+        vm.SkipVoiceStep();
+        vm.SkipControlsStep();
+
+        Assert.False(vm.IsAiStageCompleted);
+        Assert.Equal("AI setup skipped", vm.PersonalizeHeading);
+        Assert.False(vm.CanPersonalizeSelectedGame);
+        await vm.CompleteWizardAsync();
+        Assert.True(completed);
+    }
+
+    [Fact]
+    public async Task Back_to_ai_after_skip_restores_interview_as_soon_as_a_provider_connects()
+    {
+        using var vm = new OnboardingViewModel();
+        await vm.ContinueFromAiAsync();
+        vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
+        vm.SkipGameStep();
+        vm.VoiceStep.SelectedEngineId = TtsEngineCatalog.Supertonic;
+        vm.SkipVoiceStep();
+        vm.ControlsStep.ControllerEnabled = true;
+        vm.SkipControlsStep();
+
+        vm.BackStage();
+        vm.BackStage();
+        vm.BackStage();
+        vm.BackStage();
+        Assert.True(vm.IsAiStage);
+        vm.SelectDetectedProvider(new DetectedCliProvider("claude", "Claude Code", @"C:\bin\claude.exe", "sonnet"));
+        Assert.True(vm.IsAiStageCompleted);
+        vm.GoToStage(OnboardingWizardStage.Personalize);
+        Assert.True(vm.IsPersonalizeStage);
+        Assert.True(vm.CanPersonalizeSelectedGame);
+        Assert.Equal("Personalize Path of Exile 2", vm.PersonalizeHeading);
+        Assert.True(vm.GameStep.IsPoe2Selected);
+        Assert.Equal(TtsEngineCatalog.Supertonic, vm.VoiceStep.SelectedEngineId);
+        Assert.True(vm.ControlsStep.ControllerEnabled);
+        Assert.Contains(vm.GameStep.SummaryLabel, vm.LaunchSummaryText, StringComparison.Ordinal);
+        Assert.Contains("Claude Code", vm.LaunchSummaryText, StringComparison.Ordinal);
+        Assert.Contains(vm.VoiceStep.SummaryLabel, vm.LaunchSummaryText, StringComparison.Ordinal);
+        Assert.Contains(vm.ControlsStep.SummaryLabel, vm.LaunchSummaryText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Late_gemini_check_after_back_and_skip_keeps_skipped_summary_and_saves_nothing()
+    {
+        var check = new DelayedApiKeyCheck();
+        var secrets = new InMemorySecretStore();
+        var providerSelections = new List<(string Provider, string? Model)>();
+        int clearRequests = 0;
+        int interviewsStarted = 0;
+        bool fullWizardCompleted = false;
+
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: check.WaitAsync,
+            onFullWizardCompleted: () => fullWizardCompleted = true,
+            onCompleteAndPersonalize: () => interviewsStarted++);
+        vm.ProviderSelected += (provider, model) => providerSelections.Add((provider, model));
+        vm.ClearApiKeyRequested += (_, _) => clearRequests++;
+
+        // First skip AI setup and reach Personalize, then use Connect coach to return to the AI stage.
+        await vm.ContinueFromAiCommand.ExecuteAsync();
+        vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
+        vm.SkipGameStep();
+        vm.SkipVoiceStep();
+        vm.SkipControlsStep();
+        Assert.True(vm.IsPersonalizeStage);
+        Assert.False(vm.IsAiStageCompleted);
+
+        vm.GoToStage(OnboardingWizardStage.Ai);
+        Assert.True(vm.IsAiStage);
+        vm.OpenApiKeyPath("gemini");
+        Assert.Equal("gemini", vm.SelectedApiProvider.Key);
+
+        Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
+        (string ProviderKey, string ApiKey, CancellationToken Token) call = Assert.Single(check.Calls);
+        Assert.Equal("gemini", call.ProviderKey);
+        Assert.True(call.Token.CanBeCanceled);
+        Assert.False(call.Token.IsCancellationRequested);
+        Assert.True(vm.IsTestingApiKey);
+
+        // Back navigation from the API key sub-view cancels and invalidates the pending check.
+        vm.BackToChoiceCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+        Assert.True(call.Token.IsCancellationRequested);
+        Assert.False(vm.IsTestingApiKey);
+
+        // Skip AI again and finish the remaining stages to reach Personalize.
+        await vm.ContinueFromAiCommand.ExecuteAsync();
+        vm.SkipGameStep();
+        vm.SkipVoiceStep();
+        vm.SkipControlsStep();
+        Assert.True(vm.IsPersonalizeStage);
+
+        // The delayed Gemini success arrives after the player already skipped AI.
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await pending);
+
+        Assert.False(vm.IsAiStageCompleted);
+        Assert.False(vm.CanPersonalizeSelectedGame);
+        Assert.Equal("AI setup skipped", vm.PersonalizeHeading);
+        Assert.Equal("Connect a coach now or anytime in Settings > AI & Model.", vm.PersonalizeIntro);
+        Assert.DoesNotContain("gemini", vm.LaunchSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Google Gemini", vm.LaunchSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.Equal(string.Empty, vm.SelectedProviderKey);
+        Assert.Null(vm.SelectedModel);
+        Assert.Empty(providerSelections);
+        Assert.Equal(0, clearRequests);
+        Assert.Equal(0, interviewsStarted);
+        Assert.False(fullWizardCompleted);
+        Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+        Assert.False(vm.IsTestingApiKey);
+    }
+
+    [Fact]
+    public async Task Late_gemini_check_after_switching_to_claude_keeps_claude_selected()
+    {
+        var check = new DelayedApiKeyCheck();
+        var secrets = new InMemorySecretStore();
+        var providerSelections = new List<(string Provider, string? Model)>();
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: check.WaitAsync,
+            detectClisAsync: _ => Task.FromResult<IReadOnlyList<DetectedCliProvider>>(
+            [
+                new DetectedCliProvider("claude", "Claude Code (claude)", @"C:\bin\claude.exe", "sonnet"),
+            ]));
+        vm.ProviderSelected += (provider, model) => providerSelections.Add((provider, model));
+
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
+        (string ProviderKey, string ApiKey, CancellationToken Token) call = Assert.Single(check.Calls);
+        Assert.True(call.Token.CanBeCanceled);
+
+        // Switch to the detected Claude provider and complete that connection.
+        vm.OpenDetectPath();
+        Assert.True(call.Token.IsCancellationRequested);
+        await vm.DetectAssistantsAsync();
+        DetectedCliProvider claude = Assert.Single(vm.DetectedProviders);
+        vm.SelectDetectedProvider(claude);
+        Assert.Equal("claude", vm.SelectedProviderKey);
+        Assert.Equal("sonnet", vm.SelectedModel);
+        Assert.True(vm.IsAiStageCompleted);
+        Assert.Equal("Connected to Claude Code (claude)", vm.ConnectedTitle);
+        (string Provider, string? Model) claudeSelection = Assert.Single(providerSelections);
+        Assert.Equal("claude", claudeSelection.Provider);
+        Assert.Equal("sonnet", claudeSelection.Model);
+
+        // Release the stale Gemini success; Claude must remain selected.
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await pending);
+
+        Assert.Equal("claude", vm.SelectedProviderKey);
+        Assert.Equal("sonnet", vm.SelectedModel);
+        Assert.True(vm.IsAiStageCompleted);
+        Assert.Equal("Connected to Claude Code (claude)", vm.ConnectedTitle);
+        Assert.Equal(OnboardingStep.Connected, vm.CurrentStep);
+        Assert.Contains("Claude Code (claude)", vm.LaunchSummaryText, StringComparison.Ordinal);
+        Assert.DoesNotContain("gemini", vm.LaunchSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.Single(providerSelections);
+        Assert.Equal("claude", providerSelections[0].Provider);
+        Assert.False(vm.IsTestingApiKey);
+    }
+
+    [Fact]
+    public async Task Back_and_skip_cancel_pending_cli_detection_and_ignore_late_results()
+    {
+        var firstDetect = new TaskCompletionSource<IReadOnlyList<DetectedCliProvider>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondDetect = new TaskCompletionSource<IReadOnlyList<DetectedCliProvider>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var gates = new Queue<TaskCompletionSource<IReadOnlyList<DetectedCliProvider>>>();
+        gates.Enqueue(firstDetect);
+        gates.Enqueue(secondDetect);
+        var tokens = new List<CancellationToken>();
+        using var vm = new OnboardingViewModel(
+            detectClisAsync: ct =>
+            {
+                tokens.Add(ct);
+                return gates.Dequeue().Task;
+            });
+
+        vm.OpenDetectPath();
+        Task firstTask = vm.DetectAssistantsAsync();
+        Assert.True(vm.IsDetectingClis);
+        Assert.Single(tokens);
+        Assert.True(tokens[0].CanBeCanceled);
+
+        vm.BackToChoiceCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+        Assert.True(tokens[0].IsCancellationRequested);
+        Assert.False(vm.IsDetectingClis);
+
+        firstDetect.SetResult([new DetectedCliProvider("claude", "Claude Code (claude)", @"C:\bin\claude.exe", "sonnet")]);
+        await firstTask;
+        Assert.Empty(vm.DetectedProviders);
+        Assert.False(vm.HasSearchedClis);
+        Assert.False(vm.ShowNoClisFoundState);
+
+        vm.OpenDetectPath();
+        Task secondTask = vm.DetectAssistantsAsync();
+        Assert.Equal(2, tokens.Count);
+        Assert.True(vm.IsDetectingClis);
+        vm.SkipWizard();
+        Assert.True(tokens[1].IsCancellationRequested);
+        Assert.False(vm.IsDetectingClis);
+        secondDetect.SetResult([new DetectedCliProvider("agy", "Antigravity (agy)", @"C:\bin\agy.exe", "gemini-4-neon-low")]);
+        await secondTask;
+        Assert.Empty(vm.DetectedProviders);
+        Assert.False(vm.HasSearchedClis);
+    }
+
+    [Fact]
+    public async Task Switching_selected_api_provider_cancels_in_flight_check_and_discards_stale_result()
+    {
+        var check = new DelayedApiKeyCheck();
+        var secrets = new InMemorySecretStore();
+        var providerSelections = new List<string>();
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: check.WaitAsync);
+        vm.ProviderSelected += (provider, _) => providerSelections.Add(provider);
+
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
+        (string ProviderKey, string ApiKey, CancellationToken Token) call = Assert.Single(check.Calls);
+        Assert.Equal("gemini", call.ProviderKey);
+
+        vm.SelectedApiProvider = vm.ApiKeyProviders.First(p => p.Key == "openrouter");
+        Assert.True(call.Token.IsCancellationRequested);
+        Assert.False(vm.IsTestingApiKey);
+        Assert.Equal("openrouter", vm.SelectedApiProvider.Key);
+
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await pending);
+
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.Equal(string.Empty, vm.SelectedProviderKey);
+        Assert.Null(vm.SelectedModel);
+        Assert.Empty(providerSelections);
+        Assert.Equal("openrouter", vm.SelectedApiProvider.Key);
+        Assert.Equal(OnboardingStep.ApiKey, vm.CurrentStep);
+        Assert.False(vm.IsAiStageCompleted);
+        Assert.False(vm.IsTestingApiKey);
+    }
+
+    [Fact]
+    public async Task Starting_a_newer_api_key_check_supersedes_the_previous_check()
+    {
+        var check = new DelayedApiKeyCheck();
+        var secrets = new InMemorySecretStore();
+        var providerSelections = new List<(string Provider, string? Model)>();
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: check.WaitAsync);
+        vm.ProviderSelected += (provider, model) => providerSelections.Add((provider, model));
+
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> older = vm.TestAndConnectApiKeyAsync("AIzaSyOlderGeminiKey1234567890");
+        Task<bool> newer = vm.TestAndConnectApiKeyAsync("AIzaSyNewerGeminiKey1234567890");
+        Assert.Equal(2, check.Calls.Count);
+        CancellationToken olderToken = check.Calls[0].Token;
+        CancellationToken newerToken = check.Calls[1].Token;
+        Assert.True(olderToken.IsCancellationRequested);
+        Assert.False(newerToken.IsCancellationRequested);
+        Assert.True(vm.IsTestingApiKey);
+
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await older);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.Empty(providerSelections);
+        Assert.Equal(string.Empty, vm.SelectedProviderKey);
+        Assert.True(vm.IsTestingApiKey);
+        Assert.Contains("Checking your key", vm.ApiKeyStatusMessage, StringComparison.Ordinal);
+
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-pro"]));
+        Assert.True(await newer);
+        Assert.Equal("AIzaSyNewerGeminiKey1234567890", secrets.GetSecret(SecretKeys.GeminiApiKey));
+        Assert.Equal("gemini", vm.SelectedProviderKey);
+        Assert.Equal("gemini-2.5-pro", vm.SelectedModel);
+        Assert.False(vm.IsTestingApiKey);
+        (string Provider, string? Model) selection = Assert.Single(providerSelections);
+        Assert.Equal("gemini", selection.Provider);
+        Assert.Equal("gemini-2.5-pro", selection.Model);
+    }
+
+    [Fact]
+    public async Task Selecting_detected_provider_cancels_in_flight_api_key_check()
+    {
+        var check = new DelayedApiKeyCheck();
+        var secrets = new InMemorySecretStore();
+        var providerSelections = new List<string>();
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: check.WaitAsync);
+        vm.ProviderSelected += (provider, _) => providerSelections.Add(provider);
+
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
+        CancellationToken token = Assert.Single(check.Calls).Token;
+
+        vm.SelectDetectedProvider(new DetectedCliProvider(
+            "claude", "Claude Code (claude)", @"C:\bin\claude.exe", "sonnet"));
+        Assert.True(token.IsCancellationRequested);
+        Assert.Equal("claude", vm.SelectedProviderKey);
+        Assert.Equal("sonnet", vm.SelectedModel);
+        Assert.Equal(new[] { "claude" }, providerSelections);
+
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await pending);
+        Assert.Equal("claude", vm.SelectedProviderKey);
+        Assert.Equal("sonnet", vm.SelectedModel);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.Equal(new[] { "claude" }, providerSelections);
+    }
+
+    [Fact]
+    public async Task Skip_ai_and_stage_exit_cancel_in_flight_checks()
+    {
+        var check = new DelayedApiKeyCheck();
+        var secrets = new InMemorySecretStore();
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: check.WaitAsync);
+
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> skipPending = vm.TestAndConnectApiKeyAsync("AIzaSyFirstGeminiKey1234567890");
+        CancellationToken skipToken = Assert.Single(check.Calls).Token;
+        Assert.False(skipToken.IsCancellationRequested);
+
+        // The skip-AI command ("Set up game & voice first") cancels the in-flight check.
+        await vm.ContinueFromAiCommand.ExecuteAsync();
+        Assert.True(vm.IsGameStage);
+        Assert.True(skipToken.IsCancellationRequested);
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await skipPending);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.False(vm.IsAiStageCompleted);
+
+        // Returning to AI and leaving through stepper stage navigation also cancels.
+        vm.BackStage();
+        Assert.True(vm.IsAiStage);
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> stagePending = vm.TestAndConnectApiKeyAsync("AIzaSySecondGeminiKey1234567890");
+        Assert.Equal(2, check.Calls.Count);
+        CancellationToken stageToken = check.Calls[1].Token;
+        Assert.False(stageToken.IsCancellationRequested);
+
+        vm.GoToStage(OnboardingWizardStage.Game);
+        Assert.True(vm.IsGameStage);
+        Assert.True(stageToken.IsCancellationRequested);
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await stagePending);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.False(vm.IsAiStageCompleted);
+    }
+
+    [Fact]
+    public async Task Dispose_cancels_pending_checks_and_ignores_late_completion()
+    {
+        var check = new DelayedApiKeyCheck();
+        var secrets = new InMemorySecretStore();
+        var providerSelections = new List<string>();
+        var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: check.WaitAsync);
+        vm.ProviderSelected += (provider, _) => providerSelections.Add(provider);
+
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDisposedGeminiKey1234567890");
+        CancellationToken token = Assert.Single(check.Calls).Token;
+        Assert.False(token.IsCancellationRequested);
+
+        vm.Dispose();
+        Assert.True(token.IsCancellationRequested);
+        Assert.False(vm.IsTestingApiKey);
+
+        check.CompleteNext(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+        Assert.False(await pending);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.Empty(providerSelections);
+        Assert.Equal(string.Empty, vm.SelectedProviderKey);
+
+        // Disposing while CLI detection is pending is equally safe.
+        var detectGate = new TaskCompletionSource<IReadOnlyList<DetectedCliProvider>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken detectToken = default;
+        var detectVm = new OnboardingViewModel(
+            detectClisAsync: ct =>
+            {
+                detectToken = ct;
+                return detectGate.Task;
+            });
+        detectVm.OpenDetectPath();
+        Task detectTask = detectVm.DetectAssistantsAsync();
+        Assert.True(detectVm.IsDetectingClis);
+        Assert.True(detectToken.CanBeCanceled);
+
+        detectVm.Dispose();
+        Assert.True(detectToken.IsCancellationRequested);
+        Assert.False(detectVm.IsDetectingClis);
+        detectGate.SetResult([new DetectedCliProvider("claude", "Claude Code (claude)", @"C:\bin\claude.exe", "sonnet")]);
+        await detectTask;
+        Assert.Empty(detectVm.DetectedProviders);
+        Assert.False(detectVm.HasSearchedClis);
+    }
+
+    [Fact]
+    public async Task Delayed_verifier_can_access_token_wait_handle_after_stage_exit_invalidation()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secrets = new InMemorySecretStore();
+        CancellationToken observedToken = default;
+        bool accessedWaitHandle = false;
+        Exception? consumerError = null;
+        using var vm = new OnboardingViewModel(
+            secretStore: secrets,
+            testApiKeyAsync: async (_, _, ct) =>
+            {
+                observedToken = ct;
+                await gate.Task.ConfigureAwait(false);
+                try
+                {
+                    _ = ct.WaitHandle;
+                    accessedWaitHandle = true;
+                }
+                catch (Exception ex)
+                {
+                    consumerError = ex;
+                    throw;
+                }
+
+                return new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]);
+            });
+
+        await vm.ContinueFromAiCommand.ExecuteAsync();
+        Assert.True(vm.IsGameStage);
+        vm.BackStage();
+        Assert.True(vm.IsAiStage);
+        vm.OpenApiKeyPath("gemini");
+        Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
+        Assert.True(observedToken.CanBeCanceled);
+        Assert.False(observedToken.IsCancellationRequested);
+
+        // Invalidate while the verifier is still running, before it touches WaitHandle.
+        vm.GoToStage(OnboardingWizardStage.Game);
+        Assert.True(observedToken.IsCancellationRequested);
+        Assert.False(vm.IsTestingApiKey);
+
+        gate.SetResult();
+        Assert.False(await pending);
+
+        Assert.True(accessedWaitHandle);
+        Assert.Null(consumerError);
+        Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+        Assert.Equal(string.Empty, vm.SelectedProviderKey);
+        Assert.False(vm.IsAiStageCompleted);
+        Assert.Equal(string.Empty, vm.ApiKeyStatusMessage);
+    }
+
+    [Fact]
+    public async Task Detect_assistants_surfaces_unexpected_operation_canceled_with_live_token()
+    {
+        using var vm = new OnboardingViewModel(
+            detectClisAsync: _ => Task.FromException<IReadOnlyList<DetectedCliProvider>>(
+                new OperationCanceledException("Detect timed out.")));
+        vm.OpenDetectPath();
+        await vm.DetectAssistantsAsync();
+
+        Assert.True(vm.HasDetectError);
+        Assert.True(vm.HasSearchedClis);
+        Assert.Contains("Detect timed out.", vm.DetectErrorMessage, StringComparison.Ordinal);
+        Assert.False(vm.IsDetectingClis);
+        Assert.False(vm.ShowNoClisFoundState);
+    }
+
+    [Fact]
+    public async Task Detect_assistants_swallows_cancelled_operation_via_token_without_error()
+    {
+        using var vm = new OnboardingViewModel(
+            detectClisAsync: async ct =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return Array.Empty<DetectedCliProvider>();
+            });
+        vm.OpenDetectPath();
+        Task detectTask = vm.DetectAssistantsAsync();
+        Assert.True(vm.IsDetectingClis);
+
+        vm.BackToChoiceCommand.Execute(null);
+        await detectTask;
+
+        Assert.False(vm.IsDetectingClis);
+        Assert.False(vm.HasDetectError);
+        Assert.False(vm.HasSearchedClis);
+    }
+
     // ----- UiWindowState persistence -----
 
     [Fact]
@@ -727,9 +1264,12 @@ public sealed class OnboardingStepsViewModelTests
         Assert.Equal(["kokoro", "pocket_tts", "supertonic"], vm.TtsEngines.Select(row => row.Id));
         Assert.Equal(["Kokoro-82M", "Kyutai Pocket TTS", "Supertonic 3"], vm.TtsEngines.Select(row => row.DisplayName));
 
-        for (int index = 0; index < TtsEngineCatalog.Engines.Count; index++)
+        TtsEngineDescriptor[] onboardingDescriptors = TtsEngineCatalog.Engines
+            .Where(static d => !TtsEngineCatalog.IsZonos(d.Key))
+            .ToArray();
+        for (int index = 0; index < onboardingDescriptors.Length; index++)
         {
-            TtsEngineDescriptor descriptor = TtsEngineCatalog.Engines[index];
+            TtsEngineDescriptor descriptor = onboardingDescriptors[index];
             OnboardingTtsEngineOptionViewModel row = vm.TtsEngines[index];
             Assert.Equal(descriptor.SystemUsage.Summary, row.Subtitle);
         }
@@ -1900,6 +2440,30 @@ public sealed class OnboardingStepsViewModelTests
         }
 
         Assert.True(condition(), "Timed out waiting for condition.");
+    }
+
+    private sealed class DelayedApiKeyCheck
+    {
+        private readonly Queue<TaskCompletionSource<OnboardingApiKeyTestResult>> _gates = new();
+
+        public List<(string ProviderKey, string ApiKey, CancellationToken Token)> Calls { get; } = [];
+
+        public Task<OnboardingApiKeyTestResult> WaitAsync(
+            string providerKey,
+            string apiKey,
+            CancellationToken ct)
+        {
+            var gate = new TaskCompletionSource<OnboardingApiKeyTestResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            Calls.Add((providerKey, apiKey, ct));
+            _gates.Enqueue(gate);
+            return gate.Task;
+        }
+
+        public void CompleteNext(OnboardingApiKeyTestResult result)
+        {
+            _gates.Dequeue().SetResult(result);
+        }
     }
 
     private sealed class FakeAudioDeviceService : IAudioDeviceService

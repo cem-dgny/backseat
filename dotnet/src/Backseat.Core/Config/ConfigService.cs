@@ -63,17 +63,25 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         "memory.history_limit",
         "poe2.auto_stage_copied_items",
         "poe2.pob2_build_path",
+        "poe2.trade_league",
+        "poe2.wiki_lookup_enabled",
+        "poe2.wiki_cache_icons",
+        "poe2.require_poe2_item_on_f10",
         "screen.max_width",
         "screen.format",
         "screen.quality",
         "screen.capture_active_monitor",
         "tts.engine",
         "tts.speed",
+        "tts.volume",
         "tts.voice",
         "tts.pocket_voice",
         "tts.supertonic_voice",
         "tts.supertonic_lang",
         "tts.supertonic_steps",
+        "tts.zonos_voice",
+        "tts.zonos_use_gpu",
+        "tts.zonos_idle_unload_minutes",
         "hotkeys.ptt_vision",
         "hotkeys.ptt_clipboard",
         "hotkeys.ptt_voice_only",
@@ -222,7 +230,11 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 SupertonicVoice = cfg.Tts.SupertonicVoice,
                 SupertonicLanguage = cfg.Tts.SupertonicLanguage,
                 SupertonicSteps = cfg.Tts.SupertonicSteps,
+                ZonosVoice = cfg.Tts.ZonosVoice,
+                ZonosUseGpu = cfg.Tts.ZonosUseGpu,
+                ZonosIdleUnloadMinutes = cfg.Tts.ZonosIdleUnloadMinutes,
                 Speed = cfg.Tts.Speed,
+                Volume = cfg.Tts.Volume,
                 Device = cfg.Tts.Device,
             },
             Llm = new LlmConfigView
@@ -257,6 +269,10 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 ClientLogPath = cfg.Poe2.ClientLogPath,
                 AutoStageCopiedItems = cfg.Poe2.AutoStageCopiedItems,
                 Pob2BuildPath = cfg.Poe2.Pob2BuildPath,
+                TradeLeague = cfg.Poe2.TradeLeague,
+                WikiLookupEnabled = cfg.Poe2.WikiLookupEnabled,
+                WikiCacheIcons = cfg.Poe2.WikiCacheIcons,
+                RequirePoe2ItemOnF10 = cfg.Poe2.RequirePoe2ItemOnF10,
             },
             Ui = new UiConfigView
             {
@@ -899,6 +915,11 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             AddIfNotNull(section, "client_log_path", p.ClientLogPath, static (key, value) => ConfigValidator.RequirePatchString("poe2", key, value));
             AddIfNotNull(section, "auto_stage_copied_items", p.AutoStageCopiedItems, static (key, value) => ConfigValidator.RequirePatchBool("poe2", key, value));
             AddIfNotNull(section, "pob2_build_path", p.Pob2BuildPath, static (key, value) => ConfigValidator.RequirePatchString("poe2", key, value));
+            AddIfNotNull(section, "trade_league", p.TradeLeague, static (key, value) =>
+                ConfigValidator.ValidatePoe2TradeLeagueValue(ConfigValidator.RequirePatchString("poe2", key, value)));
+            AddIfNotNull(section, "wiki_lookup_enabled", p.WikiLookupEnabled, static (key, value) => ConfigValidator.RequirePatchBool("poe2", key, value));
+            AddIfNotNull(section, "wiki_cache_icons", p.WikiCacheIcons, static (key, value) => ConfigValidator.RequirePatchBool("poe2", key, value));
+            AddIfNotNull(section, "require_poe2_item_on_f10", p.RequirePoe2ItemOnF10, static (key, value) => ConfigValidator.RequirePatchBool("poe2", key, value));
             AddSectionIfNotEmpty(sections, section);
         }
 
@@ -986,6 +1007,12 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 ConfigValidator.ValidateTtsSupertonicLanguageValue(ConfigValidator.RequirePatchString("tts", key, value)));
             AddIfNotNull(section, "supertonic_steps", p.SupertonicSteps, static (key, value) =>
                 ConfigValidator.ValidateTtsSupertonicStepsValue(ConfigValidator.RequirePatchInt("tts", key, value)));
+            AddIfNotNull(section, "zonos_voice", p.ZonosVoice, static (key, value) =>
+                ConfigValidator.ValidateTtsZonosVoiceValue(ConfigValidator.RequirePatchString("tts", key, value)));
+            AddIfNotNull(section, "zonos_use_gpu", p.ZonosUseGpu, static (key, value) =>
+                ConfigValidator.RequirePatchBool("tts", key, value));
+            AddIfNotNull(section, "zonos_idle_unload_minutes", p.ZonosIdleUnloadMinutes, static (key, value) =>
+                ConfigValidator.ValidateTtsZonosIdleUnloadMinutesValue(ConfigValidator.RequirePatchInt("tts", key, value)));
             AddIfNotNull(section, "device", p.Device, static (key, value) => ConfigValidator.ValidateDevicePatch("tts", key, value));
             AddIfNotNull(section, "speed", p.Speed, static (key, value) =>
             {
@@ -994,6 +1021,17 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 {
                     throw new ConfigValidationException(
                         $"tts.speed must be between 0.5 and 2.0, got {ConfigValidator.FormatDoubleForMessage(number)}");
+                }
+
+                return number;
+            });
+            AddIfNotNull(section, "volume", p.Volume, static (key, value) =>
+            {
+                double number = ConfigValidator.RequirePatchFloat("tts", key, value);
+                if (number < 0.0 || number > 2.0)
+                {
+                    throw new ConfigValidationException(
+                        $"tts.volume must be between 0.0 and 2.0, got {ConfigValidator.FormatDoubleForMessage(number)}");
                 }
 
                 return number;
@@ -1118,7 +1156,8 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         List<PatchSection> sections,
         string effectiveTtsEngine)
     {
-        bool cpuOnlyTtsActive = TtsEngineCatalog.IsCpuOnly(effectiveTtsEngine);
+        bool ignoreKokoroTtsDevice = TtsEngineCatalog.IsCpuOnly(effectiveTtsEngine)
+            || TtsEngineCatalog.IsZonos(effectiveTtsEngine);
         var replaced = new HashSet<string>(StringComparer.Ordinal);
         foreach (PatchSection section in sections)
         {
@@ -1133,7 +1172,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         foreach (string key in RestartCanonicalOrder)
         {
             canonical.Add(key);
-            bool skipInactiveTtsDevice = cpuOnlyTtsActive
+            bool skipInactiveTtsDevice = ignoreKokoroTtsDevice
                 && string.Equals(key, "tts.device", StringComparison.Ordinal);
             if (replaced.Contains(key) && !HotReloadableKeys.Contains(key) && !skipInactiveTtsDevice)
             {
@@ -1486,6 +1525,18 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                     case "pob2_build_path":
                         cfg.Poe2.Pob2BuildPath = (string)value!;
                         break;
+                    case "trade_league":
+                        cfg.Poe2.TradeLeague = (string)value!;
+                        break;
+                    case "wiki_lookup_enabled":
+                        cfg.Poe2.WikiLookupEnabled = (bool)value!;
+                        break;
+                    case "wiki_cache_icons":
+                        cfg.Poe2.WikiCacheIcons = (bool)value!;
+                        break;
+                    case "require_poe2_item_on_f10":
+                        cfg.Poe2.RequirePoe2ItemOnF10 = (bool)value!;
+                        break;
                     default:
                         throw new ConfigValidationException($"Unsupported config key: poe2.{key}");
                 }
@@ -1543,11 +1594,23 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                     case "supertonic_steps":
                         cfg.Tts.SupertonicSteps = (int)value!;
                         break;
+                    case "zonos_voice":
+                        cfg.Tts.ZonosVoice = (string)value!;
+                        break;
+                    case "zonos_use_gpu":
+                        cfg.Tts.ZonosUseGpu = (bool)value!;
+                        break;
+                    case "zonos_idle_unload_minutes":
+                        cfg.Tts.ZonosIdleUnloadMinutes = (int)value!;
+                        break;
                     case "device":
                         cfg.Tts.Device = (string)value!;
                         break;
                     case "speed":
                         cfg.Tts.Speed = (double)value!;
+                        break;
+                    case "volume":
+                        cfg.Tts.Volume = (double)value!;
                         break;
                     default:
                         throw new ConfigValidationException($"Unsupported config key: tts.{key}");

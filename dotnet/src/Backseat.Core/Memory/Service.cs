@@ -20,6 +20,8 @@ public sealed class MemoryService : IMemoryService
 {
     private const int MaxSessionBindings = 16;
 
+    private static readonly MemoryDefenseFilter DefenseFilter = MemoryDefenseFilter.Shared;
+
     private static readonly UTF8Encoding StrictUtf8 =
         new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -187,9 +189,252 @@ public sealed class MemoryService : IMemoryService
         string query,
         int limit = 20)
     {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            throw Normalization.ValidationError("query", "must not be empty");
+        }
+
+        if (limit < 1)
+        {
+            throw Normalization.ValidationError("limit", "must be at least 1");
+        }
+
+        int clampedLimit = Math.Min(limit, MemoryGuardrails.MaxSearchLimit);
         lock (_lock)
         {
-            return GetProfileState(profileKey).MemoryStore.Search(query, limit);
+            if (_closed)
+            {
+                return [];
+            }
+
+            ProfileState pstate = GetProfileState(profileKey);
+            var filter = new MemorySearchFilter(
+                Scope: MemorySearchScope.All,
+                MaxResults: clampedLimit);
+            if (pstate.MemorySearchIndex.TrySearch(query, filter, out IReadOnlyList<MemorySearchHit> hits))
+            {
+                return hits;
+            }
+
+            return LinearFallbackSearch(pstate.MemoryStore, query, filter);
+        }
+    }
+
+    public IReadOnlyList<MemorySearchHit> Search(
+        string profileKey,
+        string query,
+        int maxResults = 20) =>
+        SearchMemory(profileKey, query, maxResults);
+
+    public IReadOnlyList<MemorySearchHit> Search(
+        string profileKey,
+        string query,
+        MemorySearchFilter filter)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return [];
+        }
+
+        filter ??= new MemorySearchFilter();
+        int maxResults = Math.Clamp(filter.MaxResults, 1, MemoryGuardrails.MaxSearchLimit);
+        filter = filter with { MaxResults = maxResults };
+        if (filter.FromDate is not null
+            && filter.ToDate is not null
+            && filter.FromDate.Value > filter.ToDate.Value)
+        {
+            return [];
+        }
+
+        lock (_lock)
+        {
+            if (_closed)
+            {
+                return [];
+            }
+
+            ProfileState pstate = GetProfileState(profileKey);
+            if (pstate.MemorySearchIndex.TrySearch(query, filter, out IReadOnlyList<MemorySearchHit> hits))
+            {
+                return hits;
+            }
+
+            return LinearFallbackSearch(pstate.MemoryStore, query, filter);
+        }
+    }
+
+    private static IReadOnlyList<MemorySearchHit> LinearFallbackSearch(
+        MemoryFileStore store,
+        string query,
+        MemorySearchFilter filter)
+    {
+        IReadOnlyList<MemorySearchHit> raw = store.Search(query, MemoryGuardrails.MaxSearchLimit);
+        var filtered = new List<MemorySearchHit>();
+        foreach (MemorySearchHit hit in raw)
+        {
+            bool isJournal = hit.RelativePath.StartsWith("journal/", StringComparison.OrdinalIgnoreCase);
+            bool isMemory = string.Equals(hit.RelativePath, "MEMORY.md", StringComparison.OrdinalIgnoreCase);
+            if (filter.Scope == MemorySearchScope.JournalsOnly && !isJournal)
+            {
+                continue;
+            }
+
+            if (filter.Scope == MemorySearchScope.NotesOnly && isJournal)
+            {
+                continue;
+            }
+
+            DateOnly? entryDate = ResolveFallbackHitDate(hit, isJournal);
+            if (filter.FromDate is not null
+                && (entryDate is null || entryDate.Value < filter.FromDate.Value))
+            {
+                continue;
+            }
+
+            if (filter.ToDate is not null
+                && (entryDate is null || entryDate.Value > filter.ToDate.Value))
+            {
+                continue;
+            }
+
+            string sourceLabel;
+            if (isMemory)
+            {
+                sourceLabel = "Saved Notes";
+            }
+            else if (isJournal)
+            {
+                if (entryDate is not null)
+                {
+                    sourceLabel = entryDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " Journal";
+                }
+                else
+                {
+                    string month = Path.GetFileNameWithoutExtension(hit.RelativePath);
+                    sourceLabel = month.Length > 0 ? month + " Journal" : "Journal";
+                }
+            }
+            else
+            {
+                string slug = Path.GetFileNameWithoutExtension(hit.RelativePath);
+                string title = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(
+                    slug.Replace('-', ' ').Replace('_', ' '));
+                sourceLabel = title.Length > 0 ? "Topic: " + title : "Topic";
+            }
+
+            filtered.Add(new MemorySearchHit
+            {
+                RelativePath = hit.RelativePath,
+                LineNumber = hit.LineNumber,
+                Snippet = hit.Snippet,
+                SourceLabel = sourceLabel,
+                EntryDate = entryDate,
+                Score = hit.Score,
+            });
+            if (filtered.Count >= filter.MaxResults)
+            {
+                break;
+            }
+        }
+
+        return filtered;
+    }
+
+    private static DateOnly? ResolveFallbackHitDate(MemorySearchHit hit, bool isJournal)
+    {
+        if (hit.EntryDate is not null)
+        {
+            return hit.EntryDate;
+        }
+
+        if (isJournal)
+        {
+            string stem = Path.GetFileNameWithoutExtension(hit.RelativePath);
+            if (DateOnly.TryParseExact(
+                    stem,
+                    "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.None,
+                    out DateOnly fileDate))
+            {
+                return fileDate;
+            }
+        }
+
+        string snippet = hit.Snippet.TrimStart();
+        if (snippet.Length >= 2
+            && (snippet[0] is '-' or '*' or '+')
+            && char.IsWhiteSpace(snippet[1]))
+        {
+            snippet = snippet[2..].TrimStart();
+        }
+
+        string candidate = "";
+        if (snippet.StartsWith("[", StringComparison.Ordinal)
+            && snippet.Length >= 12
+            && snippet[11] == ']')
+        {
+            candidate = snippet.Substring(1, 10);
+        }
+        else if (snippet.Length >= 10)
+        {
+            candidate = snippet[..10];
+        }
+
+        return DateOnly.TryParseExact(
+            candidate,
+            "yyyy-MM-dd",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out DateOnly date)
+            ? date
+            : null;
+    }
+
+    public MemoryRecallResult RecallForPrompt(
+        string profileKey,
+        string userText,
+        string? currentBriefText = null,
+        int maxHits = 3,
+        int maxChars = 700)
+    {
+        if (!_cfg.Memory.Enabled
+            || string.IsNullOrWhiteSpace(userText)
+            || maxHits <= 0
+            || maxChars <= 0)
+        {
+            return new MemoryRecallResult([], "", false);
+        }
+
+        // Filter stopwords and empty chatter before touching SQLite.
+        if (MemoryQuerySanitizer.ExtractRecallTokens(userText).Count == 0)
+        {
+            return new MemoryRecallResult([], "", false);
+        }
+
+        lock (_lock)
+        {
+            if (_closed || !_profiles.TryGetValue(profileKey, out ProfileState? pstate))
+            {
+                return new MemoryRecallResult([], "", false);
+            }
+
+            try
+            {
+                return pstate.MemorySearchIndex.Recall(
+                    userText,
+                    currentBriefText,
+                    maxHits,
+                    maxChars);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Recalled memory lookup failed for profile '{ProfileKey}'; continuing without it",
+                    profileKey);
+                return new MemoryRecallResult([], "", false);
+            }
         }
     }
 
@@ -299,6 +544,204 @@ public sealed class MemoryService : IMemoryService
         return Apply(profileKey, new OpsRequest { Ops = [op] }, origin, sessionId);
     }
 
+    public PlaythroughBriefResult? GetPlaythroughBrief(
+        string profileKey,
+        PlaythroughSnapshot? snapshot = null)
+    {
+        if (!_cfg.Memory.Enabled || ProfilePolicies.IsStateless(profileKey))
+        {
+            return null;
+        }
+
+        lock (_lock)
+        {
+            if (_closed)
+            {
+                return null;
+            }
+
+            ProfileState pstate = GetProfileState(profileKey);
+            DateOnly today = DateOnly.FromDateTime(_utcNow().UtcDateTime);
+            var compiler = new PlaythroughBriefCompiler(DefenseFilter, _utcNow);
+            return compiler.LoadCachedOrCompileDeterministic(
+                pstate.MemoryStore,
+                snapshot,
+                today,
+                PlaythroughBriefCompiler.DefaultMaxChars);
+        }
+    }
+
+    public async Task<PlaythroughBriefResult?> CompilePlaythroughBriefAsync(
+        string profileKey,
+        PlaythroughSnapshot? snapshot = null,
+        IPlaythroughBriefPolisher? polisher = null,
+        CancellationToken ct = default)
+    {
+        if (!_cfg.Memory.Enabled || ProfilePolicies.IsStateless(profileKey))
+        {
+            return null;
+        }
+
+        MemoryFileStore store;
+        DateOnly today;
+        lock (_lock)
+        {
+            if (_closed)
+            {
+                return null;
+            }
+
+            store = GetProfileState(profileKey).MemoryStore;
+            today = DateOnly.FromDateTime(_utcNow().UtcDateTime);
+        }
+
+        var compiler = new PlaythroughBriefCompiler(DefenseFilter, _utcNow);
+        try
+        {
+            return await compiler.CompileCachedAsync(
+                    store,
+                    snapshot,
+                    polisher,
+                    ct,
+                    today,
+                    PlaythroughBriefCompiler.DefaultMaxChars)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Playthrough brief compilation failed for '{Key}'; falling back to deterministic brief",
+                profileKey);
+            lock (_lock)
+            {
+                if (_closed)
+                {
+                    return null;
+                }
+
+                return compiler.CompileDeterministic(store, snapshot, today);
+            }
+        }
+    }
+
+    public MemoryRefinementReport PreviewRefinement(
+        string profileKey,
+        int? maxActiveFacts = null,
+        DateOnly? today = null)
+    {
+        lock (_lock)
+        {
+            if (_closed)
+            {
+                return new MemoryRefinementReport(0, 0, 0, 0, 0, [], Applied: false);
+            }
+
+            ProfileState pstate = GetProfileState(profileKey);
+            var refiner = new ObservationRefiner(
+                _utcNow,
+                maxActiveFacts ?? ObservationRefiner.DefaultMaxActiveFacts);
+            return refiner.Preview(pstate.MemoryStore, maxActiveFacts, today);
+        }
+    }
+
+    public MemoryRefinementReport RefineMemory(
+        string profileKey,
+        int? maxActiveFacts = null,
+        DateOnly? today = null,
+        string? reason = null)
+    {
+        EnsureEnabled();
+        var events = new List<MemoryEvent>();
+        MemoryRefinementReport report;
+        try
+        {
+            lock (_lock)
+            {
+                if (_closed)
+                {
+                    return new MemoryRefinementReport(0, 0, 0, 0, 0, [], Applied: false);
+                }
+
+                MemoryEvent? reconcileEvent = ReconcileLocked(profileKey);
+                if (reconcileEvent is not null)
+                {
+                    events.Add(reconcileEvent);
+                }
+
+                ProfileState pstate = GetProfileState(profileKey);
+                if (pstate.History is null)
+                {
+                    throw new MemoryOpError(
+                        MemoryErrorCodes.IoError,
+                        $"Memory storage is not configured for profile '{profileKey}'");
+                }
+
+                var refiner = new ObservationRefiner(
+                    _utcNow,
+                    maxActiveFacts ?? ObservationRefiner.DefaultMaxActiveFacts);
+                report = refiner.Refine(
+                    pstate.MemoryStore,
+                    pstate.History,
+                    maxActiveFacts,
+                    today,
+                    reason,
+                    MemoryOrigin.Agent.ToWire());
+
+                if (report.Applied)
+                {
+                    int rev = pstate.History.LastRev();
+                    var changes = new List<ChangeSummary>
+                    {
+                        new()
+                        {
+                            Kind = ChangeKind.Memory,
+                            Label = "Refined memory",
+                            Rev = rev,
+                            Origin = MemoryOrigin.Agent,
+                            Undoable = true,
+                        },
+                    };
+                    if (report.ArchivedCount > 0)
+                    {
+                        changes.Add(new ChangeSummary
+                        {
+                            Kind = ChangeKind.MemoryJournal,
+                            Label = "Archived refined memory",
+                            Rev = rev,
+                            Origin = MemoryOrigin.Agent,
+                            Undoable = true,
+                        });
+                    }
+
+                    events.Add(new MemoryEvent
+                    {
+                        ProfileKey = profileKey,
+                        Rev = rev,
+                        Origin = MemoryOrigin.Agent,
+                        Changes = changes,
+                        TurnId = null,
+                        SessionId = null,
+                        FromCurrentSession = false,
+                        Kinds = new HashSet<ChangeKind>(changes.Select(change => change.Kind)),
+                    });
+                }
+            }
+        }
+        catch
+        {
+            FireEvents(events);
+            throw;
+        }
+
+        FireEvents(events);
+        return report;
+    }
+
     public GearLocker? GetGearLocker(string profileKey)
     {
         lock (_lock)
@@ -330,10 +773,16 @@ public sealed class MemoryService : IMemoryService
             return;
         }
 
+        SqliteMemorySearchIndex? removedIndex = null;
         lock (_lock)
         {
-            _profiles.Remove(profileKey);
+            if (_profiles.Remove(profileKey, out ProfileState? removed))
+            {
+                removedIndex = removed.MemorySearchIndex;
+            }
         }
+
+        removedIndex?.Dispose();
     }
 
     public ApplyResult Apply(
@@ -796,7 +1245,7 @@ public sealed class MemoryService : IMemoryService
         {
             ProfileState pstate = GetProfileState(profileKey);
             var parts = new List<string>();
-            string characterBlock = MemoryRender.RenderCharacterMemory(pstate.State);
+            string characterBlock = SanitizePromptPart(MemoryRender.RenderCharacterMemory(pstate.State));
             if (characterBlock.Length > 0)
             {
                 parts.Add(characterBlock);
@@ -809,6 +1258,7 @@ public sealed class MemoryService : IMemoryService
                     now: _utcNow(),
                     maxAgeHours: _cfg.Memory.HandoffMaxAgeHours,
                     liveCharacter: liveCharacter);
+                seed = SanitizePromptPart(seed);
                 if (seed.Length > 0)
                 {
                     parts.Add(seed);
@@ -832,7 +1282,7 @@ public sealed class MemoryService : IMemoryService
                     && kind != ChangeKind.Memory
                     && kind != ChangeKind.MemoryTopic
                     && kind != ChangeKind.MemoryJournal));
-            string selected = MemoryRender.RenderUpdateContext(pstate.State, nonGear, rev);
+            string selected = SanitizePromptPart(MemoryRender.RenderUpdateContext(pstate.State, nonGear, rev));
             string gearLine = "";
             if (kinds.Contains(ChangeKind.Gear) && pstate.Locker is not null)
             {
@@ -847,7 +1297,8 @@ public sealed class MemoryService : IMemoryService
 
                 if (parts.Count > 0)
                 {
-                    gearLine = $"Gear: {string.Join("; ", parts)}";
+                    gearLine = MemoryDefenseFilter.Shared.SanitizeForPromptBlock(
+                        $"Gear: {string.Join("; ", parts)}");
                 }
             }
 
@@ -867,6 +1318,7 @@ public sealed class MemoryService : IMemoryService
                 characterBlock = $"[CHARACTER MEMORY UPDATED rev {rev.ToString(CultureInfo.InvariantCulture)}]\n{gearLine}\n[/CHARACTER MEMORY]";
             }
 
+            characterBlock = SanitizePromptPart(characterBlock);
             var blocks = new List<string>();
             if (characterBlock.Length > 0)
             {
@@ -882,6 +1334,7 @@ public sealed class MemoryService : IMemoryService
                     profileState,
                     new HashSet<ChangeKind> { ChangeKind.PlayerProfile },
                     rev);
+                profileBlock = SanitizePromptPart(profileBlock);
                 if (profileBlock.Length > 0)
                 {
                     blocks.Add(profileBlock);
@@ -891,7 +1344,7 @@ public sealed class MemoryService : IMemoryService
             if (kinds.Contains(ChangeKind.Memory))
             {
                 IReadOnlyList<MemoryFactLine> facts = pstate.MemoryStore.ReadFacts();
-                blocks.Add(MemoryRender.RenderDurableMemoryUpdateContext(facts, rev));
+                blocks.Add(SanitizePromptPart(MemoryRender.RenderDurableMemoryUpdateContext(facts, rev)));
             }
 
             if (kinds.Contains(ChangeKind.MemoryTopic) || kinds.Contains(ChangeKind.MemoryJournal))
@@ -902,6 +1355,225 @@ public sealed class MemoryService : IMemoryService
 
             return string.Join("\n\n", blocks);
         }
+    }
+
+    private static string SanitizePromptPart(string block)
+    {
+        if (string.IsNullOrEmpty(block))
+        {
+            return block;
+        }
+
+        string normalized = block
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n');
+        string[] lines = normalized.Split('\n');
+        int leadingCount = 0;
+        int trailingCount = 0;
+        if (lines.Length < 2 || !TryMatchPromptEnvelope(lines, out leadingCount, out trailingCount))
+        {
+            leadingCount = 0;
+            trailingCount = 0;
+        }
+
+        var envelopeLines = new List<string>(leadingCount + trailingCount);
+        for (int index = 0; index < leadingCount; index++)
+        {
+            envelopeLines.Add(lines[index].Trim());
+        }
+
+        for (int index = lines.Length - trailingCount; index < lines.Length; index++)
+        {
+            envelopeLines.Add(lines[index].Trim());
+        }
+
+        int innerStart = leadingCount;
+        int innerCount = lines.Length - leadingCount - trailingCount;
+        string innerBlock = innerCount > 0
+            ? string.Join("\n", lines, innerStart, innerCount)
+            : "";
+        string sanitizedInner = "";
+        if (!string.IsNullOrWhiteSpace(innerBlock))
+        {
+            int innerCap = Math.Max(MemoryDefenseFilter.MaxBriefChars, innerBlock.Length);
+            sanitizedInner = MemoryDefenseFilter.Shared.SanitizeForPromptBlock(
+                innerBlock,
+                maxChars: innerCap);
+        }
+
+        var result = new List<string>(envelopeLines.Count + 1);
+        for (int index = 0; index < leadingCount; index++)
+        {
+            result.Add(envelopeLines[index]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(sanitizedInner))
+        {
+            result.Add(sanitizedInner);
+        }
+
+        for (int index = leadingCount; index < envelopeLines.Count; index++)
+        {
+            result.Add(envelopeLines[index]);
+        }
+
+        return string.Join("\n", result);
+    }
+
+    private static bool TryMatchPromptEnvelope(
+        string[] lines,
+        out int leadingCount,
+        out int trailingCount)
+    {
+        leadingCount = 0;
+        trailingCount = 0;
+        if (lines.Length < 2)
+        {
+            return false;
+        }
+
+        string first = lines[0].Trim();
+        string last = lines[^1].Trim();
+
+        if (first.StartsWith("[CHARACTER MEMORY rev ", StringComparison.Ordinal)
+            || first.StartsWith("[CHARACTER MEMORY UPDATED rev ", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/CHARACTER MEMORY]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            return true;
+        }
+
+        if (first.StartsWith("[DURABLE MEMORY UPDATED rev ", StringComparison.Ordinal)
+            || first.StartsWith("[DURABLE MEMORY:", StringComparison.Ordinal)
+            || string.Equals(first, "[DURABLE MEMORY]", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/DURABLE MEMORY]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            if (lines.Length >= 4 && string.Equals(lines[1].Trim(), "<<<", StringComparison.Ordinal))
+            {
+                leadingCount = 2;
+            }
+
+            if (lines.Length >= 4 && string.Equals(lines[^2].Trim(), ">>>", StringComparison.Ordinal))
+            {
+                trailingCount = 2;
+            }
+
+            if (leadingCount + trailingCount > lines.Length)
+            {
+                leadingCount = 1;
+                trailingCount = 1;
+            }
+
+            return true;
+        }
+
+        if (first.StartsWith("[SESSION HANDOFF from ", StringComparison.Ordinal)
+            || string.Equals(first, "[SESSION HANDOFF]", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/SESSION HANDOFF]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            return true;
+        }
+
+        if (first.StartsWith("[PLAYER PROFILE UPDATED rev ", StringComparison.Ordinal)
+            || string.Equals(first, "[PLAYER PROFILE]", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/PLAYER PROFILE]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            return true;
+        }
+
+        if (first.StartsWith("[SOUL UPDATED ", StringComparison.Ordinal)
+            || first.StartsWith("[SOUL:", StringComparison.Ordinal)
+            || string.Equals(first, "[SOUL]", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/SOUL]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            return true;
+        }
+
+        if (first.StartsWith("[TRUSTED RESOURCE LINKS UPDATED ", StringComparison.Ordinal)
+            || first.StartsWith("[TRUSTED RESOURCE LINKS:", StringComparison.Ordinal)
+            || string.Equals(first, "[TRUSTED RESOURCE LINKS]", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/TRUSTED RESOURCE LINKS]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            return true;
+        }
+
+        if (first.StartsWith("[INPUT CHANNELS", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/INPUT CHANNELS]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            return true;
+        }
+
+        if (first.StartsWith("[PLAYTHROUGH BRIEF:", StringComparison.Ordinal)
+            || string.Equals(first, "[PLAYTHROUGH BRIEF]", StringComparison.Ordinal))
+        {
+            if (!string.Equals(last, "[/PLAYTHROUGH BRIEF]", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            leadingCount = 1;
+            trailingCount = 1;
+            if (lines.Length >= 4 && string.Equals(lines[1].Trim(), "<<<", StringComparison.Ordinal))
+            {
+                leadingCount = 2;
+            }
+
+            if (lines.Length >= 4 && string.Equals(lines[^2].Trim(), ">>>", StringComparison.Ordinal))
+            {
+                trailingCount = 2;
+            }
+
+            if (leadingCount + trailingCount > lines.Length)
+            {
+                leadingCount = 1;
+                trailingCount = 1;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     public void BeginTurn(TurnContext ctx)
@@ -1000,6 +1672,11 @@ public sealed class MemoryService : IMemoryService
                 _ownerLock.Release();
                 _ownerLock = null;
             }
+
+            foreach (ProfileState pstate in _profiles.Values)
+            {
+                pstate.MemorySearchIndex.Dispose();
+            }
         }
     }
 
@@ -1093,6 +1770,10 @@ public sealed class MemoryService : IMemoryService
             key,
             logger: _logger,
             utcNow: _utcNow);
+        var memorySearchIndex = new SqliteMemorySearchIndex(
+            memoryStore.ProfileDirectory,
+            _utcNow,
+            _logger);
         bool migratedLegacyProfile = MigrateLegacyPlayerProfileLocked(
             memoryStore,
             playerProfileAdapter,
@@ -1141,7 +1822,8 @@ public sealed class MemoryService : IMemoryService
             history,
             state,
             playerProfileAdapter,
-            memoryStore)
+            memoryStore,
+            memorySearchIndex)
         {
             PromptPathError = promptPathError,
         };
@@ -2093,6 +2775,14 @@ public sealed class MemoryService : IMemoryService
                     case "memory.add":
                     {
                         string fact = GetString(op, "fact");
+                        MemoryDefenseResult defense = DefenseFilter.SanitizeFact(fact);
+                        if (!defense.Accepted)
+                        {
+                            throw DefenseRejected(index, "fact", defense);
+                        }
+
+                        fact = defense.SanitizedText;
+                        op["fact"] = fact;
                         string factDate = date ?? todayUtc;
                         string current = GetStagedMemory("memory") ?? "";
                         List<MemoryFactLine> facts = MemoryFileStore.ParseFacts(current).ToList();
@@ -2121,6 +2811,14 @@ public sealed class MemoryService : IMemoryService
                     {
                         string match = GetString(op, "match");
                         string fact = GetString(op, "fact");
+                        MemoryDefenseResult defense = DefenseFilter.SanitizeFact(fact);
+                        if (!defense.Accepted)
+                        {
+                            throw DefenseRejected(index, "fact", defense);
+                        }
+
+                        fact = defense.SanitizedText;
+                        op["fact"] = fact;
                         string factDate = date ?? todayUtc;
                         string current = GetStagedMemory("memory") ?? "";
                         var facts = MemoryFileStore.ParseFacts(current).ToList();
@@ -2151,6 +2849,17 @@ public sealed class MemoryService : IMemoryService
                     {
                         string slug = GetString(op, "slug");
                         string content = GetString(op, "content");
+                        MemoryDefenseResult defense = DefenseFilter.SanitizeText(
+                            content,
+                            maxChars: MemoryGuardrails.MaxTopicBytes,
+                            allowNewlines: true);
+                        if (!defense.Accepted)
+                        {
+                            throw DefenseRejected(index, "content", defense);
+                        }
+
+                        content = defense.SanitizedText;
+                        op["content"] = content;
                         string role = "memory_topic:" + slug;
                         string? existing = GetStagedMemory(role);
                         if (!string.Equals(existing, content, StringComparison.Ordinal))
@@ -2191,6 +2900,14 @@ public sealed class MemoryService : IMemoryService
                     case "memory.journal_add":
                     {
                         string entry = GetString(op, "entry");
+                        MemoryDefenseResult defense = DefenseFilter.SanitizeFact(entry);
+                        if (!defense.Accepted)
+                        {
+                            throw DefenseRejected(index, "entry", defense);
+                        }
+
+                        entry = defense.SanitizedText;
+                        op["entry"] = entry;
                         string entryDate = date ?? todayUtc;
                         string month = entryDate[..7];
                         string role = "memory_journal:" + month;
@@ -3092,6 +3809,15 @@ public sealed class MemoryService : IMemoryService
             or System.Security.SecurityException;
     }
 
+    private static MemoryOpError DefenseRejected(
+        int index,
+        string field,
+        MemoryDefenseResult result) =>
+        new(
+            MemoryErrorCodes.ValidationError,
+            $"ops[{index.ToString(CultureInfo.InvariantCulture)}].{field}: {result.RejectionReason}",
+            hint: "Memory writes must contain plain game notes without prompt-injection text.");
+
     private static int FindUniqueFactIndex(
         List<MemoryFactLine> facts,
         string match,
@@ -3293,7 +4019,8 @@ public sealed class MemoryService : IMemoryService
             HistoryStore? history,
             JsonObject state,
             PlayerProfileAdapter? playerProfileAdapter,
-            MemoryFileStore memoryStore)
+            MemoryFileStore memoryStore,
+            SqliteMemorySearchIndex memorySearchIndex)
         {
             Profile = profile;
             Schema = schema;
@@ -3303,6 +4030,7 @@ public sealed class MemoryService : IMemoryService
             State = state;
             PlayerProfileAdapter = playerProfileAdapter;
             MemoryStore = memoryStore;
+            MemorySearchIndex = memorySearchIndex;
         }
 
         public GameProfile Profile { get; }
@@ -3320,6 +4048,8 @@ public sealed class MemoryService : IMemoryService
         public PlayerProfileAdapter? PlayerProfileAdapter { get; }
 
         public MemoryFileStore MemoryStore { get; }
+
+        public SqliteMemorySearchIndex MemorySearchIndex { get; }
 
         public string? PromptPathError { get; set; }
 

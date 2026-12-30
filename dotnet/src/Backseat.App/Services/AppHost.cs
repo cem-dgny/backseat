@@ -11,12 +11,14 @@ using Backseat.Core.Config;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
 using Backseat.Core.Guides;
+using Backseat.Core.Knowledge;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Orchestration;
 using Backseat.Core.Packs;
 using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Poe2;
+using Backseat.Core.Poe2.Trade;
 using Backseat.Core.Profiles;
 using Backseat.Core.Rpc;
 using Backseat.Core.Security;
@@ -30,6 +32,7 @@ using Backseat.Speech.PocketTts;
 using Backseat.Speech.Supertonic;
 using Backseat.Speech.Vad;
 using Backseat.Speech.Whisper;
+using Backseat.Speech.Zonos;
 using Backseat.Windows.Audio;
 using Backseat.Windows.Capture;
 using Backseat.Windows.Imaging;
@@ -75,13 +78,28 @@ public sealed class AppHostDependencies
 
     public IMemoryService? MemoryService { get; init; }
 
+    public IPlaythroughBriefPolisher? PlaythroughBriefPolisher { get; init; }
+
     public ISpeechToText? SpeechToText { get; init; }
 
     public ITextToSpeech? TextToSpeech { get; init; }
 
+    public Func<
+        AppConfig,
+        IPocketTtsModelManager,
+        ISupertonicModelManager,
+        IZonosModelManager,
+        SwitchableTextToSpeech>? SwitchableTextToSpeechFactory { get; init; }
+
     public IPocketTtsModelManager? PocketTtsModelManager { get; init; }
 
     public ISupertonicModelManager? SupertonicModelManager { get; init; }
+
+    public IZonosModelManager? ZonosModelManager { get; init; }
+
+    public ZonosServerProcessManager? ZonosProcessManager { get; init; }
+
+    public ZonosTextToSpeech? ZonosTextToSpeech { get; init; }
 
     public ILlmBackend? LlmBackend { get; init; }
 
@@ -101,7 +119,13 @@ public sealed class AppHostDependencies
 
     public IPob2BuildDiscovery? Pob2BuildDiscovery { get; init; }
 
+    public IPoe2TradeLinkBuilder? TradeLinkBuilder { get; init; }
+
+    public IGameKnowledgeTool? GameKnowledgeTool { get; init; }
+
     public SoulStoreImpl? SoulStore { get; init; }
+
+    public GameCoachingStore? CoachingStore { get; init; }
 
     public TrustedResourceLinksStore? ResourceLinksStore { get; init; }
 
@@ -217,6 +241,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private readonly bool _ownsLogger;
     private readonly bool _ownsRpcServer;
     private readonly bool _ownsUpdateService;
+    private readonly bool _ownsZonosModelManager;
+    private Action<TtsEngineStateChange>? _ttsStateChangedHandler;
+    private SwitchableTextToSpeech? _switchableTts;
+    private readonly IGameKnowledgeTool? _gameKnowledgeTool;
+    private readonly bool _ownsGameKnowledgeTool;
     private readonly IAppUpdateService _updateService;
     private readonly Exception? _initError;
     private readonly CancellationTokenSource _lifetime = new();
@@ -225,6 +254,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private readonly object _startGate = new();
     private readonly object _shutdownGate = new();
     private readonly object _dismissStateGate = new();
+    private readonly object _ttsEngineStatusGate = new();
+    private int _shutdownStarted;
     private readonly Func<CancellationToken, Task>? _prepareCuda;
     private readonly Func<CancellationToken, IProgress<double>?, Task>? _prepareCudaWithProgress;
     private readonly HttpMessageHandler? _httpMessageHandler;
@@ -239,7 +270,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     private int _hotkeyChannelCompleted;
     private Task? _startTask;
     private Task? _shutdownTask;
-    private bool _disposed;
+    private int _disposed;
 
     public AppHost(StartupOptions options, AppHostDependencies? dependencies = null)
     {
@@ -302,10 +333,30 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
         Logger.Info("config", $"Config loaded and validated: path={ConfigPath}");
         ProfilesDirectory = ResolveProfilesDirectory(Config, ConfigDirectory);
+        var packPathResolver = new SafePackPathResolver();
+        var packValidator = new GamePackValidator(pathResolver: packPathResolver);
+        GamePackStore = deps.GamePackStore ?? new GamePackStore(
+            RepositoryRoot,
+            new AtomicFileStore(),
+            Logger,
+            packValidator);
+        GamePackImporter = deps.GamePackImporter ?? new GamePackImporter(
+            GamePackStore,
+            packValidator,
+            new SystemClock(),
+            Logger);
+        CoachingStore = deps.CoachingStore
+            ?? deps.SoulStore?.CoachingStore
+            ?? new GameCoachingStore(
+                Path.Combine(ProfilesDirectory, "memory"),
+                new AtomicFileStore(),
+                Logger,
+                focusOptionsProvider: ResolveGameCoachingFocusOptions);
         SoulStore = deps.SoulStore ?? new SoulStoreImpl(
             Path.Combine(ConfigDirectory, SoulStoreImpl.FileName),
             new AtomicFileStore(),
-            Logger);
+            Logger,
+            CoachingStore);
         try
         {
             if (SoulStore.EnsureSeeded())
@@ -320,19 +371,6 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 $"Could not seed {SoulStoreImpl.FileName}; continuing with the in-memory default template",
                 ex);
         }
-
-        var packPathResolver = new SafePackPathResolver();
-        var packValidator = new GamePackValidator(pathResolver: packPathResolver);
-        GamePackStore = deps.GamePackStore ?? new GamePackStore(
-            RepositoryRoot,
-            new AtomicFileStore(),
-            Logger,
-            packValidator);
-        GamePackImporter = deps.GamePackImporter ?? new GamePackImporter(
-            GamePackStore,
-            packValidator,
-            new SystemClock(),
-            Logger);
 
         ResourceLinksStore = deps.ResourceLinksStore ?? new TrustedResourceLinksStore(
             Path.Combine(ProfilesDirectory, "memory"),
@@ -363,11 +401,30 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             }
         }
 
+        if (deps.GameKnowledgeTool is not null)
+        {
+            _gameKnowledgeTool = deps.GameKnowledgeTool;
+            _ownsGameKnowledgeTool = false;
+        }
+        else if (deps.Orchestrator is not null)
+        {
+            _gameKnowledgeTool = null;
+            _ownsGameKnowledgeTool = false;
+        }
+        else
+        {
+            _gameKnowledgeTool = new Poe2WikiKnowledgeTool();
+            _ownsGameKnowledgeTool = true;
+        }
+
+        string? wikiIconCacheRoot = (_gameKnowledgeTool as Poe2WikiKnowledgeTool)?.IconCacheDirectory;
+
         SessionStore = deps.ChatSessionStore ?? new FileChatSessionStore(
             Path.Combine(ProfilesDirectory, ChatSessionPath.SessionsDirectoryName),
             new SystemClock(),
             new AtomicFileStore(),
-            Logger);
+            Logger,
+            wikiIconCacheRoot: wikiIconCacheRoot);
         UiWindowStateLoadResult storedWindowState = WindowStateStore.Load();
         if (!string.IsNullOrWhiteSpace(profileOverride))
         {
@@ -458,7 +515,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         };
         Bus = new UiEventBus(
             initialSnapshot,
-            logger: Logger);
+            logger: Logger,
+            wikiIconCacheRoot: wikiIconCacheRoot);
 
         GamePackRuntime = deps.GamePackRuntimeCoordinator ?? new GamePackRuntimeCoordinator(
             GamePackStore,
@@ -586,7 +644,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 pob2ContextProvider: pob2ContextProvider,
                 soulStore: SoulStore,
                 resourceLinksStore: ResourceLinksStore,
-                packStore: GamePackStore);
+                packStore: GamePackStore,
+                coachingStore: CoachingStore);
         }
 
         CliSessionSetup CreateCliSessionSetup() => new(
@@ -600,7 +659,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             logger: Logger,
             pob2ContextProvider: pob2ContextProvider,
             soulStore: SoulStore,
-            resourceLinksStore: ResourceLinksStore);
+            resourceLinksStore: ResourceLinksStore,
+            coachingStore: CoachingStore);
 
         bool setupErrorSent = false;
         void HandleSetupError(Exception ex)
@@ -672,6 +732,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
         Recorder = deps.Recorder ?? new WasapiRecorder(Config.Audio, Logger);
         Player = deps.Player ?? new WasapiPlayer(Config.Audio, Logger);
+        Player.SetVolume(Config.Tts.Volume);
         SpeechToText = deps.SpeechToText ?? new LazySpeechToText(
             _ => new WhisperSpeechToText(Config, Logger),
             Config.Stt.Model,
@@ -681,6 +742,17 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             ?? new PocketTtsModelStore(logger: Logger);
         SupertonicModelManager = deps.SupertonicModelManager
             ?? new SupertonicModelStore(logger: Logger);
+        if (deps.ZonosModelManager is not null)
+        {
+            ZonosModelManager = deps.ZonosModelManager;
+            _ownsZonosModelManager = false;
+        }
+        else
+        {
+            ZonosModelManager = new ZonosModelStore(logger: Logger);
+            _ownsZonosModelManager = true;
+        }
+
         SwitchableTextToSpeech? switchableTts = null;
         if (deps.TextToSpeech is not null)
         {
@@ -688,14 +760,45 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         }
         else
         {
-            switchableTts = new SwitchableTextToSpeech(
-                Config,
-                kokoroFactory: () => new KokoroTextToSpeech(Config, Logger, autoInstallCudnn: false),
-                pocketFactory: () => new PocketTextToSpeech(Config, PocketTtsModelManager, Logger),
-                logger: Logger,
-                pocketModelManager: PocketTtsModelManager,
-                supertonicFactory: () => new SupertonicTextToSpeech(Config, SupertonicModelManager, Logger),
-                supertonicModelManager: SupertonicModelManager);
+            switchableTts = deps.SwitchableTextToSpeechFactory is not null
+                ? deps.SwitchableTextToSpeechFactory(
+                    Config,
+                    PocketTtsModelManager,
+                    SupertonicModelManager,
+                    ZonosModelManager)
+                : new SwitchableTextToSpeech(
+                    Config,
+                    kokoroFactory: () => new KokoroTextToSpeech(Config, Logger, autoInstallCudnn: false),
+                    pocketFactory: () => new PocketTextToSpeech(Config, PocketTtsModelManager, Logger),
+                    logger: Logger,
+                    pocketModelManager: PocketTtsModelManager,
+                    supertonicFactory: () => new SupertonicTextToSpeech(Config, SupertonicModelManager, Logger),
+                    supertonicModelManager: SupertonicModelManager,
+                    zonosFactory: deps.ZonosTextToSpeech is not null
+                        ? () => deps.ZonosTextToSpeech
+                        : () =>
+                        {
+                            var zonosOptions = new ZonosServerOptions(
+                                modelsDirectory: ZonosModelManager.ModelsDirectory,
+                                serverExecutablePath: ZonosModelManager.ServerExecutablePath,
+                                computeMode: Config.Tts.ZonosUseGpu
+                                    ? ZonosComputeMode.CudaWithCpuFallback
+                                    : ZonosComputeMode.CpuOnly,
+                                idleUnloadTimeout: TimeSpan.FromMinutes(
+                                    TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(Config.Tts.ZonosIdleUnloadMinutes)));
+                            ZonosServerProcessManager processManager = deps.ZonosProcessManager
+                                ?? new ZonosServerProcessManager(zonosOptions, logger: Logger);
+                            return new ZonosTextToSpeech(
+                                zonosOptions,
+                                ZonosModelManager as ZonosModelStore,
+                                processManager,
+                                logger: Logger,
+                                defaultVoice: TtsEngineCatalog.NormalizeZonosVoice(Config.Tts.ZonosVoice),
+                                defaultSpeed: Config.Tts.Speed,
+                                ownsProcessManager: deps.ZonosProcessManager is null);
+                        },
+                    zonosModelManager: ZonosModelManager,
+                    ownsZonosInstance: deps.ZonosTextToSpeech is null);
             TextToSpeech = switchableTts;
         }
 
@@ -749,7 +852,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 pob2BuildService: _pob2BuildService,
                 soulStore: SoulStore,
                 resourceLinksStore: ResourceLinksStore,
-                packRuntime: GamePackRuntime);
+                packRuntime: GamePackRuntime,
+                briefPolisher: deps.PlaythroughBriefPolisher,
+                tradeLinkBuilder: deps.TradeLinkBuilder,
+                gameKnowledgeTool: _gameKnowledgeTool,
+                coachingStore: CoachingStore);
         }
 
         orchestratorRef = Orchestrator;
@@ -787,14 +894,27 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         var configService = new ConfigService(ConfigPath, Config, new AtomicFileStore(), Logger);
         SettingsViewModel? settingsVmRef = null;
         Func<string, CancellationToken, Task>? onTtsEngineChanged = null;
+        Func<bool, int, CancellationToken, Task>? onZonosOptionsChanged = null;
         if (switchableTts is not null)
         {
             SwitchableTextToSpeech engineSwitch = switchableTts;
+            _switchableTts = engineSwitch;
+            _ttsStateChangedHandler = _ =>
+            {
+                RefreshTtsEngineStatus(engineSwitch);
+                ScheduleSettingsTtsStatusRefresh(settingsVmRef);
+            };
+            engineSwitch.StateChanged += _ttsStateChangedHandler;
             onTtsEngineChanged = async (engineKey, ct) =>
             {
                 await engineSwitch.SwitchEngineAsync(engineKey, ct).ConfigureAwait(false);
                 RefreshTtsEngineStatus(engineSwitch);
-                settingsVmRef?.RefreshTtsModelStatuses();
+                ScheduleSettingsTtsStatusRefresh(settingsVmRef);
+            };
+            onZonosOptionsChanged = async (useGpu, idleUnloadMinutes, ct) =>
+            {
+                await engineSwitch.ReconfigureZonosAsync(useGpu, idleUnloadMinutes, ct).ConfigureAwait(false);
+                RefreshTtsEngineStatus(engineSwitch);
             };
         }
 
@@ -809,7 +929,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             onPob2PathChanged: HandlePob2PathChanged,
             onTtsEngineChanged: onTtsEngineChanged,
             onThemeChanged: ApplyThemeLive,
-            controllerHotkeys: ControllerHotkeys);
+            controllerHotkeys: ControllerHotkeys,
+            onZonosOptionsChanged: onZonosOptionsChanged,
+            player: Player);
 
         var guideStore = new GuideStore(
             RepositoryRoot,
@@ -957,6 +1079,33 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 logger: Logger);
         }
 
+        Action<Uri> openTrade2Uri = deps.OpenExternalUri is { } customTradeOpener
+            ? uri =>
+            {
+                if (!Poe2TradeLinkBuilder.IsAllowedTrade2Uri(uri))
+                {
+                    Logger.Warn("trade2", $"Blocked non-allowlisted Trade2 external URL: {uri?.OriginalString}");
+                    return;
+                }
+
+                customTradeOpener(uri);
+            }
+            : OpenTrade2ExternalUri;
+
+        Action<Uri> openWikiUri = deps.OpenExternalUri is { } customWikiOpener
+            ? uri =>
+            {
+                if (!Poe2WikiNetworkGuard.IsAllowedWikiPageUri(uri))
+                {
+                    Logger.Warn("wiki", $"Blocked non-allowlisted PoE2 wiki external URL: {uri?.OriginalString}");
+                    _toasts.ShowError("Blocked invalid poe2wiki.net link.");
+                    return;
+                }
+
+                customWikiOpener(uri);
+            }
+            : OpenWikiExternalUri;
+
         var liveVm = new LiveViewModel(
             Dispatcher,
             _toasts,
@@ -983,7 +1132,10 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             onFirstRunHintsDismissed: DismissFirstRunHints,
             soulStore: SoulStore,
             packStore: GamePackStore,
-            packRuntime: GamePackRuntime);
+            packRuntime: GamePackRuntime,
+            openExternalUri: openTrade2Uri,
+            openWikiExternalUri: openWikiUri,
+            wikiIconCacheRoot: wikiIconCacheRoot);
         var guidesVm = new GuidesViewModel(
             Dispatcher,
             _toasts,
@@ -1029,6 +1181,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             soulStore: SoulStore,
             pocketTtsModelManager: PocketTtsModelManager,
             supertonicModelManager: SupertonicModelManager,
+            zonosModelManager: ZonosModelManager,
             resourceLinksStore: ResourceLinksStore,
             controllerHotkeys: ControllerHotkeys,
             codexRuntime: CodexRuntime,
@@ -1201,7 +1354,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 Memory,
                 Config.Memory,
                 SoulStore,
-                ResourceLinksStore);
+                ResourceLinksStore,
+                coachingStore: CoachingStore);
         }
 
         return new GeminiApiBackend(
@@ -1212,7 +1366,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             Memory,
             Config.Memory,
             SoulStore,
-            ResourceLinksStore);
+            ResourceLinksStore,
+            coachingStore: CoachingStore);
     }
 
     private async Task<HttpConnectionTestResult> TestHttpApiConnectionAsync(
@@ -1943,6 +2098,86 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             && string.IsNullOrWhiteSpace(cfg.SnapVision);
     }
 
+    private void OpenWikiExternalUri(Uri uri)
+    {
+        _ = TryLaunchWikiExternalUri(
+            uri,
+            static startInfo => System.Diagnostics.Process.Start(startInfo),
+            message => _toasts.ShowError(message),
+            message => Logger.Warn("wiki", message));
+    }
+
+    internal static bool TryLaunchWikiExternalUri(
+        Uri? uri,
+        Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process?> processStarter,
+        Action<string>? onError = null,
+        Action<string>? onWarn = null)
+    {
+        ArgumentNullException.ThrowIfNull(processStarter);
+        if (uri is null || !Poe2WikiNetworkGuard.IsAllowedWikiPageUri(uri))
+        {
+            onWarn?.Invoke($"Blocked non-allowlisted PoE2 wiki external URL: {uri?.OriginalString}");
+            onError?.Invoke("Blocked invalid poe2wiki.net link.");
+            return false;
+        }
+
+        try
+        {
+            using System.Diagnostics.Process? process = processStarter(
+                new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri)
+                {
+                    UseShellExecute = true,
+                });
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            onWarn?.Invoke($"Could not open PoE2 wiki external URL: {ex.Message}");
+            onError?.Invoke("Could not open poe2wiki.net in your browser.");
+            return false;
+        }
+    }
+
+    private void OpenTrade2ExternalUri(Uri uri)
+    {
+        _ = TryLaunchTrade2ExternalUri(
+            uri,
+            static startInfo => System.Diagnostics.Process.Start(startInfo),
+            message => _toasts.ShowError(message),
+            message => Logger.Warn("trade2", message));
+    }
+
+    internal static bool TryLaunchTrade2ExternalUri(
+        Uri? uri,
+        Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process?> processStarter,
+        Action<string>? onError = null,
+        Action<string>? onWarn = null)
+    {
+        ArgumentNullException.ThrowIfNull(processStarter);
+        if (uri is null || !Poe2TradeLinkBuilder.IsAllowedTrade2Uri(uri))
+        {
+            onWarn?.Invoke($"Blocked non-allowlisted Trade2 external URL: {uri?.OriginalString}");
+            onError?.Invoke("Blocked invalid Trade2 search link.");
+            return false;
+        }
+
+        try
+        {
+            using System.Diagnostics.Process? process = processStarter(
+                new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri)
+                {
+                    UseShellExecute = true,
+                });
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            onWarn?.Invoke($"Could not open Trade2 external URL: {ex.Message}");
+            onError?.Invoke("Could not open Trade2 search in your browser.");
+            return false;
+        }
+    }
+
     private void OpenOnboardingExternalUrl(string url)
     {
         if (string.IsNullOrWhiteSpace(url)
@@ -2031,6 +2266,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     public ISupertonicModelManager SupertonicModelManager { get; }
 
+    public IZonosModelManager ZonosModelManager { get; }
+
     public ILlmBackend LlmBackend { get; }
 
     public IAudioRecorder Recorder { get; }
@@ -2046,6 +2283,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     public IPob2BuildService Pob2BuildService => _pob2BuildService;
 
     public SoulStoreImpl SoulStore { get; }
+
+    public GameCoachingStore CoachingStore { get; }
 
     public TrustedResourceLinksStore ResourceLinksStore { get; }
 
@@ -2091,7 +2330,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     public string SessionWorkdir { get; }
 
-    public bool IsShutdown { get; private set; }
+    public bool IsShutdown => Volatile.Read(ref _shutdownStarted) != 0;
 
     public Task StartAsync(CancellationToken ct = default)
     {
@@ -2115,23 +2354,21 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         await ShutdownAsync().ConfigureAwait(false);
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         try
         {
             ShutdownAsync().GetAwaiter().GetResult();
@@ -2243,6 +2480,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     private async Task ShutdownCoreAsync()
     {
+        Interlocked.Exchange(ref _shutdownStarted, 1);
         try
         {
             _lifetime.Cancel();
@@ -2266,6 +2504,21 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             catch (Exception)
             {
                 // Startup is allowed to be mid-flight during a bounded shutdown.
+            }
+        }
+
+        SwitchableTextToSpeech? switchableTts = Interlocked.Exchange(ref _switchableTts, null);
+        Action<TtsEngineStateChange>? stateChangedHandler =
+            Interlocked.Exchange(ref _ttsStateChangedHandler, null);
+        if (switchableTts is not null && stateChangedHandler is not null)
+        {
+            try
+            {
+                switchableTts.StateChanged -= stateChangedHandler;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("shutdown", "Failed to unsubscribe TTS engine state handler", ex);
             }
         }
 
@@ -2421,10 +2674,18 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
         DisposeQuietly(SpeechToText, "speech-to-text");
         DisposeQuietly(TextToSpeech, "text-to-speech");
+        if (_ownsZonosModelManager && ZonosModelManager is IDisposable disposableZonosModels)
+        {
+            DisposeQuietly(disposableZonosModels, "ZONOS3-Mini model store");
+        }
         DisposeQuietly(Hotkeys, "hotkey listener");
         DisposeQuietly(ControllerHotkeys, "controller hotkey service");
         DisposeQuietly(MobalyticsBuildFetcher, "mobalytics build fetcher");
         DisposeQuietly(Pob2LinkFetcher, "PoB2 link fetcher");
+        if (_ownsGameKnowledgeTool && _gameKnowledgeTool is IDisposable disposableKnowledgeTool)
+        {
+            DisposeQuietly(disposableKnowledgeTool, "PoE2 wiki knowledge tool");
+        }
 
         await DisposeUiResourceAsync(() => _onboarding.Dispose(), "onboarding").ConfigureAwait(false);
         await DisposeUiResourceAsync(() => Shell.Dispose(), "shell").ConfigureAwait(false);
@@ -2453,7 +2714,6 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         }
 
         _lifetime.Dispose();
-        IsShutdown = true;
     }
 
     private bool IsPlayerProfilePromptDismissed(string profileKey)
@@ -2744,6 +3004,24 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         return TrustedResourceLinksStore.FormatPackTrustedSitesMarkdown(
             pack.Manifest.Name,
             pack.Manifest.TrustedSites);
+    }
+
+    private IReadOnlyList<string> ResolveGameCoachingFocusOptions(string profileKey, string? displayName)
+    {
+        Config.Profiles.TryGetValue(profileKey, out GameProfile? profile);
+        GamePackManifest? manifest = null;
+        string packId = (profile?.PackId ?? string.Empty).Trim();
+        if (packId.Length > 0
+            && GamePackStore.TryGetInstalled(packId, out InstalledGamePack? pack))
+        {
+            manifest = pack.Manifest;
+        }
+
+        return GameCoachingFocusCatalog.Resolve(
+            profileKey,
+            string.IsNullOrWhiteSpace(displayName) ? profile?.DisplayName : displayName,
+            profile?.MemorySchema,
+            manifest);
     }
 
     private bool IsGearAutoCaptureWatcherDemandOpen()
@@ -3160,24 +3438,79 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
     private void RefreshTtsEngineStatus(SwitchableTextToSpeech switchableTts)
     {
+        if (IsShuttingDownOrDisposed)
+        {
+            return;
+        }
+
         try
         {
-            string engineKey = TtsEngineCatalog.NormalizeKey(Config.Tts.Engine);
-            bool cpuOnly = TtsEngineCatalog.IsCpuOnly(engineKey);
-            EngineStatus updated = SnapshotBuilder.CloneEngine(Bus.Snapshot.Engine) with
+            lock (_ttsEngineStatusGate)
             {
-                TtsEngine = engineKey,
-                TtsDevice = cpuOnly ? "cpu" : switchableTts.ActiveDevice,
-                TtsVoice = switchableTts.Voice,
-                TtsReady = switchableTts.IsReady,
-            };
-            Bus.EmitEngine(updated);
+                if (IsShuttingDownOrDisposed)
+                {
+                    return;
+                }
+
+                TtsEngineRuntimeSnapshot snapshot = switchableTts.GetRuntimeSnapshot();
+                string engineKey = snapshot.EngineKey;
+                bool cpuOnly = TtsEngineCatalog.IsCpuOnly(engineKey);
+                string device = cpuOnly ? "cpu" : snapshot.ActiveDevice;
+                string voice = snapshot.Voice;
+                bool ready = snapshot.IsReady;
+                string warmupError = snapshot.WarmupError ?? string.Empty;
+                Bus.PatchEngine(engine => engine with
+                {
+                    TtsEngine = engineKey,
+                    TtsDevice = device,
+                    TtsVoice = voice,
+                    TtsReady = ready,
+                    TtsWarmupError = warmupError,
+                });
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Logger.Warn("tts", "Failed to refresh engine status after TTS engine switch", ex);
         }
     }
+
+    private void ScheduleSettingsTtsStatusRefresh(SettingsViewModel? settings)
+    {
+        if (settings is null || IsShuttingDownOrDisposed)
+        {
+            return;
+        }
+
+        void Refresh()
+        {
+            if (IsShuttingDownOrDisposed)
+            {
+                return;
+            }
+
+            try
+            {
+                settings.RefreshTtsModelStatuses();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.Warn("tts", "Failed to refresh TTS model status in settings", ex);
+            }
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            Refresh();
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(Refresh);
+        }
+    }
+
+    private bool IsShuttingDownOrDisposed =>
+        Volatile.Read(ref _shutdownStarted) != 0 || Volatile.Read(ref _disposed) != 0;
 
     internal static async Task PrepareCudaRuntimeAsync(
         AppConfig config,

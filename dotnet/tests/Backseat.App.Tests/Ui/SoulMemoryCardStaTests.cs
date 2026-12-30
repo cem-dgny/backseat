@@ -5,10 +5,14 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Backseat.App.Controls.Character;
 using Backseat.App.Controls.Common;
+using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Themes;
 using Backseat.App.ViewModels;
 using Backseat.Core.Contracts;
 using Backseat.Core.Memory;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Xunit;
 
 namespace Backseat.App.Tests.Ui;
@@ -70,9 +74,13 @@ public sealed class SoulMemoryCardStaTests
                         RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
                         RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
 
-                        // Default resting view is structured Soul preferences with zero SOUL.md mentions.
+                        // Default resting view shows split Global Personality and Game Coaching cards with zero raw filenames.
                         List<string> restingSoulTexts = CollectVisibleText(soulPanel);
+                        Assert.Contains("Global personality", restingSoulTexts);
                         Assert.Contains("Applies to all games. You can edit here or ask Backseat in chat or voice.", restingSoulTexts);
+                        Assert.Contains("Game coaching", restingSoulTexts);
+                        Assert.Contains("Path of Exile 2", restingSoulTexts);
+                        Assert.Contains("Coaching settings for Path of Exile 2", restingSoulTexts);
                         Assert.Contains("Saved", restingSoulTexts);
                         Assert.Contains("Tone", restingSoulTexts);
                         Assert.Contains("Reply length", restingSoulTexts);
@@ -80,69 +88,102 @@ public sealed class SoulMemoryCardStaTests
                         Assert.Contains("Coaching focus", restingSoulTexts);
                         Assert.Contains("Custom instructions", restingSoulTexts);
                         Assert.DoesNotContain(restingSoulTexts, t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
-                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualSoulEditorPanel").Visibility);
-                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "RawSoulEditorPanel").Visibility);
+                        Assert.DoesNotContain(restingSoulTexts, t => t.Contains("coaching.md", StringComparison.OrdinalIgnoreCase));
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualGlobalSoulEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "RawGlobalSoulEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualGameCoachingEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "RawGameCoachingEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "CoachingFocusSection").Visibility);
                         Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(
-                            FindNamed<TextBlock>(soulPanel, "SoulErrorText")));
+                            FindNamed<TextBlock>(soulPanel, "GlobalSoulErrorText")));
+                        Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(
+                            FindNamed<TextBlock>(soulPanel, "GameCoachingErrorText")));
 
-                        // Structured chips and custom instructions update SoulDraftText losslessly.
-                        FindNamed<Button>(soulPanel, "ToneDryTacticalChip").Command.Execute(
-                            FindNamed<Button>(soulPanel, "ToneDryTacticalChip").CommandParameter);
-                        FindNamed<Button>(soulPanel, "ReplyLengthBalancedChip").Command.Execute(
-                            FindNamed<Button>(soulPanel, "ReplyLengthBalancedChip").CommandParameter);
-                        var customInstructions = FindNamed<TextBox>(soulPanel, "SoulCustomInstructionsTextBox");
+                        // Global personality chips update GlobalSoulDraftText without touching Game Coaching.
+                        FindNamed<Button>(soulPanel, "GlobalToneDryTacticalChip").Command.Execute(
+                            FindNamed<Button>(soulPanel, "GlobalToneDryTacticalChip").CommandParameter);
+                        FindNamed<Button>(soulPanel, "GlobalReplyLengthBalancedChip").Command.Execute(
+                            FindNamed<Button>(soulPanel, "GlobalReplyLengthBalancedChip").CommandParameter);
+                        Assert.Contains("- Tone: Dry & tactical", soul.GlobalSoulDraftText, StringComparison.Ordinal);
+                        Assert.Contains("- Reply length: Balanced", soul.GlobalSoulDraftText, StringComparison.Ordinal);
+                        Assert.True(soul.IsGlobalSoulDirty);
+                        Assert.False(soul.IsGameCoachingDirty);
+
+                        // Game coaching controls update GameCoachingDraftText independently.
+                        var customInstructions = FindNamed<TextBox>(soulPanel, "CoachingCustomInstructionsTextBox");
                         customInstructions.Text = "Remind me to cap resistances before maps.";
                         RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
-                        Assert.Contains("- Tone: Dry & tactical", soul.SoulDraftText, StringComparison.Ordinal);
-                        Assert.Contains("- Reply length: Balanced", soul.SoulDraftText, StringComparison.Ordinal);
-                        Assert.Contains("Remind me to cap resistances before maps.", soul.SoulDraftText, StringComparison.Ordinal);
-                        Assert.True(soul.IsSoulDirty);
+                        Assert.Contains("Remind me to cap resistances before maps.", soul.GameCoachingDraftText, StringComparison.Ordinal);
+                        Assert.True(soul.IsGameCoachingDirty);
+                        Assert.DoesNotContain("Remind me to cap resistances", soul.GlobalSoulDraftText, StringComparison.Ordinal);
 
-                        // Toggle raw text editor exposes monospace editor and re-parses cleanly on toggle back.
-                        Button toggleRawSoul = FindNamed<Button>(soulPanel, "ToggleRawSoulButton");
-                        Assert.Equal("Edit raw text", toggleRawSoul.Content);
-                        toggleRawSoul.Command.Execute(null);
+                        // Toggle Global raw text editor exposes monospace editor and re-parses cleanly on toggle back.
+                        Button toggleRawGlobal = FindNamed<Button>(soulPanel, "ToggleRawGlobalSoulButton");
+                        Assert.Equal("Edit raw text", toggleRawGlobal.Content);
+                        toggleRawGlobal.Command.Execute(null);
                         RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
                         RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
-                        Assert.Equal("Back to visual editor", toggleRawSoul.Content);
-                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "VisualSoulEditorPanel").Visibility);
-                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "RawSoulEditorPanel").Visibility);
+                        Assert.Equal("Back to visual editor", toggleRawGlobal.Content);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "VisualGlobalSoulEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "RawGlobalSoulEditorPanel").Visibility);
 
-                        var soulEditor = FindNamed<TextBox>(soulPanel, "SoulEditorTextBox");
-                        Assert.Equal("Cascadia Mono, Consolas", soulEditor.FontFamily.Source);
-                        Assert.True(soulEditor.AcceptsReturn);
-                        Assert.Equal(TextWrapping.Wrap, soulEditor.TextWrapping);
+                        var globalEditor = FindNamed<TextBox>(soulPanel, "GlobalSoulEditorTextBox");
+                        Assert.Equal("Cascadia Mono, Consolas", globalEditor.FontFamily.Source);
+                        Assert.True(globalEditor.AcceptsReturn);
+                        Assert.Equal(TextWrapping.Wrap, globalEditor.TextWrapping);
 
-                        Button saveSoul = FindNamed<Button>(soulPanel, "SaveSoulButton");
-                        Assert.Same(soul.SaveSoulCommand, saveSoul.Command);
-                        Assert.Equal("Save", saveSoul.Content);
+                        Button saveGlobal = FindNamed<Button>(soulPanel, "SaveGlobalSoulButton");
+                        Assert.Same(soul.SaveGlobalSoulCommand, saveGlobal.Command);
+                        Assert.Equal("Save", saveGlobal.Content);
 
-                        soul.SoulDraftText = "Custom soul \u2014 bad";
-                        saveSoul.Command.Execute(null);
+                        soul.GlobalSoulDraftText = "Custom soul \u2014 bad";
+                        saveGlobal.Command.Execute(null);
                         RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
-                        var soulError = FindNamed<TextBlock>(soulPanel, "SoulErrorText");
-                        Assert.Equal(Visibility.Visible, soulError.Visibility);
-                        Assert.Contains("em dashes", soulError.Text, StringComparison.OrdinalIgnoreCase);
+                        var globalError = FindNamed<TextBlock>(soulPanel, "GlobalSoulErrorText");
+                        Assert.Equal(Visibility.Visible, globalError.Visibility);
+                        Assert.Contains("em dashes", globalError.Text, StringComparison.OrdinalIgnoreCase);
 
                         // Toggle back to visual editor re-parses cleanly.
-                        soul.SoulDraftText = SoulStore.LoadDefaultTemplate()
-                            .Replace(
-                                "- Spoiler guard: Light hints (give gentle nudges without spoiling major story beats or boss surprises).",
-                                "- Respect the player's spoiler preference saved in memory; never spoil anything.",
-                                StringComparison.Ordinal);
-                        toggleRawSoul.Command.Execute(null);
+                        soul.GlobalSoulDraftText = "# Backseat Soul\n\n"
+                            + "## Voice & Pacing\n"
+                            + "- Tone: Calm & direct\n"
+                            + "- Reply length: Detailed\n";
+                        toggleRawGlobal.Command.Execute(null);
                         RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
-                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualSoulEditorPanel").Visibility);
-                        Assert.Equal(SoulSpoilerGuard.NoSpoilers, soul.SelectedSoulSpoilerGuard);
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "VisualGlobalSoulEditorPanel").Visibility);
+                        Assert.Equal(SoulReplyLength.Detailed, soul.SelectedGlobalSoulReplyLength);
 
-                        Button resetSoul = FindNamed<Button>(soulPanel, "ResetSoulButton");
-                        resetSoul.Command.Execute(null);
+                        // Toggle Game Coaching raw text editor independently.
+                        Button toggleRawCoaching = FindNamed<Button>(soulPanel, "ToggleRawGameCoachingButton");
+                        Assert.Equal("Edit raw text", toggleRawCoaching.Content);
+                        toggleRawCoaching.Command.Execute(null);
                         RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
-                        Assert.Equal(Visibility.Collapsed, resetSoul.Visibility);
+                        Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(soulPanel, "RawGameCoachingEditorPanel").Visibility);
+                        Assert.Equal(Visibility.Collapsed, FindNamed<StackPanel>(soulPanel, "VisualGameCoachingEditorPanel").Visibility);
+                        var coachingEditor = FindNamed<TextBox>(soulPanel, "GameCoachingEditorTextBox");
+                        Assert.Equal("Cascadia Mono, Consolas", coachingEditor.FontFamily.Source);
+                        soul.GameCoachingDraftText = "# Coaching Settings\n\n## Spoilers & Coaching Style\n- Spoiler guard: No spoilers\n";
+                        toggleRawCoaching.Command.Execute(null);
+                        RenderAndAssert(soulPanel, VisualFixture.WideWidth, VisualFixture.WideHeight);
+                        Assert.Equal(SoulSpoilerGuard.NoSpoilers, soul.SelectedCoachingSpoilerGuard);
+
+                        Button resetGlobal = FindNamed<Button>(soulPanel, "ResetGlobalSoulButton");
+                        resetGlobal.Command.Execute(null);
+                        RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
+                        Assert.Equal(Visibility.Collapsed, resetGlobal.Visibility);
                         Assert.Contains("Reset Soul to defaults?", CollectVisibleText(soulPanel));
                         Assert.DoesNotContain(CollectVisibleText(soulPanel), t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
-                        FindNamed<Button>(soulPanel, "CancelResetSoulButton").Command.Execute(null);
-                        Assert.Equal(Visibility.Visible, resetSoul.Visibility);
+                        FindNamed<Button>(soulPanel, "CancelResetGlobalSoulButton").Command.Execute(null);
+                        Assert.Equal(Visibility.Visible, resetGlobal.Visibility);
+
+                        Button resetCoaching = FindNamed<Button>(soulPanel, "ResetGameCoachingButton");
+                        resetCoaching.Command.Execute(null);
+                        RenderAndAssert(soulPanel, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
+                        Assert.Equal(Visibility.Collapsed, resetCoaching.Visibility);
+                        Assert.Contains("Reset coaching for this game?", CollectVisibleText(soulPanel));
+                        Assert.DoesNotContain(CollectVisibleText(soulPanel), t => t.Contains("coaching.md", StringComparison.OrdinalIgnoreCase));
+                        FindNamed<Button>(soulPanel, "CancelResetGameCoachingButton").Command.Execute(null);
+                        Assert.Equal(Visibility.Visible, resetCoaching.Visibility);
                     }
                     finally
                     {
@@ -233,6 +274,342 @@ public sealed class SoulMemoryCardStaTests
                 }
             });
         });
+    }
+
+    [Fact]
+    public void Living_memory_brief_card_and_cleanup_undo_banner_render_both_dark_themes_wide_and_narrow_on_secondary_monitor()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            SettingsViewStaTests.RunWithBindingTrace(() =>
+            {
+                string root = Path.Combine(Path.GetTempPath(), "backseat-back27-qa-data-" + Guid.NewGuid().ToString("N"));
+                string? captureOverride = Environment.GetEnvironmentVariable("BACKSEAT_QA_CAPTURE_DIR");
+                bool ownsCaptureDir = string.IsNullOrWhiteSpace(captureOverride);
+                string captureDir = ownsCaptureDir
+                    ? Path.Combine(Path.GetTempPath(), "backseat-back27-qa-" + Guid.NewGuid().ToString("N"))
+                    : captureOverride!;
+                Directory.CreateDirectory(root);
+                Directory.CreateDirectory(captureDir);
+                try
+                {
+                    string profiles = Path.Combine(root, "profiles");
+                    Directory.CreateDirectory(profiles);
+                    var cfg = new AppConfig
+                    {
+                        ActiveProfileKey = "poe2",
+                        Profiles = new Dictionary<string, GameProfile>(StringComparer.Ordinal)
+                        {
+                            ["poe2"] = new("poe2", "Path of Exile 2")
+                            {
+                                CharacterFile = Path.Combine(profiles, "poe2_character.json"),
+                                GearFile = Path.Combine(profiles, "poe2_gear.md"),
+                                HandoffFile = Path.Combine(profiles, "poe2_handoff.md"),
+                                MemorySchema = "poe2",
+                            },
+                        },
+                    };
+                    using var memory = new MemoryService(cfg, acquireLock: false, profilesDirectory: profiles);
+                    memory.AddMemoryFact("poe2", "Level 18 Witch", "2026-12-15");
+                    memory.AddMemoryFact("poe2", "Level 46 Witch in Act 3", "2026-12-20");
+                    memory.AddMemoryFact("poe2", "[PIN] **Chaos DoT** with __Essence Drain__", "2026-12-20");
+                    memory.AddMemoryFact("poe2", "Goal: cap fire and cold resistance before maps", "2026-12-20");
+                    memory.AddMemoryFact("poe2", "Prefers short spoiler-free hints", "2026-12-19");
+                    string memoryPath = Path.Combine(profiles, "memory", "poe2", "MEMORY.md");
+                    File.AppendAllText(memoryPath, "- 2026-12-20 Prefers short spoiler-free hints.\n");
+
+                    var wpfDispatcher = new WpfUiDispatcher(Dispatcher.CurrentDispatcher);
+                    using var soul = new SoulMemoryViewModel(memory, () => "poe2", dispatcher: wpfDispatcher);
+                    soul.ApplyMemoryView(memory.View("poe2"));
+                    soul.OpenMemoryCommand.Execute(null);
+
+                    var hostPanel = new ScrollViewer
+                    {
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                        Background = (Brush)Application.Current.FindResource("BgCanvasBrush"),
+                        Content = new Border
+                        {
+                            Padding = new Thickness(24),
+                            Child = new MemoryBrowserPanelControl { DataContext = soul },
+                        },
+                    };
+                    var window = new Window
+                    {
+                        Title = "BACK-27 Soul & Memory QA",
+                        Background = (Brush)Application.Current.FindResource("BgCanvasBrush"),
+                        Content = hostPanel,
+                    };
+                    TestWindowPlacement.PositionOnSecondaryMonitor(window);
+                    try
+                    {
+                        (string ThemeKey, string FileTag)[] themes =
+                        [
+                            (ThemeCatalog.DefaultTheme, "carbon-cobalt"),
+                            (ThemeCatalog.ObsidianAzure, "obsidian-azure"),
+                        ];
+                        (int Width, int Height, string SizeTag)[] sizes =
+                        [
+                            (1280, 820, "wide"),
+                            (760, 800, "narrow"),
+                        ];
+
+                        window.Show();
+                        Task cleanupTask = soul.CleanupMemoryAsync();
+                        var frame = new DispatcherFrame();
+                        _ = cleanupTask.ContinueWith(
+                            _ => wpfDispatcher.BeginInvoke(() => frame.Continue = false),
+                            CancellationToken.None,
+                            TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                        Dispatcher.PushFrame(frame);
+                        cleanupTask.GetAwaiter().GetResult();
+                        wpfDispatcher.InvokeAsync(() => { }).GetAwaiter().GetResult();
+                        Assert.True(soul.ShowCleanupUndoBanner);
+
+                        foreach ((string themeKey, string fileTag) in themes)
+                        {
+                            ThemePaletteService.ApplyTheme(themeKey);
+                            window.Background = (Brush)Application.Current.FindResource("BgCanvasBrush");
+                            hostPanel.Background = (Brush)Application.Current.FindResource("BgCanvasBrush");
+                            foreach ((int width, int height, string sizeTag) in sizes)
+                            {
+                                window.Width = width;
+                                window.Height = height;
+                                window.UpdateLayout();
+                                hostPanel.UpdateLayout();
+
+                                var inner = (MemoryBrowserPanelControl)((Border)hostPanel.Content).Child;
+                                List<string> texts = CollectVisibleText(inner);
+                                Assert.Contains("Playthrough Brief", texts);
+                                Assert.Contains("Clean up", texts);
+                                Assert.Contains("Undo", texts);
+                                Assert.DoesNotContain(texts, t => t.Contains("brief.md", StringComparison.OrdinalIgnoreCase));
+                                Assert.DoesNotContain(texts, t => t.Contains("MEMORY.md", StringComparison.OrdinalIgnoreCase));
+                                Assert.DoesNotContain(texts, t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
+                                Assert.DoesNotContain(texts, t => t.Contains("\u2014", StringComparison.Ordinal));
+                                Assert.DoesNotContain(texts, t => t.StartsWith("## ", StringComparison.Ordinal));
+
+                                var briefCard = FindNamed<Border>(inner, "PlaythroughBriefCard");
+                                List<string> briefTexts = CollectVisibleText(briefCard);
+                                Assert.Contains(briefTexts, t => t.Contains("Chaos DoT with Essence Drain", StringComparison.Ordinal));
+                                Assert.DoesNotContain(briefTexts, t => t.Contains("[PIN]", StringComparison.OrdinalIgnoreCase));
+                                Assert.DoesNotContain(briefTexts, t => t.Contains("**", StringComparison.Ordinal));
+                                Assert.DoesNotContain(briefTexts, t => t.Contains("__", StringComparison.Ordinal));
+                                Assert.NotEqual(Visibility.Visible, hostPanel.ComputedHorizontalScrollBarVisibility);
+
+                                string pngPath = Path.Combine(captureDir, $"soul-memory-{fileTag}-{sizeTag}.png");
+                                SaveWindowPng(hostPanel, width, height, pngPath);
+                                Assert.True(new FileInfo(pngPath).Length > 1000);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        window.Close();
+                        ThemePaletteService.ApplyTheme(ThemeCatalog.DefaultTheme);
+                    }
+                }
+                finally
+                {
+                    if (ownsCaptureDir && Directory.Exists(captureDir))
+                    {
+                        Directory.Delete(captureDir, recursive: true);
+                    }
+
+                    if (Directory.Exists(root))
+                    {
+                        Directory.Delete(root, recursive: true);
+                    }
+                }
+            });
+        });
+    }
+
+    [Fact]
+    public void Memory_search_filters_and_custom_dates_render_both_dark_themes_wide_and_narrow_on_secondary_monitor()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            SettingsViewStaTests.RunWithBindingTrace(() =>
+            {
+                string root = Path.Combine(Path.GetTempPath(), "backseat-back28-qa-data-" + Guid.NewGuid().ToString("N"));
+                string? captureOverride = Environment.GetEnvironmentVariable("BACKSEAT_QA_CAPTURE_DIR");
+                bool ownsCaptureDir = string.IsNullOrWhiteSpace(captureOverride);
+                string captureDir = ownsCaptureDir
+                    ? Path.Combine(Path.GetTempPath(), "backseat-back28-qa-" + Guid.NewGuid().ToString("N"))
+                    : captureOverride!;
+                Directory.CreateDirectory(root);
+                Directory.CreateDirectory(captureDir);
+                try
+                {
+                    string profiles = Path.Combine(root, "profiles");
+                    Directory.CreateDirectory(profiles);
+                    var cfg = new AppConfig
+                    {
+                        ActiveProfileKey = "poe2",
+                        Profiles = new Dictionary<string, GameProfile>(StringComparer.Ordinal)
+                        {
+                            ["poe2"] = new("poe2", "Path of Exile 2")
+                            {
+                                CharacterFile = Path.Combine(profiles, "poe2_character.json"),
+                                GearFile = Path.Combine(profiles, "poe2_gear.md"),
+                                HandoffFile = Path.Combine(profiles, "poe2_handoff.md"),
+                                MemorySchema = "poe2",
+                            },
+                        },
+                    };
+                    var fixedNow = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero);
+                    using var memory = new MemoryService(cfg, acquireLock: false, profilesDirectory: profiles, utcNow: () => fixedNow);
+                    memory.AddMemoryFact("poe2", "Boss slam hits hard, save sapphire flask", "2026-12-27");
+                    memory.AppendJournalEntry("poe2", "Cleared Act 3 boss using sapphire flask timing", "2026-12-28");
+                    memory.AppendJournalEntry("poe2", "Practiced Act 1 boss dodge before maps", "2026-11-10");
+                    memory.WriteMemoryTopic("poe2", "boss-notes", "# Boss Notes\n\nKeep sapphire flask ready for the phase 2 boss slam.\n");
+
+                    var wpfDispatcher = new WpfUiDispatcher(Dispatcher.CurrentDispatcher);
+                    using var soul = new SoulMemoryViewModel(
+                        memory,
+                        () => "poe2",
+                        utcNow: () => fixedNow,
+                        dispatcher: wpfDispatcher);
+                    soul.ApplyMemoryView(memory.View("poe2"));
+                    soul.OpenMemoryCommand.Execute(null);
+
+                    var browser = new MemoryBrowserPanelControl { DataContext = soul };
+                    var hostPanel = new ScrollViewer
+                    {
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                        Background = (Brush)Application.Current.FindResource("BgCanvasBrush"),
+                        Content = new Border
+                        {
+                            Padding = new Thickness(24),
+                            Child = browser,
+                        },
+                    };
+                    var window = new Window
+                    {
+                        Title = "BACK-28 FTS5 Search UI QA",
+                        Background = (Brush)Application.Current.FindResource("BgCanvasBrush"),
+                        Content = hostPanel,
+                    };
+                    TestWindowPlacement.PositionOnSecondaryMonitor(window);
+                    try
+                    {
+                        (string ThemeKey, string FileTag)[] themes =
+                        [
+                            (ThemeCatalog.DefaultTheme, "carbon-cobalt"),
+                            (ThemeCatalog.ObsidianAzure, "obsidian-azure"),
+                        ];
+                        (int Width, int Height, string SizeTag)[] sizes =
+                        [
+                            (1280, 820, "wide"),
+                            (760, 800, "narrow"),
+                        ];
+
+                        window.Show();
+
+                        foreach ((string themeKey, string fileTag) in themes)
+                        {
+                            ThemePaletteService.ApplyTheme(themeKey);
+                            window.Background = (Brush)Application.Current.FindResource("BgCanvasBrush");
+                            hostPanel.Background = (Brush)Application.Current.FindResource("BgCanvasBrush");
+
+                            // State 1: Active search with 7d preset showing ranked results, source pills, and dates.
+                            soul.SearchDatePreset = MemorySearchDatePreset.Last7Days;
+                            soul.SearchScopeOption = MemorySearchScopeOption.All;
+                            soul.SearchQuery = "boss";
+                            Assert.True(soul.HasSearchResults);
+                            Assert.True(soul.SearchResults.Count >= 2);
+                            Assert.All(soul.SearchResults, r =>
+                            {
+                                Assert.DoesNotContain(".md", r.SourceLabel, StringComparison.OrdinalIgnoreCase);
+                                Assert.DoesNotContain("\u2014", r.Snippet, StringComparison.Ordinal);
+                            });
+
+                            foreach ((int width, int height, string sizeTag) in sizes)
+                            {
+                                window.Width = width;
+                                window.Height = height;
+                                window.UpdateLayout();
+                                hostPanel.UpdateLayout();
+
+                                List<string> texts = CollectVisibleText(browser);
+                                Assert.Contains("All time", texts);
+                                Assert.Contains("7d", texts);
+                                Assert.Contains("30d", texts);
+                                Assert.Contains("Custom", texts);
+                                Assert.Contains("Journals", texts);
+                                Assert.Contains("Saved notes", texts);
+                                Assert.Contains("Topics", texts);
+                                Assert.Contains("Journal", texts);
+                                Assert.DoesNotContain(texts, t => t.Contains("MEMORY.md", StringComparison.OrdinalIgnoreCase));
+                                Assert.DoesNotContain(texts, t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
+                                Assert.DoesNotContain(texts, t => t.Contains("\u2014", StringComparison.Ordinal));
+                                Assert.NotEqual(Visibility.Visible, hostPanel.ComputedHorizontalScrollBarVisibility);
+
+                                string pngPath = Path.Combine(captureDir, $"memory-search-7d-{fileTag}-{sizeTag}.png");
+                                SaveWindowPng(hostPanel, width, height, pngPath);
+                                Assert.True(new FileInfo(pngPath).Length > 1000);
+                            }
+
+                            // State 2: Custom date range inputs expanded.
+                            soul.SearchDatePreset = MemorySearchDatePreset.Custom;
+                            soul.CustomFromDateText = "2026-12-01";
+                            soul.CustomToDateText = "2026-12-29";
+                            Assert.True(soul.IsCustomDateRangeVisible);
+                            Assert.False(soul.HasSearchValidationMessage);
+                            Assert.True(soul.HasSearchResults);
+
+                            foreach ((int width, int height, string sizeTag) in sizes)
+                            {
+                                window.Width = width;
+                                window.Height = height;
+                                window.UpdateLayout();
+                                hostPanel.UpdateLayout();
+
+                                Assert.Equal(Visibility.Visible, FindNamed<StackPanel>(browser, "CustomDateRangePanel").Visibility);
+                                Assert.NotEqual(Visibility.Visible, hostPanel.ComputedHorizontalScrollBarVisibility);
+
+                                string pngPath = Path.Combine(captureDir, $"memory-search-custom-{fileTag}-{sizeTag}.png");
+                                SaveWindowPng(hostPanel, width, height, pngPath);
+                                Assert.True(new FileInfo(pngPath).Length > 1000);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        window.Close();
+                        ThemePaletteService.ApplyTheme(ThemeCatalog.DefaultTheme);
+                    }
+                }
+                finally
+                {
+                    if (ownsCaptureDir && Directory.Exists(captureDir))
+                    {
+                        Directory.Delete(captureDir, recursive: true);
+                    }
+
+                    if (Directory.Exists(root))
+                    {
+                        Directory.Delete(root, recursive: true);
+                    }
+                }
+            });
+        });
+    }
+
+    private static void SaveWindowPng(FrameworkElement element, int width, int height, string path)
+    {
+        element.Measure(new Size(width, height));
+        element.Arrange(new Rect(0, 0, width, height));
+        element.UpdateLayout();
+        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(element);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(rtb));
+        using FileStream fs = File.Create(path);
+        encoder.Save(fs);
     }
 
     private static MemoryFileEntry Entry(string relativePath, string kind, string displayName, int lines)

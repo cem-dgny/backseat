@@ -46,9 +46,9 @@ public sealed class UpdateSectionStaTests
                         InstallMode = UpdateInstallMode.InnoSetupPerUser,
                         CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                             IsUpdateAvailable: false,
-                            CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                            CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                             InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                            LatestRelease: UpdateViewModelTests.CreateRelease("0.1.0-alpha.1", withInstaller: true),
+                            LatestRelease: UpdateViewModelTests.CreateRelease("0.1.0-alpha.2", withInstaller: true),
                             FromCache: false,
                             CheckedAtUtc: BaseNow)),
                     };
@@ -65,10 +65,10 @@ public sealed class UpdateSectionStaTests
                         InstallMode = UpdateInstallMode.InnoSetupPerUser,
                         CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                             IsUpdateAvailable: true,
-                            CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                            CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                             InstallMode: UpdateInstallMode.InnoSetupPerUser,
                             LatestRelease: UpdateViewModelTests.CreateRelease(
-                                "0.1.0-alpha.2",
+                                "0.1.0-alpha.3",
                                 withInstaller: true,
                                 body: "- Added verified in-app updater\n- Improved dark theme contrast\n- Fixed hotkey edge case"),
                             FromCache: false,
@@ -89,9 +89,9 @@ public sealed class UpdateSectionStaTests
                         InstallMode = UpdateInstallMode.PortableOrDev,
                         CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                             IsUpdateAvailable: true,
-                            CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                            CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                             InstallMode: UpdateInstallMode.PortableOrDev,
-                            LatestRelease: UpdateViewModelTests.CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                            LatestRelease: UpdateViewModelTests.CreateRelease("0.1.0-alpha.3", withInstaller: true),
                             FromCache: false,
                             CheckedAtUtc: BaseNow)),
                     };
@@ -111,10 +111,10 @@ public sealed class UpdateSectionStaTests
                         InstallMode = UpdateInstallMode.InnoSetupPerUser,
                         CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                             IsUpdateAvailable: true,
-                            CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                            CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                             InstallMode: UpdateInstallMode.InnoSetupPerUser,
                             LatestRelease: UpdateViewModelTests.CreateRelease(
-                                "0.1.0-alpha.2",
+                                "0.1.0-alpha.3",
                                 withInstaller: true,
                                 body: "- Added verified in-app updater\n- Improved dark theme contrast"),
                             FromCache: false,
@@ -149,7 +149,7 @@ public sealed class UpdateSectionStaTests
                         InstallMode = UpdateInstallMode.InnoSetupPerUser,
                         CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                             IsUpdateAvailable: false,
-                            CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                            CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                             InstallMode: UpdateInstallMode.InnoSetupPerUser,
                             LatestRelease: null,
                             FromCache: false,
@@ -179,14 +179,14 @@ public sealed class UpdateSectionStaTests
             {
                 var updateService = new FakeAppUpdateService
                 {
-                    CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+                    CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
                     InstallMode = UpdateInstallMode.InnoSetupPerUser,
                     ShouldRunStartup = true,
                     CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                         IsUpdateAvailable: true,
-                        CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                        CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                         InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                        LatestRelease: UpdateViewModelTests.CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                        LatestRelease: UpdateViewModelTests.CreateRelease("0.1.0-alpha.3", withInstaller: true),
                         FromCache: false,
                         CheckedAtUtc: BaseNow)),
                 };

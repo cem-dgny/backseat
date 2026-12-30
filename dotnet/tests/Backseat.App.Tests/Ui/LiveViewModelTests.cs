@@ -4,13 +4,14 @@ using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
 using Backseat.App.ViewModels;
 using Backseat.Core.Contracts;
+using Backseat.Core.Events;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Xunit;
 
 namespace Backseat.App.Tests.Ui;
 
-internal sealed class LiveFakeOrchestrator : IOrchestrator
+internal class LiveFakeOrchestrator : IOrchestrator
 {
     public List<PttEvent> PttEvents { get; } = [];
 
@@ -19,6 +20,10 @@ internal sealed class LiveFakeOrchestrator : IOrchestrator
     public List<string> StagedTexts { get; } = [];
 
     public List<(string Text, bool SpeakReply)> SubmitTextCalls { get; } = [];
+
+    public List<RetryTurnRequest> RetryCalls { get; } = [];
+
+    public Func<RetryTurnRequest, Task<bool>>? OnRetry { get; set; }
 
     public List<(CompactionReason Reason, string When)> CompactionRequests { get; } = [];
 
@@ -171,6 +176,17 @@ internal sealed class LiveFakeOrchestrator : IOrchestrator
         return true;
     }
 
+    public async Task<bool> RetryTurnAsync(RetryTurnRequest request, CancellationToken ct = default)
+    {
+        RetryCalls.Add(request);
+        if (OnRetry is not null)
+        {
+            return await OnRetry(request);
+        }
+
+        return true;
+    }
+
     public Task<bool> StartPlayerProfileInterviewAsync(bool speakReply, CancellationToken ct = default)
     {
         PlayerProfileInterviewCalls.Add((speakReply, ct));
@@ -225,6 +241,15 @@ internal sealed class LiveFakeOrchestrator : IOrchestrator
     public Task CloseAsync() => Task.CompletedTask;
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+internal sealed class LiveNoticeOrchestrator : LiveFakeOrchestrator, IUiNoticeSource
+{
+    public event Action<UiNotice>? NoticeRaised;
+
+    public int SubscriberCount => NoticeRaised?.GetInvocationList().Length ?? 0;
+
+    public void Raise(UiNotice notice) => NoticeRaised?.Invoke(notice);
 }
 
 internal sealed class LiveFakeMemoryService : IMemoryService
@@ -1041,6 +1066,374 @@ public sealed class LiveViewModelTests
         Assert.True(failed.HasErrorMessage);
         Assert.Equal("The model did not answer.", failed.ErrorMessageDisplay);
         Assert.False(failed.IsStreaming);
+    }
+
+    [Fact]
+    public void Failed_turn_exposes_can_retry_only_when_failed_and_has_content()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        TurnRecord failedRecord = LiveTestData.Turn(
+            "t1",
+            answer: "",
+            status: "error",
+            errorMessage: "Quota reached.");
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [failedRecord],
+            Error = new UiErrorInfo
+            {
+                Code = "turn_failed",
+                Title = "Copilot turn failed",
+                Message = "Quota reached.",
+            },
+        });
+
+        TurnItemViewModel failed = Assert.Single(vm.Turns);
+        Assert.True(failed.IsFailed);
+        Assert.True(failed.HasError);
+        Assert.True(failed.HasRetryableContent);
+        Assert.True(failed.CanRetry);
+        Assert.True(failed.RetryCommand.CanExecute(null));
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            Turns = [LiveTestData.Turn("t2")],
+        });
+        TurnItemViewModel answered = Assert.Single(vm.Turns);
+        Assert.False(answered.IsFailed);
+        Assert.False(answered.CanRetry);
+        Assert.False(answered.RetryCommand.CanExecute(null));
+
+        TurnRecord emptyFailed = LiveTestData.Turn(
+            "t3",
+            question: "",
+            answer: "",
+            status: "error") with
+        {
+            Attachments = [],
+        };
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [emptyFailed],
+            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+        });
+        TurnItemViewModel empty = Assert.Single(vm.Turns);
+        Assert.True(empty.IsFailed);
+        Assert.False(empty.HasRetryableContent);
+        Assert.False(empty.CanRetry);
+        Assert.False(empty.RetryCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Attachment_only_restored_failed_turn_does_not_offer_retry_or_show_busy_toast()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        TurnRecord restored = LiveTestData.Turn(
+            "t1",
+            question: "",
+            answer: "",
+            status: "error",
+            errorMessage: "Quota reached.") with
+        {
+            Attachments =
+            [
+                new AttachmentSummary { Kind = "image", Label = "Screenshot 1", Detail = "1280x720" },
+                new AttachmentSummary { Kind = "clipboard", Label = "Item Class: Helmets", Detail = "142 chars" },
+            ],
+        };
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [restored],
+            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+        });
+
+        TurnItemViewModel failed = Assert.Single(vm.Turns);
+        Assert.True(failed.IsFailed);
+        Assert.False(failed.HasRetryableContent);
+        Assert.False(failed.CanRetry);
+        Assert.False(failed.RetryCommand.CanExecute(null));
+
+        failed.RetryCommand.Execute(null);
+        await vm.RetryTurnAsync("t1");
+        Assert.Empty(harness.Orchestrator.RetryCalls);
+        Assert.Empty(harness.Toasts.Toasts);
+    }
+
+    [Fact]
+    public async Task Can_retry_flips_false_while_busy_or_sending_and_returns_true_when_idle()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        TurnRecord failedRecord = LiveTestData.Turn(
+            "t1",
+            answer: "",
+            status: "error",
+            errorMessage: "Quota reached.");
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [failedRecord],
+            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+        });
+        TurnItemViewModel failed = Assert.Single(vm.Turns);
+        Assert.True(failed.CanRetry);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Thinking,
+            Turns =
+            [
+                failedRecord,
+                LiveTestData.Turn("t2", question: "another", answer: "", status: "thinking"),
+            ],
+        });
+        Assert.False(failed.CanRetry);
+        Assert.False(failed.RetryCommand.CanExecute(null));
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Ready,
+            Turns = [failedRecord],
+        });
+        Assert.True(failed.CanRetry);
+        Assert.True(failed.RetryCommand.CanExecute(null));
+
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Orchestrator.OnRetry = _ => gate.Task;
+        Task retry = vm.RetryTurnAsync("t1");
+        Assert.True(vm.IsSending);
+        Assert.False(failed.CanRetry);
+        Assert.False(failed.RetryCommand.CanExecute(null));
+
+        gate.SetResult(true);
+        await retry;
+        Assert.False(vm.IsSending);
+        Assert.True(failed.CanRetry);
+        Assert.True(failed.RetryCommand.CanExecute(null));
+        Assert.Single(harness.Orchestrator.RetryCalls);
+    }
+
+    [Theory]
+    [InlineData("Network error connecting to quota service.")]
+    [InlineData("Authentication failed.")]
+    [InlineData("Model timed out.")]
+    [InlineData("Connection reset by peer.")]
+    public void Ordinary_errors_stay_on_reset_session_recovery_even_when_they_mention_quota(string message)
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns =
+            [
+                LiveTestData.Turn("t1", answer: "", status: "error", errorMessage: message),
+            ],
+            Error = new UiErrorInfo
+            {
+                Code = "turn_failed",
+                Message = message,
+                Hint = "Check agy auth or retry your question.",
+            },
+        });
+
+        Assert.False(ErrorCardViewModel.IsProviderLimit(message));
+        Assert.NotNull(vm.ErrorCard);
+        Assert.Equal("Reset session", vm.ErrorCard!.ActionLabel);
+        Assert.Same(vm.ResetSessionCommand, vm.ErrorCard.ResetCommand);
+        Assert.Equal("Check agy auth or retry your question.", vm.ErrorCard.Hint);
+        TurnItemViewModel turn = Assert.Single(vm.Turns);
+        Assert.False(turn.ShowSwitchProvider);
+        Assert.True(turn.CanRetry);
+    }
+
+    [Theory]
+    [InlineData("Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h12m54s.")]
+    [InlineData("You've reached Google Gemini's free daily limit. Resets in 2h12m54s.")]
+    [InlineData("You've reached OpenRouter's quota limit. Try again later.")]
+    [InlineData("Rate limit exceeded")]
+    [InlineData("Daily limit reached")]
+    [InlineData("Quota exceeded for the current model. Switch models or try again shortly.")]
+    [InlineData("HTTP 429 Too Many Requests")]
+    [InlineData("Status 429 while contacting the provider")]
+    [InlineData("Request failed with insufficient_quota")]
+    [InlineData("resource_exhausted")]
+    public void Genuine_quota_and_rate_limit_messages_route_to_switch_provider_and_preserve_retry(
+        string message)
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        var attachments = new AttachmentSummary[]
+        {
+            new() { Kind = "image", Label = "Screenshot 1", Detail = "1920x1080" },
+            new() { Kind = "clipboard", Label = "Brimstone Weaver", Detail = "Rare Wand" },
+        };
+        TurnRecord failed = LiveTestData.Turn(
+            "t-limit",
+            question: "Is this wand an upgrade?",
+            answer: "",
+            status: "error",
+            errorMessage: message) with
+        {
+            Attachments = attachments,
+        };
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            TurnCount = 1,
+            Turns = [failed],
+            Error = new UiErrorInfo
+            {
+                Code = "turn_failed",
+                Title = "Copilot turn failed",
+                Message = message,
+                Hint = "Check agy auth or retry your question.",
+            },
+        });
+
+        Assert.True(ErrorCardViewModel.IsProviderLimit(message));
+        Assert.Null(vm.ErrorCard);
+        TurnItemViewModel turn = Assert.Single(vm.Turns);
+        Assert.True(turn.IsFailed);
+        Assert.True(turn.ShowSwitchProvider);
+        Assert.True(turn.CanRetry);
+        Assert.True(turn.RetryCommand.CanExecute(null));
+        Assert.Equal(2, turn.Attachments.Count);
+        Assert.Equal(message, turn.ErrorMessageDisplay);
+    }
+
+    [Fact]
+    public void Explicit_provider_limit_error_code_routes_to_switch_provider_without_hint()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Error = new UiErrorInfo
+            {
+                Code = "quota_exhausted",
+                Message = "Request could not be completed.",
+                Hint = "Check agy auth or retry your question.",
+            },
+        });
+
+        Assert.True(ErrorCardViewModel.IsProviderLimit("Request could not be completed.", "quota_exhausted"));
+        Assert.False(ErrorCardViewModel.IsProviderLimit("Network error connecting to quota service.", "network"));
+        Assert.NotNull(vm.ErrorCard);
+        Assert.Equal("Switch provider", vm.ErrorCard!.ActionLabel);
+        Assert.False(vm.ErrorCard.HasHint);
+        Assert.NotNull(vm.ErrorCard.ResetCommand);
+        vm.ErrorCard.ResetCommand!.Execute(null);
+        Assert.True(vm.IsCompanionOpen);
+        Assert.True(vm.Companion.IsSessionSubView);
+    }
+
+    [Fact]
+    public async Task RetryCommand_dispatches_exact_prompt_attachments_and_mode_to_orchestrator()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        var attachments = new AttachmentSummary[]
+        {
+            new() { Kind = "image", Label = "Screenshot 1", Detail = "1920x1080" },
+            new() { Kind = "clipboard", Label = "Item Class: Helmets", Detail = "142 chars" },
+        };
+        TurnRecord failedRecord = LiveTestData.Turn(
+            "t9",
+            question: "Useless, right?",
+            answer: "",
+            mode: PttMode.Clipboard,
+            status: "error",
+            errorMessage: "Quota reached.") with
+        {
+            Attachments = attachments,
+        };
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [failedRecord],
+            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+        });
+        TurnItemViewModel failed = Assert.Single(vm.Turns);
+        Assert.True(failed.CanRetry);
+
+        failed.RetryCommand.Execute(null);
+        await WaitUntilAsync(
+            () => harness.Orchestrator.RetryCalls.Count == 1,
+            "retry command did not reach the orchestrator");
+
+        RetryTurnRequest request = Assert.Single(harness.Orchestrator.RetryCalls);
+        Assert.Equal("t9", request.TurnId);
+        Assert.Equal("Useless, right?", request.Prompt);
+        Assert.Equal(PttMode.Clipboard, request.Mode);
+        Assert.True(request.SpeakReply);
+        Assert.Equal(2, request.Attachments.Count);
+        Assert.Equal("image", request.Attachments[0].Kind);
+        Assert.Equal("Screenshot 1", request.Attachments[0].Label);
+        Assert.Equal("1920x1080", request.Attachments[0].Detail);
+        Assert.Equal("clipboard", request.Attachments[1].Kind);
+        Assert.Equal("Item Class: Helmets", request.Attachments[1].Label);
+        Assert.Equal("142 chars", request.Attachments[1].Detail);
+        Assert.Empty(harness.Orchestrator.SubmitTextCalls);
+    }
+
+    [Fact]
+    public async Task Profile_switch_and_reset_clear_stale_failed_turn_retry_state()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        TurnRecord failedRecord = LiveTestData.Turn(
+            "t1",
+            answer: "",
+            status: "error",
+            errorMessage: "Quota reached.");
+        UiSnapshot failedSnapshot = LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [failedRecord],
+            Error = new UiErrorInfo { Title = "Copilot turn failed", Message = "Quota reached." },
+        };
+        vm.ApplySnapshot(failedSnapshot);
+        TurnItemViewModel failed = Assert.Single(vm.Turns);
+        Assert.True(failed.CanRetry);
+
+        failed.RetryCommand.Execute(null);
+        await WaitUntilAsync(
+            () => harness.Orchestrator.RetryCalls.Count == 1,
+            "initial retry command did not reach the orchestrator");
+
+        await ((AsyncRelayCommand)vm.ResetSessionCommand).ExecuteAsync();
+        Assert.Empty(vm.Turns);
+        Assert.False(failed.CanRetry);
+        Assert.False(failed.RetryCommand.CanExecute(null));
+        failed.RetryCommand.Execute(null);
+        Assert.Single(harness.Orchestrator.RetryCalls);
+
+        vm.ApplySnapshot(failedSnapshot);
+        TurnItemViewModel failedAgain = Assert.Single(vm.Turns);
+        Assert.True(failedAgain.CanRetry);
+
+        UiSnapshot switchedProfile = LiveTestData.Ready() with
+        {
+            ActiveProfile = "general",
+            State = UiState.Ready,
+            Profiles =
+            [
+                new ProfileSummary { Key = "general", DisplayName = "General Gaming" },
+            ],
+        };
+        vm.ApplySnapshot(switchedProfile);
+        Assert.Empty(vm.Turns);
+        Assert.False(failedAgain.CanRetry);
+        Assert.False(failedAgain.RetryCommand.CanExecute(null));
+        failedAgain.RetryCommand.Execute(null);
+        Assert.Single(harness.Orchestrator.RetryCalls);
     }
 
     [Fact]
@@ -2675,6 +3068,22 @@ public sealed class LiveViewModelTests
         Assert.Same(preview, staged.Preview);
         Assert.True(staged.HasImagePreview);
     }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string message)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition(), message);
+    }
 }
 
 public sealed class LiveComposerViewModelTests
@@ -2994,10 +3403,15 @@ public sealed class LiveComposerViewModelTests
         Assert.Equal("Tap to finish", vm.PttPressedText);
         Assert.Equal("F8 Talk \u00B7 Tap F9 + Screenshot", vm.ReadyHint);
         Assert.Equal("F8 Talk \u00B7 Tap F9 + Screenshot", vm.StatusDetail);
-        Assert.StartsWith("Tap a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
-        Assert.Equal("Ask about what is on screen, plus any staged clipboard items", vm.VisionHintText);
+        Assert.DoesNotContain("Hold a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tap a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
+        Assert.Equal(
+            "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too.",
+            vm.VisionHintText);
         Assert.Equal("Grab live clipboard text on demand (optional)", vm.ClipboardHintText);
-        Assert.Equal("Ask out loud; staged clipboard items attach automatically", vm.TalkHintText);
+        Assert.Equal(
+            "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically.",
+            vm.TalkHintText);
         Assert.Equal("Copy items with Ctrl+C to stage them, or just type / paste below.", vm.WelcomeFooterHint);
         Assert.Equal("Tap to ask without screen or clipboard", vm.VoiceHintText);
         Assert.Equal("Tap F9 Talk + Screenshot", vm.VisionButtonName);
@@ -3054,9 +3468,14 @@ public sealed class LiveComposerViewModelTests
         Assert.Equal("Hold", vm.PttVerb);
         Assert.Equal("Release to send", vm.PttPressedText);
         Assert.Equal("Hold F9 Talk + Screenshot", vm.VisionButtonName);
-        Assert.StartsWith("Hold a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
-        Assert.Equal("Ask about what is on screen, plus any staged clipboard items", vm.VisionHintText);
+        Assert.DoesNotContain("Hold a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
+        Assert.Equal(
+            "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.",
+            vm.VisionHintText);
         Assert.Equal("Grab live clipboard text on demand (optional)", vm.ClipboardHintText);
+        Assert.Equal(
+            "Hold to talk. Ask out loud; staged clipboard items attach automatically.",
+            vm.TalkHintText);
         Assert.Equal("Hold to ask without screen or clipboard", vm.VoiceHintText);
 
         await vm.PressPtt(PttMode.Vision);
@@ -3065,6 +3484,72 @@ public sealed class LiveComposerViewModelTests
         await vm.ReleasePtt(PttMode.Vision);
         Assert.False(vm.IsVisionPressed);
         Assert.Equal(PttAction.Release, harness.Orchestrator.PttEvents[^1].Action);
+    }
+
+    [Fact]
+    public void Empty_state_key_instructions_track_mode_custom_hotkeys_and_hot_reload_snapshots()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        UiSnapshot hold = LiveTestData.Ready();
+        vm.ApplySnapshot(hold);
+        Assert.Equal("F8", vm.ConversationKey);
+        Assert.Equal("F9", vm.VisionKey);
+        Assert.DoesNotContain("Hold a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
+        Assert.StartsWith("Hold to talk", vm.TalkHintText, StringComparison.Ordinal);
+        Assert.StartsWith("Hold to talk", vm.VisionHintText, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u2014', vm.WelcomeDescription);
+        Assert.DoesNotContain('\u2014', vm.TalkHintText);
+        Assert.DoesNotContain('\u2014', vm.VisionHintText);
+
+        changed.Clear();
+        UiSnapshot tap = hold with { Ui = new UiSettingsView { RecordingMode = "tap_silence" } };
+        vm.ApplySnapshot(tap);
+        Assert.True(vm.IsTapMode);
+        Assert.Contains(nameof(LiveViewModel.TalkHintText), changed);
+        Assert.Contains(nameof(LiveViewModel.VisionHintText), changed);
+        Assert.Contains(nameof(LiveViewModel.WelcomeDescription), changed);
+        Assert.StartsWith("Press once to start, again to stop", vm.TalkHintText, StringComparison.Ordinal);
+        Assert.StartsWith("Press once to start, again to stop", vm.VisionHintText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hold a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tap a key in game", vm.WelcomeDescription, StringComparison.Ordinal);
+
+        changed.Clear();
+        UiSnapshot rebound = tap with
+        {
+            Hotkeys = LiveTestData.Hotkeys() with { Conversation = "f6", PttVision = "Insert" },
+        };
+        vm.ApplySnapshot(rebound);
+        Assert.Equal("F6", vm.ConversationKey);
+        Assert.Equal("Insert", vm.VisionKey);
+        Assert.Contains(nameof(LiveViewModel.ConversationKey), changed);
+        Assert.Contains(nameof(LiveViewModel.VisionKey), changed);
+        Assert.Contains(nameof(LiveViewModel.TalkHintText), changed);
+        Assert.Contains(nameof(LiveViewModel.VisionHintText), changed);
+        Assert.StartsWith("Press once to start, again to stop", vm.TalkHintText, StringComparison.Ordinal);
+        Assert.StartsWith("Press once to start, again to stop", vm.VisionHintText, StringComparison.Ordinal);
+
+        // Hot-reload snapshots switch keybinds and input mode without restarting.
+        changed.Clear();
+        UiSnapshot hotReloaded = rebound with
+        {
+            Ui = new UiSettingsView { RecordingMode = "hold" },
+            Hotkeys = LiveTestData.Hotkeys() with { Conversation = "CTRL+F6", PttVision = "F10" },
+        };
+        vm.ApplySnapshot(hotReloaded);
+        Assert.Equal("CTRL+F6", vm.ConversationKey);
+        Assert.Equal("F10", vm.VisionKey);
+        Assert.False(vm.IsTapMode);
+        Assert.Contains(nameof(LiveViewModel.ConversationKey), changed);
+        Assert.Contains(nameof(LiveViewModel.VisionKey), changed);
+        Assert.Contains(nameof(LiveViewModel.IsTapMode), changed);
+        Assert.Contains(nameof(LiveViewModel.TalkHintText), changed);
+        Assert.Contains(nameof(LiveViewModel.VisionHintText), changed);
+        Assert.StartsWith("Hold to talk", vm.TalkHintText, StringComparison.Ordinal);
+        Assert.StartsWith("Hold to talk", vm.VisionHintText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -3335,5 +3820,217 @@ public sealed class LiveComposerViewModelTests
         Assert.True(vm.IsFirstRunHintsDismissed);
         Assert.False(vm.ShowStarterPrompts);
         Assert.Equal(1, dismissedCount);
+    }
+
+    [Fact]
+    public async Task NoticeRaised_from_background_thread_marshals_trimmed_info_toast_onto_ui_dispatcher()
+    {
+        var dispatcher = new QueuedUiDispatcher();
+        using ToastService toasts = CreateNoticeToasts();
+        var orchestrator = new LiveNoticeOrchestrator();
+        using var vm = new LiveViewModel(
+            dispatcher,
+            toasts,
+            orchestrator,
+            memory: null,
+            clipboard: new LiveFakeClipboard());
+
+        await Task.Run(() => orchestrator.Raise(new UiNotice("  Clipboard skipped on F10.  ")));
+
+        Assert.Empty(toasts.Toasts);
+        Assert.Equal(1, dispatcher.BeginInvokeCalls);
+
+        dispatcher.RunPending();
+
+        ToastItem toast = Assert.Single(toasts.Toasts);
+        Assert.Equal("Clipboard skipped on F10.", toast.Message);
+        Assert.Equal(ToastKind.Info, toast.Kind);
+    }
+
+    [Fact]
+    public void NoticeRaised_ignores_null_or_whitespace_messages()
+    {
+        using ToastService toasts = CreateNoticeToasts();
+        var orchestrator = new LiveNoticeOrchestrator();
+        using var vm = new LiveViewModel(
+            new ImmediateUiDispatcher(),
+            toasts,
+            orchestrator,
+            memory: null,
+            clipboard: new LiveFakeClipboard());
+
+        orchestrator.Raise(null!);
+        orchestrator.Raise(new UiNotice(string.Empty));
+        orchestrator.Raise(new UiNotice("   \t\n "));
+        orchestrator.Raise(new UiNotice(null!));
+
+        Assert.Empty(toasts.Toasts);
+    }
+
+    [Fact]
+    public void Dispose_unsubscribes_notice_source_and_is_idempotent()
+    {
+        using ToastService toasts = CreateNoticeToasts();
+        var orchestrator = new LiveNoticeOrchestrator();
+        var vm = new LiveViewModel(
+            new ImmediateUiDispatcher(),
+            toasts,
+            orchestrator,
+            memory: null,
+            clipboard: new LiveFakeClipboard());
+
+        orchestrator.Raise(new UiNotice("before"));
+        Assert.Single(toasts.Toasts);
+        Assert.Equal(1, orchestrator.SubscriberCount);
+
+        toasts.Clear();
+        vm.Dispose();
+        vm.Dispose();
+
+        Assert.Equal(0, orchestrator.SubscriberCount);
+        orchestrator.Raise(new UiNotice("after"));
+        Assert.Empty(toasts.Toasts);
+    }
+
+    [Fact]
+    public void Orchestrator_without_notice_source_constructs_and_disposes_cleanly()
+    {
+        using var harness = new LiveHarness();
+
+        Assert.False(harness.Orchestrator is IUiNoticeSource);
+        harness.ViewModel.Dispose();
+        harness.ViewModel.Dispose();
+        Assert.Empty(harness.Toasts.Toasts);
+    }
+
+    [Theory]
+    [InlineData("error", ToastKind.Error)]
+    [InlineData("ERROR", ToastKind.Error)]
+    [InlineData("warning", ToastKind.Info)]
+    [InlineData("info", ToastKind.Info)]
+    [InlineData("", ToastKind.Info)]
+    public void NoticeRaised_maps_severity_to_toast_kind(string severity, ToastKind expected)
+    {
+        using ToastService toasts = CreateNoticeToasts();
+        var orchestrator = new LiveNoticeOrchestrator();
+        using var vm = new LiveViewModel(
+            new ImmediateUiDispatcher(),
+            toasts,
+            orchestrator,
+            memory: null,
+            clipboard: new LiveFakeClipboard());
+
+        orchestrator.Raise(new UiNotice("  status note  ", severity));
+
+        ToastItem toast = Assert.Single(toasts.Toasts);
+        Assert.Equal("status note", toast.Message);
+        Assert.Equal(expected, toast.Kind);
+    }
+
+    private static ToastService CreateNoticeToasts()
+    {
+        return new ToastService(
+            new ImmediateUiDispatcher(),
+            timerFactory: (_, _) => new NoticeTestDisposable());
+    }
+
+    private sealed class NoticeTestDisposable : IDisposable
+    {
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class QueuedUiDispatcher : IUiDispatcher
+    {
+        private readonly int _uiThreadId = Environment.CurrentManagedThreadId;
+        private readonly Queue<Action> _queue = new();
+        private int _beginInvokeCalls;
+
+        public int BeginInvokeCalls => Volatile.Read(ref _beginInvokeCalls);
+
+        public bool CheckAccess() => Environment.CurrentManagedThreadId == _uiThreadId;
+
+        public void BeginInvoke(Action action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            Interlocked.Increment(ref _beginInvokeCalls);
+            lock (_queue)
+            {
+                _queue.Enqueue(action);
+            }
+        }
+
+        public void RunPending()
+        {
+            while (true)
+            {
+                Action? next;
+                lock (_queue)
+                {
+                    if (_queue.Count == 0)
+                    {
+                        return;
+                    }
+
+                    next = _queue.Dequeue();
+                }
+
+                next!();
+            }
+        }
+
+        public Task InvokeAsync(Action action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            try
+            {
+                action();
+                return Task.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
+        }
+
+        public Task InvokeAsync(Func<Task> action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            try
+            {
+                return action() ?? Task.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
+        }
+
+        public Task<T> InvokeAsync<T>(Func<T> action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            try
+            {
+                return Task.FromResult(action());
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<T>(ex);
+            }
+        }
+
+        public Task<T> InvokeAsync<T>(Func<Task<T>> action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            try
+            {
+                return action();
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<T>(ex);
+            }
+        }
     }
 }

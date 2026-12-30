@@ -10,6 +10,7 @@ using Backseat.Core.Guides;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Packs;
+using Backseat.Core.Profiles;
 
 namespace Backseat.App.ViewModels;
 
@@ -78,6 +79,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private readonly IMemoryService? _memory;
     private readonly Action? _onMemoryMutated;
     private readonly SoulMemoryViewModel _soulMemory;
+    private readonly bool _ownsSoulMemory;
     private readonly TrustedResourceLinksStore? _resourceLinksStore;
     private readonly TrustedResourceLinksViewModel _trustedLinks;
     private readonly IGamePackStore? _packStore;
@@ -107,6 +109,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private bool _isClientConnected;
     private bool _showClientLog;
     private bool _hasHandoff;
+    private bool _isPoe2Profile = true;
     private string _handoffMetaText = string.Empty;
     private string _handoffGoalText = string.Empty;
     private bool _handoffStale;
@@ -152,7 +155,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         Func<string, CancellationToken, Task<ProfileRecord>>? createQuickGame = null,
         TrustedResourceLinksStore? resourceLinksStore = null,
         Func<string, string, Task>? onResourceLinksSaved = null,
-        IGamePackStore? packStore = null)
+        IGamePackStore? packStore = null,
+        SoulStore? soulStore = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(profiles);
@@ -188,13 +192,16 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             createQuickGame,
             onAdded: _ => NavigateTo(CompanionSubView.Overview));
 
+        _ownsSoulMemory = soulMemory is null;
         _soulMemory = soulMemory ?? new SoulMemoryViewModel(
             memory,
             () => _activeProfileKey,
-            soulStore: null,
+            soulStore: soulStore,
             onStartInterview: onStartInterview,
             canStartInterview: () => SupportsMemory && (canStartInterview?.Invoke() ?? true),
-            onMemoryMutated: OnCompanionMemoryMutated);
+            onMemoryMutated: OnCompanionMemoryMutated,
+            dispatcher: dispatcher,
+            getProfileDisplayName: () => _activeProfileDisplayName);
 
         _undoLastMemoryCommand = new RelayCommand(
             UndoLastMemory,
@@ -246,6 +253,10 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         _trustedLinks.PropertyChanged -= OnTrustedLinksPropertyChanged;
         _trustedLinks.Dispose();
         _packCompanion.PropertyChanged -= OnPackCompanionPropertyChanged;
+        if (_ownsSoulMemory)
+        {
+            _soulMemory.Dispose();
+        }
     }
 
     private void OnPackCompanionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -434,6 +445,12 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (_providerPickerRequested && value != CompanionSubView.Session)
+            {
+                _providerPickerRequested = false;
+                OnPropertyChanged(nameof(ShowProviderSwitcher));
+            }
+
             OnPropertyChanged(nameof(IsOverview));
             OnPropertyChanged(nameof(IsSessionSubView));
             OnPropertyChanged(nameof(IsGameStatusSubView));
@@ -568,11 +585,23 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     public int InstalledProviderCount => _installedProviders.Count;
 
+    public event Action? ProviderPickerFocusRequested;
+
+    private bool _providerPickerRequested;
+
+    internal void OpenProviderPicker()
+    {
+        NavigateTo(CompanionSubView.Session);
+        _providerPickerRequested = true;
+        OnPropertyChanged(nameof(ShowProviderSwitcher));
+        ProviderPickerFocusRequested?.Invoke();
+    }
+
     public bool ShowProviderSwitcher
     {
         get
         {
-            if (_installedProviders.Count > 1)
+            if (_providerPickerRequested || _installedProviders.Count > 1)
             {
                 return true;
             }
@@ -812,7 +841,19 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         && BuildHighlights.Count == 0
         && !HasActiveBuildStage;
 
-    public string BuildEmptyText => "No build notes in this profile. Open Build Guide to add notes.";
+    public bool IsPoe2Profile => _isPoe2Profile;
+
+    public string BuildGuideIntroText => _isPoe2Profile
+        ? "Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions."
+        : "Strategy notes for this profile. Backseat checks these before answering questions about your plan or setup.";
+
+    public string BuildGuideRowTooltip => _isPoe2Profile
+        ? "Your active leveling or endgame guide that Backseat checks before giving build advice."
+        : "Strategy notes that Backseat checks before answering questions about your plan.";
+
+    public string BuildEmptyText => _isPoe2Profile
+        ? "No build notes in this profile. Open Build Guide to add notes."
+        : "Strategy notes are not saved in this profile yet. Open Build Guide to add notes.";
 
     public string BuildLoadingText => "Loading build notes...";
 
@@ -1087,6 +1128,9 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 ? key
                 : "Profile";
         bool profileChanged = !string.Equals(_activeProfileKey, key, StringComparison.Ordinal);
+        bool isPoe2Profile = GameCoachingFocusCatalog.IsPoe2(key, displayName, snapshot.Memory?.SchemaKey);
+        bool guideCopyChanged = _isPoe2Profile != isPoe2Profile;
+        _isPoe2Profile = isPoe2Profile;
         ActiveProfileKey = key;
         ActiveProfileDisplayName = displayName;
         BuildNotesSubtitle = displayName;
@@ -1098,8 +1142,16 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         if (!_trustedLinksInitialized || profileChanged)
         {
             _trustedLinksInitialized = true;
-            _trustedLinks.LoadForProfile(key, displayName);
+            _trustedLinks.LoadForProfile(key, displayName, snapshot.Memory?.SchemaKey);
             OnPropertyChanged(nameof(TrustedLinksRowValueText));
+        }
+
+        if (profileChanged || guideCopyChanged)
+        {
+            OnPropertyChanged(nameof(IsPoe2Profile));
+            OnPropertyChanged(nameof(BuildGuideIntroText));
+            OnPropertyChanged(nameof(BuildGuideRowTooltip));
+            OnPropertyChanged(nameof(BuildEmptyText));
         }
 
         OnPropertyChanged(nameof(IsStateless));
@@ -1118,6 +1170,11 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
         ApplyGear(snapshot);
         ApplyClientLog(snapshot, key);
+        if (!ShowClientLog && ActiveSubView is CompanionSubView.GameStatus or CompanionSubView.EquippedGear)
+        {
+            NavigateTo(CompanionSubView.Overview);
+        }
+
         ApplyPackCompanion(snapshot, profile, displayName);
         ApplyHandoff(snapshot);
         ApplyMemory(snapshot);

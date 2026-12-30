@@ -661,8 +661,14 @@ public sealed class ProfileManagerViewModelTests
         Assert.False(vm.IsBusy);
         Assert.False(vm.IsEditLoading);
 
+        Assert.False(vm.HasUnsavedChanges);
         vm.EditDisplayName = "My PoE2";
+        Assert.True(vm.HasUnsavedChanges);
+        vm.EditDisplayName = "Path of Exile 2";
+        Assert.False(vm.HasUnsavedChanges);
         vm.EditPromptContent = "## New Prompt";
+        Assert.True(vm.HasUnsavedChanges);
+        vm.EditDisplayName = "My PoE2";
         vm.SaveEditCommand.Execute(null);
         await vm.PendingOperation;
 
@@ -673,6 +679,7 @@ public sealed class ProfileManagerViewModelTests
         Assert.False(vm.HasEditingProfile);
         Assert.Equal(string.Empty, vm.EditDisplayName);
         Assert.Equal(string.Empty, vm.EditPromptContent);
+        Assert.False(vm.HasUnsavedChanges);
         Assert.Equal("My PoE2", vm.Profiles[0].DisplayName);
         Assert.Contains(toasts.Toasts, toast => toast.Message == "Saved profile: My PoE2");
     }
@@ -797,6 +804,194 @@ public sealed class ProfileManagerViewModelTests
         Assert.Equal("general", vm.EditingKey);
         Assert.Equal("General Gaming", vm.EditDisplayName);
         Assert.Equal("## Voice & Response Style", vm.EditPromptContent);
+    }
+
+    [Fact]
+    public async Task Unsaved_draft_blocks_switching_rows_until_save_or_revert()
+    {
+        using ToastService toasts = SettingsHarness.CreateToasts();
+        var manager = new AppTestProfileManager();
+        var vm = new ProfileManagerViewModel(manager, new ImmediateUiDispatcher(), toasts);
+        ProfileRowViewModel poe2 = vm.Profiles.Single(row => row.Key == "poe2");
+        ProfileRowViewModel general = vm.Profiles.Single(row => row.Key == "general");
+
+        poe2.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.True(general.CanEdit);
+        Assert.True(general.EditCommand.CanExecute(null));
+
+        vm.EditDisplayName = "Draft name";
+        Assert.True(vm.HasUnsavedChanges);
+        Assert.False(general.CanEdit);
+        Assert.False(general.EditCommand.CanExecute(null));
+        Assert.Equal(ProfileManagerViewModel.UnsavedSwitchBlockedMessage, general.EditTooltip);
+
+        // Typing the original value back into the field clears the guard.
+        vm.EditDisplayName = "Path of Exile 2";
+        Assert.False(vm.HasUnsavedChanges);
+        Assert.True(general.CanEdit);
+        Assert.True(general.EditCommand.CanExecute(null));
+        vm.EditDisplayName = "Draft name";
+        Assert.False(general.CanEdit);
+
+        vm.SaveEditCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.False(vm.HasEditingProfile);
+        Assert.False(vm.HasUnsavedChanges);
+        Assert.Equal("Draft name", manager.Records.Single(row => row.Key == "poe2").DisplayName);
+        poe2 = vm.Profiles.Single(row => row.Key == "poe2");
+        general = vm.Profiles.Single(row => row.Key == "general");
+        Assert.True(general.CanEdit);
+
+        poe2.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        vm.EditDisplayName = "Lost name";
+        Assert.True(vm.HasUnsavedChanges);
+        Assert.False(general.CanEdit);
+        Assert.False(general.EditCommand.CanExecute(null));
+        int readsBeforeBlockedSwitch = manager.ReadPromptCalls.Count;
+
+        // Commands can be invoked directly even while WPF shows them disabled.
+        general.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.Equal(readsBeforeBlockedSwitch, manager.ReadPromptCalls.Count);
+        Assert.Equal("poe2", vm.EditingKey);
+        Assert.True(poe2.IsEditing);
+        Assert.False(general.IsEditing);
+        Assert.Equal("Lost name", vm.EditDisplayName);
+        Assert.True(vm.HasUnsavedChanges);
+        Assert.True(vm.HasEditGuardHint);
+        Assert.Equal(ProfileManagerViewModel.UnsavedSwitchBlockedMessage, vm.EditGuardHint);
+        Assert.Equal("Draft name", manager.Records.Single(row => row.Key == "poe2").DisplayName);
+        Assert.Single(manager.UpdateRequests);
+
+        // Editing the already-open profile keeps the draft instead of reloading it.
+        await vm.BeginEditAsync(poe2);
+        Assert.Equal("Lost name", vm.EditDisplayName);
+        Assert.True(poe2.IsEditing);
+        Assert.Equal(readsBeforeBlockedSwitch, manager.ReadPromptCalls.Count);
+        Assert.True(vm.HasUnsavedChanges);
+
+        vm.SaveEditCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.False(vm.HasEditingProfile);
+        Assert.False(vm.HasUnsavedChanges);
+        Assert.False(vm.HasEditGuardHint);
+        Assert.Equal("Lost name", manager.Records.Single(row => row.Key == "poe2").DisplayName);
+        poe2 = vm.Profiles.Single(row => row.Key == "poe2");
+        general = vm.Profiles.Single(row => row.Key == "general");
+        Assert.True(general.CanEdit);
+        Assert.True(general.EditCommand.CanExecute(null));
+
+        general.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.Equal("general", vm.EditingKey);
+        Assert.True(general.IsEditing);
+        Assert.False(poe2.IsEditing);
+        Assert.Equal("General Gaming", vm.EditDisplayName);
+        Assert.Equal("## Voice & Response Style", vm.EditPromptContent);
+
+        // Revert also releases the guard and lets the user switch rows.
+        vm.RevertEditCommand.Execute(null);
+        poe2 = vm.Profiles.Single(row => row.Key == "poe2");
+        general = vm.Profiles.Single(row => row.Key == "general");
+        poe2.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        vm.EditDisplayName = "Discarded name";
+        Assert.False(general.CanEdit);
+        general.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.Equal("poe2", vm.EditingKey);
+        Assert.True(vm.HasUnsavedChanges);
+        vm.RevertEditCommand.Execute(null);
+        Assert.False(vm.HasEditingProfile);
+        Assert.False(vm.HasUnsavedChanges);
+        Assert.False(vm.HasEditGuardHint);
+        Assert.Equal("Lost name", manager.Records.Single(row => row.Key == "poe2").DisplayName);
+        poe2 = vm.Profiles.Single(row => row.Key == "poe2");
+        general = vm.Profiles.Single(row => row.Key == "general");
+        Assert.True(general.CanEdit);
+        Assert.True(general.EditCommand.CanExecute(null));
+        general.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.Equal("general", vm.EditingKey);
+        Assert.True(general.IsEditing);
+        Assert.False(poe2.IsEditing);
+        Assert.Equal("General Gaming", vm.EditDisplayName);
+    }
+
+    [Fact]
+    public async Task Unsaved_draft_blocks_new_profile_duplicate_delete_and_reload()
+    {
+        using ToastService toasts = SettingsHarness.CreateToasts();
+        var manager = new AppTestProfileManager();
+        var vm = new ProfileManagerViewModel(manager, new ImmediateUiDispatcher(), toasts);
+        ProfileRowViewModel poe2 = vm.Profiles.Single(row => row.Key == "poe2");
+        ProfileRowViewModel general = vm.Profiles.Single(row => row.Key == "general");
+
+        general.DeleteCommand.Execute(null);
+        Assert.True(general.IsConfirmingDelete);
+        poe2.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        vm.EditDisplayName = "Lost name";
+        Assert.True(vm.HasUnsavedChanges);
+
+        Assert.False(general.ConfirmDeleteCommand.CanExecute(null));
+        await vm.ConfirmDeleteAsync(general);
+        Assert.Empty(manager.DeleteRequests);
+        Assert.False(general.IsConfirmingDelete);
+
+        Assert.False(vm.ToggleNewProfileCommand.CanExecute(null));
+        vm.ToggleNewProfileCommand.Execute(null);
+        Assert.False(vm.IsCreatingProfile);
+        Assert.Equal(ProfileManagerViewModel.UnsavedCreateBlockedMessage, vm.EditGuardHint);
+
+        Assert.False(general.CanDuplicate);
+        Assert.False(general.DuplicateCommand.CanExecute(null));
+        general.DuplicateCommand.Execute(null);
+        await vm.PendingOperation;
+        Assert.Empty(manager.DuplicateRequests);
+
+        Assert.False(general.CanDelete);
+        Assert.False(general.DeleteCommand.CanExecute(null));
+        Assert.Equal("Save or Revert unsaved changes first", general.DeleteDisabledTooltip);
+        general.DeleteCommand.Execute(null);
+        Assert.False(general.IsConfirmingDelete);
+        await vm.ConfirmDeleteAsync(general);
+        Assert.Empty(manager.DeleteRequests);
+
+        vm.ReloadProfiles();
+        Assert.True(poe2.IsEditing);
+        Assert.Equal("Lost name", vm.EditDisplayName);
+        Assert.True(vm.HasUnsavedChanges);
+
+        // Creating a new profile started before the draft also refuses to clobber it.
+        vm.RevertEdit();
+        poe2 = vm.Profiles.Single(row => row.Key == "poe2");
+        general = vm.Profiles.Single(row => row.Key == "general");
+        vm.ToggleNewProfileCommand.Execute(null);
+        Assert.True(vm.IsCreatingProfile);
+        vm.NewDisplayName = "Souls Run";
+        poe2.EditCommand.Execute(null);
+        await vm.PendingOperation;
+        vm.EditDisplayName = "Lost name";
+        Assert.False(vm.CreateProfileCommand.CanExecute(null));
+        await vm.CreateProfileAsync();
+        Assert.Empty(manager.CreateRequests);
+        Assert.True(vm.IsCreatingProfile);
+        Assert.Equal(ProfileManagerViewModel.UnsavedCreateBlockedMessage, vm.NewError);
+        Assert.True(poe2.IsEditing);
+        Assert.Equal("Lost name", vm.EditDisplayName);
+        Assert.True(vm.HasUnsavedChanges);
+        Assert.True(vm.HasEditGuardHint);
+
+        // Closing the empty new-profile panel is still allowed and keeps the draft.
+        Assert.True(vm.ToggleNewProfileCommand.CanExecute(null));
+        vm.ToggleNewProfileCommand.Execute(null);
+        Assert.False(vm.IsCreatingProfile);
+        Assert.True(poe2.IsEditing);
+        Assert.Equal("Lost name", vm.EditDisplayName);
+        Assert.True(vm.HasUnsavedChanges);
     }
 
     [Fact]

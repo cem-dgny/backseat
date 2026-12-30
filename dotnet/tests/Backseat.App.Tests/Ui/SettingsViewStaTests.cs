@@ -12,6 +12,7 @@ using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Settings;
 using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Themes;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.Core.Config;
@@ -259,8 +260,7 @@ public sealed class SettingsViewStaTests
                 vm.Update(SettingsHarness.CreateSnapshot());
                 vm.OpenSection(SettingsSection.VoiceAndAudio);
                 var view = new SettingsView { DataContext = vm };
-                var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
-                advanced.IsExpanded = true;
+                Assert.Null(view.FindName("AdvancedExpander"));
                 SettingRowControl silenceStopRow = Assert.IsType<SettingRowControl>(view.FindName("SilenceStopRow"));
                 SettingRowControl silenceThresholdRow = Assert.IsType<SettingRowControl>(view.FindName("SilenceThresholdRow"));
                 SettingRowControl minSpeechRow = Assert.IsType<SettingRowControl>(view.FindName("MinSpeechRow"));
@@ -398,8 +398,7 @@ public sealed class SettingsViewStaTests
                     vad: vad);
                 vm.OpenSection(SettingsSection.VoiceAndAudio);
                 var view = new SettingsView { DataContext = vm };
-                var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
-                advanced.IsExpanded = true;
+                Assert.Null(view.FindName("AdvancedExpander"));
                 var detectorRow = Assert.IsType<Grid>(view.FindName("SilenceDetectorRow"));
                 var vadRow = Assert.IsType<Grid>(view.FindName("VadThresholdRow"));
                 var vadErrorText = Assert.IsType<TextBlock>(view.FindName("VadThresholdErrorText"));
@@ -1506,12 +1505,11 @@ public sealed class SettingsViewStaTests
                     Ui = new UiSettingsView { RecordingMode = "tap_silence" },
                 });
                 var view = new SettingsView { DataContext = vm };
-                var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
+                Assert.Null(view.FindName("AdvancedExpander"));
                 var moreHotkeys = Assert.IsType<Expander>(view.FindName("MoreHotkeysExpander"));
 
                 VisualFixture.RenderPng(view, 1280, 800);
 
-                Assert.False(advanced.IsExpanded);
                 Assert.False(moreHotkeys.IsExpanded);
                 Assert.Equal(3, vm.CoreHotkeyRows.Count);
                 Assert.Equal(8, vm.MoreHotkeyRows.Count);
@@ -1540,7 +1538,6 @@ public sealed class SettingsViewStaTests
                 Assert.Contains(FindVisualChildren<TextBlock>(view), block => block.Text == "Soul");
 
                 vm.OpenSection(SettingsSection.VoiceAndAudio);
-                advanced.IsExpanded = true;
                 FlushDispatcher(view);
                 foreach ((int width, int height) in new[] { (1280, 800), (560, 800) })
                 {
@@ -1792,8 +1789,7 @@ public sealed class SettingsViewStaTests
                     var view = new SettingsView { DataContext = vm };
                     var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
                     var subHeader = Assert.IsType<SubViewHeaderControl>(view.FindName("SubPageHeader"));
-                    var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
-                    advanced.IsExpanded = true;
+                    Assert.Null(view.FindName("AdvancedExpander"));
 
                     foreach ((SettingsSection section, string expectedTitle) in new[]
                     {
@@ -1847,7 +1843,7 @@ public sealed class SettingsViewStaTests
                     var store = new SoulStore(soulPath);
                     store.EnsureSeeded();
 
-                    (SettingsViewModel vm, _, _, ToastService toasts) = SettingsHarness.CreateLoaded(soulStore: store);
+                    (SettingsViewModel vm, FakeConfigService config, _, ToastService toasts) = SettingsHarness.CreateLoaded(soulStore: store);
                     using (toasts)
                     {
                         vm.Update(SettingsHarness.CreateSnapshot());
@@ -1865,25 +1861,78 @@ public sealed class SettingsViewStaTests
                         Assert.Equal(Visibility.Visible, editor.Visibility);
                         Assert.True(editor.ActualHeight > 0);
                         Assert.Equal("Soul", vm.ActiveSectionTitle);
-                        Assert.Equal("Calm & direct \u00B7 Light hints \u00B7 Global", vm.SoulSummaryText);
+                        Assert.Equal("Calm & direct \u00B7 Short voice", vm.SoulEditor.GlobalSoulSummaryText);
 
-                        // Structured view is shown by default with zero SOUL.md mentions.
-                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(editor.FindName("VisualSoulEditorPanel")).Visibility);
-                        Assert.Equal(Visibility.Collapsed, Assert.IsType<StackPanel>(editor.FindName("RawSoulEditorPanel")).Visibility);
+                        // Global Personality card omits Spoiler guard, Coaching focus, and Custom instructions.
+                        var globalCard = Assert.IsType<StackPanel>(editor.FindName("GlobalSoulCard"));
+                        string[] globalTexts = FindVisualChildren<TextBlock>(globalCard)
+                            .Where(IsEffectivelyVisible)
+                            .Select(t => t.Text)
+                            .ToArray();
+                        Assert.Contains("Global personality", globalTexts);
+                        Assert.Contains("Tone", globalTexts);
+                        Assert.Contains("Reply length", globalTexts);
+                        Assert.DoesNotContain("Spoiler guard", globalTexts);
+                        Assert.DoesNotContain("Coaching focus", globalTexts);
+                        Assert.DoesNotContain("Custom instructions", globalTexts);
+                        Assert.DoesNotContain(globalTexts, t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
+
+                        // Active Game Coaching card shows PoE2 title, Spoiler guard, Focus chips, and Custom instructions.
+                        var coachingCard = Assert.IsType<StackPanel>(editor.FindName("GameCoachingCard"));
+                        var focusSection = Assert.IsType<StackPanel>(editor.FindName("CoachingFocusSection"));
+                        Assert.Equal(Visibility.Visible, focusSection.Visibility);
+                        string[] poe2Texts = FindVisualChildren<TextBlock>(coachingCard)
+                            .Where(IsEffectivelyVisible)
+                            .Select(t => t.Text)
+                            .ToArray();
+                        Assert.Contains("Game coaching", poe2Texts);
+                        Assert.Contains("Path of Exile 2", poe2Texts);
+                        Assert.Contains("Spoiler guard", poe2Texts);
+                        Assert.Contains("Coaching focus", poe2Texts);
+                        Assert.Contains("Custom instructions", poe2Texts);
+                        Assert.DoesNotContain(poe2Texts, t => t.Contains("coaching.md", StringComparison.OrdinalIgnoreCase));
+
+                        // Switch from PoE2 to a generic game profile: focus row collapses and placeholder turns neutral.
+                        config.Config.ActiveProfileKey = "general";
+                        vm.Update(SettingsHarness.CreateSnapshot() with { ActiveProfile = "general" });
+                        FlushDispatcher(view);
+                        Assert.Equal(Visibility.Collapsed, focusSection.Visibility);
+                        string[] generalTexts = FindVisualChildren<TextBlock>(coachingCard)
+                            .Where(IsEffectivelyVisible)
+                            .Select(t => t.Text)
+                            .ToArray();
+                        Assert.Contains("General Gaming", generalTexts);
+                        Assert.Contains("Coaching settings for General Gaming", generalTexts);
+                        Assert.DoesNotContain("Coaching focus", generalTexts);
+                        var placeholder = Assert.IsType<TextBlock>(editor.FindName("CoachingCustomInstructionsPlaceholderText"));
+                        Assert.DoesNotContain("chaos resistance", placeholder.Text, StringComparison.OrdinalIgnoreCase);
+
+                        // Switch back to PoE2 to verify independent Global save & reset flow.
+                        config.Config.ActiveProfileKey = "poe2";
+                        vm.Update(SettingsHarness.CreateSnapshot() with { ActiveProfile = "poe2" });
+                        FlushDispatcher(view);
+                        Assert.Equal(Visibility.Visible, focusSection.Visibility);
+
+                        // Structured views are shown by default with zero raw filenames.
+                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(editor.FindName("VisualGlobalSoulEditorPanel")).Visibility);
+                        Assert.Equal(Visibility.Collapsed, Assert.IsType<StackPanel>(editor.FindName("RawGlobalSoulEditorPanel")).Visibility);
+                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(editor.FindName("VisualGameCoachingEditorPanel")).Visibility);
+                        Assert.Equal(Visibility.Collapsed, Assert.IsType<StackPanel>(editor.FindName("RawGameCoachingEditorPanel")).Visibility);
                         Assert.DoesNotContain(
                             FindVisualChildren<TextBlock>(editor).Where(t => t.IsVisible),
-                            t => t.Text.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
+                            t => t.Text.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase)
+                                || t.Text.Contains("coaching.md", StringComparison.OrdinalIgnoreCase));
 
-                        // Switch to raw text editor to test raw save and reset flow.
-                        Button toggleRaw = Assert.IsType<Button>(editor.FindName("ToggleRawSoulButton"));
+                        // Switch Global card to raw text editor to test raw save and reset flow.
+                        Button toggleRaw = Assert.IsType<Button>(editor.FindName("ToggleRawGlobalSoulButton"));
                         toggleRaw.Command!.Execute(null);
                         FlushDispatcher(view);
-                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(editor.FindName("RawSoulEditorPanel")).Visibility);
+                        Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(editor.FindName("RawGlobalSoulEditorPanel")).Visibility);
 
-                        TextBox textBox = Assert.IsType<TextBox>(editor.FindName("SoulEditorTextBox"));
-                        Button saveButton = Assert.IsType<Button>(editor.FindName("SaveSoulButton"));
-                        Button resetButton = Assert.IsType<Button>(editor.FindName("ResetSoulButton"));
-                        Button confirmReset = Assert.IsType<Button>(editor.FindName("ConfirmResetSoulButton"));
+                        TextBox textBox = Assert.IsType<TextBox>(editor.FindName("GlobalSoulEditorTextBox"));
+                        Button saveButton = Assert.IsType<Button>(editor.FindName("SaveGlobalSoulButton"));
+                        Button resetButton = Assert.IsType<Button>(editor.FindName("ResetGlobalSoulButton"));
+                        Button confirmReset = Assert.IsType<Button>(editor.FindName("ConfirmResetGlobalSoulButton"));
 
                         textBox.Text = "# Direct Coach\nKeep guidance short.\n";
                         saveButton.Command!.Execute(null);
@@ -1910,6 +1959,136 @@ public sealed class SettingsViewStaTests
     }
 
     [Fact]
+    public void SettingsView_soul_split_renders_both_dark_themes_for_poe2_and_generic_game_on_secondary_monitor()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(() =>
+            {
+                string tempDir = Path.Combine(Path.GetTempPath(), "backseat-soul-qa-data-" + Guid.NewGuid().ToString("N"));
+                string? captureOverride = Environment.GetEnvironmentVariable("BACKSEAT_QA_CAPTURE_DIR");
+                bool ownsCaptureDir = string.IsNullOrWhiteSpace(captureOverride);
+                string captureDir = ownsCaptureDir
+                    ? Path.Combine(Path.GetTempPath(), "backseat-soul-qa-" + Guid.NewGuid().ToString("N"))
+                    : captureOverride!;
+                Directory.CreateDirectory(tempDir);
+                Directory.CreateDirectory(captureDir);
+                try
+                {
+                    string soulPath = Path.Combine(tempDir, "SOUL.md");
+                    var store = new SoulStore(soulPath);
+                    store.EnsureSeeded();
+
+                    (SettingsViewModel vm, FakeConfigService config, _, ToastService toasts) =
+                        SettingsHarness.CreateLoaded(soulStore: store);
+                    using (toasts)
+                    {
+                        vm.Update(SettingsHarness.CreateSnapshot() with { ActiveProfile = "poe2" });
+                        vm.OpenSection(SettingsSection.Soul);
+                        var view = new SettingsView { DataContext = vm };
+                        var window = new Window
+                        {
+                            Title = "Item 133 Wave 2 Soul Split QA",
+                            Background = (Brush)Application.Current.FindResource("BgCanvasBrush"),
+                            Content = view,
+                        };
+                        TestWindowPlacement.PositionOnSecondaryMonitor(window);
+                        try
+                        {
+                            (string ThemeKey, string FileTag)[] themes =
+                            [
+                                (ThemeCatalog.DefaultTheme, "carbon-cobalt"),
+                                (ThemeCatalog.ObsidianAzure, "obsidian-azure"),
+                            ];
+                            (int Width, int Height, string SizeTag)[] sizes =
+                            [
+                                (1280, 820, "wide"),
+                                (760, 800, "narrow"),
+                            ];
+                            (string ProfileKey, string ProfileTag, bool ExpectFocus)[] profiles =
+                            [
+                                ("poe2", "poe2", true),
+                                ("general", "generic", false),
+                            ];
+
+                            window.Show();
+                            foreach ((string themeKey, string fileTag) in themes)
+                            {
+                                ThemePaletteService.ApplyTheme(themeKey);
+                                window.Background = (Brush)Application.Current.FindResource("BgCanvasBrush");
+                                foreach ((string profileKey, string profileTag, bool expectFocus) in profiles)
+                                {
+                                    config.Config.ActiveProfileKey = profileKey;
+                                    vm.Update(SettingsHarness.CreateSnapshot() with { ActiveProfile = profileKey });
+                                    FlushDispatcher(view);
+
+                                    SoulEditorPanelControl editor = Assert.Single(FindVisualChildren<SoulEditorPanelControl>(view));
+                                    var focusSection = Assert.IsType<StackPanel>(editor.FindName("CoachingFocusSection"));
+                                    Assert.Equal(expectFocus ? Visibility.Visible : Visibility.Collapsed, focusSection.Visibility);
+
+                                    foreach ((int width, int height, string sizeTag) in sizes)
+                                    {
+                                        window.Width = width;
+                                        window.Height = height;
+                                        window.UpdateLayout();
+                                        view.UpdateLayout();
+
+                                        AssertNoHorizontalOverflow(view, width);
+                                        var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+                                        Assert.NotEqual(Visibility.Visible, scroll.ComputedHorizontalScrollBarVisibility);
+
+                                        string[] visibleTexts = FindVisualChildren<TextBlock>(editor)
+                                            .Where(IsEffectivelyVisible)
+                                            .Select(t => t.Text)
+                                            .ToArray();
+                                        Assert.DoesNotContain(visibleTexts, t => t.Contains("\u2014", StringComparison.Ordinal));
+                                        Assert.DoesNotContain(visibleTexts, t => t.Contains("SOUL.md", StringComparison.OrdinalIgnoreCase));
+                                        Assert.DoesNotContain(visibleTexts, t => t.Contains("coaching.md", StringComparison.OrdinalIgnoreCase));
+
+                                        string pngPath = Path.Combine(captureDir, $"soul-split-{profileTag}-{fileTag}-{sizeTag}.png");
+                                        view.Measure(new Size(width, height));
+                                        view.Arrange(new Rect(0, 0, width, height));
+                                        view.UpdateLayout();
+                                        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                                            width,
+                                            height,
+                                            96,
+                                            96,
+                                            PixelFormats.Pbgra32);
+                                        rtb.Render(view);
+                                        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                                        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                                        using FileStream fs = File.Create(pngPath);
+                                        encoder.Save(fs);
+                                        Assert.True(new FileInfo(pngPath).Length > 1000);
+                                    }
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            window.Close();
+                            ThemePaletteService.ApplyTheme(ThemeCatalog.DefaultTheme);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (ownsCaptureDir && Directory.Exists(captureDir))
+                    {
+                        Directory.Delete(captureDir, recursive: true);
+                    }
+
+                    if (Directory.Exists(tempDir))
+                    {
+                        Directory.Delete(tempDir, recursive: true);
+                    }
+                }
+            });
+        });
+    }
+
+    [Fact]
     public void SettingsView_voice_advanced_compute_device_selectors_patch_and_show_restart_banner()
     {
         StaTestApplication.RunOnSta(() =>
@@ -1923,9 +2102,8 @@ public sealed class SettingsViewStaTests
                     vm.Update(SettingsHarness.CreateSnapshot());
                     vm.OpenSection(SettingsSection.VoiceAndAudio);
                     var view = new SettingsView { DataContext = vm };
-                    var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
+                    Assert.Null(view.FindName("AdvancedExpander"));
                     var restartBanner = Assert.IsType<Border>(view.FindName("RestartBanner"));
-                    advanced.IsExpanded = true;
 
                     foreach ((int width, int height) in new[] { (1280, 800), (560, 800) })
                     {
@@ -1979,6 +2157,22 @@ public sealed class SettingsViewStaTests
                         FindVisualChildren<TextBlock>(view),
                         block => block.Text.Contains("PoB2 build XML", StringComparison.OrdinalIgnoreCase));
                     Assert.IsType<SettingRowControl>(view.FindName("AutoStageRow"));
+                    var requireF10Row = Assert.IsType<SettingRowControl>(view.FindName("RequirePoe2ItemOnF10Row"));
+                    Assert.Equal("Require copied PoE2 item when holding F10", requireF10Row.Title);
+                    CheckBox requireF10Toggle = Assert.IsType<CheckBox>(
+                        FindVisualChildren<CheckBox>(requireF10Row)
+                            .Single(cb => AutomationProperties.GetName(cb) == "Require copied PoE2 item when holding F10"));
+                    Assert.True(requireF10Toggle.IsChecked);
+                    Assert.True(requireF10Toggle.IsEnabled);
+                    requireF10Toggle.IsChecked = false;
+                    FlushDispatcher(view);
+                    Assert.False(vm.RequirePoe2ItemOnF10);
+                    vm.Poe2Enabled = false;
+                    FlushDispatcher(view);
+                    Assert.False(requireF10Toggle.IsEnabled);
+                    vm.Poe2Enabled = true;
+                    FlushDispatcher(view);
+                    Assert.True(requireF10Toggle.IsEnabled);
                     Assert.IsType<SettingRowControl>(view.FindName("ClientLogPathRow"));
                     AssertNoHorizontalOverflow(view, 1280);
 
@@ -2305,6 +2499,154 @@ public sealed class SettingsViewStaTests
         });
     }
 
+    [Fact]
+    public void SettingsView_voice_volume_slider_binds_twoway_updates_label_and_previews_draft_volume()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            string previousTheme = ThemePaletteService.CurrentThemeKey;
+            string? dumpDir = Environment.GetEnvironmentVariable("BACKSEAT_TTS_VOLUME_QA_DIR");
+            try
+            {
+                RunWithBindingTrace(() =>
+                {
+                    var preview = new FakeVoicePreviewService();
+                    (SettingsViewModel vm, FakeConfigService configService, _, _) = SettingsHarness.CreateLoaded(
+                        voicePreview: preview,
+                        voiceCatalog: new FakeVoiceCatalog(),
+                        autoSaveDebounceDelay: TimeSpan.FromHours(1));
+                    configService.PatchHandler = patch =>
+                    {
+                        FakeConfigService.ApplyPatch(configService.View, patch);
+                        return Task.FromResult(new ConfigPatchResult
+                        {
+                            Config = configService.View,
+                            RestartRequired = [],
+                        });
+                    };
+                    vm.Update(SettingsHarness.CreateSnapshot());
+                    vm.OpenSection(SettingsSection.VoiceAndAudio);
+
+                    var view = new SettingsView { DataContext = vm };
+                    VisualFixture.RenderPng(view, 1280, 820);
+                    FlushDispatcher(view);
+
+                    var volumeRow = Assert.IsType<Grid>(view.FindName("TtsVolumeRow"));
+                    var volumeTitleText = Assert.IsType<TextBlock>(view.FindName("TtsVolumeTitleText"));
+                    var volumeDescriptionText = Assert.IsType<TextBlock>(view.FindName("TtsVolumeDescriptionText"));
+                    var volumeControls = Assert.IsType<StackPanel>(view.FindName("TtsVolumeControls"));
+                    var volumeSlider = Assert.IsType<Slider>(view.FindName("TtsVolumeSlider"));
+                    var volumeValueText = Assert.IsType<TextBlock>(view.FindName("TtsVolumeValueText"));
+                    var testVoiceButton = Assert.IsType<Button>(view.FindName("TestVoiceButton"));
+                    var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+
+                    Assert.Equal("Voice volume", volumeTitleText.Text);
+                    Assert.DoesNotContain("\u2014", volumeDescriptionText.Text, StringComparison.Ordinal);
+                    Assert.Equal("Voice volume", AutomationProperties.GetName(volumeSlider));
+                    Assert.Equal(0, volumeSlider.Minimum, 9);
+                    Assert.Equal(200, volumeSlider.Maximum, 9);
+                    Assert.Equal(5, volumeSlider.TickFrequency, 9);
+                    Assert.True(volumeSlider.IsSnapToTickEnabled);
+                    Assert.Equal(100, volumeSlider.Value, 9);
+                    Assert.Equal("100%", volumeValueText.Text);
+                    Assert.Equal(0, Grid.GetRow(volumeControls));
+                    Assert.Equal(1, Grid.GetColumn(volumeControls));
+                    Assert.Equal(Visibility.Visible, volumeRow.Visibility);
+
+                    volumeSlider.Value = 160;
+                    FlushDispatcher(view);
+                    Assert.Equal(160, vm.TtsVolumePercent, 9);
+                    Assert.Equal("160% (Boost)", vm.TtsVolumeLabel);
+                    Assert.Equal("160% (Boost)", volumeValueText.Text);
+                    Assert.Equal(1.6, vm.Draft!.Tts.Volume, 9);
+
+                    Assert.True(testVoiceButton.IsEnabled);
+                    vm.ToggleVoicePreviewAsync().GetAwaiter().GetResult();
+                    Assert.Equal(1, preview.PlayCalls);
+                    Assert.NotNull(preview.LastRequest);
+                    Assert.Equal(1.6, preview.LastRequest!.Volume, 9);
+
+                    volumeSlider.Value = 0;
+                    FlushDispatcher(view);
+                    Assert.Equal(0, vm.TtsVolumePercent, 9);
+                    Assert.Equal("Muted (0%)", volumeValueText.Text);
+
+                    vm.TtsVolumePercent = 150;
+                    FlushDispatcher(view);
+                    Assert.Equal(150, volumeSlider.Value, 9);
+                    Assert.Equal("150% (Boost)", volumeValueText.Text);
+
+                    foreach ((int width, int height) in new[] { (1280, 820), (760, 800), (560, 800) })
+                    {
+                        VisualFixture.RenderPng(view, width, height);
+                        FlushDispatcher(view);
+                        AssertNoHorizontalOverflow(view, width);
+                        Assert.True(
+                            scroll.ExtentWidth <= scroll.ViewportWidth + 0.5,
+                            $"Voice volume at {width}: extent {scroll.ExtentWidth} exceeded viewport {scroll.ViewportWidth}.");
+                    }
+
+                    Assert.Equal(1, Grid.GetRow(volumeControls));
+                    Assert.Equal(0, Grid.GetColumn(volumeControls));
+                    Assert.Equal(2, Grid.GetColumnSpan(volumeControls));
+
+                    if (!string.IsNullOrWhiteSpace(dumpDir))
+                    {
+                        Directory.CreateDirectory(dumpDir);
+                        foreach (string themeKey in new[] { ThemeCatalog.CarbonCobalt, ThemeCatalog.ObsidianAzure })
+                        {
+                            ThemePaletteService.ApplyTheme(themeKey);
+                            foreach ((int width, int height) in new[] { (1280, 820), (760, 800) })
+                            {
+                                var captureView = new SettingsView { DataContext = vm };
+                                var host = new Window
+                                {
+                                    Content = captureView,
+                                    Width = width,
+                                    Height = height,
+                                    WindowStyle = WindowStyle.None,
+                                    ResizeMode = ResizeMode.NoResize,
+                                    Background = (Brush)Application.Current!.FindResource("BgCanvasBrush"),
+                                };
+                                TestWindowPlacement.PositionOnSecondaryMonitor(host);
+                                try
+                                {
+                                    host.Show();
+                                    FlushDispatcher(captureView);
+                                    captureView.UpdateLayout();
+                                    var captureScroll = Assert.IsType<ScrollViewer>(captureView.FindName("ContentScroll"));
+                                    var captureVoiceHeader = FindVisualChildren<TextBlock>(captureView)
+                                        .First(tb => string.Equals(tb.Text, "Voice replies & chimes", StringComparison.Ordinal));
+                                    var scrollContent = Assert.IsAssignableFrom<Visual>(captureScroll.Content);
+                                    Point headerPos = captureVoiceHeader.TransformToAncestor(scrollContent).Transform(new Point(0, 0));
+                                    captureScroll.ScrollToVerticalOffset(Math.Max(0, headerPos.Y - 16));
+                                    FlushDispatcher(captureView);
+                                    captureView.UpdateLayout();
+
+                                    AssertNoHorizontalOverflow(captureView, width);
+                                    Assert.True(
+                                        captureScroll.ExtentWidth <= captureScroll.ViewportWidth + 0.5,
+                                        $"QA {themeKey} {width}x{height}: extent {captureScroll.ExtentWidth} exceeded viewport {captureScroll.ViewportWidth}.");
+
+                                    string path = Path.Combine(dumpDir, $"voice-volume-{themeKey}-{width}x{height}.png");
+                                    VisualFixture.RenderPngToFile(host, width, height, path);
+                                }
+                                finally
+                                {
+                                    host.Close();
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            finally
+            {
+                ThemePaletteService.ApplyTheme(previousTheme);
+            }
+        });
+    }
+
     private static SettingRowControl FindVisibleSettingRow(DependencyObject root, string title)
     {
         foreach (SettingRowControl row in FindVisualChildren<SettingRowControl>(root))
@@ -2424,6 +2766,22 @@ public sealed class SettingsViewStaTests
                 return false;
             }
         }
+    }
+
+    private static bool IsEffectivelyVisible(DependencyObject element)
+    {
+        DependencyObject? current = element;
+        while (current is not null)
+        {
+            if (current is UIElement { Visibility: not Visibility.Visible })
+            {
+                return false;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return true;
     }
 
     private sealed class BindingTraceListener : TraceListener

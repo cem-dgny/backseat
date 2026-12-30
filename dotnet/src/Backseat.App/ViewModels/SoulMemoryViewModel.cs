@@ -8,6 +8,7 @@ using System.Windows.Input;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
 using Backseat.Core.Memory;
+using Backseat.Core.Profiles;
 
 namespace Backseat.App.ViewModels;
 
@@ -249,19 +250,79 @@ public sealed class MemoryJournalEntryViewModel
     public string RawLine => $"- {Date} {Text}";
 }
 
+public sealed class BriefSectionViewModel
+{
+    public BriefSectionViewModel(string title, IReadOnlyList<string> items)
+    {
+        Title = title ?? string.Empty;
+        Items = items ?? [];
+    }
+
+    public string Title { get; }
+
+    public IReadOnlyList<string> Items { get; }
+}
+
+public enum MemorySearchDatePreset
+{
+    AllTime = 0,
+    Last7Days = 1,
+    Last30Days = 2,
+    Custom = 3,
+}
+
+public enum MemorySearchScopeOption
+{
+    All = 0,
+    Journals = 1,
+    SavedNotes = 2,
+    Topics = 3,
+}
+
 public sealed class MemorySearchResultViewModel
 {
+    private static readonly Regex SnippetLeadingHeadingRegex = new(
+        @"\A#{1,6}[ \t]+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SnippetLeadingBulletRegex = new(
+        @"\A[-*+][ \t]+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SnippetPinPrefixRegex = new(
+        @"\A(?:\[(?:pin|pinned)\]|pin:)\s*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static readonly Regex SnippetBoldAsterisksRegex = new(
+        @"\*\*([^*\r\n]+)\*\*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SnippetBoldUnderscoresRegex = new(
+        @"__([^_\r\n]+)__",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SnippetWhitespaceRegex = new(
+        @"[ \t\r\n]+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     public MemorySearchResultViewModel(MemorySearchHit hit, Action<string> open)
     {
         ArgumentNullException.ThrowIfNull(hit);
         ArgumentNullException.ThrowIfNull(open);
         RelativePath = hit.RelativePath;
         LineNumber = hit.LineNumber;
-        Snippet = hit.Snippet;
+        SourceLabel = FormatSourceLabel(hit);
         FileLabel = MemoryDisplayFormatter.FormatSearchHitLocation(hit);
         MetaText = FileLabel;
+        EntryDate = hit.EntryDate;
+        EntryDateText = hit.EntryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+        Snippet = CleanSearchSnippet(hit.Snippet, EntryDateText);
+        ShowLocationDetail = !string.IsNullOrWhiteSpace(FileLabel)
+            && !string.Equals(FileLabel, SourceLabel, StringComparison.OrdinalIgnoreCase);
         OpenCommand = new RelayCommand(() => open(hit.RelativePath));
-        AutomationName = $"Open matching note in {FileLabel}";
+        AutomationName = HasEntryDate
+            ? $"Open matching note in {SourceLabel}, {FileLabel}, {EntryDateText}"
+            : $"Open matching note in {SourceLabel}, {FileLabel}";
     }
 
     public string RelativePath { get; }
@@ -270,13 +331,103 @@ public sealed class MemorySearchResultViewModel
 
     public string Snippet { get; }
 
+    public string SourceLabel { get; }
+
     public string FileLabel { get; }
 
     public string MetaText { get; }
 
+    public DateOnly? EntryDate { get; }
+
+    public string EntryDateText { get; }
+
+    public bool HasEntryDate => EntryDate.HasValue;
+
+    public bool ShowLocationDetail { get; }
+
     public string AutomationName { get; }
 
     public ICommand OpenCommand { get; }
+
+    internal static string FormatSourceLabel(MemorySearchHit hit)
+    {
+        ArgumentNullException.ThrowIfNull(hit);
+        string normalized = (hit.RelativePath ?? string.Empty).Replace('\\', '/').Trim();
+        if (normalized.StartsWith("journal/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Journal";
+        }
+
+        if (string.Equals(normalized, "MEMORY.md", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Saved notes";
+        }
+
+        if (normalized.Length > 0)
+        {
+            return "Topic";
+        }
+
+        string fallback = (hit.SourceLabel ?? string.Empty).Replace("\u2014", "-", StringComparison.Ordinal).Trim();
+        if (fallback.Contains("journal", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Journal";
+        }
+
+        if (fallback.Contains("topic", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Topic";
+        }
+
+        return "Saved notes";
+    }
+
+    internal static string CleanSearchSnippet(string? raw, string? redundantLeadingDate = null)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        string cleaned = SnippetWhitespaceRegex.Replace(raw.Trim(), " ");
+        cleaned = cleaned.Replace(" \u2014 ", " - ", StringComparison.Ordinal)
+            .Replace("\u2014", "-", StringComparison.Ordinal);
+
+        for (int pass = 0; pass < 4; pass++)
+        {
+            string next = SnippetLeadingHeadingRegex.Replace(cleaned, string.Empty);
+            next = SnippetLeadingBulletRegex.Replace(next, string.Empty);
+            next = SnippetPinPrefixRegex.Replace(next, string.Empty).TrimStart();
+            next = SnippetBoldAsterisksRegex.Replace(next, "$1");
+            next = SnippetBoldUnderscoresRegex.Replace(next, "$1");
+            if (string.Equals(next, cleaned, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            cleaned = next;
+        }
+
+        cleaned = cleaned.Replace("**", string.Empty, StringComparison.Ordinal)
+            .Replace("__", string.Empty, StringComparison.Ordinal)
+            .Trim();
+
+        if (!string.IsNullOrEmpty(redundantLeadingDate)
+            && cleaned.StartsWith(redundantLeadingDate, StringComparison.Ordinal))
+        {
+            string rest = cleaned[redundantLeadingDate.Length..];
+            if (rest.Length == 0 || rest[0] is ' ' or '\t' or ':' or '.' or '-')
+            {
+                string trimmedRest = rest.TrimStart(' ', '\t', ':', '.', '-');
+                if (trimmedRest.Length > 0)
+                {
+                    cleaned = trimmedRest;
+                }
+            }
+        }
+
+        return cleaned;
+    }
 }
 
 public sealed class SoulFocusOptionViewModel : ObservableObject
@@ -309,20 +460,37 @@ public sealed class SoulFocusOptionViewModel : ObservableObject
 /// in-place to the owner-only Soul editor or the per-game two-tier memory
 /// browser. Never uses modal dialogs; confirmations are inline two-step.
 /// </summary>
-public sealed class SoulMemoryViewModel : ObservableObject
+public sealed class SoulMemoryViewModel : ObservableObject, IDisposable
 {
+    private const string ManualUiRefineReason = "manual-ui-refine";
+
     private static readonly Regex JournalLineRegex = new(
         @"\A- (\d{4}-\d{2}-\d{2}) (.+)\z",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex BriefPinPrefixRegex = new(
+        @"\A(?:\[(?:pin|pinned)\]|pin:)\s*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static readonly Regex BriefBoldAsterisksRegex = new(
+        @"\*\*([^*\r\n]+)\*\*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex BriefBoldUnderscoresRegex = new(
+        @"__([^_\r\n]+)__",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly IMemoryService? _memory;
     private readonly Func<string> _getProfileKey;
     private readonly SoulStore? _soulStore;
+    private readonly GameCoachingStore? _coachingStore;
+    private readonly Func<string>? _getProfileDisplayName;
     private readonly Action? _onStartInterview;
     private readonly Func<bool>? _canStartInterview;
     private readonly Action? _onMemoryMutated;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Action<string>? _onOpenMemoryFolder;
+    private readonly IUiDispatcher? _dispatcher;
     private readonly RelayCommand _openSoulCommand;
     private readonly RelayCommand _openMemoryCommand;
     private readonly RelayCommand _backCommand;
@@ -335,6 +503,21 @@ public sealed class SoulMemoryViewModel : ObservableObject
     private readonly RelayCommand<object> _selectSoulSpoilerGuardCommand;
     private readonly RelayCommand _toggleRawSoulEditorCommand;
     private readonly RelayCommand _openSoulFileCommand;
+    private readonly RelayCommand _saveGlobalSoulCommand;
+    private readonly RelayCommand _requestResetGlobalSoulCommand;
+    private readonly RelayCommand _confirmResetGlobalSoulCommand;
+    private readonly RelayCommand _cancelResetGlobalSoulCommand;
+    private readonly RelayCommand<object> _selectGlobalSoulToneCommand;
+    private readonly RelayCommand<object> _selectGlobalSoulReplyLengthCommand;
+    private readonly RelayCommand _toggleRawGlobalSoulEditorCommand;
+    private readonly RelayCommand _openGlobalSoulFileCommand;
+    private readonly RelayCommand _saveGameCoachingCommand;
+    private readonly RelayCommand _requestResetGameCoachingCommand;
+    private readonly RelayCommand _confirmResetGameCoachingCommand;
+    private readonly RelayCommand _cancelResetGameCoachingCommand;
+    private readonly RelayCommand<object> _selectCoachingSpoilerGuardCommand;
+    private readonly RelayCommand _toggleRawGameCoachingEditorCommand;
+    private readonly RelayCommand _openGameCoachingFileCommand;
     private readonly RelayCommand _addFactCommand;
     private readonly RelayCommand _saveTopicCommand;
     private readonly RelayCommand _beginEditTopicNoteCommand;
@@ -349,9 +532,24 @@ public sealed class SoulMemoryViewModel : ObservableObject
     private readonly RelayCommand _cancelCreateTopicCommand;
     private readonly RelayCommand _addJournalEntryCommand;
     private readonly RelayCommand _clearSearchCommand;
+    private readonly RelayCommand<object> _selectSearchDatePresetCommand;
+    private readonly RelayCommand<object> _selectSearchScopeCommand;
+    private readonly RelayCommand _clearCustomDatesCommand;
     private readonly RelayCommand _startInterviewCommand;
+    private readonly RelayCommand _refreshBriefCommand;
+    private readonly RelayCommand _cleanupMemoryCommand;
+    private readonly RelayCommand _undoCleanupCommand;
+    private readonly RelayCommand _dismissCleanupFeedbackCommand;
 
     private string _profileKey;
+    private int _profileGeneration;
+    private bool _disposed;
+    private bool _isRefining;
+    private bool _isBriefPolished;
+    private string _briefStatusLabel = "Empty";
+    private string _cleanupSummaryText = "";
+    private bool _canUndoLastRefinement;
+    private int? _lastRefinementRev;
     private bool _isSoulOpen;
     private bool _isMemoryOpen;
     private string _soulSavedContent = "";
@@ -366,6 +564,28 @@ public sealed class SoulMemoryViewModel : ObservableObject
     private SoulSpoilerGuard _selectedSoulSpoilerGuard = SoulSpoilerGuard.LightHints;
     private string _soulCustomInstructions = "";
     private readonly List<string> _extraSoulFocusAreas = [];
+    private SoulTone _selectedGlobalSoulTone = SoulTone.CalmDirect;
+    private SoulReplyLength _selectedGlobalSoulReplyLength = SoulReplyLength.ShortVoice;
+    private string _globalSoulSavedContent = "";
+    private string _globalSoulDraftText = "";
+    private string _globalSoulError = "";
+    private bool _isConfirmingResetGlobalSoul;
+    private bool _isEditingRawGlobalSoul;
+    private bool _isApplyingStructuredGlobalSoul;
+    private bool _isSyncingGlobalSoul;
+    private string _activeGameDisplayName = "";
+    private bool _hasCoachingFocusOptions;
+    private IReadOnlyList<SoulFocusOptionViewModel> _coachingFocusOptions = [];
+    private SoulSpoilerGuard _selectedCoachingSpoilerGuard = SoulSpoilerGuard.LightHints;
+    private string _coachingCustomInstructions = "";
+    private string _coachingCustomInstructionsPlaceholder = GameCoachingFocusCatalog.GenericPlaceholder;
+    private string _gameCoachingSavedContent = "";
+    private string _gameCoachingDraftText = "";
+    private string _gameCoachingError = "";
+    private bool _isConfirmingResetGameCoaching;
+    private bool _isEditingRawGameCoaching;
+    private bool _isApplyingStructuredGameCoaching;
+    private bool _isSyncingGameCoaching;
     private int _memoryFileCount;
     private bool _indexExists;
     private MemoryFileEntryViewModel? _selectedFile;
@@ -384,6 +604,11 @@ public sealed class SoulMemoryViewModel : ObservableObject
     private string _newTopicSlug = "";
     private string _newJournalEntryText = "";
     private string _searchQuery = "";
+    private MemorySearchDatePreset _searchDatePreset = MemorySearchDatePreset.AllTime;
+    private MemorySearchScopeOption _searchScopeOption = MemorySearchScopeOption.All;
+    private string _customFromDateText = "";
+    private string _customToDateText = "";
+    private string _searchValidationMessage = "";
     private string _lastFingerprint = "";
 
     public SoulMemoryViewModel(
@@ -394,17 +619,23 @@ public sealed class SoulMemoryViewModel : ObservableObject
         Func<bool>? canStartInterview = null,
         Action? onMemoryMutated = null,
         Func<DateTimeOffset>? utcNow = null,
-        Action<string>? onOpenMemoryFolder = null)
+        Action<string>? onOpenMemoryFolder = null,
+        IUiDispatcher? dispatcher = null,
+        GameCoachingStore? coachingStore = null,
+        Func<string>? getProfileDisplayName = null)
     {
         ArgumentNullException.ThrowIfNull(getProfileKey);
         _memory = memory;
         _getProfileKey = getProfileKey;
         _soulStore = soulStore;
+        _coachingStore = coachingStore ?? soulStore?.CoachingStore;
+        _getProfileDisplayName = getProfileDisplayName;
         _onStartInterview = onStartInterview;
         _canStartInterview = canStartInterview;
         _onMemoryMutated = onMemoryMutated;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _onOpenMemoryFolder = onOpenMemoryFolder;
+        _dispatcher = dispatcher;
         _profileKey = NormalizeProfileKey(getProfileKey());
 
         _openSoulCommand = new RelayCommand(OpenSoul);
@@ -425,6 +656,33 @@ public sealed class SoulMemoryViewModel : ObservableObject
         _selectSoulSpoilerGuardCommand = new RelayCommand<object>(SelectSoulSpoilerGuardParameter);
         _toggleRawSoulEditorCommand = new RelayCommand(ToggleRawSoulEditor);
         _openSoulFileCommand = new RelayCommand(OpenSoulFile, () => HasOpenSoulFile);
+        _saveGlobalSoulCommand = new RelayCommand(SaveGlobalSoul, () => _soulStore is not null);
+        _requestResetGlobalSoulCommand = new RelayCommand(
+            RequestResetGlobalSoul,
+            () => _soulStore is not null && !_isConfirmingResetGlobalSoul);
+        _confirmResetGlobalSoulCommand = new RelayCommand(
+            ConfirmResetGlobalSoul,
+            () => _soulStore is not null && _isConfirmingResetGlobalSoul);
+        _cancelResetGlobalSoulCommand = new RelayCommand(
+            CancelResetGlobalSoul,
+            () => _isConfirmingResetGlobalSoul);
+        _selectGlobalSoulToneCommand = new RelayCommand<object>(SelectGlobalSoulToneParameter);
+        _selectGlobalSoulReplyLengthCommand = new RelayCommand<object>(SelectGlobalSoulReplyLengthParameter);
+        _toggleRawGlobalSoulEditorCommand = new RelayCommand(ToggleRawGlobalSoulEditor);
+        _openGlobalSoulFileCommand = new RelayCommand(OpenGlobalSoulFile, () => HasOpenGlobalSoulFile);
+        _saveGameCoachingCommand = new RelayCommand(SaveGameCoaching, () => _coachingStore is not null);
+        _requestResetGameCoachingCommand = new RelayCommand(
+            RequestResetGameCoaching,
+            () => _coachingStore is not null && !_isConfirmingResetGameCoaching);
+        _confirmResetGameCoachingCommand = new RelayCommand(
+            ConfirmResetGameCoaching,
+            () => _coachingStore is not null && _isConfirmingResetGameCoaching);
+        _cancelResetGameCoachingCommand = new RelayCommand(
+            CancelResetGameCoaching,
+            () => _isConfirmingResetGameCoaching);
+        _selectCoachingSpoilerGuardCommand = new RelayCommand<object>(SelectCoachingSpoilerGuardParameter);
+        _toggleRawGameCoachingEditorCommand = new RelayCommand(ToggleRawGameCoachingEditor);
+        _openGameCoachingFileCommand = new RelayCommand(OpenGameCoachingFile, () => HasOpenGameCoachingFile);
         SoulFocusOptions = Array.AsReadOnly(
             SoulStyleCodec.KnownFocusAreas
                 .Select(area => new SoulFocusOptionViewModel(area, ToggleSoulFocusOption))
@@ -461,11 +719,41 @@ public sealed class SoulMemoryViewModel : ObservableObject
             AddJournalEntry,
             () => _memory is not null && IsMemoryJournalSelected);
         _clearSearchCommand = new RelayCommand(ClearSearch, () => HasSearchQuery);
+        _selectSearchDatePresetCommand = new RelayCommand<object>(SelectSearchDatePresetParameter);
+        _selectSearchScopeCommand = new RelayCommand<object>(SelectSearchScopeParameter);
+        _clearCustomDatesCommand = new RelayCommand(ClearCustomDates, () => HasCustomDates);
         _startInterviewCommand = new RelayCommand(
             () => _onStartInterview?.Invoke(),
             () => _onStartInterview is not null && (_canStartInterview?.Invoke() ?? true));
+        _refreshBriefCommand = new RelayCommand(
+            RefreshBrief,
+            () => _memory is not null && !_disposed);
+        _cleanupMemoryCommand = new RelayCommand(
+            StartCleanupCommand,
+            () => _memory is not null && !_isRefining && !_disposed);
+        _undoCleanupCommand = new RelayCommand(
+            UndoCleanup,
+            () => _memory is not null && _canUndoLastRefinement && !_isRefining && !_disposed);
+        _dismissCleanupFeedbackCommand = new RelayCommand(
+            DismissCleanupFeedback,
+            () => HasCleanupFeedback);
 
         LoadSoulFromStore();
+        LoadGlobalSoulFromStore();
+        ReloadGameCoachingForProfile(_profileKey);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _refreshBriefCommand.NotifyCanExecuteChanged();
+        _cleanupMemoryCommand.NotifyCanExecuteChanged();
+        _undoCleanupCommand.NotifyCanExecuteChanged();
     }
 
     public bool IsOverview => !_isSoulOpen && !_isMemoryOpen;
@@ -704,6 +992,382 @@ public sealed class SoulMemoryViewModel : ObservableObject
     }
 
     public bool ShowResetSoulButton => !_isConfirmingResetSoul;
+
+    // ----- Split Soul scope: Global Personality (SOUL.md) -----
+
+    public string GlobalSoulDraftText
+    {
+        get => _globalSoulDraftText;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (!SetProperty(ref _globalSoulDraftText, next))
+            {
+                return;
+            }
+
+            if (_globalSoulError.Length > 0)
+            {
+                GlobalSoulError = string.Empty;
+            }
+
+            if (!_isApplyingStructuredGlobalSoul && !_isSyncingGlobalSoul)
+            {
+                SyncGlobalSoulStyleFromDraft();
+            }
+
+            NotifyGlobalSoulDerived();
+        }
+    }
+
+    public string GlobalSoulRawText
+    {
+        get => GlobalSoulDraftText;
+        set => GlobalSoulDraftText = value;
+    }
+
+    public SoulTone SelectedGlobalSoulTone
+    {
+        get => _selectedGlobalSoulTone;
+        set
+        {
+            if (value == SoulTone.Custom)
+            {
+                return;
+            }
+
+            if (!SetProperty(ref _selectedGlobalSoulTone, value))
+            {
+                return;
+            }
+
+            NotifyGlobalSoulToneProperties();
+            ApplyGlobalSoulStructuredChange();
+        }
+    }
+
+    public SoulTone GlobalSoulTone
+    {
+        get => SelectedGlobalSoulTone;
+        set => SelectedGlobalSoulTone = value;
+    }
+
+    public bool IsGlobalSoulToneCalmDirect => _selectedGlobalSoulTone == SoulTone.CalmDirect;
+
+    public bool IsGlobalSoulToneHypeFriendly => _selectedGlobalSoulTone == SoulTone.HypeFriendly;
+
+    public bool IsGlobalSoulToneDryTactical => _selectedGlobalSoulTone == SoulTone.DryTactical;
+
+    public bool IsGlobalSoulToneCustom => _selectedGlobalSoulTone == SoulTone.Custom;
+
+    public SoulReplyLength SelectedGlobalSoulReplyLength
+    {
+        get => _selectedGlobalSoulReplyLength;
+        set
+        {
+            if (value == SoulReplyLength.Custom)
+            {
+                return;
+            }
+
+            if (!SetProperty(ref _selectedGlobalSoulReplyLength, value))
+            {
+                return;
+            }
+
+            NotifyGlobalSoulReplyLengthProperties();
+            ApplyGlobalSoulStructuredChange();
+        }
+    }
+
+    public SoulReplyLength GlobalSoulReplyLength
+    {
+        get => SelectedGlobalSoulReplyLength;
+        set => SelectedGlobalSoulReplyLength = value;
+    }
+
+    public bool IsGlobalSoulReplyLengthShortVoice => _selectedGlobalSoulReplyLength == SoulReplyLength.ShortVoice;
+
+    public bool IsGlobalSoulReplyLengthBalanced => _selectedGlobalSoulReplyLength == SoulReplyLength.Balanced;
+
+    public bool IsGlobalSoulReplyLengthDetailed => _selectedGlobalSoulReplyLength == SoulReplyLength.Detailed;
+
+    public bool IsGlobalSoulReplyLengthCustom => _selectedGlobalSoulReplyLength == SoulReplyLength.Custom;
+
+    public bool IsEditingRawGlobalSoul
+    {
+        get => _isEditingRawGlobalSoul;
+        private set
+        {
+            if (!SetProperty(ref _isEditingRawGlobalSoul, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsVisualGlobalSoulEditorVisible));
+            OnPropertyChanged(nameof(RawGlobalSoulToggleLabel));
+        }
+    }
+
+    public bool IsVisualGlobalSoulEditorVisible => !_isEditingRawGlobalSoul;
+
+    public string RawGlobalSoulToggleLabel => _isEditingRawGlobalSoul ? "Back to visual editor" : "Edit raw text";
+
+    public bool HasOpenGlobalSoulFile => HasOpenSoulFile;
+
+    public string GlobalSoulError
+    {
+        get => _globalSoulError;
+        private set
+        {
+            if (SetProperty(ref _globalSoulError, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasGlobalSoulError));
+            }
+        }
+    }
+
+    public bool HasGlobalSoulError => _globalSoulError.Length > 0;
+
+    public bool IsGlobalSoulDirty => !string.Equals(
+        _globalSoulDraftText,
+        _globalSoulSavedContent,
+        StringComparison.Ordinal);
+
+    public string GlobalSoulStatusText
+    {
+        get
+        {
+            if (_soulStore is null)
+            {
+                return "Read-only for Backseat";
+            }
+
+            return IsGlobalSoulDirty ? "Unsaved changes" : "Saved";
+        }
+    }
+
+    public string GlobalSoulSummaryText
+    {
+        get
+        {
+            if (IsGlobalSoulDirty)
+            {
+                return "Unsaved changes";
+            }
+
+            string tone = _selectedGlobalSoulTone switch
+            {
+                SoulTone.CalmDirect => "Calm & direct",
+                SoulTone.HypeFriendly => "Hype & friendly",
+                SoulTone.DryTactical => "Dry & tactical",
+                _ => "Custom tone",
+            };
+            string length = _selectedGlobalSoulReplyLength switch
+            {
+                SoulReplyLength.ShortVoice => "Short voice",
+                SoulReplyLength.Balanced => "Balanced",
+                SoulReplyLength.Detailed => "Detailed",
+                _ => "Custom length",
+            };
+            return $"{tone} \u00B7 {length}";
+        }
+    }
+
+    public bool IsConfirmingResetGlobalSoul
+    {
+        get => _isConfirmingResetGlobalSoul;
+        private set
+        {
+            if (SetProperty(ref _isConfirmingResetGlobalSoul, value))
+            {
+                OnPropertyChanged(nameof(ShowResetGlobalSoulButton));
+                _requestResetGlobalSoulCommand.NotifyCanExecuteChanged();
+                _confirmResetGlobalSoulCommand.NotifyCanExecuteChanged();
+                _cancelResetGlobalSoulCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool ShowResetGlobalSoulButton => !_isConfirmingResetGlobalSoul;
+
+    // ----- Split Soul scope: Per-Game Coaching Settings (coaching.md) -----
+
+    public string ActiveGameDisplayName => _activeGameDisplayName;
+
+    public string GameCoachingSubtitle =>
+        string.IsNullOrWhiteSpace(_activeGameDisplayName)
+            ? "Active game coaching settings"
+            : $"Coaching settings for {_activeGameDisplayName}";
+
+    public SoulSpoilerGuard SelectedCoachingSpoilerGuard
+    {
+        get => _selectedCoachingSpoilerGuard;
+        set
+        {
+            if (value == SoulSpoilerGuard.Custom)
+            {
+                return;
+            }
+
+            if (!SetProperty(ref _selectedCoachingSpoilerGuard, value))
+            {
+                return;
+            }
+
+            NotifyGameCoachingSpoilerGuardProperties();
+            ApplyGameCoachingStructuredChange();
+        }
+    }
+
+    public SoulSpoilerGuard CoachingSpoilerGuard
+    {
+        get => SelectedCoachingSpoilerGuard;
+        set => SelectedCoachingSpoilerGuard = value;
+    }
+
+    public bool IsCoachingSpoilerGuardNoSpoilers => _selectedCoachingSpoilerGuard == SoulSpoilerGuard.NoSpoilers;
+
+    public bool IsCoachingSpoilerGuardLightHints => _selectedCoachingSpoilerGuard == SoulSpoilerGuard.LightHints;
+
+    public bool IsCoachingSpoilerGuardFullInfo => _selectedCoachingSpoilerGuard == SoulSpoilerGuard.FullInfo;
+
+    public bool IsCoachingSpoilerGuardCustom => _selectedCoachingSpoilerGuard == SoulSpoilerGuard.Custom;
+
+    public IReadOnlyList<SoulFocusOptionViewModel> CoachingFocusOptions => _coachingFocusOptions;
+
+    public IReadOnlyList<SoulFocusOptionViewModel> GameCoachingFocusOptions => _coachingFocusOptions;
+
+    public bool HasCoachingFocusOptions => _hasCoachingFocusOptions;
+
+    public string CoachingCustomInstructions
+    {
+        get => _coachingCustomInstructions;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (!SetProperty(ref _coachingCustomInstructions, next))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasCoachingCustomInstructions));
+            if (!_isSyncingGameCoaching && !_isEditingRawGameCoaching)
+            {
+                ApplyGameCoachingStructuredChange();
+            }
+        }
+    }
+
+    public bool HasCoachingCustomInstructions => !string.IsNullOrEmpty(_coachingCustomInstructions);
+
+    public string CoachingCustomInstructionsPlaceholder => _coachingCustomInstructionsPlaceholder;
+
+    public string GameCoachingDraftText
+    {
+        get => _gameCoachingDraftText;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (!SetProperty(ref _gameCoachingDraftText, next))
+            {
+                return;
+            }
+
+            if (_gameCoachingError.Length > 0)
+            {
+                GameCoachingError = string.Empty;
+            }
+
+            if (!_isApplyingStructuredGameCoaching && !_isSyncingGameCoaching)
+            {
+                SyncGameCoachingFromDraft();
+            }
+
+            NotifyGameCoachingDerived();
+        }
+    }
+
+    public string GameCoachingRawText
+    {
+        get => GameCoachingDraftText;
+        set => GameCoachingDraftText = value;
+    }
+
+    public bool IsEditingRawGameCoaching
+    {
+        get => _isEditingRawGameCoaching;
+        private set
+        {
+            if (!SetProperty(ref _isEditingRawGameCoaching, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsVisualGameCoachingEditorVisible));
+            OnPropertyChanged(nameof(RawGameCoachingToggleLabel));
+        }
+    }
+
+    public bool IsVisualGameCoachingEditorVisible => !_isEditingRawGameCoaching;
+
+    public string RawGameCoachingToggleLabel =>
+        _isEditingRawGameCoaching ? "Back to visual editor" : "Edit raw text";
+
+    public bool HasOpenGameCoachingFile => _coachingStore is not null;
+
+    public string GameCoachingError
+    {
+        get => _gameCoachingError;
+        private set
+        {
+            if (SetProperty(ref _gameCoachingError, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasGameCoachingError));
+            }
+        }
+    }
+
+    public bool HasGameCoachingError => _gameCoachingError.Length > 0;
+
+    public bool IsGameCoachingDirty => !string.Equals(
+        _gameCoachingDraftText,
+        _gameCoachingSavedContent,
+        StringComparison.Ordinal);
+
+    public string GameCoachingStatusText
+    {
+        get
+        {
+            if (_coachingStore is null)
+            {
+                return "Read-only for Backseat";
+            }
+
+            return IsGameCoachingDirty ? "Unsaved changes" : "Saved";
+        }
+    }
+
+    public string GameCoachingSummaryText => GameCoachingCodec.FormatSummary(
+        BuildCurrentGameCoachingState(),
+        IsGameCoachingDirty);
+
+    public bool IsConfirmingResetGameCoaching
+    {
+        get => _isConfirmingResetGameCoaching;
+        private set
+        {
+            if (SetProperty(ref _isConfirmingResetGameCoaching, value))
+            {
+                OnPropertyChanged(nameof(ShowResetGameCoachingButton));
+                _requestResetGameCoachingCommand.NotifyCanExecuteChanged();
+                _confirmResetGameCoachingCommand.NotifyCanExecuteChanged();
+                _cancelResetGameCoachingCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool ShowResetGameCoachingButton => !_isConfirmingResetGameCoaching;
 
     public ObservableCollection<MemoryFileEntryViewModel> Files { get; } = [];
 
@@ -953,6 +1617,77 @@ public sealed class SoulMemoryViewModel : ObservableObject
 
     public ObservableCollection<MemorySearchResultViewModel> SearchResults { get; } = [];
 
+    public ObservableCollection<BriefSectionViewModel> BriefSections { get; } = [];
+
+    public bool HasBriefContent => BriefSections.Count > 0;
+
+    public bool ShowBriefEmpty => !HasBriefContent;
+
+    public string BriefEmptyText => "Play more or add notes to build your playthrough brief.";
+
+    public string BriefStatusLabel
+    {
+        get => _briefStatusLabel;
+        private set => SetProperty(ref _briefStatusLabel, value ?? "Empty");
+    }
+
+    public bool IsBriefPolished
+    {
+        get => _isBriefPolished;
+        private set => SetProperty(ref _isBriefPolished, value);
+    }
+
+    public bool IsRefining
+    {
+        get => _isRefining;
+        private set
+        {
+            if (SetProperty(ref _isRefining, value))
+            {
+                OnPropertyChanged(nameof(CleanupButtonLabel));
+                _cleanupMemoryCommand.NotifyCanExecuteChanged();
+                _undoCleanupCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public string CleanupButtonLabel => _isRefining ? "Cleaning..." : "Clean up";
+
+    public string CleanupSummaryText
+    {
+        get => _cleanupSummaryText;
+        private set
+        {
+            if (SetProperty(ref _cleanupSummaryText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasCleanupFeedback));
+                OnPropertyChanged(nameof(ShowCleanupUndoBanner));
+                OnPropertyChanged(nameof(ShowCleanupInfoBanner));
+                _dismissCleanupFeedbackCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool HasCleanupFeedback => _cleanupSummaryText.Length > 0;
+
+    public bool CanUndoLastRefinement
+    {
+        get => _canUndoLastRefinement;
+        private set
+        {
+            if (SetProperty(ref _canUndoLastRefinement, value))
+            {
+                OnPropertyChanged(nameof(ShowCleanupUndoBanner));
+                OnPropertyChanged(nameof(ShowCleanupInfoBanner));
+                _undoCleanupCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool ShowCleanupUndoBanner => HasCleanupFeedback && _canUndoLastRefinement;
+
+    public bool ShowCleanupInfoBanner => HasCleanupFeedback && !_canUndoLastRefinement;
+
     public string SearchQuery
     {
         get => _searchQuery;
@@ -964,6 +1699,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             }
 
             OnPropertyChanged(nameof(HasSearchQuery));
+            OnPropertyChanged(nameof(ShowSearchResultsWell));
             _clearSearchCommand.NotifyCanExecuteChanged();
             RunSearch();
         }
@@ -971,9 +1707,117 @@ public sealed class SoulMemoryViewModel : ObservableObject
 
     public bool HasSearchQuery => !string.IsNullOrWhiteSpace(_searchQuery);
 
+    public MemorySearchDatePreset SearchDatePreset
+    {
+        get => _searchDatePreset;
+        set
+        {
+            if (!SetProperty(ref _searchDatePreset, value))
+            {
+                return;
+            }
+
+            NotifySearchFilterProperties();
+            RunSearch();
+        }
+    }
+
+    public bool IsSearchDateAllTime => _searchDatePreset == MemorySearchDatePreset.AllTime;
+
+    public bool IsSearchDateLast7Days => _searchDatePreset == MemorySearchDatePreset.Last7Days;
+
+    public bool IsSearchDateLast30Days => _searchDatePreset == MemorySearchDatePreset.Last30Days;
+
+    public bool IsSearchDateCustom => _searchDatePreset == MemorySearchDatePreset.Custom;
+
+    public bool IsCustomDateRangeVisible => _searchDatePreset == MemorySearchDatePreset.Custom;
+
+    public MemorySearchScopeOption SearchScopeOption
+    {
+        get => _searchScopeOption;
+        set
+        {
+            if (!SetProperty(ref _searchScopeOption, value))
+            {
+                return;
+            }
+
+            NotifySearchFilterProperties();
+            RunSearch();
+        }
+    }
+
+    public bool IsSearchScopeAll => _searchScopeOption == MemorySearchScopeOption.All;
+
+    public bool IsSearchScopeJournals => _searchScopeOption == MemorySearchScopeOption.Journals;
+
+    public bool IsSearchScopeSavedNotes => _searchScopeOption == MemorySearchScopeOption.SavedNotes;
+
+    public bool IsSearchScopeTopics => _searchScopeOption == MemorySearchScopeOption.Topics;
+
+    public string CustomFromDateText
+    {
+        get => _customFromDateText;
+        set
+        {
+            if (!SetProperty(ref _customFromDateText, value ?? string.Empty))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasCustomDates));
+            OnPropertyChanged(nameof(HasActiveSearchFilters));
+            _clearCustomDatesCommand.NotifyCanExecuteChanged();
+            RunSearch();
+        }
+    }
+
+    public string CustomToDateText
+    {
+        get => _customToDateText;
+        set
+        {
+            if (!SetProperty(ref _customToDateText, value ?? string.Empty))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasCustomDates));
+            OnPropertyChanged(nameof(HasActiveSearchFilters));
+            _clearCustomDatesCommand.NotifyCanExecuteChanged();
+            RunSearch();
+        }
+    }
+
+    public bool HasCustomDates =>
+        !string.IsNullOrWhiteSpace(_customFromDateText) || !string.IsNullOrWhiteSpace(_customToDateText);
+
+    public bool HasActiveSearchFilters =>
+        _searchDatePreset != MemorySearchDatePreset.AllTime
+        || _searchScopeOption != MemorySearchScopeOption.All
+        || HasCustomDates;
+
+    public string SearchValidationMessage
+    {
+        get => _searchValidationMessage;
+        private set
+        {
+            if (SetProperty(ref _searchValidationMessage, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasSearchValidationMessage));
+                OnPropertyChanged(nameof(ShowSearchResultsWell));
+                OnPropertyChanged(nameof(ShowSearchEmpty));
+            }
+        }
+    }
+
+    public bool HasSearchValidationMessage => _searchValidationMessage.Length > 0;
+
+    public bool ShowSearchResultsWell => HasSearchQuery && !HasSearchValidationMessage;
+
     public bool HasSearchResults => SearchResults.Count > 0;
 
-    public bool ShowSearchEmpty => HasSearchQuery && SearchResults.Count == 0;
+    public bool ShowSearchEmpty => HasSearchQuery && !HasSearchValidationMessage && SearchResults.Count == 0;
 
     public ICommand OpenSoulCommand => _openSoulCommand;
 
@@ -998,6 +1842,36 @@ public sealed class SoulMemoryViewModel : ObservableObject
     public ICommand ToggleRawSoulEditorCommand => _toggleRawSoulEditorCommand;
 
     public ICommand OpenSoulFileCommand => _openSoulFileCommand;
+
+    public ICommand SaveGlobalSoulCommand => _saveGlobalSoulCommand;
+
+    public ICommand RequestResetGlobalSoulCommand => _requestResetGlobalSoulCommand;
+
+    public ICommand ConfirmResetGlobalSoulCommand => _confirmResetGlobalSoulCommand;
+
+    public ICommand CancelResetGlobalSoulCommand => _cancelResetGlobalSoulCommand;
+
+    public ICommand SelectGlobalSoulToneCommand => _selectGlobalSoulToneCommand;
+
+    public ICommand SelectGlobalSoulReplyLengthCommand => _selectGlobalSoulReplyLengthCommand;
+
+    public ICommand ToggleRawGlobalSoulEditorCommand => _toggleRawGlobalSoulEditorCommand;
+
+    public ICommand OpenGlobalSoulFileCommand => _openGlobalSoulFileCommand;
+
+    public ICommand SaveGameCoachingCommand => _saveGameCoachingCommand;
+
+    public ICommand RequestResetGameCoachingCommand => _requestResetGameCoachingCommand;
+
+    public ICommand ConfirmResetGameCoachingCommand => _confirmResetGameCoachingCommand;
+
+    public ICommand CancelResetGameCoachingCommand => _cancelResetGameCoachingCommand;
+
+    public ICommand SelectCoachingSpoilerGuardCommand => _selectCoachingSpoilerGuardCommand;
+
+    public ICommand ToggleRawGameCoachingEditorCommand => _toggleRawGameCoachingEditorCommand;
+
+    public ICommand OpenGameCoachingFileCommand => _openGameCoachingFileCommand;
 
     public ICommand AddFactCommand => _addFactCommand;
 
@@ -1029,6 +1903,20 @@ public sealed class SoulMemoryViewModel : ObservableObject
 
     public ICommand ClearSearchCommand => _clearSearchCommand;
 
+    public ICommand SelectSearchDatePresetCommand => _selectSearchDatePresetCommand;
+
+    public ICommand SelectSearchScopeCommand => _selectSearchScopeCommand;
+
+    public ICommand ClearCustomDatesCommand => _clearCustomDatesCommand;
+
+    public ICommand RefreshBriefCommand => _refreshBriefCommand;
+
+    public ICommand CleanupMemoryCommand => _cleanupMemoryCommand;
+
+    public ICommand UndoCleanupCommand => _undoCleanupCommand;
+
+    public ICommand DismissCleanupFeedbackCommand => _dismissCleanupFeedbackCommand;
+
     public void NotifyInterviewAvailabilityChanged()
     {
         _startInterviewCommand.NotifyCanExecuteChanged();
@@ -1051,6 +1939,26 @@ public sealed class SoulMemoryViewModel : ObservableObject
         }
 
         NotifySoulDerived();
+
+        bool shouldSyncGlobal = !IsGlobalSoulDirty
+            || string.Equals(_globalSoulDraftText, next, StringComparison.Ordinal);
+        _globalSoulSavedContent = next;
+        if (shouldSyncGlobal)
+        {
+            _globalSoulDraftText = next;
+            OnPropertyChanged(nameof(GlobalSoulDraftText));
+            SyncGlobalSoulStyleFromDraft();
+            if (_globalSoulError.Length > 0)
+            {
+                GlobalSoulError = string.Empty;
+            }
+        }
+
+        NotifyGlobalSoulDerived();
+        if (!IsGameCoachingDirty && !_isEditingRawGameCoaching)
+        {
+            ReloadGameCoachingForProfile(_profileKey);
+        }
     }
 
     public bool HandleEscape()
@@ -1066,22 +1974,36 @@ public sealed class SoulMemoryViewModel : ObservableObject
 
     public void ApplyMemoryView(MemoryView memory)
     {
+        ApplyMemoryViewCore(memory, preserveCleanupUndo: false, out _);
+    }
+
+    private void ApplyMemoryViewCore(MemoryView memory, bool preserveCleanupUndo, out bool updated)
+    {
         ArgumentNullException.ThrowIfNull(memory);
         string profile = NormalizeProfileKey(
             string.IsNullOrWhiteSpace(memory.Profile) ? _getProfileKey() : memory.Profile);
         bool profileChanged = !string.Equals(profile, _profileKey, StringComparison.Ordinal);
         if (profileChanged)
         {
+            ReloadGameCoachingForProfile(profile);
             ResetProfileState(profile);
+        }
+        else if (!preserveCleanupUndo
+            && _lastRefinementRev.HasValue
+            && memory.Rev > _lastRefinementRev.Value)
+        {
+            InvalidateCleanupUndo();
         }
 
         string fingerprint = ComputeFingerprint(memory, profile);
         if (!profileChanged && string.Equals(fingerprint, _lastFingerprint, StringComparison.Ordinal))
         {
+            updated = false;
             return;
         }
 
         _lastFingerprint = fingerprint;
+        updated = true;
 
         int fileCount = memory.MemoryFiles.Count > 0
             ? memory.MemoryFiles.Count
@@ -1106,12 +2028,21 @@ public sealed class SoulMemoryViewModel : ObservableObject
         {
             RunSearch();
         }
+
+        RefreshBrief();
     }
 
     private void ResetProfileState(string profile)
     {
         _profileKey = profile;
+        _profileGeneration++;
         _lastFingerprint = "";
+        _lastRefinementRev = null;
+        _canUndoLastRefinement = false;
+        _cleanupSummaryText = "";
+        BriefSections.Clear();
+        _briefStatusLabel = "Empty";
+        _isBriefPolished = false;
         _isConfirmingDeleteTopic = false;
         _isCreatingTopic = false;
         _isEditingTopicNote = false;
@@ -1122,6 +2053,11 @@ public sealed class SoulMemoryViewModel : ObservableObject
         _newFactText = "";
         _newJournalEntryText = "";
         _searchQuery = "";
+        _searchDatePreset = MemorySearchDatePreset.AllTime;
+        _searchScopeOption = MemorySearchScopeOption.All;
+        _customFromDateText = "";
+        _customToDateText = "";
+        _searchValidationMessage = "";
         _topicSavedContent = "";
         _selectedTopicDraftText = "";
         _suppressSelection = true;
@@ -1149,6 +2085,13 @@ public sealed class SoulMemoryViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSearchQuery));
         OnPropertyChanged(nameof(HasSearchResults));
         OnPropertyChanged(nameof(ShowSearchEmpty));
+        OnPropertyChanged(nameof(CustomFromDateText));
+        OnPropertyChanged(nameof(CustomToDateText));
+        OnPropertyChanged(nameof(HasCustomDates));
+        OnPropertyChanged(nameof(SearchValidationMessage));
+        OnPropertyChanged(nameof(HasSearchValidationMessage));
+        OnPropertyChanged(nameof(ShowSearchResultsWell));
+        NotifySearchFilterProperties();
         OnPropertyChanged(nameof(SelectedTopicDraftText));
         OnPropertyChanged(nameof(SelectedTopicTitle));
         OnPropertyChanged(nameof(SelectedTopicSlug));
@@ -1163,6 +2106,15 @@ public sealed class SoulMemoryViewModel : ObservableObject
         OnPropertyChanged(nameof(MemoryCounterText));
         OnPropertyChanged(nameof(ShowFactsEmpty));
         OnPropertyChanged(nameof(ShowJournalEmpty));
+        OnPropertyChanged(nameof(HasBriefContent));
+        OnPropertyChanged(nameof(ShowBriefEmpty));
+        OnPropertyChanged(nameof(BriefStatusLabel));
+        OnPropertyChanged(nameof(IsBriefPolished));
+        OnPropertyChanged(nameof(CleanupSummaryText));
+        OnPropertyChanged(nameof(HasCleanupFeedback));
+        OnPropertyChanged(nameof(CanUndoLastRefinement));
+        OnPropertyChanged(nameof(ShowCleanupUndoBanner));
+        OnPropertyChanged(nameof(ShowCleanupInfoBanner));
         NotifySelectionProperties();
         NotifyCommands();
     }
@@ -1407,6 +2359,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
 
         IsSoulOpen = false;
         IsMemoryOpen = true;
+        RefreshBrief();
     }
 
     private void Back()
@@ -1758,6 +2711,642 @@ public sealed class SoulMemoryViewModel : ObservableObject
         OnPropertyChanged(nameof(IsSoulSpoilerGuardCustom));
     }
 
+    public void RefreshActiveProfile()
+    {
+        string profile = NormalizeProfileKey(_getProfileKey());
+        bool changed = !string.Equals(profile, _profileKey, StringComparison.Ordinal);
+        if (changed || (!IsGameCoachingDirty && !_isEditingRawGameCoaching))
+        {
+            ReloadGameCoachingForProfile(profile);
+        }
+    }
+
+    private void LoadGlobalSoulFromStore()
+    {
+        string content;
+        if (_soulStore is not null)
+        {
+            try
+            {
+                content = _soulStore.Read().Content;
+            }
+            catch (Exception ex)
+            {
+                GlobalSoulError = ex.Message;
+                content = SoulStore.LoadDefaultTemplate();
+            }
+        }
+        else
+        {
+            try
+            {
+                content = SoulStore.LoadDefaultTemplate();
+            }
+            catch (Exception)
+            {
+                content = "";
+            }
+        }
+
+        _globalSoulSavedContent = content;
+        _globalSoulDraftText = content;
+        OnPropertyChanged(nameof(GlobalSoulDraftText));
+        SyncGlobalSoulStyleFromDraft();
+        NotifyGlobalSoulDerived();
+    }
+
+    private void SyncGlobalSoulStyleFromDraft()
+    {
+        _isSyncingGlobalSoul = true;
+        try
+        {
+            SoulStyleState parsed = SoulStyleCodec.Parse(_globalSoulDraftText);
+            if (SetProperty(ref _selectedGlobalSoulTone, parsed.Tone, nameof(SelectedGlobalSoulTone)))
+            {
+                NotifyGlobalSoulToneProperties();
+            }
+
+            if (SetProperty(
+                    ref _selectedGlobalSoulReplyLength,
+                    parsed.ReplyLength,
+                    nameof(SelectedGlobalSoulReplyLength)))
+            {
+                NotifyGlobalSoulReplyLengthProperties();
+            }
+        }
+        finally
+        {
+            _isSyncingGlobalSoul = false;
+        }
+    }
+
+    private void ApplyGlobalSoulStructuredChange()
+    {
+        if (_isSyncingGlobalSoul || _isEditingRawGlobalSoul)
+        {
+            return;
+        }
+
+        string updated = SoulStyleCodec.ApplyGlobal(
+            _globalSoulDraftText,
+            _selectedGlobalSoulTone,
+            _selectedGlobalSoulReplyLength);
+        _isApplyingStructuredGlobalSoul = true;
+        try
+        {
+            if (_globalSoulError.Length > 0)
+            {
+                GlobalSoulError = string.Empty;
+            }
+
+            if (!string.Equals(_globalSoulDraftText, updated, StringComparison.Ordinal))
+            {
+                _globalSoulDraftText = updated;
+                OnPropertyChanged(nameof(GlobalSoulDraftText));
+            }
+
+            NotifyGlobalSoulDerived();
+        }
+        finally
+        {
+            _isApplyingStructuredGlobalSoul = false;
+        }
+    }
+
+    private void SaveGlobalSoul()
+    {
+        if (_soulStore is null)
+        {
+            GlobalSoulError = "Soul is unavailable.";
+            return;
+        }
+
+        try
+        {
+            SoulDocument saved = _soulStore.Save(_globalSoulDraftText);
+            _globalSoulSavedContent = saved.Content;
+            _globalSoulDraftText = saved.Content;
+            OnPropertyChanged(nameof(GlobalSoulDraftText));
+            SyncGlobalSoulStyleFromDraft();
+            GlobalSoulError = "";
+            NotifyGlobalSoulDerived();
+        }
+        catch (MemoryOpError ex)
+        {
+            GlobalSoulError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            GlobalSoulError = $"Could not save Soul: {ex.Message}";
+        }
+    }
+
+    private void RequestResetGlobalSoul()
+    {
+        if (_soulStore is null)
+        {
+            return;
+        }
+
+        GlobalSoulError = "";
+        IsConfirmingResetGlobalSoul = true;
+    }
+
+    private void ConfirmResetGlobalSoul()
+    {
+        if (_soulStore is null)
+        {
+            return;
+        }
+
+        try
+        {
+            SoulDocument reset = _soulStore.ResetToDefault();
+            _globalSoulSavedContent = reset.Content;
+            _globalSoulDraftText = reset.Content;
+            OnPropertyChanged(nameof(GlobalSoulDraftText));
+            SyncGlobalSoulStyleFromDraft();
+            GlobalSoulError = "";
+            IsConfirmingResetGlobalSoul = false;
+            NotifyGlobalSoulDerived();
+        }
+        catch (MemoryOpError ex)
+        {
+            GlobalSoulError = ex.Message;
+            IsConfirmingResetGlobalSoul = false;
+        }
+        catch (Exception ex)
+        {
+            GlobalSoulError = $"Could not reset Soul: {ex.Message}";
+            IsConfirmingResetGlobalSoul = false;
+        }
+    }
+
+    private void CancelResetGlobalSoul()
+    {
+        IsConfirmingResetGlobalSoul = false;
+    }
+
+    private void SelectGlobalSoulToneParameter(object? parameter)
+    {
+        switch (parameter)
+        {
+            case SoulTone tone:
+                SelectedGlobalSoulTone = tone;
+                break;
+            case string text when Enum.TryParse(text, ignoreCase: true, out SoulTone parsed):
+                SelectedGlobalSoulTone = parsed;
+                break;
+        }
+    }
+
+    private void SelectGlobalSoulReplyLengthParameter(object? parameter)
+    {
+        switch (parameter)
+        {
+            case SoulReplyLength length:
+                SelectedGlobalSoulReplyLength = length;
+                break;
+            case string text when Enum.TryParse(text, ignoreCase: true, out SoulReplyLength parsed):
+                SelectedGlobalSoulReplyLength = parsed;
+                break;
+        }
+    }
+
+    private void ToggleRawGlobalSoulEditor()
+    {
+        if (_isEditingRawGlobalSoul)
+        {
+            SyncGlobalSoulStyleFromDraft();
+            IsEditingRawGlobalSoul = false;
+            NotifyGlobalSoulDerived();
+            return;
+        }
+
+        IsEditingRawGlobalSoul = true;
+    }
+
+    private void OpenGlobalSoulFile()
+    {
+        OpenFilePath(
+            _soulStore?.SoulPath,
+            "Soul",
+            message => GlobalSoulError = message);
+    }
+
+    private void ReloadGameCoachingForProfile(string profileKey)
+    {
+        string normalizedKey = NormalizeProfileKey(profileKey);
+        bool profileChanged = !string.Equals(normalizedKey, _profileKey, StringComparison.Ordinal);
+        _profileKey = normalizedKey;
+        _activeGameDisplayName = ResolveActiveProfileDisplayName(normalizedKey);
+        _isSyncingGameCoaching = true;
+        try
+        {
+            if (profileChanged)
+            {
+                _gameCoachingError = "";
+                _isConfirmingResetGameCoaching = false;
+                _isEditingRawGameCoaching = false;
+            }
+
+            IReadOnlyList<string> presets = _coachingStore is null
+                ? Array.Empty<string>()
+                : _coachingStore.GetFocusOptions(normalizedKey, _activeGameDisplayName);
+            var options = presets
+                .Select(label => new SoulFocusOptionViewModel(label, ToggleCoachingFocusOption))
+                .ToArray();
+            GameCoachingDocument? document = null;
+            if (_coachingStore is not null)
+            {
+                try
+                {
+                    document = _coachingStore.Read(normalizedKey, _activeGameDisplayName);
+                }
+                catch (Exception ex)
+                {
+                    _gameCoachingError = ex.Message;
+                }
+            }
+
+            string content = document?.Content ?? GameCoachingCodec.DefaultTemplate;
+            GameCoachingState state = document?.State ?? GameCoachingState.Default;
+            _coachingFocusOptions = Array.AsReadOnly(options);
+            _hasCoachingFocusOptions = options.Length > 0;
+            foreach (SoulFocusOptionViewModel option in options)
+            {
+                option.IsSelected = state.FocusAreas.Any(
+                    area => string.Equals(area, option.Label, StringComparison.OrdinalIgnoreCase));
+            }
+
+            _selectedCoachingSpoilerGuard = state.SpoilerGuard;
+            _coachingCustomInstructions = state.CustomInstructions;
+            _coachingCustomInstructionsPlaceholder =
+                GameCoachingFocusCatalog.BuildCustomInstructionsPlaceholder(
+                    normalizedKey,
+                    _activeGameDisplayName);
+            _gameCoachingSavedContent = content;
+            _gameCoachingDraftText = content;
+            OnPropertyChanged(nameof(GameCoachingDraftText));
+            OnPropertyChanged(nameof(CoachingCustomInstructions));
+            OnPropertyChanged(nameof(HasCoachingCustomInstructions));
+        }
+        finally
+        {
+            _isSyncingGameCoaching = false;
+        }
+
+        NotifyGameCoachingSpoilerGuardProperties();
+        NotifyGameCoachingDerived();
+        _saveGameCoachingCommand.NotifyCanExecuteChanged();
+        _requestResetGameCoachingCommand.NotifyCanExecuteChanged();
+        _confirmResetGameCoachingCommand.NotifyCanExecuteChanged();
+        _openGameCoachingFileCommand.NotifyCanExecuteChanged();
+    }
+
+    private string ResolveActiveProfileDisplayName(string profileKey)
+    {
+        string? provided = null;
+        try
+        {
+            provided = _getProfileDisplayName?.Invoke();
+        }
+        catch (Exception)
+        {
+            provided = null;
+        }
+
+        return GameCoachingFocusCatalog.ResolveDisplayName(profileKey, provided);
+    }
+
+    private void SyncGameCoachingFromDraft()
+    {
+        _isSyncingGameCoaching = true;
+        try
+        {
+            GameCoachingState parsed = GameCoachingCodec.Parse(_gameCoachingDraftText);
+            IReadOnlyList<string> allowed = _coachingFocusOptions.Select(option => option.Label).ToArray();
+            IReadOnlyList<string> focus = GameCoachingCodec.FilterFocusAreas(parsed.FocusAreas, allowed);
+            _selectedCoachingSpoilerGuard = parsed.SpoilerGuard;
+            foreach (SoulFocusOptionViewModel option in _coachingFocusOptions)
+            {
+                option.IsSelected = focus.Any(
+                    area => string.Equals(area, option.Label, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (SetProperty(
+                    ref _coachingCustomInstructions,
+                    parsed.CustomInstructions,
+                    nameof(CoachingCustomInstructions)))
+            {
+                OnPropertyChanged(nameof(HasCoachingCustomInstructions));
+            }
+        }
+        finally
+        {
+            _isSyncingGameCoaching = false;
+        }
+
+        NotifyGameCoachingSpoilerGuardProperties();
+    }
+
+    private GameCoachingState BuildCurrentGameCoachingState()
+    {
+        var focus = new List<string>(_coachingFocusOptions.Count);
+        foreach (SoulFocusOptionViewModel option in _coachingFocusOptions)
+        {
+            if (option.IsSelected)
+            {
+                focus.Add(option.Label);
+            }
+        }
+
+        return new GameCoachingState(
+            _selectedCoachingSpoilerGuard,
+            focus,
+            _coachingCustomInstructions);
+    }
+
+    private void ApplyGameCoachingStructuredChange()
+    {
+        if (_isSyncingGameCoaching || _isEditingRawGameCoaching)
+        {
+            return;
+        }
+
+        string updated = GameCoachingCodec.Apply(
+            _gameCoachingDraftText,
+            BuildCurrentGameCoachingState());
+        _isApplyingStructuredGameCoaching = true;
+        try
+        {
+            if (_gameCoachingError.Length > 0)
+            {
+                GameCoachingError = string.Empty;
+            }
+
+            if (!string.Equals(_gameCoachingDraftText, updated, StringComparison.Ordinal))
+            {
+                _gameCoachingDraftText = updated;
+                OnPropertyChanged(nameof(GameCoachingDraftText));
+            }
+
+            NotifyGameCoachingDerived();
+        }
+        finally
+        {
+            _isApplyingStructuredGameCoaching = false;
+        }
+    }
+
+    private void ToggleCoachingFocusOption(SoulFocusOptionViewModel option)
+    {
+        if (!_coachingFocusOptions.Contains(option) || !_hasCoachingFocusOptions)
+        {
+            return;
+        }
+
+        option.IsSelected = !option.IsSelected;
+        ApplyGameCoachingStructuredChange();
+    }
+
+    private void SaveGameCoaching()
+    {
+        if (_coachingStore is null)
+        {
+            GameCoachingError = "Game coaching settings are unavailable.";
+            return;
+        }
+
+        try
+        {
+            GameCoachingDocument saved = _coachingStore.SaveContent(
+                _profileKey,
+                _gameCoachingDraftText,
+                _activeGameDisplayName);
+            _gameCoachingSavedContent = saved.Content;
+            _gameCoachingDraftText = saved.Content;
+            OnPropertyChanged(nameof(GameCoachingDraftText));
+            SyncGameCoachingFromDraft();
+            GameCoachingError = "";
+            NotifyGameCoachingDerived();
+        }
+        catch (MemoryOpError ex)
+        {
+            GameCoachingError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            GameCoachingError = $"Could not save game coaching settings: {ex.Message}";
+        }
+    }
+
+    private void RequestResetGameCoaching()
+    {
+        if (_coachingStore is null)
+        {
+            return;
+        }
+
+        GameCoachingError = "";
+        IsConfirmingResetGameCoaching = true;
+    }
+
+    private void ConfirmResetGameCoaching()
+    {
+        if (_coachingStore is null)
+        {
+            return;
+        }
+
+        try
+        {
+            GameCoachingDocument reset = _coachingStore.ResetToDefault(
+                _profileKey,
+                _activeGameDisplayName);
+            _gameCoachingSavedContent = reset.Content;
+            _gameCoachingDraftText = reset.Content;
+            OnPropertyChanged(nameof(GameCoachingDraftText));
+            SyncGameCoachingFromDraft();
+            GameCoachingError = "";
+            IsConfirmingResetGameCoaching = false;
+            NotifyGameCoachingDerived();
+        }
+        catch (MemoryOpError ex)
+        {
+            GameCoachingError = ex.Message;
+            IsConfirmingResetGameCoaching = false;
+        }
+        catch (Exception ex)
+        {
+            GameCoachingError = $"Could not reset game coaching settings: {ex.Message}";
+            IsConfirmingResetGameCoaching = false;
+        }
+    }
+
+    private void CancelResetGameCoaching()
+    {
+        IsConfirmingResetGameCoaching = false;
+    }
+
+    private void SelectCoachingSpoilerGuardParameter(object? parameter)
+    {
+        switch (parameter)
+        {
+            case SoulSpoilerGuard guard:
+                SelectedCoachingSpoilerGuard = guard;
+                break;
+            case string text when Enum.TryParse(text, ignoreCase: true, out SoulSpoilerGuard parsed):
+                SelectedCoachingSpoilerGuard = parsed;
+                break;
+        }
+    }
+
+    private void ToggleRawGameCoachingEditor()
+    {
+        if (_isEditingRawGameCoaching)
+        {
+            SyncGameCoachingFromDraft();
+            IsEditingRawGameCoaching = false;
+            NotifyGameCoachingDerived();
+            return;
+        }
+
+        IsEditingRawGameCoaching = true;
+    }
+
+    private void OpenGameCoachingFile()
+    {
+        string? path = null;
+        if (_coachingStore is not null)
+        {
+            try
+            {
+                path = _coachingStore.GetPath(_profileKey);
+            }
+            catch (Exception ex)
+            {
+                GameCoachingError = ex.Message;
+                return;
+            }
+        }
+
+        OpenFilePath(path, "Coaching settings", message => GameCoachingError = message);
+    }
+
+    private static void OpenFilePath(string? path, string label, Action<string> setError)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            setError($"{label} file is not available yet.");
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{path}\"",
+                    UseShellExecute = true,
+                });
+                return;
+            }
+
+            string? directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = directory,
+                    UseShellExecute = true,
+                });
+                return;
+            }
+
+            setError($"{label} file has not been created yet.");
+        }
+        catch (Exception ex)
+        {
+            setError($"Could not open file: {ex.Message}");
+        }
+    }
+
+    private void NotifyGlobalSoulToneProperties()
+    {
+        OnPropertyChanged(nameof(IsGlobalSoulToneCalmDirect));
+        OnPropertyChanged(nameof(IsGlobalSoulToneHypeFriendly));
+        OnPropertyChanged(nameof(IsGlobalSoulToneDryTactical));
+        OnPropertyChanged(nameof(IsGlobalSoulToneCustom));
+    }
+
+    private void NotifyGlobalSoulReplyLengthProperties()
+    {
+        OnPropertyChanged(nameof(IsGlobalSoulReplyLengthShortVoice));
+        OnPropertyChanged(nameof(IsGlobalSoulReplyLengthBalanced));
+        OnPropertyChanged(nameof(IsGlobalSoulReplyLengthDetailed));
+        OnPropertyChanged(nameof(IsGlobalSoulReplyLengthCustom));
+    }
+
+    private void NotifyGlobalSoulDerived()
+    {
+        OnPropertyChanged(nameof(GlobalSoulDraftText));
+        OnPropertyChanged(nameof(GlobalSoulRawText));
+        OnPropertyChanged(nameof(SelectedGlobalSoulTone));
+        OnPropertyChanged(nameof(GlobalSoulTone));
+        NotifyGlobalSoulToneProperties();
+        OnPropertyChanged(nameof(SelectedGlobalSoulReplyLength));
+        OnPropertyChanged(nameof(GlobalSoulReplyLength));
+        NotifyGlobalSoulReplyLengthProperties();
+        OnPropertyChanged(nameof(IsEditingRawGlobalSoul));
+        OnPropertyChanged(nameof(IsVisualGlobalSoulEditorVisible));
+        OnPropertyChanged(nameof(RawGlobalSoulToggleLabel));
+        OnPropertyChanged(nameof(HasOpenGlobalSoulFile));
+        OnPropertyChanged(nameof(IsGlobalSoulDirty));
+        OnPropertyChanged(nameof(GlobalSoulStatusText));
+        OnPropertyChanged(nameof(GlobalSoulSummaryText));
+        OnPropertyChanged(nameof(IsConfirmingResetGlobalSoul));
+        OnPropertyChanged(nameof(ShowResetGlobalSoulButton));
+    }
+
+    private void NotifyGameCoachingSpoilerGuardProperties()
+    {
+        OnPropertyChanged(nameof(IsCoachingSpoilerGuardNoSpoilers));
+        OnPropertyChanged(nameof(IsCoachingSpoilerGuardLightHints));
+        OnPropertyChanged(nameof(IsCoachingSpoilerGuardFullInfo));
+        OnPropertyChanged(nameof(IsCoachingSpoilerGuardCustom));
+    }
+
+    private void NotifyGameCoachingDerived()
+    {
+        OnPropertyChanged(nameof(ActiveGameDisplayName));
+        OnPropertyChanged(nameof(GameCoachingSubtitle));
+        OnPropertyChanged(nameof(SelectedCoachingSpoilerGuard));
+        OnPropertyChanged(nameof(CoachingSpoilerGuard));
+        NotifyGameCoachingSpoilerGuardProperties();
+        OnPropertyChanged(nameof(CoachingFocusOptions));
+        OnPropertyChanged(nameof(GameCoachingFocusOptions));
+        OnPropertyChanged(nameof(HasCoachingFocusOptions));
+        OnPropertyChanged(nameof(CoachingCustomInstructions));
+        OnPropertyChanged(nameof(HasCoachingCustomInstructions));
+        OnPropertyChanged(nameof(CoachingCustomInstructionsPlaceholder));
+        OnPropertyChanged(nameof(GameCoachingDraftText));
+        OnPropertyChanged(nameof(GameCoachingRawText));
+        OnPropertyChanged(nameof(IsEditingRawGameCoaching));
+        OnPropertyChanged(nameof(IsVisualGameCoachingEditorVisible));
+        OnPropertyChanged(nameof(RawGameCoachingToggleLabel));
+        OnPropertyChanged(nameof(HasOpenGameCoachingFile));
+        OnPropertyChanged(nameof(GameCoachingError));
+        OnPropertyChanged(nameof(HasGameCoachingError));
+        OnPropertyChanged(nameof(IsGameCoachingDirty));
+        OnPropertyChanged(nameof(GameCoachingStatusText));
+        OnPropertyChanged(nameof(GameCoachingSummaryText));
+        OnPropertyChanged(nameof(IsConfirmingResetGameCoaching));
+        OnPropertyChanged(nameof(ShowResetGameCoachingButton));
+    }
+
     private void AddFact()
     {
         if (_memory is null)
@@ -1796,6 +3385,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             OnPropertyChanged(nameof(MemoryCounterText));
             OnPropertyChanged(nameof(ShowFactsEmpty));
             NotifyFileMetadataChanged();
+            InvalidateCleanupUndo();
             NotifyMemoryMutated();
         }
         catch (MemoryOpError ex)
@@ -1833,6 +3423,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             MemoryFileEntryViewModel? indexFile = Files.FirstOrDefault(file => file.IsIndex);
             indexFile?.LineCount = _factLines.Count;
             NotifyFileMetadataChanged();
+            InvalidateCleanupUndo();
             NotifyMemoryMutated();
         }
         catch (MemoryOpError ex)
@@ -1894,6 +3485,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             MemoryStatusText = "Saved";
             OnPropertyChanged(nameof(MemoryCounterText));
             NotifyFileMetadataChanged();
+            InvalidateCleanupUndo();
             NotifyMemoryMutated();
         }
         catch (MemoryOpError ex)
@@ -1986,6 +3578,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             NotifyTopicModeProperties();
             MemoryError = "";
             MemoryStatusText = "Saved";
+            InvalidateCleanupUndo();
             NotifyMemoryMutated();
         }
         catch (MemoryOpError ex)
@@ -2114,6 +3707,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             NotifyCommands();
             OnSelectionChanged();
             MemoryStatusText = "Note deleted";
+            InvalidateCleanupUndo();
             NotifyMemoryMutated();
         }
         catch (MemoryOpError ex)
@@ -2249,6 +3843,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             NotifyTopicModeProperties();
             NotifyCommands();
             MemoryStatusText = "Note created";
+            InvalidateCleanupUndo();
             NotifyMemoryMutated();
         }
         catch (MemoryOpError ex)
@@ -2344,6 +3939,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
             MemoryError = "";
             MemoryStatusText = "Milestone logged";
             OnPropertyChanged(nameof(ShowJournalEmpty));
+            InvalidateCleanupUndo();
             NotifyMemoryMutated();
         }
         catch (MemoryOpError ex)
@@ -2360,14 +3956,32 @@ public sealed class SoulMemoryViewModel : ObservableObject
     {
         SearchResults.Clear();
         MemoryError = "";
-        if (HasSearchQuery && _memory is not null)
+
+        if (!TryBuildSearchFilter(out MemorySearchFilter? filter, out string validationMessage))
+        {
+            SearchValidationMessage = validationMessage;
+            OnPropertyChanged(nameof(HasSearchResults));
+            OnPropertyChanged(nameof(ShowSearchEmpty));
+            return;
+        }
+
+        SearchValidationMessage = "";
+        if (HasSearchQuery && _memory is not null && filter is not null)
         {
             try
             {
-                IReadOnlyList<MemorySearchHit> hits = _memory.SearchMemory(
+                IReadOnlyList<MemorySearchHit> hits = _memory.Search(
                     _profileKey,
                     _searchQuery,
-                    MemoryGuardrails.DefaultSearchLimit);
+                    filter);
+                if (_searchScopeOption == MemorySearchScopeOption.Topics)
+                {
+                    hits = hits
+                        .Where(IsTopicHit)
+                        .Take(MemoryGuardrails.DefaultSearchLimit)
+                        .ToList();
+                }
+
                 foreach (MemorySearchHit hit in hits)
                 {
                     SearchResults.Add(new MemorySearchResultViewModel(hit, OpenSearchHit));
@@ -2385,6 +3999,171 @@ public sealed class SoulMemoryViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasSearchResults));
         OnPropertyChanged(nameof(ShowSearchEmpty));
+    }
+
+    private bool TryBuildSearchFilter(out MemorySearchFilter? filter, out string validationMessage)
+    {
+        validationMessage = "";
+        DateOnly? fromDate = null;
+        DateOnly? toDate = null;
+
+        switch (_searchDatePreset)
+        {
+            case MemorySearchDatePreset.Last7Days:
+                toDate = TodayDate();
+                fromDate = toDate.Value.AddDays(-6);
+                break;
+            case MemorySearchDatePreset.Last30Days:
+                toDate = TodayDate();
+                fromDate = toDate.Value.AddDays(-29);
+                break;
+            case MemorySearchDatePreset.Custom:
+                if (!TryParseCustomDate(_customFromDateText, "From", out fromDate, out validationMessage))
+                {
+                    filter = null;
+                    return false;
+                }
+
+                if (!TryParseCustomDate(_customToDateText, "To", out toDate, out validationMessage))
+                {
+                    filter = null;
+                    return false;
+                }
+
+                if (fromDate.HasValue && toDate.HasValue && fromDate.Value > toDate.Value)
+                {
+                    validationMessage = "From date must be on or before To date.";
+                    filter = null;
+                    return false;
+                }
+
+                break;
+        }
+
+        MemorySearchScope scope = _searchScopeOption switch
+        {
+            MemorySearchScopeOption.Journals => MemorySearchScope.JournalsOnly,
+            MemorySearchScopeOption.SavedNotes => MemorySearchScope.NotesOnly,
+            MemorySearchScopeOption.Topics => MemorySearchScope.NotesOnly,
+            _ => MemorySearchScope.All,
+        };
+
+        int maxResults = _searchScopeOption == MemorySearchScopeOption.Topics
+            ? MemoryGuardrails.MaxSearchLimit
+            : MemoryGuardrails.DefaultSearchLimit;
+
+        filter = new MemorySearchFilter(
+            FromDate: fromDate,
+            ToDate: toDate,
+            Scope: scope,
+            MaxResults: maxResults);
+        return true;
+    }
+
+    private static bool TryParseCustomDate(
+        string? raw,
+        string label,
+        out DateOnly? parsed,
+        out string validationMessage)
+    {
+        validationMessage = "";
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            parsed = null;
+            return true;
+        }
+
+        string trimmed = raw.Trim();
+        if (DateOnly.TryParseExact(
+                trimmed,
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateOnly date))
+        {
+            parsed = date;
+            return true;
+        }
+
+        parsed = null;
+        validationMessage = $"Use YYYY-MM-DD for the {label} date.";
+        return false;
+    }
+
+    private static bool IsTopicHit(MemorySearchHit hit)
+    {
+        string normalized = (hit.RelativePath ?? string.Empty).Replace('\\', '/').Trim();
+        if (normalized.Length == 0)
+        {
+            return (hit.SourceLabel ?? string.Empty).Contains("topic", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return !normalized.StartsWith("journal/", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(normalized, "MEMORY.md", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SelectSearchDatePresetParameter(object? parameter)
+    {
+        switch (parameter)
+        {
+            case MemorySearchDatePreset preset:
+                SearchDatePreset = preset;
+                break;
+            case string text when Enum.TryParse(text, ignoreCase: true, out MemorySearchDatePreset parsed):
+                SearchDatePreset = parsed;
+                break;
+        }
+    }
+
+    private void SelectSearchScopeParameter(object? parameter)
+    {
+        switch (parameter)
+        {
+            case MemorySearchScopeOption scope:
+                SearchScopeOption = scope;
+                break;
+            case string text when Enum.TryParse(text, ignoreCase: true, out MemorySearchScopeOption parsed):
+                SearchScopeOption = parsed;
+                break;
+        }
+    }
+
+    private void ClearCustomDates()
+    {
+        if (!HasCustomDates && _searchValidationMessage.Length == 0)
+        {
+            return;
+        }
+
+        _customFromDateText = "";
+        _customToDateText = "";
+        OnPropertyChanged(nameof(CustomFromDateText));
+        OnPropertyChanged(nameof(CustomToDateText));
+        OnPropertyChanged(nameof(HasCustomDates));
+        OnPropertyChanged(nameof(HasActiveSearchFilters));
+        _clearCustomDatesCommand.NotifyCanExecuteChanged();
+        RunSearch();
+    }
+
+    private void NotifySearchFilterProperties()
+    {
+        OnPropertyChanged(nameof(SearchDatePreset));
+        OnPropertyChanged(nameof(IsSearchDateAllTime));
+        OnPropertyChanged(nameof(IsSearchDateLast7Days));
+        OnPropertyChanged(nameof(IsSearchDateLast30Days));
+        OnPropertyChanged(nameof(IsSearchDateCustom));
+        OnPropertyChanged(nameof(IsCustomDateRangeVisible));
+        OnPropertyChanged(nameof(SearchScopeOption));
+        OnPropertyChanged(nameof(IsSearchScopeAll));
+        OnPropertyChanged(nameof(IsSearchScopeJournals));
+        OnPropertyChanged(nameof(IsSearchScopeSavedNotes));
+        OnPropertyChanged(nameof(IsSearchScopeTopics));
+        OnPropertyChanged(nameof(HasActiveSearchFilters));
+    }
+
+    private DateOnly TodayDate()
+    {
+        return DateOnly.FromDateTime(_utcNow().UtcDateTime);
     }
 
     private void ClearSearch()
@@ -2470,6 +4249,391 @@ public sealed class SoulMemoryViewModel : ObservableObject
         _beginCreateTopicCommand.NotifyCanExecuteChanged();
         _createTopicCommand.NotifyCanExecuteChanged();
         _cancelCreateTopicCommand.NotifyCanExecuteChanged();
+        _refreshBriefCommand.NotifyCanExecuteChanged();
+        _cleanupMemoryCommand.NotifyCanExecuteChanged();
+        _undoCleanupCommand.NotifyCanExecuteChanged();
+        _dismissCleanupFeedbackCommand.NotifyCanExecuteChanged();
+        _clearSearchCommand.NotifyCanExecuteChanged();
+        _clearCustomDatesCommand.NotifyCanExecuteChanged();
+    }
+
+    public void RefreshBrief()
+    {
+        if (_disposed || _memory is null)
+        {
+            ApplyBriefResult(null);
+            return;
+        }
+
+        string profileKey = _profileKey;
+        try
+        {
+            PlaythroughBriefResult? result = _memory.GetPlaythroughBrief(profileKey);
+            ApplyBriefResult(result);
+        }
+        catch (Exception ex)
+        {
+            MemoryError = $"Could not refresh playthrough brief: {ex.Message}";
+        }
+    }
+
+    public async Task CleanupMemoryAsync()
+    {
+        if (_disposed || _memory is null || _isRefining)
+        {
+            return;
+        }
+
+        string targetProfile = _profileKey;
+        int targetGeneration = _profileGeneration;
+        MemoryError = "";
+        IsRefining = true;
+
+        MemoryRefinementReport? report = null;
+        int? undoRev = null;
+        Exception? failure = null;
+
+        try
+        {
+            (report, undoRev) = await Task.Run(() =>
+            {
+                MemoryRefinementReport preview = _memory.PreviewRefinement(targetProfile);
+                if (preview.Changes.Count == 0)
+                {
+                    return (preview, (int?)null);
+                }
+
+                MemoryRefinementReport applied = _memory.RefineMemory(
+                    targetProfile,
+                    reason: ManualUiRefineReason);
+                int? latestRev = null;
+                if (applied.Applied)
+                {
+                    IReadOnlyList<MemoryHistoryEntry> history = _memory.History(targetProfile, limit: 1);
+                    if (history.Count > 0
+                        && history[0].Undoable
+                        && !history[0].Undone
+                        && string.Equals(history[0].Reason, ManualUiRefineReason, StringComparison.Ordinal))
+                    {
+                        latestRev = history[0].Rev;
+                    }
+                }
+
+                return (applied, latestRev);
+            }).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Memory service was disposed during cleanup.
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+
+        void ApplyOutcome()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            IsRefining = false;
+            if (targetGeneration != _profileGeneration
+                || !string.Equals(targetProfile, _profileKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (failure is not null)
+            {
+                MemoryError = $"Could not clean up saved notes: {failure.Message}";
+                return;
+            }
+
+            if (report is null)
+            {
+                return;
+            }
+
+            if (report.Changes.Count == 0 || !report.Applied)
+            {
+                InvalidateCleanupUndo(clearBanner: false);
+                CleanupSummaryText = "Saved notes are already clean.";
+                return;
+            }
+
+            _lastRefinementRev = undoRev;
+            CanUndoLastRefinement = undoRev.HasValue;
+            CleanupSummaryText = FormatCleanupSummary(report);
+            MemoryStatusText = "Cleaned up";
+            ReloadAfterMutation(targetProfile, preserveCleanupUndo: true);
+        }
+
+        try
+        {
+            DispatchToUi(ApplyOutcome);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"Could not dispatch saved notes cleanup outcome: {ex.Message}");
+            _isRefining = false;
+        }
+    }
+
+    public void UndoCleanup()
+    {
+        if (_disposed || _memory is null || !_canUndoLastRefinement || !_lastRefinementRev.HasValue || _isRefining)
+        {
+            return;
+        }
+
+        string targetProfile = _profileKey;
+        int targetRev = _lastRefinementRev.Value;
+        try
+        {
+            _memory.Undo(targetProfile, targetRev, MemoryOrigin.Undo);
+            InvalidateCleanupUndo(clearBanner: false);
+            MemoryError = "";
+            CleanupSummaryText = "Restored saved notes.";
+            MemoryStatusText = "Undone";
+            ReloadAfterMutation(targetProfile, preserveCleanupUndo: false);
+        }
+        catch (MemoryOpError ex) when (string.Equals(ex.Code, MemoryErrorCodes.HistoryConflict, StringComparison.Ordinal))
+        {
+            InvalidateCleanupUndo(clearBanner: true);
+            MemoryError = "That cleanup can no longer be undone because newer changes were saved.";
+            MemoryStatusText = "Undo unavailable";
+        }
+        catch (MemoryOpError ex)
+        {
+            MemoryError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            MemoryError = $"Could not undo cleanup: {ex.Message}";
+        }
+    }
+
+    private void StartCleanupCommand()
+    {
+        Task task = CleanupMemoryAsync();
+        _ = task.ContinueWith(
+            static t => Trace.TraceWarning(
+                $"Saved notes cleanup failed: {t.Exception?.GetBaseException().Message}"),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void InvalidateCleanupUndo(bool clearBanner = true)
+    {
+        _lastRefinementRev = null;
+        CanUndoLastRefinement = false;
+        if (clearBanner)
+        {
+            CleanupSummaryText = "";
+        }
+    }
+
+    private void DismissCleanupFeedback()
+    {
+        CleanupSummaryText = "";
+    }
+
+    private void ReloadAfterMutation(string profileKey, bool preserveCleanupUndo)
+    {
+        if (_memory is null)
+        {
+            return;
+        }
+
+        bool briefRefreshed = false;
+        try
+        {
+            MemoryView? refreshed = _memory.View(profileKey);
+            if (refreshed is not null)
+            {
+                ApplyMemoryViewCore(refreshed, preserveCleanupUndo, out briefRefreshed);
+            }
+        }
+        catch (Exception)
+        {
+            briefRefreshed = false;
+        }
+
+        if (!briefRefreshed)
+        {
+            RefreshBrief();
+        }
+
+        _onMemoryMutated?.Invoke();
+    }
+
+    private void ApplyBriefResult(PlaythroughBriefResult? result)
+    {
+        BriefSections.Clear();
+        if (result is null || string.IsNullOrWhiteSpace(result.Text))
+        {
+            IsBriefPolished = false;
+            BriefStatusLabel = "Empty";
+            OnPropertyChanged(nameof(HasBriefContent));
+            OnPropertyChanged(nameof(ShowBriefEmpty));
+            return;
+        }
+
+        foreach (BriefSectionViewModel section in ParseBriefSections(result.Text))
+        {
+            BriefSections.Add(section);
+        }
+
+        IsBriefPolished = result.UsedPolisher;
+        BriefStatusLabel = BriefSections.Count == 0
+            ? "Empty"
+            : result.UsedPolisher || result.CacheHit
+                ? "Up to date"
+                : "Ready";
+        OnPropertyChanged(nameof(HasBriefContent));
+        OnPropertyChanged(nameof(ShowBriefEmpty));
+    }
+
+    internal static IReadOnlyList<BriefSectionViewModel> ParseBriefSections(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
+        var sections = new List<BriefSectionViewModel>();
+        string currentTitle = "Summary";
+        var currentItems = new List<string>();
+
+        void Flush()
+        {
+            if (currentItems.Count > 0)
+            {
+                sections.Add(new BriefSectionViewModel(currentTitle, [.. currentItems]));
+                currentItems.Clear();
+            }
+        }
+
+        foreach (string rawLine in text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line is "<<<" or ">>>")
+            {
+                continue;
+            }
+
+            if (line.StartsWith("## ", StringComparison.Ordinal))
+            {
+                Flush();
+                currentTitle = line[3..].Trim();
+                if (currentTitle.Length == 0)
+                {
+                    currentTitle = "Notes";
+                }
+
+                continue;
+            }
+
+            if (line.StartsWith("# ", StringComparison.Ordinal))
+            {
+                Flush();
+                currentTitle = line[2..].Trim();
+                if (currentTitle.Length == 0)
+                {
+                    currentTitle = "Notes";
+                }
+
+                continue;
+            }
+
+            if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal))
+            {
+                line = line[2..].Trim();
+            }
+
+            line = CleanBriefDisplayText(line);
+            if (line.Length > 0)
+            {
+                currentItems.Add(line);
+            }
+        }
+
+        Flush();
+        return sections;
+    }
+
+    internal static string CleanBriefDisplayText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        string cleaned = text.Trim();
+        for (int pass = 0; pass < 4; pass++)
+        {
+            string next = BriefBoldAsterisksRegex.Replace(cleaned, "$1");
+            next = BriefBoldUnderscoresRegex.Replace(next, "$1");
+            next = BriefPinPrefixRegex.Replace(next, "").TrimStart();
+            if (string.Equals(next, cleaned, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            cleaned = next;
+        }
+
+        cleaned = cleaned.Replace("**", "", StringComparison.Ordinal)
+            .Replace("__", "", StringComparison.Ordinal)
+            .Trim();
+        return cleaned;
+    }
+
+    internal static string FormatCleanupSummary(MemoryRefinementReport report)
+    {
+        var parts = new List<string>(3);
+        if (report.MergedDuplicateCount > 0)
+        {
+            string noun = report.MergedDuplicateCount == 1 ? "duplicate" : "duplicates";
+            parts.Add($"merged {report.MergedDuplicateCount.ToString(CultureInfo.InvariantCulture)} {noun}");
+        }
+
+        if (report.SupersededCount > 0)
+        {
+            string noun = report.SupersededCount == 1 ? "outdated note" : "outdated notes";
+            parts.Add($"retired {report.SupersededCount.ToString(CultureInfo.InvariantCulture)} {noun}");
+        }
+
+        if (report.ArchivedCount > 0)
+        {
+            parts.Add($"archived {report.ArchivedCount.ToString(CultureInfo.InvariantCulture)} to journal");
+        }
+
+        return parts.Count == 0
+            ? "Saved notes are already clean."
+            : $"Cleaned up saved notes: {string.Join(", ", parts)}.";
+    }
+
+    private void DispatchToUi(Action action)
+    {
+        if (_dispatcher is not null)
+        {
+            if (_dispatcher.CheckAccess())
+            {
+                action();
+            }
+            else
+            {
+                _dispatcher.BeginInvoke(action);
+            }
+
+            return;
+        }
+
+        action();
     }
 
     private string? ResolveMemoryDirectoryCandidate()
@@ -2504,6 +4668,7 @@ public sealed class SoulMemoryViewModel : ObservableObject
 
     private void NotifyMemoryMutated()
     {
+        RefreshBrief();
         _onMemoryMutated?.Invoke();
     }
 

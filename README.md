@@ -37,7 +37,7 @@ Switch live between offline `Kokoro-82M`, `Kyutai Pocket TTS`, and `Supertonic 3
 1. **Get Backseat**
    - **Recommended (1-click installer, Windows 10/11, no admin rights):** Download and run `Backseat-<version>-Setup.exe` from [Releases](https://github.com/cem-dgny/backseat/releases). Installs per-user into `%LOCALAPPDATA%\Backseat` with a Start Menu shortcut and preserves your config, memory, and customized profiles on upgrade.
    - **Portable ZIP:** Download and extract `Backseat-<version>-win-x64.zip` from [Releases](https://github.com/cem-dgny/backseat/releases) and launch `Backseat.App.exe`.
-   - **Windows SmartScreen & verification:** Unsigned source-available alpha: if Windows SmartScreen says "Windows protected your PC", click **More info** -> **Run anyway**, or verify GitHub Actions build provenance with `gh attestation verify Backseat-<version>-Setup.exe --repo cem-dgny/backseat`.
+   - **Windows SmartScreen & verification:** Unsigned free & source-available alpha: if Windows SmartScreen says "Windows protected your PC", click **More info** -> **Run anyway**, or verify GitHub Actions build provenance with `gh attestation verify Backseat-<version>-Setup.exe --repo cem-dgny/backseat`.
    - **Build from source** with the [.NET 10 SDK](https://dotnet.microsoft.com/download):
 
    ```powershell
@@ -69,6 +69,6 @@ Switch live between offline `Kokoro-82M`, `Kyutai Pocket TTS`, and `Supertonic 3
 
 ## License & Notices
 
-Backseat is free and source-available under **PolyForm Noncommercial 1.0.0** ([LICENSE](LICENSE)) for personal, non-commercial use. It includes an explicit **Content Creator Permission** allowing individuals to run Backseat on monetized Twitch, YouTube, Kick, TikTok, and similar streams and videos, while prohibiting commercial redistribution, reselling, or paid subscription wrappers.
+Backseat is free & source-available under **PolyForm Noncommercial 1.0.0** ([LICENSE](LICENSE)) for personal, non-commercial use. It includes an explicit **Content Creator Permission** allowing individuals to run Backseat on monetized Twitch, YouTube, Kick, TikTok, and similar streams and videos, while prohibiting commercial redistribution, reselling, or paid subscription wrappers.
 
 AI model weights and optional CUDA/cuDNN libraries are downloaded on demand at runtime into `%LOCALAPPDATA%\game-copilot` and are never bundled in this repository or release zips. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for library and model notices, including Kokoro-82M (Apache-2.0), Kyutai Pocket TTS (CC BY 4.0), Supertonic 3 by Supertone Inc. (BigScience OpenRAIL-M), Whisper, and OpenAI Codex.

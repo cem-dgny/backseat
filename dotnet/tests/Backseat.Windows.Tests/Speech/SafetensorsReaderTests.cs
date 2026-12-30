@@ -16,12 +16,13 @@ public sealed class SafetensorsReaderTests
             {
                 ["weights"] = ("F32", [2], SafetensorsTestBuilder.Float32Bytes(1.5f, -2.25f)),
                 ["offset"] = ("I64", [1], SafetensorsTestBuilder.Int64Bytes(42)),
+                ["codes"] = ("I32", [3], SafetensorsTestBuilder.Int32Bytes(1, -2, 4092)),
             },
             new Dictionary<string, string> { ["format"] = "pt" });
         var reader = new SafetensorsReader(data);
 
-        Assert.Equal(2, reader.Count);
-        Assert.Equal(["weights", "offset"], reader.TensorNames.ToArray());
+        Assert.Equal(3, reader.Count);
+        Assert.Equal(["weights", "offset", "codes"], reader.TensorNames.ToArray());
         Assert.True(reader.TryGetTensor("weights", out SafetensorsTensorInfo? info));
         Assert.NotNull(info);
         Assert.Equal(SafetensorsDType.F32, info!.DType);
@@ -30,6 +31,7 @@ public sealed class SafetensorsReaderTests
         Assert.Equal(8, info.DataEnd);
         Assert.Equal([1.5f, -2.25f], reader.ReadFloat32("weights"));
         Assert.Equal([42L], reader.ReadInt64("offset"));
+        Assert.Equal([1, -2, 4092], reader.ReadInt32("codes"));
 
         SafetensorsTensorInfo offsetInfo = reader.GetTensor("offset");
         Assert.Equal(SafetensorsDType.I64, offsetInfo.DType);
@@ -40,6 +42,7 @@ public sealed class SafetensorsReaderTests
         Assert.Throws<KeyNotFoundException>(() => reader.GetTensor("missing"));
         Assert.Throws<InvalidDataException>(() => reader.ReadFloat32("offset"));
         Assert.Throws<InvalidDataException>(() => reader.ReadInt64("weights"));
+        Assert.Throws<InvalidDataException>(() => reader.ReadInt32("weights"));
     }
 
     [Fact]
@@ -304,6 +307,19 @@ internal static class SafetensorsTestBuilder
         {
             BinaryPrimitives.WriteInt64LittleEndian(
                 bytes.AsSpan(index * sizeof(long), sizeof(long)),
+                values[index]);
+        }
+
+        return bytes;
+    }
+
+    public static byte[] Int32Bytes(params int[] values)
+    {
+        byte[] bytes = new byte[values.Length * sizeof(int)];
+        for (int index = 0; index < values.Length; index++)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(
+                bytes.AsSpan(index * sizeof(int), sizeof(int)),
                 values[index]);
         }
 

@@ -127,6 +127,18 @@ public static class ProfileTemplateCatalog
         <!-- Add your squad role, loadout, mission, and boss notes here. -->
         """;
 
+    /// <summary>
+    /// Canonical coaching focus presets for action-RPG templates that define
+    /// them (PoE2 today). Other templates and custom games return an empty list.
+    /// </summary>
+    public static IReadOnlyList<string> ArpgCoachingFocusOptions { get; } = Array.AsReadOnly(new[]
+    {
+        "Builds & Gear",
+        "Boss Mechanics",
+        "Economy & Crafting",
+        "Story & Quests",
+    });
+
     public static IReadOnlyList<ProfileTemplate> Templates { get; } =
     [
         new ProfileTemplate
@@ -150,6 +162,7 @@ public static class ProfileTemplateCatalog
             MemorySchema = "poe2",
             WhisperPrompt = Poe2WhisperPrompt,
             StarterPrompt = NormalizePrompt(Poe2StarterPrompt),
+            CoachingFocusOptions = ArpgCoachingFocusOptions,
         },
         new ProfileTemplate
         {

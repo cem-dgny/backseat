@@ -493,6 +493,7 @@ public sealed class SettingsResetDefaultsTests
                 if (tts.Voice is not null) view.Tts.Voice = tts.Voice;
                 if (tts.PocketVoice is not null) view.Tts.PocketVoice = tts.PocketVoice;
                 if (tts.Speed is double speed) view.Tts.Speed = speed;
+                if (tts.Volume is double volume) view.Tts.Volume = volume;
                 if (tts.Device is not null) view.Tts.Device = tts.Device;
             }
 

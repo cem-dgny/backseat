@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Backseat.Core.Contracts;
+using Backseat.Core.Events;
 using Backseat.Core.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,12 +26,14 @@ public sealed class FileChatSessionStore : IChatSessionStore
     private readonly IClock _clock;
     private readonly IAtomicFileStore _fileStore;
     private readonly ILogger _logger;
+    private readonly string? _wikiIconCacheRoot;
 
     public FileChatSessionStore(
         string sessionsRoot,
         IClock? clock = null,
         IAtomicFileStore? fileStore = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        string? wikiIconCacheRoot = null)
     {
         if (string.IsNullOrWhiteSpace(sessionsRoot))
         {
@@ -41,6 +44,7 @@ public sealed class FileChatSessionStore : IChatSessionStore
         _clock = clock ?? new SystemClock();
         _fileStore = fileStore ?? new AtomicFileStore();
         _logger = logger ?? NullLogger.Instance;
+        _wikiIconCacheRoot = string.IsNullOrWhiteSpace(wikiIconCacheRoot) ? null : wikiIconCacheRoot;
     }
 
     public string SessionsRoot { get; }
@@ -282,7 +286,7 @@ public sealed class FileChatSessionStore : IChatSessionStore
                         Model = turn.Model ?? "",
                         Closed = false,
                     };
-                    string content = SerializeMeta(meta) + "\n" + SerializeTurn(turn) + "\n";
+                    string content = SerializeMeta(meta) + "\n" + SerializeTurn(turn, _wikiIconCacheRoot) + "\n";
                     Directory.CreateDirectory(profileDir);
                     _fileStore.WriteText(path, content);
                     PruneLocked(profileDir, sessionId);
@@ -297,7 +301,7 @@ public sealed class FileChatSessionStore : IChatSessionStore
                     return false;
                 }
 
-                AppendLine(path, SerializeTurn(turn));
+                AppendLine(path, SerializeTurn(turn, _wikiIconCacheRoot));
                 return true;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -449,7 +453,7 @@ public sealed class FileChatSessionStore : IChatSessionStore
                 {
                     string line = entry switch
                     {
-                        ChatSessionTurnEntry turnEntry => SerializeTurn(turnEntry.Turn),
+                        ChatSessionTurnEntry turnEntry => SerializeTurn(turnEntry.Turn, _wikiIconCacheRoot),
                         ChatSessionCompactionEntry compactionEntry => SerializeCompaction(compactionEntry.Compaction),
                         _ => "",
                     };
@@ -748,6 +752,8 @@ public sealed class FileChatSessionStore : IChatSessionStore
                     TtftMs = ReadNullableInt(obj, "ttft_ms"),
                     TotalMs = ReadNullableInt(obj, "total_ms"),
                     Attachments = ReadAttachments(obj),
+                    Trade2Search = ReadTrade2Search(obj, lineNumber, path),
+                    WikiKnowledge = ReadWikiKnowledge(obj, lineNumber, path),
                 });
                 return true;
             }
@@ -1037,7 +1043,7 @@ public sealed class FileChatSessionStore : IChatSessionStore
         return obj.ToJsonString(JsonOptions);
     }
 
-    private static string SerializeTurn(ChatSessionTurnRecord turn)
+    private static string SerializeTurn(ChatSessionTurnRecord turn, string? wikiIconCacheRoot = null)
     {
         var obj = new JsonObject
         {
@@ -1074,6 +1080,52 @@ public sealed class FileChatSessionStore : IChatSessionStore
             }
 
             obj["attachments"] = attachments;
+        }
+
+        Trade2SearchOffer? trade2 = SnapshotBuilder.TrySanitizeTrade2Search(turn.Trade2Search);
+        if (trade2 is not null)
+        {
+            var pills = new JsonArray();
+            foreach (string pill in trade2.SummaryPills)
+            {
+                pills.Add(pill);
+            }
+
+            var warnings = new JsonArray();
+            foreach (string warning in trade2.Warnings)
+            {
+                warnings.Add(warning);
+            }
+
+            obj["trade2_search"] = new JsonObject
+            {
+                ["uri"] = trade2.Uri,
+                ["league"] = trade2.League,
+                ["summary"] = trade2.Summary,
+                ["summary_pills"] = pills,
+                ["warnings"] = warnings,
+            };
+        }
+
+        WikiKnowledgeCardInfo? wiki = SnapshotBuilder.TrySanitizeWikiKnowledge(turn.WikiKnowledge, wikiIconCacheRoot);
+        if (wiki is not null)
+        {
+            var keyFacts = new JsonArray();
+            foreach (string fact in wiki.KeyFacts)
+            {
+                keyFacts.Add(fact);
+            }
+
+            obj["wiki_knowledge"] = new JsonObject
+            {
+                ["title"] = wiki.Title,
+                ["kind_label"] = wiki.KindLabel,
+                ["summary"] = wiki.Summary,
+                ["key_facts"] = keyFacts,
+                ["source_uri"] = wiki.SourceUri,
+                ["cached_icon_path"] = wiki.CachedIconPath,
+                ["from_cache"] = wiki.FromCache,
+            };
         }
 
         return obj.ToJsonString(JsonOptions);
@@ -1147,6 +1199,87 @@ public sealed class FileChatSessionStore : IChatSessionStore
         }
 
         return attachments;
+    }
+
+    private Trade2SearchOffer? ReadTrade2Search(JsonObject obj, int lineNumber, string path)
+    {
+        if (!obj.TryGetPropertyValue("trade2_search", out JsonNode? node) || node is not JsonObject tradeObj)
+        {
+            return null;
+        }
+
+        var candidate = new Trade2SearchOffer
+        {
+            Uri = ReadString(tradeObj, "uri"),
+            League = ReadString(tradeObj, "league"),
+            Summary = ReadString(tradeObj, "summary"),
+            SummaryPills = ReadStringArray(tradeObj, "summary_pills", SnapshotBuilder.MaxTrade2Pills),
+            Warnings = ReadStringArray(tradeObj, "warnings", SnapshotBuilder.MaxTrade2Warnings),
+        };
+        Trade2SearchOffer? sanitized = SnapshotBuilder.TrySanitizeTrade2Search(candidate);
+        if (sanitized is null)
+        {
+            _logger.LogWarning(
+                "Dropped invalid or tampered trade2_search entry at line {Line} in {Path}",
+                lineNumber,
+                path);
+        }
+
+        return sanitized;
+    }
+
+    private WikiKnowledgeCardInfo? ReadWikiKnowledge(JsonObject obj, int lineNumber, string path)
+    {
+        if (!obj.TryGetPropertyValue("wiki_knowledge", out JsonNode? node) || node is not JsonObject wikiObj)
+        {
+            return null;
+        }
+
+        var candidate = new WikiKnowledgeCardInfo
+        {
+            Title = ReadString(wikiObj, "title"),
+            KindLabel = ReadString(wikiObj, "kind_label"),
+            Summary = ReadString(wikiObj, "summary"),
+            KeyFacts = ReadStringArray(wikiObj, "key_facts", SnapshotBuilder.MaxWikiKeyFacts * 2),
+            SourceUri = ReadString(wikiObj, "source_uri"),
+            CachedIconPath = ReadString(wikiObj, "cached_icon_path"),
+            FromCache = ReadBool(wikiObj, "from_cache"),
+        };
+        WikiKnowledgeCardInfo? sanitized = SnapshotBuilder.TrySanitizeWikiKnowledge(candidate, _wikiIconCacheRoot);
+        if (sanitized is null)
+        {
+            _logger.LogWarning(
+                "Dropped invalid or tampered wiki_knowledge entry at line {Line} in {Path}",
+                lineNumber,
+                path);
+        }
+
+        return sanitized;
+    }
+
+    private static IReadOnlyList<string> ReadStringArray(JsonObject obj, string name, int maxItems = 64)
+    {
+        if (!obj.TryGetPropertyValue(name, out JsonNode? node) || node is not JsonArray array)
+        {
+            return [];
+        }
+
+        int cap = Math.Min(array.Count, Math.Max(0, maxItems));
+        var values = new List<string>(cap);
+        foreach (JsonNode? item in array)
+        {
+            if (values.Count >= cap)
+            {
+                break;
+            }
+
+            if (item is JsonValue value && value.TryGetValue<string>(out string? text) && !string.IsNullOrWhiteSpace(text))
+            {
+                values.Add(text);
+            }
+        }
+
+        return values;
     }
 
     private static string GetEntryCreatedAt(ChatSessionEntry entry) => entry switch

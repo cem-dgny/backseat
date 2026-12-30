@@ -35,7 +35,7 @@
             </Border>
         </WrapPanel>
 
-        <TextBlock Text="One quick optional step before you jump into Live."
+        <TextBlock Text="{Binding PersonalizeIntro}"
                    FontFamily="{StaticResource FontUi}"
                    FontSize="{StaticResource FsBase}"
                    Foreground="{StaticResource TextSecondaryBrush}"
@@ -44,6 +44,7 @@
 
         <!-- Explanation Card -->
         <Border Style="{StaticResource ElevatedCardBorderStyle}"
+                Visibility="{Binding IsAiStageCompleted, Converter={StaticResource BoolToVisibilityConverter}}"
                 Padding="18,16">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -105,6 +106,7 @@
                 Margin="0,14,0,0">
             <DockPanel LastChildFill="True">
                 <Border DockPanel.Dock="Right"
+                        Visibility="{Binding IsAiStageCompleted, Converter={StaticResource BoolToVisibilityConverter}}"
                         Background="{StaticResource BgPanelBrush}"
                         BorderBrush="{StaticResource DividerBrush}"
                         BorderThickness="1"
@@ -160,6 +162,18 @@
                 </Button>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="GoToLiveButton"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Content="Go to Live"
+                            Command="{Binding CompleteWizardCommand}"
+                            Margin="0,0,8,0"
+                            Visibility="{Binding IsAiStageCompleted, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                    <Button x:Name="ConnectCoachButton"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Content="Connect coach"
+                            Command="{Binding GoToStageCommand}"
+                            CommandParameter="Ai"
+                            Visibility="{Binding IsAiStageCompleted, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
                     <Button x:Name="PersonalizeSkipButton"
                             Style="{StaticResource QuietButtonStyle}"
                             Content="Skip to Live"
@@ -169,6 +183,7 @@
                             AutomationProperties.AutomationId="OnboardingPersonalizeSkip"
                             AutomationProperties.Name="Skip to Live" />
                     <Button x:Name="PersonalizePrimaryButton"
+                            Visibility="{Binding IsAiStageCompleted, Converter={StaticResource BoolToVisibilityConverter}}"
                             Style="{StaticResource PrimaryButtonStyle}"
                             Content="{Binding PersonalizePrimaryButtonText}"
                             Command="{Binding CompleteAndPersonalizeCommand}"

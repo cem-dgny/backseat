@@ -159,6 +159,90 @@ Keep it simple.
     }
 
     [Fact]
+    public void Guide_add_panel_copy_switches_live_between_poe2_and_chess_profiles()
+    {
+        using var harness = new Harness();
+        var changed = new List<string?>();
+        harness.Vm.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        harness.Vm.SetActiveProfile("poe2", "Path of Exile 2");
+        Assert.True(harness.Vm.IsPoe2Profile);
+        Assert.Equal("Add build guide", harness.Vm.GuidePanelTitle);
+        Assert.Equal("Add a build guide from a link, guide file, or pasted build notes for Path of Exile 2.", harness.Vm.NoGuidesMessage);
+        Assert.Equal("Or paste your build notes", harness.Vm.GuidePanelNotesLabel);
+        Assert.Equal("Paste skills, gear priorities, or leveling tips here...", harness.Vm.GuidePanelNotesPlaceholder);
+        Assert.Equal("Save this build guide and set it as active for this profile.", harness.Vm.GuidePanelSaveTooltip);
+        Assert.Equal("Bring in any online build guide in a few seconds.", harness.Vm.GuideHintTitle);
+        Assert.Contains("Mobalytics", harness.Vm.GuideHintStepOne, StringComparison.Ordinal);
+        Assert.Equal("Upload the saved text file above, or paste the formatted guide straight into the box below.", harness.Vm.GuideHintStepTwo);
+        Assert.Equal("Select a build stage to inspect its gear, skill, and leveling notes.", harness.Vm.StageListTooltip);
+        Assert.Equal("Active build guide", harness.Vm.ActiveGuideLabel);
+        Assert.Equal(GuidesViewModel.BuildGuidePromptText, harness.Vm.EffectiveBuildGuidePromptText);
+        Assert.Equal(GuidesViewModel.BuildGuidePromptText, harness.Vm.BuildGuidePromptPreview);
+
+        changed.Clear();
+        harness.Vm.SetActiveProfile("chess", "Chess");
+        Assert.False(harness.Vm.IsPoe2Profile);
+        Assert.Equal("Add strategy notes", harness.Vm.GuidePanelTitle);
+        Assert.Contains("strategy notes", harness.Vm.NoGuidesMessage, StringComparison.Ordinal);
+        Assert.Equal("Or paste your strategy notes", harness.Vm.GuidePanelNotesLabel);
+        Assert.Equal("Paste a plan, strategy notes, or tips here...", harness.Vm.GuidePanelNotesPlaceholder);
+        Assert.Equal("Save these strategy notes and set them as active for this profile.", harness.Vm.GuidePanelSaveTooltip);
+        Assert.Equal("Bring in notes from a website in a few seconds.", harness.Vm.GuideHintTitle);
+        Assert.DoesNotContain("Mobalytics", harness.Vm.GuideHintStepOne, StringComparison.Ordinal);
+        Assert.Contains("strategy notes", harness.Vm.GuideHintStepOne, StringComparison.Ordinal);
+        Assert.Equal("Upload the saved text file above, or paste the formatted notes straight into the box below.", harness.Vm.GuideHintStepTwo);
+        Assert.Equal("Select a stage to inspect its plan, tactics, and notes.", harness.Vm.StageListTooltip);
+        Assert.Equal("Active strategy notes", harness.Vm.ActiveGuideLabel);
+        Assert.Equal(GuidesViewModel.GenericBuildGuidePromptText, harness.Vm.EffectiveBuildGuidePromptText);
+        Assert.Equal(GuidesViewModel.GenericBuildGuidePromptText, harness.Vm.BuildGuidePromptPreview);
+        Assert.DoesNotContain("Class/Ascendancy", harness.Vm.EffectiveBuildGuidePromptText, StringComparison.Ordinal);
+        Assert.Contains("Goals, Priorities, Tactics, and Setup Notes", harness.Vm.EffectiveBuildGuidePromptText, StringComparison.Ordinal);
+
+        Assert.Contains(nameof(GuidesViewModel.IsPoe2Profile), changed);
+        Assert.Contains(nameof(GuidesViewModel.GuidePanelTitle), changed);
+        Assert.Contains(nameof(GuidesViewModel.GuidePanelNotesLabel), changed);
+        Assert.Contains(nameof(GuidesViewModel.GuidePanelNotesPlaceholder), changed);
+        Assert.Contains(nameof(GuidesViewModel.GuideHintTitle), changed);
+        Assert.Contains(nameof(GuidesViewModel.GuideHintStepOne), changed);
+        Assert.Contains(nameof(GuidesViewModel.GuideHintStepTwo), changed);
+        Assert.Contains(nameof(GuidesViewModel.StageListTooltip), changed);
+        Assert.Contains(nameof(GuidesViewModel.ActiveGuideLabel), changed);
+        Assert.Contains(nameof(GuidesViewModel.BuildGuidePromptPreview), changed);
+
+        foreach (string text in new[]
+                 {
+                     harness.Vm.GuidePanelTitle,
+                     harness.Vm.NoGuidesMessage,
+                     harness.Vm.GuidePanelNotesLabel,
+                     harness.Vm.GuidePanelNotesPlaceholder,
+                     harness.Vm.GuidePanelSaveTooltip,
+                     harness.Vm.GuideHintTitle,
+                     harness.Vm.GuideHintStepOne,
+                     harness.Vm.GuideHintStepTwo,
+                     harness.Vm.StageListTooltip,
+                     harness.Vm.ActiveGuideLabel,
+                     harness.Vm.EffectiveBuildGuidePromptText,
+                 })
+        {
+            Assert.DoesNotContain(".md", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("markdown", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("gem", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("passive", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("gear", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("poe2db.tw", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain('\u2014', text);
+        }
+
+        changed.Clear();
+        harness.Vm.SetActiveProfile("poe2", "Path of Exile 2");
+        Assert.True(harness.Vm.IsPoe2Profile);
+        Assert.Equal("Paste skills, gear priorities, or leveling tips here...", harness.Vm.GuidePanelNotesPlaceholder);
+        Assert.Equal(GuidesViewModel.BuildGuidePromptText, harness.Vm.EffectiveBuildGuidePromptText);
+        Assert.Contains(nameof(GuidesViewModel.GuidePanelNotesPlaceholder), changed);
+    }
+
+    [Fact]
     public async Task Activating_an_inactive_guide_pill_reloads_stages_and_toasts()
     {
         using var harness = new Harness();

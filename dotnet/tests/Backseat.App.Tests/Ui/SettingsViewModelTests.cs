@@ -136,6 +136,7 @@ internal sealed class FakeConfigService : IConfigService
             TtsConfigPatch tts = patch.Tts;
             if (tts.Voice is not null) view.Tts.Voice = tts.Voice;
             if (tts.Speed is double speed) view.Tts.Speed = speed;
+            if (tts.Volume is double volume) view.Tts.Volume = volume;
             if (tts.Device is not null) view.Tts.Device = tts.Device;
         }
 
@@ -144,6 +145,9 @@ internal sealed class FakeConfigService : IConfigService
             Poe2ConfigPatch poe2 = patch.Poe2;
             if (poe2.Enabled is bool enabled) view.Poe2.Enabled = enabled;
             if (poe2.ClientLogPath is not null) view.Poe2.ClientLogPath = poe2.ClientLogPath;
+            if (poe2.WikiLookupEnabled is bool wikiLookup) view.Poe2.WikiLookupEnabled = wikiLookup;
+            if (poe2.WikiCacheIcons is bool wikiIcons) view.Poe2.WikiCacheIcons = wikiIcons;
+            if (poe2.RequirePoe2ItemOnF10 is bool requireItem) view.Poe2.RequirePoe2ItemOnF10 = requireItem;
         }
 
         if (patch.Hotkeys is not null)
@@ -515,6 +519,7 @@ internal static class SettingsHarness
             {
                 Voice = "af_heart",
                 Speed = 1.08,
+                Volume = 1.0,
                 Device = "cuda",
             },
             Llm = new LlmConfigView
@@ -3841,6 +3846,7 @@ public sealed class SettingsViewModelTests
         ExpectPatch(() => vm.MemoryAutoCapture = false);
         ExpectPatch(() => vm.MemoryConfirmMassChanges = false);
         ExpectPatch(() => vm.Poe2Enabled = false);
+        ExpectPatch(() => vm.RequirePoe2ItemOnF10 = false);
 
         ExpectPatch(() => vm.SelectedInputDevice = "Yeti Nano");
         ExpectPatch(() => vm.SelectedOutputDevice = "Arctis Nova 7");
@@ -4345,6 +4351,76 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
+    public void Soul_editor_exposes_split_global_and_game_coaching_scope()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "backseat-soul-split-settings-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string soulPath = Path.Combine(tempDir, "SOUL.md");
+            var store = new SoulStore(soulPath);
+            store.EnsureSeeded();
+            (SettingsViewModel vm, FakeConfigService config, _, ToastService toasts) =
+                SettingsHarness.CreateLoaded(soulStore: store);
+            using (toasts)
+            {
+                vm.OpenSection(SettingsSection.Soul);
+                SettingsSoulEditorViewModel editor = vm.SoulEditor;
+                Assert.Equal("Path of Exile 2", editor.ActiveGameDisplayName);
+                Assert.True(editor.HasCoachingFocusOptions);
+                Assert.Equal(4, editor.CoachingFocusOptions.Count);
+
+                editor.SelectGlobalSoulToneCommand.Execute(SoulTone.HypeFriendly);
+                editor.SelectGlobalSoulReplyLengthCommand.Execute(SoulReplyLength.Balanced);
+                Assert.True(editor.IsGlobalSoulDirty);
+                editor.SaveGlobalSoulCommand.Execute(null);
+                Assert.False(editor.IsGlobalSoulDirty);
+                string soulText = File.ReadAllText(soulPath);
+                Assert.Contains("- Tone: Hype & friendly", soulText, StringComparison.Ordinal);
+                Assert.Contains("- Reply length: Balanced", soulText, StringComparison.Ordinal);
+
+                editor.SelectCoachingSpoilerGuardCommand.Execute(SoulSpoilerGuard.NoSpoilers);
+                editor.CoachingFocusOptions.Single(option => option.Label == "Boss Mechanics").ToggleCommand.Execute(null);
+                editor.CoachingCustomInstructions = "Call out slams.";
+                Assert.True(editor.IsGameCoachingDirty);
+                editor.SaveGameCoachingCommand.Execute(null);
+                Assert.False(editor.IsGameCoachingDirty);
+                string coachingPath = store.CoachingStore.GetPath("poe2");
+                Assert.True(File.Exists(coachingPath));
+                string coachingText = File.ReadAllText(coachingPath);
+                Assert.Contains("- Spoiler guard: No spoilers", coachingText, StringComparison.Ordinal);
+                Assert.Contains("- Coaching focus: Boss Mechanics", coachingText, StringComparison.Ordinal);
+                Assert.Contains("Call out slams.", coachingText, StringComparison.Ordinal);
+                Assert.DoesNotContain("- Spoiler guard:", soulText, StringComparison.Ordinal);
+                Assert.DoesNotContain("## Custom Instructions", soulText, StringComparison.Ordinal);
+
+                config.Config.ActiveProfileKey = "general";
+                UiSnapshot snapshot = SettingsHarness.CreateSnapshot() with { ActiveProfile = "general" };
+                vm.Update(snapshot);
+                Assert.Equal("General Gaming", editor.ActiveGameDisplayName);
+                Assert.False(editor.HasCoachingFocusOptions);
+                Assert.Empty(editor.CoachingFocusOptions);
+                Assert.Equal(SoulSpoilerGuard.LightHints, editor.SelectedCoachingSpoilerGuard);
+                Assert.Equal("", editor.CoachingCustomInstructions);
+                Assert.DoesNotContain(
+                    "chaos resistance",
+                    editor.CoachingCustomInstructionsPlaceholder,
+                    StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(SoulTone.HypeFriendly, editor.SelectedGlobalSoulTone);
+                Assert.Equal(SoulReplyLength.Balanced, editor.SelectedGlobalSoulReplyLength);
+                Assert.False(editor.IsGameCoachingDirty);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void Engine_provider_label_and_overview_summaries_track_active_provider()
     {
         (SettingsViewModel vm, _, _, ToastService toasts) = SettingsHarness.CreateLoaded();
@@ -4383,6 +4459,156 @@ public sealed class SettingsViewModelTests
             Assert.False(vm.HasRestartRequired);
             Assert.Empty(vm.RestartRequired);
         }
+    }
+
+    [Fact]
+    public async Task RequirePoe2ItemOnF10_loads_gates_saves_resets_and_reloads_cleanly()
+    {
+        (SettingsViewModel vm, FakeConfigService configService, _, ToastService toasts) =
+            SettingsHarness.CreateLoaded(autoSaveDebounceDelay: TimeSpan.FromHours(1));
+        using (vm)
+        using (toasts)
+        {
+            Assert.True(vm.RequirePoe2ItemOnF10);
+            Assert.True(vm.CanEditRequirePoe2ItemOnF10);
+            Assert.False(vm.IsDirty);
+            Assert.Null(vm.BuildPatch());
+
+            vm.RequirePoe2ItemOnF10 = false;
+            Assert.False(vm.RequirePoe2ItemOnF10);
+            Poe2ConfigPatch pendingPoe2 = Assert.IsType<Poe2ConfigPatch>(
+                Assert.Single(configService.Patches).Poe2);
+            Assert.False(pendingPoe2.RequirePoe2ItemOnF10);
+
+            await vm.FlushPendingSaveAsync();
+            Assert.False(configService.View.Poe2.RequirePoe2ItemOnF10);
+            Assert.False(vm.IsDirty);
+            Assert.Null(vm.BuildPatch());
+            Assert.Empty(vm.RestartRequired);
+            Assert.True(vm.CanResetGamesAndProfiles);
+
+            vm.ResetGamesAndProfilesCommand.Execute(null);
+            await WaitUntilAsync(() => vm.RequirePoe2ItemOnF10 && !vm.CanResetGamesAndProfiles);
+            Assert.True(configService.View.Poe2.RequirePoe2ItemOnF10);
+            Assert.Equal("Reset to defaults", vm.SaveStatusText);
+
+            vm.Poe2Enabled = false;
+            await vm.FlushPendingSaveAsync();
+            Assert.False(vm.CanEditRequirePoe2ItemOnF10);
+            vm.Poe2Enabled = true;
+            await vm.FlushPendingSaveAsync();
+            Assert.True(vm.CanEditRequirePoe2ItemOnF10);
+
+            configService.View.Poe2.RequirePoe2ItemOnF10 = false;
+            await vm.LoadAsync();
+            Assert.False(vm.RequirePoe2ItemOnF10);
+            Assert.False(vm.IsDirty);
+
+            configService.View.Poe2.RequirePoe2ItemOnF10 = true;
+            await vm.LoadAsync();
+            Assert.True(vm.RequirePoe2ItemOnF10);
+            Assert.True(vm.CanEditRequirePoe2ItemOnF10);
+            Assert.True(ConfigDefaultsCatalog.IsGamesAndProfilesDefault(configService.View));
+        }
+    }
+
+    [Fact]
+    public async Task Voice_compute_controls_show_only_for_active_engine_even_when_zonos_weights_installed()
+    {
+        const long totalCoreBytes = 1_115_922_128L;
+        var zonosManager = new StubZonosModelManager
+        {
+            AreWeightsInstalled = true,
+            IsServerBinaryInstalled = true,
+            Status = new TtsEngineDownloadStatus(
+                TtsEngineDownloadState.Ready,
+                true,
+                totalCoreBytes,
+                totalCoreBytes,
+                1.0,
+                ["savannah"]),
+        };
+        ConfigView initial = SettingsHarness.CreateConfig();
+        var configService = new PocketTtsFakeConfigService(initial);
+        var devices = new FakeAudioDeviceService(SettingsHarness.CreateDevices());
+        using ToastService toasts = SettingsHarness.CreateToasts();
+        using var vm = new SettingsViewModel(
+            new ImmediateUiDispatcher(),
+            toasts,
+            configService,
+            devices,
+            voicePreview: new FakeVoicePreviewService(),
+            voiceCatalog: new FakeVoiceCatalog(),
+            autoSaveDebounceDelay: TimeSpan.Zero,
+            zonosModelManager: zonosManager);
+
+        await vm.EnsureLoadedAsync();
+
+        // Kokoro-82M active: Kokoro TTS device shown, ZONOS3-Mini and Supertonic hidden
+        Assert.True(vm.IsKokoroTtsSelected);
+        Assert.True(vm.IsTtsDeviceEnabled);
+        Assert.False(vm.ShowZonosOptionsCard);
+        Assert.False(vm.IsSupertonicSelected);
+
+        // ZONOS3-Mini active: ZONOS3-Mini performance shown, Kokoro TTS device and Supertonic hidden
+        vm.TtsEngine = TtsEngineCatalog.Zonos;
+        await vm.FlushPendingSaveAsync();
+        Assert.True(vm.IsZonosSelected);
+        Assert.True(vm.ShowZonosOptionsCard);
+        Assert.False(vm.IsKokoroTtsSelected);
+        Assert.False(vm.IsTtsDeviceEnabled);
+        Assert.False(vm.IsSupertonicSelected);
+
+        // Pocket TTS active: neither Kokoro nor ZONOS3-Mini nor Supertonic controls shown
+        vm.TtsEngine = TtsEngineCatalog.PocketTts;
+        await vm.FlushPendingSaveAsync();
+        Assert.True(vm.IsPocketTtsSelected);
+        Assert.False(vm.IsKokoroTtsSelected);
+        Assert.False(vm.IsTtsDeviceEnabled);
+        Assert.False(vm.ShowZonosOptionsCard);
+        Assert.False(vm.IsSupertonicSelected);
+
+        // Supertonic active: Supertonic quality shown, Kokoro and ZONOS3-Mini hidden
+        vm.TtsEngine = TtsEngineCatalog.Supertonic;
+        await vm.FlushPendingSaveAsync();
+        Assert.True(vm.IsSupertonicSelected);
+        Assert.False(vm.IsKokoroTtsSelected);
+        Assert.False(vm.IsTtsDeviceEnabled);
+        Assert.False(vm.ShowZonosOptionsCard);
+    }
+
+    private sealed class StubZonosModelManager : IZonosModelManager
+    {
+        public string EngineKey => TtsEngineCatalog.Zonos;
+
+        public bool IsServerBinaryInstalled { get; set; }
+
+        public bool AreWeightsInstalled { get; set; }
+
+        public string ServerExecutablePath => @"C:\temp\zonos3-server.exe";
+
+        public string ModelsDirectory => @"C:\temp\zonos3-mini";
+
+        public TtsEngineDownloadStatus Status { get; set; } = new(
+            TtsEngineDownloadState.NotDownloaded,
+            false,
+            0,
+            1_115_922_128L,
+            0.0,
+            []);
+
+        public TtsEngineDownloadStatus GetStatus() => Status;
+
+        public Task<TtsEngineDownloadStatus> EnsureCoreModelsAsync(
+            IProgress<double>? progress = null,
+            CancellationToken ct = default) => Task.FromResult(Status);
+
+        public Task<string> EnsureVoiceAsync(
+            string voiceId,
+            IProgress<double>? progress = null,
+            CancellationToken ct = default) => Task.FromResult($@"C:\temp\voices\{voiceId}.safetensors");
+
+        public void CancelActiveDownload() { }
     }
 
     private static ConfigView CloneForTest(ConfigView source)

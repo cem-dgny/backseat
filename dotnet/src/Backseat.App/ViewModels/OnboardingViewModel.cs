@@ -84,6 +84,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     public const string VcRedistUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
     public const string GeminiPrivacyNoteText =
         "Google's free tier has daily limits and may use prompts to improve models; keys stay in Windows Credential Manager.";
+    public const string SetupPrivacyNoteText =
+        "Setup: Signing in or clicking \"Test & Connect\" only contacts your chosen AI provider to verify access.";
+    public const string LivePrivacyNoteText =
+        "Live: Pressing \"Send\" or using a voice shortcut shares your question along with any screenshots or queued clipboard items you include. Nothing is captured or sent in the background.";
+    private const string DefaultDownloadPhaseLabel = "Preparing download...";
+    private const string DefaultDeviceCodeStatusText =
+        "Enter this one-time code in your browser to finish signing in.";
 
     private readonly ICodexRuntimeManager? _codexRuntime;
     private readonly ISecretStore? _secretStore;
@@ -99,13 +106,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     private readonly Action? _onCompleteAndPersonalize;
 
     private CancellationTokenSource? _activeOperationCts;
-    private bool _disposed;
+    private long _activeOperationId;
+    private bool _activeOperationCancelsCodexDownload;
+    private volatile bool _disposed;
     private bool _isAiOnlyReentry;
     private OnboardingWizardStage _currentStage = OnboardingWizardStage.Ai;
     private OnboardingWizardStage _furthestStage = OnboardingWizardStage.Ai;
     private bool _aiStageCompleted;
-    private bool _aiStageSkipped;
-    private bool _aiAlreadyConnected;
     private bool _gameStageCompleted;
     private bool _voiceStageCompleted;
     private bool _controlsStageCompleted;
@@ -125,12 +132,12 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     private bool _isCodexInstalled;
     private string _codexInstalledVersion = string.Empty;
     private double _downloadProgressPercent;
-    private string _downloadPhaseLabel = "Preparing download...";
+    private string _downloadPhaseLabel = DefaultDownloadPhaseLabel;
     private string _downloadDetailText = string.Empty;
     private bool _downloadIsIndeterminate = true;
     private string _deviceVerificationUrl = string.Empty;
     private string _deviceCode = string.Empty;
-    private string _deviceCodeStatusText = "Enter this one-time code in your browser to finish signing in.";
+    private string _deviceCodeStatusText = DefaultDeviceCodeStatusText;
     private bool _deviceCodeCopied;
     private string _chatGptErrorTitle = string.Empty;
     private string _chatGptErrorMessage = string.Empty;
@@ -386,7 +393,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public bool IsPersonalizeStage => CurrentStage == OnboardingWizardStage.Personalize;
 
-    public bool IsAiStageCompleted => _aiStageCompleted || _aiAlreadyConnected || _aiStageSkipped || IsConnectedStep;
+    public bool IsAiStageCompleted => _aiStageCompleted;
 
     public bool IsGameStageCompleted => _gameStageCompleted;
 
@@ -398,7 +405,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public bool IsWizardCompleted => _wizardCompleted;
 
-    public bool CanPersonalizeSelectedGame => !_gameStep.IsGeneralSelected;
+    public bool CanPersonalizeSelectedGame => IsAiStageCompleted && !_gameStep.IsGeneralSelected;
 
     public string PersonalizeGameName =>
         string.IsNullOrWhiteSpace(_gameStep.SummaryLabel)
@@ -406,7 +413,12 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             : _gameStep.SummaryLabel.Trim();
 
     public string PersonalizeHeading =>
+        !IsAiStageCompleted ? "AI setup skipped" :
         CanPersonalizeSelectedGame ? $"Personalize {PersonalizeGameName}" : "Ready to start";
+
+    public string PersonalizeIntro => IsAiStageCompleted
+        ? "One quick optional step before you jump into Live."
+        : "Connect a coach now or anytime in Settings > AI & Model.";
 
     public string PersonalizeDescription => CanPersonalizeSelectedGame
         ? "Answer 3 to 4 quick questions by voice or chat so Backseat matches your experience, playstyle, and build goals. It is also the fastest way to confirm your mic and coach voice live."
@@ -768,6 +780,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         {
             if (value is not null && SetProperty(ref _selectedApiProvider, value))
             {
+                CancelActiveOperationInternal(setNotice: false);
                 ApiKeyErrorMessage = string.Empty;
                 ApiKeyErrorHint = string.Empty;
                 ApiKeyStatusMessage = string.Empty;
@@ -783,6 +796,10 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     public string? SelectedApiProviderPrivacyNote => SelectedApiProvider.PrivacyNote;
 
     public bool HasApiProviderPrivacyNote => !string.IsNullOrWhiteSpace(SelectedApiProvider.PrivacyNote);
+
+    public string PrivacySetupNoteText => SetupPrivacyNoteText;
+
+    public string PrivacyLiveNoteText => LivePrivacyNoteText;
 
     public string SelectedApiProviderKeyLabel => SelectedApiProvider.GetKeyLabel;
 
@@ -939,29 +956,50 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     public async Task RefreshCodexStatusAsync(CancellationToken ct = default)
     {
-        if (_codexRuntime is null)
+        if (_codexRuntime is null || _disposed)
         {
             return;
         }
 
+        ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: false);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, operation.Token);
+
         try
         {
-            CodexRuntimeStatus status = await _codexRuntime.GetStatusAsync(ct).ConfigureAwait(true);
+            CodexRuntimeStatus status = await _codexRuntime.GetStatusAsync(linkedCts.Token).ConfigureAwait(true);
+            if (linkedCts.IsCancellationRequested || !IsCurrentOperation(operation))
+            {
+                return;
+            }
+
             IsCodexInstalled = status.IsInstalled;
             CodexInstalledVersion = CodexReleaseVersion.Normalize(status.InstalledTag) ?? string.Empty;
         }
         catch (OperationCanceledException)
         {
-            // Caller cancelled status refresh.
+            if (!linkedCts.IsCancellationRequested && IsCurrentOperation(operation))
+            {
+                Trace.TraceWarning("Onboarding Codex status check was cancelled unexpectedly.");
+            }
         }
         catch (Exception ex)
         {
+            if (!IsCurrentOperation(operation))
+            {
+                return;
+            }
+
             Trace.TraceWarning($"Onboarding Codex status check failed: {ex.Message}");
+        }
+        finally
+        {
+            ReleaseActiveOperation(operation);
         }
     }
 
     public void OpenChatGptPath()
     {
+        CancelActiveOperationInternal(setNotice: false);
         QuietNotice = string.Empty;
         ClearChatGptError();
         ChatGptPhase = ChatGptSetupPhase.Idle;
@@ -1078,7 +1116,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             return true;
         }
 
-        return IsAiStageCompleted;
+        return IsAiStageCompleted || _furthestStage > OnboardingWizardStage.Ai;
     }
 
     public bool IsStageCompleted(OnboardingWizardStage stage) => stage switch
@@ -1125,13 +1163,6 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _aiStageCompleted = true;
-        if (!IsConnectedStep && !_aiAlreadyConnected)
-        {
-            _aiStageSkipped = true;
-        }
-
-        RefreshStageState();
         AdvanceToStageCore(OnboardingWizardStage.Game);
         await Task.CompletedTask.ConfigureAwait(true);
     }
@@ -1313,6 +1344,10 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 {
                     ReturnToChoice();
                 }
+                else
+                {
+                    CancelActiveOperationInternal(setNotice: false);
+                }
 
                 break;
         }
@@ -1348,6 +1383,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void FinishFullWizard(bool startPersonalize)
     {
+        CancelActiveOperationInternal(setNotice: false);
         _voiceStep.StopActiveTests();
         _personalizeStageCompleted = true;
         _wizardCompleted = true;
@@ -1362,7 +1398,6 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             _onFullWizardCompleted?.Invoke();
         }
 
-        CancelActiveOperationInternal(setNotice: false);
         ClearApiKeyRequested?.Invoke(this, EventArgs.Empty);
         OnboardingFinished?.Invoke(this, EventArgs.Empty);
     }
@@ -1388,8 +1423,6 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         QuietNotice = string.Empty;
         _isAiOnlyReentry = false;
         IsReentry = true;
-        _aiAlreadyConnected = aiAlreadyConnected;
-        _aiStageSkipped = false;
         _aiStageCompleted = aiAlreadyConnected;
         _gameStageCompleted = false;
         _voiceStageCompleted = false;
@@ -1418,8 +1451,6 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         _voiceStep.StopActiveTests();
         _isAiOnlyReentry = true;
         IsReentry = true;
-        _aiAlreadyConnected = false;
-        _aiStageSkipped = false;
         _aiStageCompleted = false;
         _gameStageCompleted = false;
         _voiceStageCompleted = false;
@@ -1441,6 +1472,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     {
         if (_codexRuntime is null)
         {
+            CancelActiveOperationInternal(setNotice: false);
             ShowChatGptError(
                 CodexRuntimeErrorCodes.NotInstalled,
                 "ChatGPT setup isn't available yet",
@@ -1448,22 +1480,24 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             return;
         }
 
-        CancelActiveOperationInternal(setNotice: false);
+        ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: true);
+        CancellationToken ct = operation.Token;
         ClearChatGptError();
         QuietNotice = string.Empty;
         DeviceVerificationUrl = string.Empty;
         DeviceCode = string.Empty;
         DeviceCodeCopied = false;
 
-        var cts = new CancellationTokenSource();
-        _activeOperationCts = cts;
-        CancellationToken ct = cts.Token;
-
         try
         {
             if (!IsCodexInstalled)
             {
                 CodexRuntimeStatus status = await _codexRuntime.GetStatusAsync(ct).ConfigureAwait(true);
+                if (!IsCurrentOperation(operation))
+                {
+                    return;
+                }
+
                 IsCodexInstalled = status.IsInstalled;
                 CodexInstalledVersion = CodexReleaseVersion.Normalize(status.InstalledTag) ?? string.Empty;
             }
@@ -1476,9 +1510,10 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
                 DownloadPhaseLabel = "Downloading ChatGPT helper...";
                 DownloadDetailText = "0 MB of 133 MB";
 
-                var progress = new Progress<CodexDownloadProgress>(ApplyDownloadProgress);
+                var progress = new Progress<CodexDownloadProgress>(
+                    progressItem => ApplyDownloadProgress(operation, progressItem));
                 CodexRuntimeStatus installed = await _codexRuntime.InstallOrUpdateAsync(progress, ct).ConfigureAwait(true);
-                if (!IsActiveOperation(cts))
+                if (!IsCurrentOperation(operation))
                 {
                     return;
                 }
@@ -1500,10 +1535,14 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             }
 
             ct.ThrowIfCancellationRequested();
+            if (!IsCurrentOperation(operation))
+            {
+                return;
+            }
 
             ChatGptPhase = ChatGptSetupPhase.BrowserWaiting;
             CodexLoginResult loginResult = await _codexRuntime.StartBrowserLoginAsync(ct).ConfigureAwait(true);
-            if (!IsActiveOperation(cts))
+            if (!IsCurrentOperation(operation))
             {
                 return;
             }
@@ -1512,14 +1551,14 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            if (IsActiveOperation(cts))
+            if (IsCurrentOperation(operation))
             {
                 HandleChatGptCancelled();
             }
         }
         catch (Exception ex)
         {
-            if (!IsActiveOperation(cts))
+            if (!IsCurrentOperation(operation))
             {
                 return;
             }
@@ -1532,7 +1571,12 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            ReleaseOperationCts(cts);
+            if (IsCurrentOperation(operation) && ct.IsCancellationRequested)
+            {
+                ResetTransientOperationState();
+            }
+
+            ReleaseActiveOperation(operation);
         }
     }
 
@@ -1540,6 +1584,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
     {
         if (_codexRuntime is null)
         {
+            CancelActiveOperationInternal(setNotice: false);
             ShowChatGptError(
                 CodexRuntimeErrorCodes.NotInstalled,
                 "ChatGPT setup isn't available yet",
@@ -1547,7 +1592,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             return;
         }
 
-        CancelActiveOperationInternal(setNotice: false);
+        ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: true);
+        CancellationToken ct = operation.Token;
         ClearChatGptError();
         QuietNotice = string.Empty;
         DeviceVerificationUrl = string.Empty;
@@ -1556,15 +1602,20 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         DeviceCodeStatusText = "Requesting a one-time sign-in code...";
         ChatGptPhase = ChatGptSetupPhase.DeviceCode;
 
-        var cts = new CancellationTokenSource();
-        _activeOperationCts = cts;
-
         try
         {
             CodexLoginResult loginResult = await _codexRuntime
-                .StartDeviceAuthLoginAsync(OnDeviceCodeLine, cts.Token)
+                .StartDeviceAuthLoginAsync(
+                    line =>
+                    {
+                        if (IsCurrentOperation(operation))
+                        {
+                            OnDeviceCodeLine(operation, line);
+                        }
+                    },
+                    ct)
                 .ConfigureAwait(true);
-            if (!IsActiveOperation(cts))
+            if (!IsCurrentOperation(operation))
             {
                 return;
             }
@@ -1573,14 +1624,14 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            if (IsActiveOperation(cts))
+            if (IsCurrentOperation(operation))
             {
                 HandleChatGptCancelled();
             }
         }
         catch (Exception ex)
         {
-            if (!IsActiveOperation(cts))
+            if (!IsCurrentOperation(operation))
             {
                 return;
             }
@@ -1593,12 +1644,22 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            ReleaseOperationCts(cts);
+            if (IsCurrentOperation(operation) && ct.IsCancellationRequested)
+            {
+                ResetTransientOperationState();
+            }
+
+            ReleaseActiveOperation(operation);
         }
     }
 
     public async Task<bool> TestAndConnectApiKeyAsync(string? rawApiKey)
     {
+        if (_disposed)
+        {
+            return false;
+        }
+
         ApiKeyErrorMessage = string.Empty;
         ApiKeyErrorHint = string.Empty;
         ApiKeyStatusMessage = string.Empty;
@@ -1618,13 +1679,20 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
 
         ApiKeyProviderOption provider = SelectedApiProvider;
+        ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: false);
+        CancellationToken ct = operation.Token;
         IsTestingApiKey = true;
         ApiKeyStatusMessage = $"Checking your key with {provider.ShortName}...";
 
         try
         {
-            OnboardingApiKeyTestResult result = await _testApiKeyAsync(provider.Key, trimmedKey, CancellationToken.None)
+            OnboardingApiKeyTestResult result = await _testApiKeyAsync(provider.Key, trimmedKey, ct)
                 .ConfigureAwait(true);
+
+            if (!IsCurrentOperation(operation))
+            {
+                return false;
+            }
 
             if (!result.Ok)
             {
@@ -1660,12 +1728,22 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
+            if (!IsCurrentOperation(operation))
+            {
+                return false;
+            }
+
             ApiKeyStatusMessage = string.Empty;
             ApiKeyErrorMessage = "Connection check cancelled.";
             return false;
         }
         catch (Exception ex)
         {
+            if (!IsCurrentOperation(operation))
+            {
+                return false;
+            }
+
             ApiKeyStatusMessage = string.Empty;
             ApiKeyErrorMessage = $"Couldn't reach {provider.ShortName} right now.";
             ApiKeyErrorHint = ScrubKeyText(ex.Message, trimmedKey, "Check your internet connection and try again.");
@@ -1673,23 +1751,39 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsTestingApiKey = false;
+            if (IsCurrentOperation(operation))
+            {
+                IsTestingApiKey = false;
+                if (ct.IsCancellationRequested)
+                {
+                    ResetTransientOperationState();
+                }
+            }
+
+            ReleaseActiveOperation(operation);
         }
     }
 
     public async Task DetectAssistantsAsync()
     {
-        if (IsDetectingClis)
+        if (_disposed)
         {
             return;
         }
 
+        ActiveOperation operation = BeginActiveOperation(cancelsCodexDownload: false);
+        CancellationToken ct = operation.Token;
         IsDetectingClis = true;
         DetectErrorMessage = string.Empty;
         try
         {
-            IReadOnlyList<DetectedCliProvider> found = await _detectClisAsync(CancellationToken.None)
+            IReadOnlyList<DetectedCliProvider> found = await _detectClisAsync(ct)
                 .ConfigureAwait(true);
+            if (!IsCurrentOperation(operation))
+            {
+                return;
+            }
+
             DetectedProviders.Clear();
             foreach (DetectedCliProvider item in found)
             {
@@ -1700,24 +1794,50 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(HasDetectedProviders));
             OnPropertyChanged(nameof(ShowNoClisFoundState));
         }
+        catch (OperationCanceledException ex)
+        {
+            if (!ct.IsCancellationRequested && IsCurrentOperation(operation))
+            {
+                string message = string.IsNullOrWhiteSpace(ex.Message)
+                    ? "Timed out while checking installed assistants."
+                    : ex.Message;
+                DetectErrorMessage = SecretRedactor.Shared.Redact(message);
+                HasSearchedClis = true;
+            }
+        }
         catch (Exception ex)
         {
+            if (!IsCurrentOperation(operation))
+            {
+                return;
+            }
+
             DetectErrorMessage = SecretRedactor.Shared.Redact(ex.Message);
             HasSearchedClis = true;
         }
         finally
         {
-            IsDetectingClis = false;
+            if (IsCurrentOperation(operation))
+            {
+                IsDetectingClis = false;
+                if (ct.IsCancellationRequested)
+                {
+                    ResetTransientOperationState();
+                }
+            }
+
+            ReleaseActiveOperation(operation);
         }
     }
 
     public void SelectDetectedProvider(DetectedCliProvider? provider)
     {
-        if (provider is null)
+        if (provider is null || _disposed)
         {
             return;
         }
 
+        CancelActiveOperationInternal(setNotice: false);
         SelectedProviderKey = provider.ProviderKey;
         SelectedModel = provider.DefaultModel;
         RecordAiSelection(provider.ProviderKey, provider.DefaultModel, provider.DisplayName);
@@ -1805,6 +1925,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void RecordAiSelection(string providerKey, string? model, string? displayLabel)
     {
+        _aiStageCompleted = true;
         _aiProviderLabel = FormatAiProviderLabel(displayLabel ?? providerKey);
         _aiModelLabel = (model ?? string.Empty).Trim();
         RefreshStageState();
@@ -1815,7 +1936,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         string label = _aiProviderLabel.Trim();
         if (label.Length == 0)
         {
-            return IsConnectedStep || _aiAlreadyConnected ? "AI connected" : string.Empty;
+            return IsAiStageCompleted ? "AI connected" : string.Empty;
         }
 
         if (label.StartsWith("Signed in", StringComparison.OrdinalIgnoreCase))
@@ -1873,6 +1994,11 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void AdvanceToStageCore(OnboardingWizardStage stage)
     {
+        if (stage != _currentStage)
+        {
+            CancelActiveOperationInternal(setNotice: false);
+        }
+
         if ((int)stage > (int)_furthestStage)
         {
             _furthestStage = stage;
@@ -1890,6 +2016,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsControlsStage));
         OnPropertyChanged(nameof(IsPersonalizeStage));
         OnPropertyChanged(nameof(IsAiStageCompleted));
+        OnPropertyChanged(nameof(PersonalizeIntro));
         OnPropertyChanged(nameof(IsGameStageCompleted));
         OnPropertyChanged(nameof(IsVoiceStageCompleted));
         OnPropertyChanged(nameof(IsControlsStageCompleted));
@@ -2023,10 +2150,15 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         return (url, code);
     }
 
-    private void ApplyDownloadProgress(CodexDownloadProgress progress)
+    private void ApplyDownloadProgress(ActiveOperation operation, CodexDownloadProgress progress)
     {
         RunOnUi(() =>
         {
+            if (!IsCurrentOperation(operation))
+            {
+                return;
+            }
+
             DownloadPhaseLabel = progress.Phase switch
             {
                 CodexDownloadPhase.Preparing => "Preparing download...",
@@ -2063,7 +2195,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         });
     }
 
-    private void OnDeviceCodeLine(string line)
+    private void OnDeviceCodeLine(ActiveOperation operation, string line)
     {
         (string? url, string? code) = ParseDeviceCodeLine(line);
         if (url is null && code is null)
@@ -2073,6 +2205,11 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
         RunOnUi(() =>
         {
+            if (!IsCurrentOperation(operation))
+            {
+                return;
+            }
+
             if (url is not null)
             {
                 DeviceVerificationUrl = url;
@@ -2129,6 +2266,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void HandleChatGptCancelled()
     {
+        ResetTransientOperationState();
         ChatGptPhase = ChatGptSetupPhase.Idle;
         QuietNotice = "Setup cancelled. Nothing was changed.";
     }
@@ -2167,23 +2305,32 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
 
     private void CancelActiveOperationInternal(bool setNotice)
     {
+        Interlocked.Increment(ref _activeOperationId);
         CancellationTokenSource? cts = Interlocked.Exchange(ref _activeOperationCts, null);
+        bool cancelCodexDownload = _activeOperationCancelsCodexDownload;
+        _activeOperationCancelsCodexDownload = false;
         if (cts is not null)
         {
             try
             {
-                _codexRuntime?.CancelActiveDownload();
+                if (cancelCodexDownload)
+                {
+                    _codexRuntime?.CancelActiveDownload();
+                }
+
                 cts.Cancel();
             }
             catch (ObjectDisposedException)
             {
-                // Already disposed.
+                // Already disposed by its owning operation.
             }
-            finally
+            catch (AggregateException ex)
             {
-                cts.Dispose();
+                Trace.TraceWarning($"Cancelling onboarding operation failed: {ex.Message}");
             }
         }
+
+        ResetTransientOperationState();
 
         if (setNotice && CurrentStep == OnboardingStep.ChatGpt)
         {
@@ -2191,15 +2338,61 @@ public sealed partial class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool IsActiveOperation(CancellationTokenSource cts)
-        => ReferenceEquals(Volatile.Read(ref _activeOperationCts), cts);
-
-    private void ReleaseOperationCts(CancellationTokenSource cts)
+    private void ResetTransientOperationState()
     {
-        if (ReferenceEquals(Interlocked.CompareExchange(ref _activeOperationCts, null, cts), cts))
+        IsTestingApiKey = false;
+        IsDetectingClis = false;
+        ApiKeyStatusMessage = string.Empty;
+
+        if (ChatGptPhase is ChatGptSetupPhase.Downloading
+            or ChatGptSetupPhase.BrowserWaiting
+            or ChatGptSetupPhase.DeviceCode)
         {
-            cts.Dispose();
+            ChatGptPhase = ChatGptSetupPhase.Idle;
         }
+
+        DeviceVerificationUrl = string.Empty;
+        DeviceCode = string.Empty;
+        DeviceCodeCopied = false;
+        DeviceCodeStatusText = DefaultDeviceCodeStatusText;
+        DownloadProgressPercent = 0;
+        DownloadIsIndeterminate = true;
+        DownloadPhaseLabel = DefaultDownloadPhaseLabel;
+        DownloadDetailText = string.Empty;
+    }
+
+    private ActiveOperation BeginActiveOperation(bool cancelsCodexDownload)
+    {
+        CancelActiveOperationInternal(setNotice: false);
+        var cts = new CancellationTokenSource();
+        long id = Interlocked.Increment(ref _activeOperationId);
+        _activeOperationCancelsCodexDownload = cancelsCodexDownload;
+        _activeOperationCts = cts;
+        return new ActiveOperation(id, cts);
+    }
+
+    private bool IsCurrentOperation(ActiveOperation operation)
+    {
+        return !_disposed
+            && operation.Id == Volatile.Read(ref _activeOperationId)
+            && ReferenceEquals(Volatile.Read(ref _activeOperationCts), operation.Cts);
+    }
+
+    private void ReleaseActiveOperation(ActiveOperation operation)
+    {
+        if (ReferenceEquals(Interlocked.CompareExchange(ref _activeOperationCts, null, operation.Cts), operation.Cts))
+        {
+            Interlocked.Increment(ref _activeOperationId);
+            _activeOperationCancelsCodexDownload = false;
+        }
+
+        // The owning operation always disposes its own CTS, even when superseded or cancelled.
+        operation.Cts.Dispose();
+    }
+
+    private readonly record struct ActiveOperation(long Id, CancellationTokenSource Cts)
+    {
+        public CancellationToken Token => Cts.Token;
     }
 
     private void SafeOpenUrl(string url)

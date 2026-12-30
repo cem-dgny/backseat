@@ -30,7 +30,7 @@ public sealed class UpdateViewModelTests
     }
 
     [Theory]
-    [InlineData("0.1.0-alpha.1", true)]
+    [InlineData("0.1.0-alpha.2", true)]
     [InlineData("0.2.0", false)]
     public void Initial_state_resolves_version_mode_and_default_prerelease_preference(
         string versionText,
@@ -65,7 +65,7 @@ public sealed class UpdateViewModelTests
     {
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
         };
         var clock = new TestClock(BaseNow);
@@ -76,7 +76,7 @@ public sealed class UpdateViewModelTests
             IsUpdateAvailable: false,
             CurrentVersion: service.CurrentVersion,
             InstallMode: service.InstallMode,
-            LatestRelease: CreateRelease("0.1.0-alpha.1", withInstaller: true),
+            LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
             FromCache: false,
             CheckedAtUtc: BaseNow));
 
@@ -94,7 +94,7 @@ public sealed class UpdateViewModelTests
             IsUpdateAvailable: true,
             CurrentVersion: service.CurrentVersion,
             InstallMode: service.InstallMode,
-            LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true, body: longNotes),
+            LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true, body: longNotes),
             FromCache: false,
             CheckedAtUtc: BaseNow));
 
@@ -103,7 +103,7 @@ public sealed class UpdateViewModelTests
         Assert.False(vm.IsUpToDate);
         Assert.True(vm.CanDownloadAndInstall);
         Assert.False(vm.ShowPortableUpdateHint);
-        Assert.Equal("v0.1.0-alpha.2", vm.AvailableVersionText);
+        Assert.Equal("v0.1.0-alpha.3", vm.AvailableVersionText);
         Assert.True(vm.HasReleaseNotes);
         Assert.True(vm.ReleaseNotesPreview.Length <= 1200);
         Assert.EndsWith("...", vm.ReleaseNotesPreview, StringComparison.Ordinal);
@@ -127,13 +127,13 @@ public sealed class UpdateViewModelTests
         // Portable mode update available
         var portableService = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.PortableOrDev,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.PortableOrDev,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
         };
@@ -151,13 +151,13 @@ public sealed class UpdateViewModelTests
         var shutdownCalls = 0;
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
             DownloadHandler = (_, progress, _) =>
@@ -166,11 +166,11 @@ public sealed class UpdateViewModelTests
                 long current = 266L * 1024 * 1024;
                 progress?.Report(new UpdateDownloadProgress(current, total, (double)current / total));
                 return Task.FromResult(new UpdateDownloadResult(
-                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.2.exe",
+                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.3.exe",
                     new string('a', 64),
                     new string('a', 64),
-                    SemVer.Parse("0.1.0-alpha.2"),
-                    "Backseat-Setup-0.1.0-alpha.2.exe"));
+                    SemVer.Parse("0.1.0-alpha.3"),
+                    "Backseat-Setup-0.1.0-alpha.3.exe"));
             },
             LaunchResult = true,
         };
@@ -205,13 +205,13 @@ public sealed class UpdateViewModelTests
         var shutdownCalls = 0;
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
             LaunchResult = false,
@@ -247,13 +247,13 @@ public sealed class UpdateViewModelTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
             DownloadHandler = async (_, _, ct) =>
@@ -287,7 +287,7 @@ public sealed class UpdateViewModelTests
     {
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             Preferences = new UpdatePreferences
             {
                 CheckOnStartup = true,
@@ -313,7 +313,7 @@ public sealed class UpdateViewModelTests
     {
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             ShouldRunStartup = false,
         };
         using var vm = new UpdateViewModel(service, new ImmediateUiDispatcher(), clock: new TestClock(BaseNow));
@@ -348,7 +348,7 @@ public sealed class UpdateViewModelTests
             IsUpdateAvailable: true,
             CurrentVersion: service.CurrentVersion,
             InstallMode: service.InstallMode,
-            LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+            LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
             FromCache: false,
             CheckedAtUtc: BaseNow));
 
@@ -366,13 +366,13 @@ public sealed class UpdateViewModelTests
         Uri? opened = null;
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
-            SafeReleaseUri = new Uri("https://github.com/cem-dgny/backseat/releases/tag/v0.1.0-alpha.2"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
+            SafeReleaseUri = new Uri("https://github.com/cem-dgny/backseat/releases/tag/v0.1.0-alpha.3"),
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
         };
@@ -385,7 +385,7 @@ public sealed class UpdateViewModelTests
         await vm.CheckForUpdatesCommand.ExecuteAsync();
         vm.OpenReleasePageCommand.Execute(null);
 
-        Assert.Equal(new Uri("https://github.com/cem-dgny/backseat/releases/tag/v0.1.0-alpha.2"), opened);
+        Assert.Equal(new Uri("https://github.com/cem-dgny/backseat/releases/tag/v0.1.0-alpha.3"), opened);
     }
 
     [Fact]
@@ -395,7 +395,7 @@ public sealed class UpdateViewModelTests
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             CheckHandler = async (_, _, ct) =>
             {
                 started.TrySetResult();
@@ -435,13 +435,13 @@ public sealed class UpdateViewModelTests
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var service = new FakeAppUpdateService
             {
-                CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode = UpdateInstallMode.InnoSetupPerUser,
                 CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                     IsUpdateAvailable: true,
-                    CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                    CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                     InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                    LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                    LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                     FromCache: false,
                     CheckedAtUtc: BaseNow)),
                 DownloadHandler = async (_, _, ct) =>
@@ -474,13 +474,13 @@ public sealed class UpdateViewModelTests
         var shutdownInvoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
             DownloadHandler = async (_, progress, _) =>
@@ -492,11 +492,11 @@ public sealed class UpdateViewModelTests
                     progress?.Report(new UpdateDownloadProgress(total, total, 1.0));
                 });
                 return new UpdateDownloadResult(
-                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.2.exe",
+                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.3.exe",
                     new string('a', 64),
                     new string('a', 64),
-                    SemVer.Parse("0.1.0-alpha.2"),
-                    "Backseat-Setup-0.1.0-alpha.2.exe");
+                    SemVer.Parse("0.1.0-alpha.3"),
+                    "Backseat-Setup-0.1.0-alpha.3.exe");
             },
             LaunchResult = false,
         };
@@ -535,13 +535,13 @@ public sealed class UpdateViewModelTests
     {
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
             LaunchResult = true,
@@ -564,12 +564,12 @@ public sealed class UpdateViewModelTests
     {
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             Preferences = new UpdatePreferences { LastCheckedUtc = null },
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: false,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
                 LatestRelease: null,
                 FromCache: false,
@@ -592,12 +592,12 @@ public sealed class UpdateViewModelTests
         int openCalls = 0;
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
         };
@@ -633,14 +633,14 @@ public sealed class UpdateViewModelTests
         var releaseDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             Preferences = new UpdatePreferences { CheckOnStartup = true, IncludePrereleases = true },
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
             DownloadHandler = async (_, _, ct) =>
@@ -648,11 +648,11 @@ public sealed class UpdateViewModelTests
                 started.TrySetResult();
                 await releaseDownload.Task.WaitAsync(ct);
                 return new UpdateDownloadResult(
-                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.2.exe",
+                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.3.exe",
                     new string('a', 64),
                     new string('a', 64),
-                    SemVer.Parse("0.1.0-alpha.2"),
-                    "Backseat-Setup-0.1.0-alpha.2.exe");
+                    SemVer.Parse("0.1.0-alpha.3"),
+                    "Backseat-Setup-0.1.0-alpha.3.exe");
             },
             LaunchResult = true,
         };
@@ -680,13 +680,13 @@ public sealed class UpdateViewModelTests
     {
         var installerMissingAssetService = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: false),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: false),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
         };
@@ -699,13 +699,13 @@ public sealed class UpdateViewModelTests
 
         var portableService = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.PortableOrDev,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.PortableOrDev,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
         };
@@ -722,13 +722,13 @@ public sealed class UpdateViewModelTests
         var seenStates = new List<(bool Downloading, bool Verifying, bool Installing)>();
         var service = new FakeAppUpdateService
         {
-            CurrentVersion = SemVer.Parse("0.1.0-alpha.1"),
+            CurrentVersion = SemVer.Parse("0.1.0-alpha.2"),
             InstallMode = UpdateInstallMode.InnoSetupPerUser,
             CheckHandler = (_, _, _) => Task.FromResult(new UpdateCheckResult(
                 IsUpdateAvailable: true,
-                CurrentVersion: SemVer.Parse("0.1.0-alpha.1"),
+                CurrentVersion: SemVer.Parse("0.1.0-alpha.2"),
                 InstallMode: UpdateInstallMode.InnoSetupPerUser,
-                LatestRelease: CreateRelease("0.1.0-alpha.2", withInstaller: true),
+                LatestRelease: CreateRelease("0.1.0-alpha.3", withInstaller: true),
                 FromCache: false,
                 CheckedAtUtc: BaseNow)),
             DownloadHandler = (_, progress, _) =>
@@ -736,11 +736,11 @@ public sealed class UpdateViewModelTests
                 long total = 200L * 1024 * 1024;
                 progress?.Report(new UpdateDownloadProgress(total, total, 1.0));
                 return Task.FromResult(new UpdateDownloadResult(
-                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.2.exe",
+                    @"C:\Updates\Backseat-Setup-0.1.0-alpha.3.exe",
                     new string('a', 64),
                     new string('a', 64),
-                    SemVer.Parse("0.1.0-alpha.2"),
-                    "Backseat-Setup-0.1.0-alpha.2.exe"));
+                    SemVer.Parse("0.1.0-alpha.3"),
+                    "Backseat-Setup-0.1.0-alpha.3.exe"));
             },
             LaunchResult = true,
         };
@@ -919,7 +919,7 @@ public sealed class UpdateViewModelTests
 
 internal sealed class FakeAppUpdateService : IAppUpdateService
 {
-    public SemVer CurrentVersion { get; set; } = SemVer.Parse("0.1.0-alpha.1");
+    public SemVer CurrentVersion { get; set; } = SemVer.Parse("0.1.0-alpha.2");
 
     public UpdateInstallMode InstallMode { get; set; } = UpdateInstallMode.InnoSetupPerUser;
 
@@ -995,11 +995,11 @@ internal sealed class FakeAppUpdateService : IAppUpdateService
         }
 
         return Task.FromResult(new UpdateDownloadResult(
-            @"C:\Updates\Backseat-Setup-0.1.0-alpha.2.exe",
+            @"C:\Updates\Backseat-Setup-0.1.0-alpha.3.exe",
             new string('a', 64),
             new string('a', 64),
             release.Version,
-            release.SetupAsset?.Name ?? "Backseat-Setup-0.1.0-alpha.2.exe"));
+            release.SetupAsset?.Name ?? "Backseat-Setup-0.1.0-alpha.3.exe"));
     }
 
     public bool LaunchVerifiedInstaller(UpdateDownloadResult download)

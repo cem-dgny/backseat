@@ -5,6 +5,7 @@ using System.IO;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
 using Backseat.Core.Memory;
+using Backseat.Core.Profiles;
 
 namespace Backseat.App.ViewModels;
 
@@ -90,6 +91,7 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
     private string _addSiteErrorText = string.Empty;
     private bool _isEditingRawList;
     private bool _isSavingInternal;
+    private bool _isPoe2Profile = true;
     private bool _disposed;
 
     public TrustedResourceLinksViewModel(
@@ -248,6 +250,12 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
 
     public bool IsStateless => ProfilePolicies.IsStateless(_profileKey);
 
+    public bool IsPoe2Profile => _isPoe2Profile;
+
+    public string NewSiteUrlPlaceholder => _isPoe2Profile
+        ? "e.g. poe2db.tw"
+        : "e.g. wiki.example.com";
+
     public bool IsAvailable => _store is not null && !IsStateless;
 
     public bool ShowUnavailableNotice => _store is null && !IsStateless;
@@ -342,13 +350,14 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
 
     public RelayCommand ToggleRawListCommand { get; }
 
-    public void LoadForProfile(string profileKey, string? displayName = null)
+    public void LoadForProfile(string profileKey, string? displayName = null, string? memorySchema = null)
     {
         string key = (profileKey ?? string.Empty).Trim();
         string resolvedName = string.IsNullOrWhiteSpace(displayName) ? key : displayName.Trim();
 
         _profileKey = key;
         _displayName = resolvedName;
+        _isPoe2Profile = GameCoachingFocusCatalog.IsPoe2(key, resolvedName, memorySchema);
         _statusText = string.Empty;
         _errorMessage = string.Empty;
         _newSiteUrl = string.Empty;
@@ -761,6 +770,8 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(Content));
         OnPropertyChanged(nameof(IsStateless));
+        OnPropertyChanged(nameof(IsPoe2Profile));
+        OnPropertyChanged(nameof(NewSiteUrlPlaceholder));
         OnPropertyChanged(nameof(IsAvailable));
         OnPropertyChanged(nameof(ShowUnavailableNotice));
         OnPropertyChanged(nameof(IsStructuredListVisible));
@@ -889,13 +900,14 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
         return true;
     }
 
-    private static bool TryNormalizeSiteUrl(string? input, out Uri? uri, out string errorMessage)
+    private bool TryNormalizeSiteUrl(string? input, out Uri? uri, out string errorMessage)
     {
         uri = null;
         string trimmed = (input ?? string.Empty).Trim();
+        string exampleHost = _isPoe2Profile ? "poe2db.tw" : "wiki.example.com";
         if (trimmed.Length == 0)
         {
-            errorMessage = "Enter a site address (for example, poe2db.tw).";
+            errorMessage = $"Enter a site address (for example, {exampleHost}).";
             return false;
         }
 
@@ -912,7 +924,7 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
             string scheme = trimmed[..schemeSeparator];
             if (!string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             {
-                errorMessage = "Use an https:// site address (for example, https://poe2db.tw).";
+                errorMessage = $"Use an https:// site address (for example, https://{exampleHost}).";
                 return false;
             }
 
@@ -924,7 +936,7 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
             int colonIndex = trimmed.IndexOf(':');
             if (colonIndex >= 0 && (slashIndex < 0 || colonIndex < slashIndex))
             {
-                errorMessage = "Use an https:// site address (for example, https://poe2db.tw).";
+                errorMessage = $"Use an https:// site address (for example, https://{exampleHost}).";
                 return false;
             }
 
@@ -935,7 +947,7 @@ public sealed class TrustedResourceLinksViewModel : ObservableObject, IDisposabl
             || !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             || !IsValidHost(parsed.Host))
         {
-            errorMessage = "Enter a valid website address (for example, poe2db.tw).";
+            errorMessage = $"Enter a valid website address (for example, {exampleHost}).";
             return false;
         }
 

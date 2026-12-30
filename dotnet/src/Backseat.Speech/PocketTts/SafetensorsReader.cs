@@ -204,6 +204,20 @@ public sealed class SafetensorsReader
         return values;
     }
 
+    public int[] ReadInt32(string name)
+    {
+        SafetensorsTensorInfo info = RequireDType(name, SafetensorsDType.I32);
+        int count = CheckedElementCount(info);
+        int[] values = new int[count];
+        ReadOnlySpan<byte> raw = GetPayload(info);
+        for (int index = 0; index < count; index++)
+        {
+            values[index] = BinaryPrimitives.ReadInt32LittleEndian(raw.Slice(index * sizeof(int), sizeof(int)));
+        }
+
+        return values;
+    }
+
     public ReadOnlySpan<float> GetFloat32Span(string name)
     {
         SafetensorsTensorInfo info = RequireDType(name, SafetensorsDType.F32);

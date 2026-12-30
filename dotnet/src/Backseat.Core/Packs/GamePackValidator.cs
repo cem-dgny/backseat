@@ -541,6 +541,7 @@ public sealed class GamePackValidator
 
         manifest.WhisperPrompt = whisperPrompt;
         manifest.StarterPrompts = ReadStarterPrompts(root, ctx);
+        manifest.CoachingFocusOptions = ReadCoachingFocusOptions(root, ctx);
         manifest.TrustedSites = ReadTrustedSites(root, ctx);
 
         string buildGuideHint = ReadOptionalString(root, "buildGuideHint", "", ctx, out bool hintPresent);
@@ -713,6 +714,65 @@ public sealed class GamePackValidator
         }
 
         return aliases;
+    }
+
+    private static List<string> ReadCoachingFocusOptions(JsonElement root, ValidationContext ctx)
+    {
+        var options = new List<string>();
+        if (!TryGetOptionalArray(root, "coachingFocusOptions", "", ctx, out JsonElement array))
+        {
+            return options;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int index = 0;
+        foreach (JsonElement item in array.EnumerateArray())
+        {
+            string field = $"coachingFocusOptions[{index}]";
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                ctx.Add(GamePackValidationCodes.InvalidField, field, "must be a string");
+            }
+            else
+            {
+                string option = (item.GetString() ?? "").Trim();
+                if (option.Length == 0)
+                {
+                    ctx.Add(GamePackValidationCodes.InvalidField, field, "must not be empty");
+                }
+                else if (CheckSingleLineText(
+                             option,
+                             field,
+                             ctx,
+                             1,
+                             GamePackLimits.MaxCoachingFocusOptionChars))
+                {
+                    if (!seen.Add(option))
+                    {
+                        ctx.Add(
+                            GamePackValidationCodes.InvalidField,
+                            field,
+                            "must not duplicate another coaching focus option");
+                    }
+                    else
+                    {
+                        options.Add(option);
+                    }
+                }
+            }
+
+            index++;
+        }
+
+        if (index > GamePackLimits.MaxCoachingFocusOptions)
+        {
+            ctx.Add(
+                GamePackValidationCodes.InvalidField,
+                "coachingFocusOptions",
+                $"must have at most {GamePackLimits.MaxCoachingFocusOptions} entries");
+        }
+
+        return options;
     }
 
     private string ReadMinBackseatVersion(JsonElement root, ValidationContext ctx)

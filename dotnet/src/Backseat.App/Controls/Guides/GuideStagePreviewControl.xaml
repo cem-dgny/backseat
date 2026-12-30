@@ -61,7 +61,7 @@
                  ItemContainerStyle="{StaticResource StagePillItemStyle}"
                  PreviewKeyDown="OnStageKeyDown"
                  AutomationProperties.Name="Build stages"
-                 ToolTip="Select a build stage to inspect its gear, skill, and leveling notes.">
+                 ToolTip="{Binding StageListTooltip}">
             <ListBox.ItemsPanel>
                 <ItemsPanelTemplate>
                     <WrapPanel />
@@ -80,7 +80,8 @@
         </ListBox>
 
         <WrapPanel Margin="0,0,0,12">
-            <TextBlock Text="Active build guide"
+            <TextBlock x:Name="ActiveGuideLabelText"
+                       Text="{Binding ActiveGuideLabel}"
                        FontFamily="{StaticResource FontUi}"
                        FontSize="{StaticResource FsXs}"
                        Foreground="{StaticResource TextMutedBrush}"

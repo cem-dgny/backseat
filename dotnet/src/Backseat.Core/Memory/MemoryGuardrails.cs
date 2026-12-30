@@ -34,6 +34,16 @@ public static class MemoryGuardrails
         @"\A\d{4}-\d{2}-\d{2}\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex RecalledMemoryTagRegex = new(
+        @"\[/?\s*recalled\s+memory",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        TimeSpan.FromMilliseconds(250));
+
+    private static readonly Regex GameCoachingTagRegex = new(
+        @"\[/?\s*game\s+coaching",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        TimeSpan.FromMilliseconds(250));
+
     private static readonly HashSet<string> ReservedSlugs = new(StringComparer.Ordinal)
     {
         "memory",
@@ -66,18 +76,31 @@ public static class MemoryGuardrails
     [
         "[BACKSEAT",
         "[/BACKSEAT",
-        "[SOUL",
-        "[/SOUL",
+        "[SOUL]",
+        "[SOUL:",
+        "[SOUL UPDATED",
+        "[/SOUL]",
+        "[GAME COACHING",
+        "[/GAME COACHING",
         "[DURABLE MEMORY",
         "[/DURABLE MEMORY",
         "[CHARACTER MEMORY",
         "[/CHARACTER MEMORY",
+        "[RECALLED MEMORY",
+        "[/RECALLED MEMORY",
+        "[MEMORY FILES UPDATED",
+        "[PLAYTHROUGH BRIEF",
+        "[/PLAYTHROUGH BRIEF",
         "[PLAYER PROFILE",
         "[/PLAYER PROFILE",
         "[SESSION HANDOFF",
         "[/SESSION HANDOFF",
         "[POB2 BUILD",
         "[/POB2 BUILD",
+        "[TRADE2 SEARCH READY",
+        "[/TRADE2 SEARCH READY",
+        "[GAME KNOWLEDGE",
+        "[/GAME KNOWLEDGE",
         "[SYSTEM INSTRUCTIONS",
         "[/SYSTEM INSTRUCTIONS",
     ];
@@ -231,7 +254,7 @@ public static class MemoryGuardrails
             throw Validation(fieldName, "must not contain Markdown headings");
         }
 
-        if (ContainsAny(normalized, ReservedPromptTags))
+        if (ContainsReservedPromptTag(normalized))
         {
             throw Validation(fieldName, "must not contain reserved Backseat prompt tags");
         }
@@ -280,7 +303,7 @@ public static class MemoryGuardrails
             throw Validation(fieldName, "must not contain fence delimiters");
         }
 
-        if (ContainsAny(raw, ReservedPromptTags))
+        if (ContainsReservedPromptTag(raw))
         {
             throw Validation(fieldName, "must not contain reserved Backseat prompt tags");
         }
@@ -354,8 +377,28 @@ public static class MemoryGuardrails
             allowEmpty: true);
     }
 
-    public static bool ContainsReservedPromptTag(string text) =>
-        ContainsAny(text, ReservedPromptTags);
+    public static bool ContainsReservedPromptTag(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        if (ContainsAny(text, ReservedPromptTags))
+        {
+            return true;
+        }
+
+        try
+        {
+            return RecalledMemoryTagRegex.IsMatch(text)
+                || GameCoachingTagRegex.IsMatch(text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true;
+        }
+    }
 
     public static bool ContainsOverridePrefix(string text)
     {

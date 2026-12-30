@@ -39,6 +39,10 @@ public static class GamePackLimits
 
     public const int MaxStarterPrompts = 4;
 
+    public const int MaxCoachingFocusOptions = 8;
+
+    public const int MaxCoachingFocusOptionChars = 32;
+
     public const int MaxClipboardBytes = 16 * 1024;
 
     public static readonly TimeSpan RegexMatchTimeout = TimeSpan.FromMilliseconds(100);

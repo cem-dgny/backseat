@@ -385,6 +385,199 @@ public sealed class LiveViewStaTests
     }
 
     [Fact]
+    public void LiveView_welcome_explicit_key_instructions_follow_mode_custom_keybinds_and_keep_control_counts()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new LiveHarness(providerDetector: new FakeProviderDetector());
+            LiveViewModel vm = harness.ViewModel;
+            UiSnapshot hold = LiveTestData.Ready();
+            vm.ApplySnapshot(hold);
+            var view = new LiveView { DataContext = vm };
+
+            Layout(view, 1280, 800);
+            int controlCount = CountVisibleInteractiveControls(view);
+            Assert.Equal(16, controlCount);
+            Assert.Equal(
+                ["F8", "F9"],
+                FindVisualChildren<KeycapBadge>(view).Select(badge => badge.Text).ToArray());
+            string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
+            Assert.Contains(
+                "Hold to talk. Ask out loud; staged clipboard items attach automatically.",
+                texts);
+            Assert.Contains(
+                "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.",
+                texts);
+            Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
+
+            // Tap-to-toggle refreshes the visible instructions without rebuilding the view.
+            vm.ApplySnapshot(hold with { Ui = new UiSettingsView { RecordingMode = "tap_silence" } });
+            Layout(view, 1280, 800);
+            texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
+            Assert.Contains(
+                "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically.",
+                texts);
+            Assert.Contains(
+                "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too.",
+                texts);
+            Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
+            Assert.DoesNotContain(texts, text => text.Contains("Tap a key in game", StringComparison.Ordinal));
+            controlCount = CountVisibleInteractiveControls(view);
+            Assert.Equal(16, controlCount);
+
+            // Hot reload: rebound keys replace default keycaps and keep explicit instructions.
+            vm.ApplySnapshot(hold with
+            {
+                Hotkeys = LiveTestData.Hotkeys() with { Conversation = "F6", PttVision = "Insert" },
+            });
+            Layout(view, 1280, 800);
+            Assert.Equal(
+                ["F6", "Insert"],
+                FindVisualChildren<KeycapBadge>(view).Select(badge => badge.Text).ToArray());
+            Assert.Equal("F6", vm.ConversationKey);
+            Assert.Equal("Insert", vm.VisionKey);
+            texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
+            Assert.Contains(
+                "Hold to talk. Ask out loud; staged clipboard items attach automatically.",
+                texts);
+            Assert.Contains(
+                "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.",
+                texts);
+            controlCount = CountVisibleInteractiveControls(view);
+            Assert.Equal(16, controlCount);
+
+            vm.ApplySnapshot(hold with
+            {
+                Hotkeys = LiveTestData.Hotkeys() with { Conversation = "F6", PttVision = "Insert" },
+                Ui = new UiSettingsView { RecordingMode = "tap_silence" },
+            });
+            Layout(view, 1280, 800);
+            texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
+            Assert.Contains(
+                "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically.",
+                texts);
+            Assert.Contains(
+                "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too.",
+                texts);
+
+            // The conversation-active interactive control invariant remains unchanged.
+            vm.ApplySnapshot(hold with
+            {
+                ConversationActive = true,
+                State = UiState.Listening,
+                RecordingElapsedS = 4,
+            });
+            Layout(view, 1280, 800);
+            controlCount = CountVisibleInteractiveControls(view);
+            Assert.Equal(15, controlCount);
+        });
+    }
+
+    [Fact]
+    public void LiveView_welcome_copy_renders_cleanly_across_themes_and_widths_without_overflow_or_clipping()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new LiveHarness();
+            LiveViewModel vm = harness.ViewModel;
+            var view = new LiveView { DataContext = vm };
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_QA_LIVE_COPY_DIR");
+            string previousTheme = Backseat.App.Themes.ThemePaletteService.CurrentThemeKey;
+            try
+            {
+                foreach ((string mode, string expectedTalk, string expectedVision) in new[]
+                         {
+                             (
+                                 "hold",
+                                 "Hold to talk. Ask out loud; staged clipboard items attach automatically.",
+                                 "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too."
+                             ),
+                             (
+                                 "tap_silence",
+                                 "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically.",
+                                 "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too."
+                             ),
+                         })
+                {
+                    vm.ApplySnapshot(LiveTestData.Ready() with
+                    {
+                        Ui = new UiSettingsView { RecordingMode = mode },
+                        Hotkeys = LiveTestData.Hotkeys() with { Conversation = "F6", PttVision = "Insert" },
+                    });
+
+                    foreach (string theme in new[]
+                             {
+                                 Backseat.Core.Contracts.ThemeCatalog.CarbonCobalt,
+                                 Backseat.Core.Contracts.ThemeCatalog.ObsidianAzure,
+                             })
+                    {
+                        Backseat.App.Themes.ThemePaletteService.ApplyTheme(theme);
+                        foreach (int width in new[] { 1280, 760, 560 })
+                        {
+                            Layout(view, width, 800);
+                            byte[] png = VisualFixture.RenderPng(view, width, 800);
+                            Assert.NotEmpty(png);
+                            if (!string.IsNullOrWhiteSpace(captureDir))
+                            {
+                                Directory.CreateDirectory(captureDir);
+                                File.WriteAllBytes(
+                                    Path.Combine(captureDir, $"live-welcome-{mode}-{theme}-{width}.png"),
+                                    png);
+                            }
+
+                            Assert.True(view.ActualWidth <= width + 0.5, $"View overflowed at {width} ({theme}/{mode}).");
+                            Assert.True(view.DesiredSize.Width <= width + 0.5, $"Desired width overflowed at {width} ({theme}/{mode}).");
+                            Assert.Equal(
+                                Visibility.Collapsed,
+                                FindNamed<ScrollViewer>(view, "StreamScroll").ComputedHorizontalScrollBarVisibility);
+
+                            Border card = FindNamed<Border>(view, "WelcomeKeyCard");
+                            Assert.Equal(Visibility.Visible, card.Visibility);
+                            Rect cardBounds = card.TransformToAncestor(view)
+                                .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
+                            Assert.True(cardBounds.Left >= -0.5, $"Welcome card clipped left at {width} ({theme}/{mode}).");
+                            Assert.True(cardBounds.Right <= width + 0.5, $"Welcome card overflowed at {width} ({theme}/{mode}).");
+                            Assert.True(cardBounds.Height > 0, $"Welcome card collapsed at {width} ({theme}/{mode}).");
+
+                            Assert.Equal(Visibility.Visible, FindNamed<Grid>(view, "WelcomeTalkRow").Visibility);
+                            Assert.Equal(Visibility.Visible, FindNamed<Grid>(view, "WelcomeVisionRow").Visibility);
+                            foreach (FrameworkElement element in FindVisualChildren<FrameworkElement>(card)
+                                         .Where(candidate => IsEffectivelyVisible(candidate, card))
+                                         .Where(candidate => candidate is TextBlock or KeycapBadge))
+                            {
+                                Assert.True(
+                                    element.ActualWidth > 0 && element.ActualHeight > 0,
+                                    $"{element.GetType().Name} collapsed at {width} ({theme}/{mode}).");
+                                Rect bounds = element.TransformToAncestor(card)
+                                    .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                                Assert.True(
+                                    bounds.Left >= -0.5
+                                        && bounds.Right <= card.ActualWidth + 0.5
+                                        && bounds.Top >= -0.5
+                                        && bounds.Bottom <= card.ActualHeight + 0.5,
+                                    $"{element.GetType().Name} clipped at {width} ({theme}/{mode}): {bounds} card={card.ActualWidth:0.##}x{card.ActualHeight:0.##}.");
+                            }
+
+                            string[] texts = FindVisualChildren<TextBlock>(view)
+                                .Where(block => IsEffectivelyVisible(block, view))
+                                .Select(block => block.Text)
+                                .ToArray();
+                            Assert.Contains(expectedTalk, texts);
+                            Assert.Contains(expectedVision, texts);
+                            Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
+                            Assert.DoesNotContain(texts, text => text.Contains('\u2014'));
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Backseat.App.Themes.ThemePaletteService.ApplyTheme(previousTheme);
+            }
+        });
+    }
+
+    [Fact]
     public void LiveView_header_has_only_companion_button_wide_and_zero_buttons_compact()
     {
         RunWithBindingTrace(() =>
@@ -1412,7 +1605,13 @@ public sealed class LiveViewBatchCStaTests
             Assert.Contains(vm.TalkHintText, texts);
             Assert.Contains(vm.VisionHintText, texts);
             Assert.Contains(vm.WelcomeFooterHint, texts);
-            Assert.Contains(texts, text => text.StartsWith("Hold a key in game", StringComparison.Ordinal));
+            Assert.Contains(
+                "Hold to talk. Ask out loud; staged clipboard items attach automatically.",
+                texts);
+            Assert.Contains(
+                "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.",
+                texts);
+            Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
             Button vision = FindNamed<Button>(view, "VisionButton");
             Button clipboard = FindNamed<Button>(view, "ClipboardButton");
             Assert.Null(view.FindName("VoiceButton"));
@@ -1435,7 +1634,14 @@ public sealed class LiveViewBatchCStaTests
             Assert.Contains(vm.TalkHintText, texts);
             Assert.Contains(vm.VisionHintText, texts);
             Assert.Contains(vm.WelcomeFooterHint, texts);
-            Assert.Contains(texts, text => text.StartsWith("Tap a key in game", StringComparison.Ordinal));
+            Assert.Contains(
+                "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically.",
+                texts);
+            Assert.Contains(
+                "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too.",
+                texts);
+            Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
+            Assert.DoesNotContain(texts, text => text.Contains("Tap a key in game", StringComparison.Ordinal));
             Assert.Equal("Tap F9 Talk + Screenshot", AutomationProperties.GetName(vision));
             Assert.Equal("Tap F10 Clipboard", AutomationProperties.GetName(clipboard));
 

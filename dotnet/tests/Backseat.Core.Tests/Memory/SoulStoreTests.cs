@@ -36,8 +36,11 @@ public sealed class SoulStoreTests
             "- Reply length: Short voice (lead with the direct answer in 1 to 3 short spoken sentences, under 55 words unless asked for detail).",
             template,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("- Spoiler guard:", template, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Coaching focus:", template, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Custom Instructions", template, StringComparison.Ordinal);
         Assert.Contains(
-            "- Spoiler guard: Light hints (give gentle nudges without spoiling major story beats or boss surprises).",
+            "Spoiler guard, coaching focus, and custom instructions are configured per game",
             template,
             StringComparison.Ordinal);
         Assert.DoesNotContain("calm, enthusiastic", template, StringComparison.Ordinal);

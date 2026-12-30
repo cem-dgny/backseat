@@ -48,9 +48,17 @@ public sealed class SoulStyleCodecTests
         string custom = "") =>
         new(tone, length, guard, focus ?? Array.Empty<string>(), custom);
 
+    private static string CombinedTemplate()
+    {
+        return SoulStyleCodec.Apply(
+            SoulStore.LoadDefaultTemplate(),
+            DefaultState(),
+            writeImplicitDefaultSpoiler: true);
+    }
+
     private static string BuildLegacyTemplate()
     {
-        string template = SoulStore.LoadDefaultTemplate();
+        string template = CombinedTemplate();
         return template
             .Replace(CurrentWhoIAmSentence, LegacyWhoIAmSentence, StringComparison.Ordinal)
             .Replace(ToneCalmBullet + "\n", "", StringComparison.Ordinal)
@@ -136,7 +144,14 @@ public sealed class SoulStyleCodecTests
         Assert.Contains(CurrentWhoIAmSentence, ExtractSection(template, "Who I Am"), StringComparison.Ordinal);
         Assert.Contains(ToneCalmBullet, voice, StringComparison.Ordinal);
         Assert.Contains(LengthShortBullet, voice, StringComparison.Ordinal);
-        Assert.Contains(SpoilerLightBullet, spoilers, StringComparison.Ordinal);
+        Assert.DoesNotContain(SpoilerLightBullet, template, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Spoiler guard:", template, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Coaching focus:", template, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Custom Instructions", template, StringComparison.Ordinal);
+        Assert.Contains(
+            "Spoiler guard, coaching focus, and custom instructions are configured per game",
+            spoilers,
+            StringComparison.Ordinal);
         Assert.Contains("- No markdown, bullet lists, tables, asterisks, URLs, or filler preamble in spoken replies.", voice, StringComparison.Ordinal);
         Assert.Contains("- Pronounce stats cleanly for speech (say \"around 420 physical DPS\", not \"~420 pDPS\").", voice, StringComparison.Ordinal);
         Assert.Contains("- Never talk down to the player or assume rigid Beginner/Intermediate/Veteran labels.", spoilers, StringComparison.Ordinal);
@@ -686,7 +701,10 @@ public sealed class SoulStyleCodecTests
     [Fact]
     public void Hand_edited_natural_spoiler_bullet_returns_custom_for_spoiler_only()
     {
-        string template = SoulStore.LoadDefaultTemplate();
+        string template = CombinedTemplate().Replace(
+            "- Spoiler guard, coaching focus, and custom instructions are configured per game in each game profile's coaching settings (default: light hints).\n",
+            "",
+            StringComparison.Ordinal);
         string edited = template.Replace(
             SpoilerLightBullet,
             "- Keep story details vague and never spell things out.",
@@ -756,7 +774,7 @@ public sealed class SoulStyleCodecTests
     [Fact]
     public void Apply_is_idempotent_lossless_and_em_dash_free_for_every_combination()
     {
-        string template = SoulStore.LoadDefaultTemplate();
+        string template = CombinedTemplate();
         SoulTone[] tones = [SoulTone.CalmDirect, SoulTone.HypeFriendly, SoulTone.DryTactical];
         SoulReplyLength[] lengths = [SoulReplyLength.ShortVoice, SoulReplyLength.Balanced, SoulReplyLength.Detailed];
         SoulSpoilerGuard[] guards = [SoulSpoilerGuard.NoSpoilers, SoulSpoilerGuard.LightHints, SoulSpoilerGuard.FullInfo];
@@ -805,7 +823,7 @@ public sealed class SoulStyleCodecTests
     [Fact]
     public void Apply_preserves_crlf_line_endings_and_round_trips()
     {
-        string template = SoulStore.LoadDefaultTemplate();
+        string template = CombinedTemplate();
         string crlfTemplate = template.Replace("\n", "\r\n", StringComparison.Ordinal);
         SoulStyleState state = State(
             tone: SoulTone.DryTactical,

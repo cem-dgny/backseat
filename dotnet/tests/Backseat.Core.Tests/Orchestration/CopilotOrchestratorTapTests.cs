@@ -112,7 +112,7 @@ public sealed class CopilotOrchestratorTapTests
     {
         var cfg = TapConfig();
         var sink = new FakeSink();
-        var h = new OrchestratorHarness(cfg: cfg, clipboard: "Item A", eventSink: sink);
+        var h = new OrchestratorHarness(cfg: cfg, clipboard: TestItems.Item("Item A"), eventSink: sink);
         try
         {
             await h.Orch.HandlePttAsync(new PttEvent(activeMode, PttAction.Press, 0.0));

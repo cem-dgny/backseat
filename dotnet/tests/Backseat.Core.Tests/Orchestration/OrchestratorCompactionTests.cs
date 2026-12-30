@@ -1,5 +1,7 @@
 using Backseat.Core.Contracts;
 using Backseat.Core.Orchestration;
+using Backseat.Core.Sessions;
+using Backseat.Core.Tests.Infrastructure;
 using Xunit;
 
 namespace Backseat.Core.Tests.Orchestration;
@@ -389,6 +391,87 @@ public sealed class OrchestratorCompactionTests
             Assert.Equal("done", state.LastOutcome);
             Assert.Equal(CompactionReason.Idle, state.Reason);
             Assert.DoesNotContain("memory_reset", h.Chimes.Cues);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Two_active_turns_do_not_compact_before_compact_idle_seconds()
+    {
+        AppConfig cfg = new();
+        cfg.Llm.CompactIdleSeconds = 30;
+        cfg.Llm.CompactAtTurns = 16;
+        var h = new CompactionHarness(cfg: cfg);
+        try
+        {
+            await h.TwoTurnsAsync();
+            Assert.Equal(2, h.Orch.TurnCount);
+            Assert.True(h.Orch.IdleCompactionArmed);
+
+            await Task.Delay(300);
+
+            Assert.Empty(h.Llm.CompactCalls);
+            Assert.True(h.Orch.IdleCompactionArmed);
+            Assert.Equal(2, h.Orch.TurnCount);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Restored_old_session_does_not_arm_idle_compaction_without_new_turns()
+    {
+        using var temp = new TempDirectory();
+        var store = new FileChatSessionStore(temp.Combine(".backseat-sessions"));
+        const string sessionId = "20261218-094512-a1b2c3d4";
+        string oldTimestamp = ChatSessionPath.FormatTimestamp(
+            new DateTimeOffset(2026, 12, 18, 9, 45, 12, TimeSpan.Zero));
+        Assert.True(store.AppendTurn(
+            "poe2",
+            sessionId,
+            new ChatSessionTurnRecord
+            {
+                TurnId = "turn-1",
+                Question = "Old question",
+                Answer = "Old answer",
+                Mode = "voice",
+                Status = "done",
+                Model = "gemini-4-neon-low",
+                CreatedAt = oldTimestamp,
+            }));
+        Assert.True(store.AppendTurn(
+            "poe2",
+            sessionId,
+            new ChatSessionTurnRecord
+            {
+                TurnId = "turn-2",
+                Question = "Older question",
+                Answer = "Older answer",
+                Mode = "voice",
+                Status = "done",
+                Model = "gemini-4-neon-low",
+                CreatedAt = oldTimestamp,
+            }));
+
+        AppConfig cfg = new();
+        cfg.Llm.CompactIdleSeconds = 1;
+        cfg.Llm.CompactAtTurns = 16;
+        var h = new CompactionHarness(cfg: cfg, sessions: store);
+        try
+        {
+            await h.Orch.StartAsync(CancellationToken.None);
+
+            Assert.Equal(0, h.Orch.TurnCount);
+            Assert.False(h.Orch.IdleCompactionArmed);
+            await Task.Delay(1300);
+            Assert.Empty(h.Llm.CompactCalls);
+            Assert.False(h.Orch.IdleCompactionArmed);
+            Assert.Equal(0, h.Orch.TurnCount);
         }
         finally
         {

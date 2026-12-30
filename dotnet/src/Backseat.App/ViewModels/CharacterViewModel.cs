@@ -445,7 +445,14 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
             soulStore,
             onStartInterview: RequestPlayerProfileInterview,
             canStartInterview: () => _snapshot.State != UiState.Starting,
-            onMemoryMutated: OnSoulMemoryMutated);
+            onMemoryMutated: OnSoulMemoryMutated,
+            dispatcher: dispatcher,
+            getProfileDisplayName: () =>
+            {
+                ProfileSummary? profile = _profiles.FirstOrDefault(
+                    item => string.Equals(item.Key, _profileKey, StringComparison.Ordinal));
+                return profile?.DisplayName ?? _profileKey;
+            });
 
         _addLoadoutCommand = new RelayCommand(() => AddLoadoutAsync());
         _addGoalCommand = new RelayCommand(() => AddGoalAsync());
@@ -1092,6 +1099,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         SkillForm.PropertyChanged -= OnSkillFormPropertyChanged;
         _subscription.Dispose();
         Gear.Dispose();
+        SoulMemory.Dispose();
         GC.SuppressFinalize(this);
     }
 

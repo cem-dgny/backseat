@@ -13,7 +13,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0"
-                       Text="Profiles save automatically."
+                       Text="Select Save to apply profile edits. Back keeps your draft open."
                        FontFamily="{StaticResource FontUi}"
                        FontSize="{StaticResource FsXs}"
                        Foreground="{StaticResource TextMutedBrush}"
@@ -315,7 +315,8 @@
                                                 Command="{Binding EditCommand}"
                                                 IsEnabled="{Binding CanEdit}"
                                                 AutomationProperties.Name="Edit profile"
-                                                ToolTip="Edit name and prompt"
+                                                ToolTip="{Binding EditTooltip}"
+                                                ToolTipService.ShowOnDisabled="True"
                                                 Margin="0,0,6,0" />
                                         <Button Content="Delete?"
                                                 Style="{StaticResource DangerButtonStyle}"
@@ -511,20 +512,6 @@
                                                Margin="0,8,0,0"
                                                Visibility="{Binding DataContext.HasEditError, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}, Converter={StaticResource BoolToVisibilityConverter}}"
                                                AutomationProperties.LiveSetting="Polite" />
-
-                                    <WrapPanel Margin="0,12,0,0">
-                                        <Button Style="{StaticResource PrimaryButtonStyle}"
-                                                Content="Save"
-                                                Command="{Binding DataContext.SaveEditCommand, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
-                                                AutomationProperties.Name="Save profile"
-                                                ToolTip="Save profile changes" />
-                                        <Button Style="{StaticResource QuietButtonStyle}"
-                                                Content="Revert"
-                                                Command="{Binding DataContext.RevertEditCommand, RelativeSource={RelativeSource AncestorType={x:Type settings:ProfileManagerPanelControl}}}"
-                                                Margin="8,0,0,0"
-                                                AutomationProperties.Name="Revert profile edit"
-                                                ToolTip="Discard unsaved changes" />
-                                    </WrapPanel>
                                 </StackPanel>
                                 </StackPanel>
                             </StackPanel>

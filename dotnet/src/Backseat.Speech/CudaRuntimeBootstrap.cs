@@ -194,20 +194,20 @@ public static class CudaRuntimeBootstrap
 
     /// <summary>
     /// True when either speech engine needs the CUDA 13 runtime bootstrap.
-    /// CPU-only TTS engines (Pocket TTS and Supertonic 3) ignore tts.device.
+    /// CPU-only TTS engines (Pocket TTS and Supertonic 3) and ZONOS3-Mini
+    /// (which uses its own sidecar binary) do not need cuDNN 9.
     /// </summary>
-    public static bool RequiresCudaRuntime(string? sttDevice, string? ttsDevice, string? ttsEngine)
-    {
-        bool ttsNeedsCuda = !TtsEngineCatalog.IsCpuOnly(ttsEngine) && IsCudaDevice(ttsDevice);
-        return IsCudaDevice(sttDevice) || ttsNeedsCuda;
-    }
+    public static bool RequiresCudaRuntime(string? sttDevice, string? ttsDevice, string? ttsEngine) =>
+        IsCudaDevice(sttDevice) || RequiresCudnn9(ttsDevice, ttsEngine);
 
     /// <summary>
     /// cuDNN 9 is required only by the Kokoro ONNX CUDA execution provider,
-    /// never by Whisper STT or the CPU-only Pocket TTS / Supertonic 3 engines.
+    /// never by Whisper STT, Pocket TTS, Supertonic 3, or ZONOS3-Mini.
     /// </summary>
     public static bool RequiresCudnn9(string? ttsDevice, string? ttsEngine) =>
-        !TtsEngineCatalog.IsCpuOnly(ttsEngine) && IsCudaDevice(ttsDevice);
+        !TtsEngineCatalog.IsCpuOnly(ttsEngine)
+        && !TtsEngineCatalog.IsZonos(ttsEngine)
+        && IsCudaDevice(ttsDevice);
 
     public static bool HasCuda13Dlls(string directory) => HasAllFiles(directory, RequiredCuda13Dlls);
 

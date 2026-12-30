@@ -679,6 +679,45 @@
                   Margin="24,0,24,0"
                   Visibility="{Binding ShowContent, Converter={StaticResource BoolToVisibilityConverter}}">
                 <StackPanel>
+                    <Grid Visibility="{Binding IsGamesAndProfilesSection, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <StackPanel DataContext="{Binding Profiles}" Margin="0,12,0,0"
+                                    Visibility="{Binding HasEditingProfile, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource PrimaryButtonStyle}" Content="Save"
+                                            Command="{Binding SaveEditCommand}" AutomationProperties.Name="Save profile"
+                                            ToolTip="Save profile changes" />
+                                    <Button Style="{StaticResource QuietButtonStyle}" Content="Revert" Margin="8,0,0,0"
+                                            Command="{Binding RevertEditCommand}" AutomationProperties.Name="Revert profile edit"
+                                            ToolTip="Discard unsaved changes" />
+                                </StackPanel>
+                                <TextBlock Text="Unsaved" Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.LiveSetting="Polite"
+                                           Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="{Binding EditingKey, StringFormat='Editing {0}. Back keeps this draft.'}"
+                                           Style="{StaticResource SettingsRowDescriptionStyle}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock x:Name="PinnedProfileEditError"
+                                       Text="{Binding EditError}"
+                                       Foreground="{StaticResource StateErrorBrush}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,8,0,0"
+                                       Visibility="{Binding HasEditError, Converter={StaticResource BoolToVisibilityConverter}}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <TextBlock x:Name="PinnedProfileEditGuardHint"
+                                       Text="{Binding EditGuardHint}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,8,0,0"
+                                       Visibility="{Binding HasEditGuardHint, Converter={StaticResource BoolToVisibilityConverter}}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Grid>
                     <Border x:Name="RestartBanner"
                             Background="{StaticResource BgCardBrush}"
                             CornerRadius="{StaticResource RMd}"
@@ -766,7 +805,7 @@
                                                               AutomationProperties.Name="Open AI and Model settings" />
                                     <common:GroupedRowControl IconKey="IconSparkles"
                                                               Title="Soul"
-                                                              ValueText="{Binding SoulSummaryText}"
+                                                              ValueText="{Binding SoulEditor.GlobalSoulSummaryText}"
                                                               ShowChevron="True"
                                                               ShowTopDivider="True"
                                                               IsClickable="True"
@@ -1340,18 +1379,14 @@
                         <!-- ================= SUB-PAGE 2: SOUL ================= -->
                         <StackPanel x:Name="SoulSubPage"
                                     Visibility="{Binding IsSoulSection, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <common:GroupedSectionControl>
-                                <Border Padding="14">
-                                    <character:SoulEditorPanelControl DataContext="{Binding SoulEditor}" ShowHeader="False" />
-                                </Border>
-                            </common:GroupedSectionControl>
+                            <character:SoulEditorPanelControl DataContext="{Binding SoulEditor}" ShowHeader="False" />
                         </StackPanel>
 
                         <!-- ================= SUB-PAGE 3: VOICE & AUDIO ================= -->
                         <StackPanel x:Name="VoiceAudioSubPage"
                                     Visibility="{Binding IsVoiceAndAudioSection, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel Margin="0,0,0,16">
-                                <TextBlock Text="Microphone &amp; playback" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                                <TextBlock Text="Microphone &amp; transcription" Style="{StaticResource SettingsGroupHeaderStyle}" />
                                 <Border Style="{StaticResource GroupedCardBorderStyle}">
                                     <StackPanel>
                                         <Grid x:Name="InputMicrophoneRow">
@@ -1457,647 +1492,6 @@
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />
 
-                                        <settings:SettingRowControl x:Name="RecordingModeRow"
-                                                                    Title="Recording mode"
-                                                                    Description="Hold a key to talk, or tap once and pause to send"
-                                                                    Error="{Binding RecordingModeError}">
-                                            <ComboBox Style="{StaticResource DarkComboBoxStyle}"
-                                                      Width="200"
-                                                      ItemsSource="{Binding RecordingModeOptions}"
-                                                      SelectedValuePath="Value"
-                                                      DisplayMemberPath="Label"
-                                                      SelectedValue="{Binding RecordingMode, Mode=TwoWay}"
-                                                      AutomationProperties.Name="Recording mode" />
-                                        </settings:SettingRowControl>
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-
-                            <StackPanel Margin="0,0,0,16">
-                                <Grid Margin="4,0,4,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0"
-                                               Text="Voice engine"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsSm}"
-                                               FontWeight="Medium"
-                                               Foreground="{StaticResource TextMutedBrush}"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="Switches live without restart"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsXs}"
-                                               Foreground="{StaticResource TextMutedBrush}"
-                                               VerticalAlignment="Center" />
-                                </Grid>
-                                <Border x:Name="VoiceEngineCard"
-                                        Background="{StaticResource BgCardBrush}"
-                                        BorderBrush="{StaticResource DividerBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="{StaticResource RLg}"
-                                        Padding="0"
-                                        SnapsToDevicePixels="True"
-                                        AutomationProperties.Name="Voice engine">
-                                    <Border x:Name="VoiceEngineCardClipHost"
-                                            Background="Transparent"
-                                            CornerRadius="{StaticResource RLg}"
-                                            ClipToBounds="True"
-                                            SizeChanged="OnVoiceEngineCardClipHostSizeChanged">
-                                        <StackPanel>
-                                            <!-- Table header (wide layout) -->
-                                            <Grid x:Name="VoiceEngineTableHeader" Margin="14,10,14,10">
-                                                <Grid.Style>
-                                                    <Style TargetType="{x:Type Grid}">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Grid.Style>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="188" />
-                                                    <ColumnDefinition Width="96" />
-                                                    <ColumnDefinition Width="112" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Text="Model"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}" />
-                                                <TextBlock Grid.Column="1"
-                                                           Text="Usage"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           Margin="12,0,0,0" />
-                                                <TextBlock Grid.Column="2"
-                                                           Text="Size"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           HorizontalAlignment="Right"
-                                                           Margin="8,0,0,0" />
-                                            </Grid>
-
-                                            <Border x:Name="VoiceEngineHeaderDivider">
-                                                <Border.Style>
-                                                    <Style TargetType="{x:Type Border}" BasedOn="{StaticResource SettingsRowDividerStyle}">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                            </Border>
-
-                                            <!-- Reusable engine rows bound to TtsEngineCatalog via TtsEngineRows -->
-                                            <ItemsControl x:Name="VoiceEngineRowsItemsControl"
-                                                          ItemsSource="{Binding TtsEngineRows}"
-                                                          Focusable="False"
-                                                          AutomationProperties.Name="Voice engine options">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate DataType="{x:Type vm:TtsEngineRowViewModel}">
-                                                        <StackPanel>
-                                                            <Border Style="{StaticResource SettingsRowDividerStyle}"
-                                                                    Visibility="{Binding ShowTopDivider, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                                            <Grid x:Name="EngineRowHost" SnapsToDevicePixels="True">
-                                                                <Border x:Name="EngineRowBorder" Padding="14,12" SnapsToDevicePixels="True">
-                                                                    <Border.Style>
-                                                                        <Style TargetType="{x:Type Border}">
-                                                                            <Setter Property="Background" Value="Transparent" />
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                                                    <Setter Property="Background" Value="{StaticResource BgHoverBrush}" />
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </Border.Style>
-                                                                    <StackPanel>
-                                                                        <Grid>
-                                                                            <Grid.ColumnDefinitions>
-                                                                                <ColumnDefinition Width="*" />
-                                                                                <ColumnDefinition Width="{Binding UsageColumnWidth}" />
-                                                                                <ColumnDefinition Width="{Binding SizeColumnWidth}" />
-                                                                                <ColumnDefinition Width="{Binding ActionColumnWidth}" />
-                                                                            </Grid.ColumnDefinitions>
-                                                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                                                <TextBlock Text="{Binding DisplayName}"
-                                                                                           FontFamily="{StaticResource FontUi}"
-                                                                                           FontSize="{StaticResource FsBase}"
-                                                                                           FontWeight="SemiBold"
-                                                                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                                                                           TextWrapping="Wrap" />
-                                                                                <TextBlock Text="{Binding ShortTagline}"
-                                                                                           FontFamily="{StaticResource FontUi}"
-                                                                                           FontSize="{StaticResource FsSm}"
-                                                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                                                           TextWrapping="Wrap"
-                                                                                           Margin="0,2,0,0" />
-                                                                                <TextBlock x:Name="EngineCompactMeta"
-                                                                                           Text="{Binding CompactMetaText}"
-                                                                                           FontFamily="{StaticResource FontUi}"
-                                                                                           FontSize="{StaticResource FsXs}"
-                                                                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                                                                           TextWrapping="Wrap"
-                                                                                           Margin="0,6,0,0"
-                                                                                           Visibility="{Binding IsCompactLayout, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                                                            </StackPanel>
-                                                                            <StackPanel x:Name="EngineUsageCell"
-                                                                                        Grid.Column="1"
-                                                                                        VerticalAlignment="Center"
-                                                                                        Margin="12,0,0,0"
-                                                                                        Visibility="{Binding IsCompactLayout, Converter={StaticResource InverseBoolToVisibilityConverter}}">
-                                                                                <TextBlock Text="{Binding UsagePrimaryText}"
-                                                                                           FontFamily="{StaticResource FontUi}"
-                                                                                           FontSize="{StaticResource FsSm}"
-                                                                                           FontWeight="Medium"
-                                                                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                                                                           TextWrapping="Wrap" />
-                                                                                <TextBlock Text="{Binding UsageSecondaryText}"
-                                                                                           FontFamily="{StaticResource FontUi}"
-                                                                                           FontSize="{StaticResource FsXs}"
-                                                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                                                           TextWrapping="Wrap"
-                                                                                           Margin="0,2,0,0" />
-                                                                            </StackPanel>
-                                                                            <StackPanel x:Name="EngineSizeCell"
-                                                                                        Grid.Column="2"
-                                                                                        VerticalAlignment="Center"
-                                                                                        HorizontalAlignment="Right"
-                                                                                        Margin="8,0,0,0"
-                                                                                        Visibility="{Binding IsCompactLayout, Converter={StaticResource InverseBoolToVisibilityConverter}}">
-                                                                                <TextBlock Text="{Binding SizePrimaryText}"
-                                                                                           FontFamily="{StaticResource FontUi}"
-                                                                                           FontSize="{StaticResource FsSm}"
-                                                                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                                                                           HorizontalAlignment="Right" />
-                                                                                <TextBlock Text="{Binding SizeSecondaryText}"
-                                                                                           FontFamily="{StaticResource FontUi}"
-                                                                                           FontSize="{StaticResource FsXs}"
-                                                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                                                           HorizontalAlignment="Right"
-                                                                                           Margin="0,2,0,0"
-                                                                                           Visibility="{Binding HasSizeSecondaryText, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                                                            </StackPanel>
-                                                                            <Grid Grid.Column="3"
-                                                                                  HorizontalAlignment="Right"
-                                                                                  VerticalAlignment="Center"
-                                                                                  Margin="12,0,0,0">
-                                                                                <StackPanel x:Name="EngineInUseBadge"
-                                                                                            Orientation="Horizontal"
-                                                                                            VerticalAlignment="Center"
-                                                                                            Visibility="{Binding ShowInUseBadge, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                                            AutomationProperties.Name="{Binding InUseAutomationName}">
-                                                                                    <common:IconView Icon="IconCheck"
-                                                                                                     Size="14"
-                                                                                                     Foreground="{StaticResource StateReadyBrush}"
-                                                                                                     VerticalAlignment="Center"
-                                                                                                     Margin="0,0,6,0" />
-                                                                                    <TextBlock Text="In use"
-                                                                                               FontFamily="{StaticResource FontUi}"
-                                                                                               FontSize="{StaticResource FsSm}"
-                                                                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                                                                               VerticalAlignment="Center" />
-                                                                                </StackPanel>
-                                                                                <Button x:Name="EngineUseButton"
-                                                                                        Style="{StaticResource ModelTableActionButtonStyle}"
-                                                                                        Content="Use"
-                                                                                        Command="{Binding UseCommand}"
-                                                                                        Visibility="{Binding ShowUseButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                                        AutomationProperties.Name="{Binding UseAutomationName}"
-                                                                                        ToolTip="{Binding UseToolTip}" />
-                                                                                <Button x:Name="EngineDownloadButton"
-                                                                                        Style="{StaticResource ModelTableActionButtonStyle}"
-                                                                                        Content="Download"
-                                                                                        Command="{Binding DownloadCommand}"
-                                                                                        Visibility="{Binding ShowDownloadButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                                        AutomationProperties.Name="{Binding DownloadAutomationName}"
-                                                                                        ToolTip="{Binding DownloadToolTip}" />
-                                                                                <Button x:Name="EngineCancelDownloadButton"
-                                                                                        Style="{StaticResource QuietButtonStyle}"
-                                                                                        Padding="{StaticResource PadButtonSm}"
-                                                                                        MinHeight="30"
-                                                                                        MinWidth="88"
-                                                                                        FontSize="{StaticResource FsSm}"
-                                                                                        Content="Cancel"
-                                                                                        Command="{Binding CancelDownloadCommand}"
-                                                                                        Visibility="{Binding ShowCancelButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                                        AutomationProperties.Name="{Binding CancelAutomationName}"
-                                                                                        ToolTip="{Binding CancelToolTip}" />
-                                                                                <Button x:Name="EngineRetryDownloadButton"
-                                                                                        Style="{StaticResource ModelTableActionButtonStyle}"
-                                                                                        Content="Retry"
-                                                                                        Command="{Binding DownloadCommand}"
-                                                                                        Visibility="{Binding ShowRetryButton, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                                        AutomationProperties.Name="{Binding RetryAutomationName}"
-                                                                                        ToolTip="{Binding RetryToolTip}" />
-                                                                            </Grid>
-                                                                        </Grid>
-
-                                                                        <!-- Inline downloadable engine status sub-rows (4 states) -->
-                                                                        <TextBlock x:Name="EngineNotDownloadedText"
-                                                                                   Text="{Binding StatusText}"
-                                                                                   FontFamily="{StaticResource FontUi}"
-                                                                                   FontSize="{StaticResource FsXs}"
-                                                                                   Foreground="{StaticResource TextMutedBrush}"
-                                                                                   TextWrapping="Wrap"
-                                                                                   Margin="0,8,0,0"
-                                                                                   Visibility="{Binding ShowNotDownloadedCaption, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                                   AutomationProperties.Name="{Binding StatusAutomationName}" />
-
-                                                                        <StackPanel x:Name="EngineDownloadingPanel"
-                                                                                    Margin="0,10,0,0"
-                                                                                    Visibility="{Binding ShowDownloadingPanel, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                                            <TextBlock x:Name="EngineDownloadingText"
-                                                                                       Text="{Binding StatusText}"
-                                                                                       FontFamily="{StaticResource FontUi}"
-                                                                                       FontSize="{StaticResource FsXs}"
-                                                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                                                       TextWrapping="Wrap"
-                                                                                       Margin="0,0,0,6"
-                                                                                       AutomationProperties.Name="{Binding ProgressAutomationName}" />
-                                                                            <ProgressBar x:Name="EngineDownloadProgressBar"
-                                                                                         Minimum="0"
-                                                                                         Maximum="1"
-                                                                                         Value="{Binding DownloadProgressFraction, Mode=OneWay}"
-                                                                                         Height="3"
-                                                                                         Focusable="False"
-                                                                                         IsHitTestVisible="False">
-                                                                                <ProgressBar.Template>
-                                                                                    <ControlTemplate TargetType="{x:Type ProgressBar}">
-                                                                                        <Grid>
-                                                                                            <Border x:Name="PART_Track"
-                                                                                                    Background="{StaticResource FillTrackBrush}"
-                                                                                                    CornerRadius="2"
-                                                                                                    SnapsToDevicePixels="True" />
-                                                                                            <Border x:Name="PART_Indicator"
-                                                                                                    Background="{StaticResource AccentBrush}"
-                                                                                                    CornerRadius="2"
-                                                                                                    HorizontalAlignment="Left"
-                                                                                                    SnapsToDevicePixels="True" />
-                                                                                        </Grid>
-                                                                                    </ControlTemplate>
-                                                                                </ProgressBar.Template>
-                                                                            </ProgressBar>
-                                                                        </StackPanel>
-
-                                                                        <StackPanel x:Name="EngineReadyPanel"
-                                                                                    Orientation="Horizontal"
-                                                                                    VerticalAlignment="Center"
-                                                                                    Margin="0,8,0,0"
-                                                                                    Visibility="{Binding ShowReadyCaption, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                                            <common:StateDot State="Ready"
-                                                                                             Size="8"
-                                                                                             VerticalAlignment="Center"
-                                                                                             Margin="0,0,8,0" />
-                                                                            <TextBlock x:Name="EngineReadyText"
-                                                                                       Text="{Binding StatusText}"
-                                                                                       FontFamily="{StaticResource FontUi}"
-                                                                                       FontSize="{StaticResource FsXs}"
-                                                                                       Foreground="{StaticResource StateReadyBrush}"
-                                                                                       TextWrapping="Wrap"
-                                                                                       VerticalAlignment="Center"
-                                                                                       AutomationProperties.Name="{Binding ReadyAutomationName}" />
-                                                                        </StackPanel>
-
-                                                                        <TextBlock x:Name="EngineErrorText"
-                                                                                   Text="{Binding StatusText}"
-                                                                                   FontFamily="{StaticResource FontUi}"
-                                                                                   FontSize="{StaticResource FsXs}"
-                                                                                   Foreground="{StaticResource StateErrorBrush}"
-                                                                                   TextWrapping="Wrap"
-                                                                                   Margin="0,8,0,0"
-                                                                                   Visibility="{Binding ShowErrorCaption, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                                   AutomationProperties.Name="{Binding ErrorAutomationName}" />
-                                                                    </StackPanel>
-                                                                </Border>
-                                                                <!-- Active row accent indicator (no layout shift) -->
-                                                                <Border Width="3"
-                                                                        HorizontalAlignment="Left"
-                                                                        Background="{StaticResource AccentBrush}"
-                                                                        IsHitTestVisible="False"
-                                                                        Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                                            </Grid>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-
-                                            <Border x:Name="VoiceEngineFooterDivider">
-                                                <Border.Style>
-                                                    <Style TargetType="{x:Type Border}" BasedOn="{StaticResource SettingsRowDividerStyle}">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                            </Border>
-
-                                            <!-- Active engine system footprint footer (wide layout; compact rows show full summary inline) -->
-                                            <StackPanel x:Name="VoiceEngineFooterPanel" Margin="14,9,14,9">
-                                                <StackPanel.Style>
-                                                    <Style TargetType="{x:Type StackPanel}">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </StackPanel.Style>
-                                                <TextBlock x:Name="TtsEngineSystemUsageText"
-                                                           Text="{Binding SelectedTtsEngineSystemUsageSummary}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           TextWrapping="Wrap"
-                                                           AutomationProperties.Name="Voice engine system usage" />
-                                            </StackPanel>
-
-                                            <TextBlock Text="{Binding TtsEngineError}"
-                                                       Style="{StaticResource SettingsRowErrorStyle}"
-                                                       Margin="14,0,14,10"
-                                                       Visibility="{Binding TtsEngineError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                                        </StackPanel>
-                                    </Border>
-                                </Border>
-                            </StackPanel>
-
-                            <StackPanel Margin="0,0,0,16">
-                                <TextBlock Text="Voice replies &amp; chimes" Style="{StaticResource SettingsGroupHeaderStyle}" />
-                                <Border Style="{StaticResource GroupedCardBorderStyle}">
-                                    <StackPanel>
-                                        <Grid x:Name="TtsVoiceRow">
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel x:Name="TtsVoiceHeader" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
-                                                <TextBlock Text="TTS voice" Style="{StaticResource SettingsRowTitleStyle}" />
-                                                <TextBlock Text="{Binding TtsVoiceDescription}" Style="{StaticResource SettingsRowDescriptionStyle}" />
-                                                <TextBlock Text="{Binding TtsVoiceError}"
-                                                           Style="{StaticResource SettingsRowErrorStyle}"
-                                                           Visibility="{Binding TtsVoiceError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                                            </StackPanel>
-                                            <StackPanel x:Name="TtsVoiceControls" Grid.Row="0" Grid.Column="1" Width="364" VerticalAlignment="Center">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Grid Grid.Column="0" Margin="0,0,8,0">
-                                                        <Grid Visibility="{Binding IsKokoroTtsSelected, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                            <ComboBox x:Name="KokoroVoiceCombo"
-                                                                      Style="{StaticResource DarkComboBoxStyle}"
-                                                                      IsEditable="True"
-                                                                      IsTextSearchEnabled="False"
-                                                                      TextSearch.TextPath="Id"
-                                                                      ItemsSource="{Binding VoiceOptions}"
-                                                                      Text="{Binding TtsVoice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                                      AutomationProperties.Name="TTS voice"
-                                                                      ToolTip="Pick an installed Kokoro voice or type a custom ID"
-                                                                      Template="{StaticResource EditableVoiceComboBoxTemplate}">
-                                                                <ComboBox.ItemTemplate>
-                                                                    <DataTemplate>
-                                                                        <TextBlock Text="{Binding Label}"
-                                                                                   FontFamily="{StaticResource FontUi}"
-                                                                                   FontSize="{StaticResource FsBase}"
-                                                                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                                                                   TextTrimming="CharacterEllipsis" />
-                                                                    </DataTemplate>
-                                                                </ComboBox.ItemTemplate>
-                                                            </ComboBox>
-                                                            <TextBlock Text="af_heart"
-                                                                       IsHitTestVisible="False"
-                                                                       FontFamily="{StaticResource FontUi}"
-                                                                       FontSize="{StaticResource FsBase}"
-                                                                       Foreground="{StaticResource TextMutedBrush}"
-                                                                       VerticalAlignment="Center"
-                                                                       Margin="13,0,8,0"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       Visibility="{Binding TtsVoice, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
-                                                        </Grid>
-                                                        <ComboBox x:Name="CuratedVoiceCombo"
-                                                                  Style="{StaticResource DarkComboBoxStyle}"
-                                                                  ItemsSource="{Binding VoiceOptions}"
-                                                                  SelectedValuePath="Id"
-                                                                  SelectedValue="{Binding ActiveCuratedVoiceId, Mode=TwoWay}"
-                                                                  Visibility="{Binding IsCuratedVoiceEngineSelected, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                                  AutomationProperties.Name="{Binding CuratedVoiceAutomationName}"
-                                                                  ToolTip="{Binding CuratedVoiceToolTip}">
-                                                            <ComboBox.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <TextBlock Text="{Binding Label}"
-                                                                               FontFamily="{StaticResource FontUi}"
-                                                                               FontSize="{StaticResource FsBase}"
-                                                                               Foreground="{StaticResource TextPrimaryBrush}"
-                                                                               TextTrimming="CharacterEllipsis" />
-                                                                </DataTemplate>
-                                                            </ComboBox.ItemTemplate>
-                                                        </ComboBox>
-                                                    </Grid>
-                                                    <Button x:Name="TestVoiceButton"
-                                                            Grid.Column="1"
-                                                            Style="{StaticResource PillButtonStyle}"
-                                                            Content="{Binding VoiceTestButtonLabel}"
-                                                            Command="{Binding ToggleVoiceTestCommand}"
-                                                            VerticalAlignment="Center"
-                                                            AutomationProperties.Name="Test voice"
-                                                            ToolTip="Play a short sample with the selected voice" />
-                                                </Grid>
-                                                <TextBlock Text="{Binding VoicePreviewStatus}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Margin="0,4,0,0"
-                                                           Visibility="{Binding HasVoicePreviewStatus, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                                <TextBlock Text="{Binding VoicePreviewHint}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Margin="0,4,0,0"
-                                                           Visibility="{Binding VoicePreviewHint, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                                                <TextBlock Text="{Binding VoicePreviewError}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource StateErrorBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Margin="0,4,0,0"
-                                                           Visibility="{Binding HasVoicePreviewError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                            </StackPanel>
-                                        </Grid>
-
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
-
-                                        <settings:SettingRowControl x:Name="TtsSpeedRow"
-                                                                    Title="TTS speed"
-                                                                    Description="{Binding TtsSpeedDescription}"
-                                                                    Error="{Binding TtsSpeedError}">
-                                            <StackPanel Width="200">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Slider Style="{StaticResource DarkSliderStyle}"
-                                                            Width="140"
-                                                            IsEnabled="{Binding IsTtsSpeedEnabled}"
-                                                            Minimum="{Binding TtsSpeedSliderMinimum}"
-                                                            Maximum="{Binding TtsSpeedSliderMaximum}"
-                                                            TickFrequency="0.05"
-                                                            SmallChange="0.05"
-                                                            LargeChange="0.1"
-                                                            IsSnapToTickEnabled="True"
-                                                            Value="{Binding TtsSpeedValue, Mode=TwoWay}"
-                                                            AutomationProperties.Name="TTS speed" />
-                                                    <TextBlock Text="{Binding TtsSpeedLabel}"
-                                                               FontFamily="{StaticResource FontUi}"
-                                                               FontSize="{StaticResource FsSm}"
-                                                               Width="48"
-                                                               TextAlignment="Right"
-                                                               VerticalAlignment="Center"
-                                                               Margin="8,0,0,0">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="{x:Type TextBlock}">
-                                                                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsTtsSpeedEnabled}" Value="False">
-                                                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
-                                                                        <Setter Property="Opacity" Value="0.45" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding TtsSpeedOutOfRangeHint}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Margin="0,4,0,0"
-                                                           Visibility="{Binding TtsSpeedOutOfRangeHint, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                                            </StackPanel>
-                                        </settings:SettingRowControl>
-
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
-
-                                        <settings:SettingRowControl Title="Speak typed replies"
-                                                                    Description="Read typed chat replies aloud. Off by default."
-                                                                    Error="{Binding SpeakTypedRepliesError}">
-                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
-                                                      IsChecked="{Binding SpeakTypedReplies, Mode=TwoWay}"
-                                                      AutomationProperties.Name="Speak typed replies"
-                                                      ToolTip="Read typed chat replies aloud" />
-                                        </settings:SettingRowControl>
-
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
-
-                                        <settings:SettingRowControl x:Name="MuteVoiceRepliesRow"
-                                                                    Title="Mute voice replies"
-                                                                    Description="Silence spoken replies while keeping live chat active."
-                                                                    Error="{Binding MuteVoiceRepliesError}">
-                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
-                                                      IsChecked="{Binding MuteVoiceReplies, Mode=TwoWay}"
-                                                      AutomationProperties.Name="Mute voice replies"
-                                                      ToolTip="Mute spoken voice replies" />
-                                        </settings:SettingRowControl>
-
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
-
-                                        <Grid x:Name="ChimesRow">
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel x:Name="ChimesHeader" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
-                                                <TextBlock Text="Chimes" Style="{StaticResource SettingsRowTitleStyle}" />
-                                                <TextBlock Text="Short sounds for start, send, save, and errors. Kept low so it never covers game audio." Style="{StaticResource SettingsRowDescriptionStyle}" />
-                                            </StackPanel>
-                                            <StackPanel x:Name="ChimesControls" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
-                                                          IsChecked="{Binding ChimesEnabled, Mode=TwoWay}"
-                                                          VerticalAlignment="Center"
-                                                          AutomationProperties.Name="Chimes enabled"
-                                                          ToolTip="Play short status chimes" />
-                                                <Slider Style="{StaticResource DarkSliderStyle}"
-                                                        Width="100"
-                                                        Minimum="0"
-                                                        Maximum="100"
-                                                        TickFrequency="1"
-                                                        SmallChange="1"
-                                                        LargeChange="10"
-                                                        IsSnapToTickEnabled="True"
-                                                        Value="{Binding ChimesVolumePercent, Mode=TwoWay}"
-                                                        VerticalAlignment="Center"
-                                                        Margin="8,0,0,0"
-                                                        AutomationProperties.Name="Chimes volume" />
-                                                <TextBlock Text="{Binding ChimesVolumeLabel}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsSm}"
-                                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                                           Width="38"
-                                                           TextAlignment="Right"
-                                                           VerticalAlignment="Center"
-                                                           Margin="4,0,0,0" />
-                                                <Button x:Name="PlayChimeButton"
-                                                        Style="{StaticResource PillButtonStyle}"
-                                                        Content="Test chime"
-                                                        Command="{Binding PlayTestChimeCommand}"
-                                                        VerticalAlignment="Center"
-                                                        Margin="8,0,0,0"
-                                                        AutomationProperties.Name="Play test chime"
-                                                        ToolTip="Play the confirmation chime on the selected output device" />
-                                            </StackPanel>
-                                        </Grid>
-                                        <TextBlock x:Name="AudioTestErrorText"
-                                                   Text="{Binding AudioTestError}"
-                                                   FontFamily="{StaticResource FontUi}"
-                                                   FontSize="{StaticResource FsSm}"
-                                                   Foreground="{StaticResource StateErrorBrush}"
-                                                   TextWrapping="Wrap"
-                                                   LineHeight="19.5"
-                                                   LineStackingStrategy="BlockLineHeight"
-                                                   Margin="0,0,0,10"
-                                                   Visibility="{Binding HasAudioTestError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-
-                            <!-- Voice & Audio Advanced (Compute devices + Tap-mode VAD) -->
-                            <Expander x:Name="AdvancedExpander"
-                                      Style="{StaticResource DarkExpanderStyle}"
-                                      IsExpanded="False"
-                                      AutomationProperties.Name="Advanced"
-                                      Margin="0,0,0,4">
-                                <Expander.Header>
-                                    <TextBlock Text="Advanced"
-                                               FontFamily="{StaticResource FontUi}"
-                                               FontSize="{StaticResource FsSm}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                               VerticalAlignment="Center" />
-                                </Expander.Header>
-                                <Border Style="{StaticResource GroupedCardBorderStyle}" Margin="0,8,0,0">
-                                    <StackPanel>
-                                        <!-- Speech Compute Devices (Item 58) -->
                                         <settings:SettingRowControl x:Name="SttDeviceRow"
                                                                     Title="Speech-to-text device"
                                                                     Description="Compute device for Whisper transcription. Requires restart."
@@ -2122,49 +1516,20 @@
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />
 
-                                        <settings:SettingRowControl x:Name="TtsDeviceRow"
-                                                                    Title="Text-to-speech device"
-                                                                    Description="{Binding TtsDeviceDescription}"
-                                                                    Error="{Binding TtsDeviceError}">
-                                            <StackPanel Width="200">
-                                                <ComboBox Style="{StaticResource DarkComboBoxStyle}"
-                                                          Width="200"
-                                                          IsEnabled="{Binding IsTtsDeviceEnabled}"
-                                                          ItemsSource="{Binding ComputeDeviceOptions}"
-                                                          SelectedValuePath="Value"
-                                                          DisplayMemberPath="Label"
-                                                          SelectedValue="{Binding TtsDevice, Mode=TwoWay}"
-                                                          AutomationProperties.Name="Text-to-speech device"
-                                                          ToolTip="Choose GPU (CUDA) or CPU for voice replies" />
-                                                <TextBlock Text="{Binding TtsActiveDeviceCaption}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Margin="0,4,0,0"
-                                                           Visibility="{Binding TtsActiveDeviceCaption, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
-                                            </StackPanel>
+                                        <settings:SettingRowControl x:Name="RecordingModeRow"
+                                                                    Title="Recording mode"
+                                                                    Description="Hold a key to talk, or tap once and pause to send"
+                                                                    Error="{Binding RecordingModeError}">
+                                            <ComboBox Style="{StaticResource DarkComboBoxStyle}"
+                                                      Width="200"
+                                                      ItemsSource="{Binding RecordingModeOptions}"
+                                                      SelectedValuePath="Value"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValue="{Binding RecordingMode, Mode=TwoWay}"
+                                                      AutomationProperties.Name="Recording mode" />
                                         </settings:SettingRowControl>
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />
-
-                                        <settings:SettingRowControl x:Name="SupertonicStepsRow"
-                                                                    Title="Supertonic quality"
-                                                                    Description="Denoising steps. More steps improve clarity at slightly higher CPU latency."
-                                                                    Error="{Binding SupertonicStepsError}"
-                                                                    Visibility="{Binding IsSupertonicSelected, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <ComboBox Style="{StaticResource DarkComboBoxStyle}"
-                                                      Width="200"
-                                                      ItemsSource="{Binding SupertonicStepOptions}"
-                                                      SelectedValuePath="Value"
-                                                      DisplayMemberPath="Label"
-                                                      SelectedValue="{Binding SupertonicStepsOptionValue, Mode=TwoWay}"
-                                                      AutomationProperties.Name="Supertonic quality"
-                                                      ToolTip="Choose denoising steps for Supertonic 3" />
-                                        </settings:SettingRowControl>
-
-                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
-                                                Visibility="{Binding IsSupertonicSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                                         <TextBlock Text="Switch Recording mode to Tap to talk to tune VAD"
                                                    FontFamily="{StaticResource FontUi}"
@@ -2378,7 +1743,801 @@
                                         </settings:SettingRowControl>
                                     </StackPanel>
                                 </Border>
-                            </Expander>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,0,16">
+                                <Grid Margin="4,0,4,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="Voice engine"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsSm}"
+                                               FontWeight="Medium"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="Switches live without restart"
+                                               FontFamily="{StaticResource FontUi}"
+                                               FontSize="{StaticResource FsXs}"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                                <Border x:Name="VoiceEngineCard"
+                                        Background="{StaticResource BgCardBrush}"
+                                        BorderBrush="{StaticResource DividerBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource RLg}"
+                                        Padding="0"
+                                        SnapsToDevicePixels="True"
+                                        AutomationProperties.Name="Voice engine">
+                                    <Border x:Name="VoiceEngineCardClipHost"
+                                            Background="Transparent"
+                                            CornerRadius="{StaticResource RLg}"
+                                            ClipToBounds="True"
+                                            SizeChanged="OnVoiceEngineCardClipHostSizeChanged">
+                                        <StackPanel>
+                                            <!-- Table header (wide layout) -->
+                                            <Grid x:Name="VoiceEngineTableHeader" Margin="14,10,14,10">
+                                                <Grid.Style>
+                                                    <Style TargetType="{x:Type Grid}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Grid.Style>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="188" />
+                                                    <ColumnDefinition Width="96" />
+                                                    <ColumnDefinition Width="128" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="Model"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="Usage"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           Margin="12,0,0,0" />
+                                                <TextBlock Grid.Column="2"
+                                                           Text="Size"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           HorizontalAlignment="Right"
+                                                           Margin="8,0,0,0" />
+                                            </Grid>
+
+                                            <Border x:Name="VoiceEngineHeaderDivider">
+                                                <Border.Style>
+                                                    <Style TargetType="{x:Type Border}" BasedOn="{StaticResource SettingsRowDividerStyle}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                            </Border>
+
+                                            <!-- Reusable engine rows bound to TtsEngineCatalog via TtsEngineRows -->
+                                            <ItemsControl x:Name="VoiceEngineRowsItemsControl"
+                                                          ItemsSource="{Binding TtsEngineRows}"
+                                                          Focusable="False"
+                                                          AutomationProperties.Name="Voice engine options">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:TtsEngineRowViewModel}">
+                                                        <StackPanel>
+                                                            <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                                                    Visibility="{Binding ShowTopDivider, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                            <Grid x:Name="EngineRowHost" SnapsToDevicePixels="True">
+                                                                <Border x:Name="EngineRowBorder" Padding="14,12" SnapsToDevicePixels="True">
+                                                                    <Border.Style>
+                                                                        <Style TargetType="{x:Type Border}">
+                                                                            <Setter Property="Background" Value="Transparent" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                                    <Setter Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Border.Style>
+                                                                    <StackPanel>
+                                                                        <Grid>
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="{Binding UsageColumnWidth}" />
+                                                                                <ColumnDefinition Width="{Binding SizeColumnWidth}" />
+                                                                                <ColumnDefinition Width="{Binding ActionColumnWidth}" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding DisplayName}"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsBase}"
+                                                                                           FontWeight="SemiBold"
+                                                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                                                           TextWrapping="Wrap" />
+                                                                                <TextBlock Text="{Binding ShortTagline}"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsSm}"
+                                                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                                                           TextWrapping="Wrap"
+                                                                                           Margin="0,2,0,0" />
+                                                                                <TextBlock x:Name="EngineCompactMeta"
+                                                                                           Text="{Binding CompactMetaText}"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsXs}"
+                                                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                                                           TextWrapping="Wrap"
+                                                                                           Margin="0,6,0,0"
+                                                                                           Visibility="{Binding IsCompactLayout, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                            </StackPanel>
+                                                                            <StackPanel x:Name="EngineUsageCell"
+                                                                                        Grid.Column="1"
+                                                                                        VerticalAlignment="Center"
+                                                                                        Margin="12,0,0,0"
+                                                                                        Visibility="{Binding IsCompactLayout, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                                                                <TextBlock Text="{Binding UsagePrimaryText}"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsSm}"
+                                                                                           FontWeight="Medium"
+                                                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                                                           TextWrapping="Wrap" />
+                                                                                <TextBlock Text="{Binding UsageSecondaryText}"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsXs}"
+                                                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                                                           TextWrapping="Wrap"
+                                                                                           Margin="0,2,0,0" />
+                                                                            </StackPanel>
+                                                                            <StackPanel x:Name="EngineSizeCell"
+                                                                                        Grid.Column="2"
+                                                                                        VerticalAlignment="Center"
+                                                                                        HorizontalAlignment="Right"
+                                                                                        Margin="8,0,0,0"
+                                                                                        Visibility="{Binding IsCompactLayout, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                                                                <TextBlock Text="{Binding SizePrimaryText}"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsSm}"
+                                                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                                                           HorizontalAlignment="Right" />
+                                                                                <TextBlock Text="{Binding SizeSecondaryText}"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsXs}"
+                                                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                                                           HorizontalAlignment="Right"
+                                                                                           Margin="0,2,0,0"
+                                                                                           Visibility="{Binding HasSizeSecondaryText, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                            </StackPanel>
+                                                                            <Grid Grid.Column="3"
+                                                                                  HorizontalAlignment="Right"
+                                                                                  VerticalAlignment="Center"
+                                                                                  Margin="12,0,0,0">
+                                                                                <StackPanel x:Name="EngineInUseBadge"
+                                                                                            Orientation="Horizontal"
+                                                                                            VerticalAlignment="Center"
+                                                                                            Visibility="{Binding ShowInUseBadge, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                            AutomationProperties.Name="{Binding InUseAutomationName}">
+                                                                                    <common:IconView Icon="IconCheck"
+                                                                                                     Size="14"
+                                                                                                     Foreground="{StaticResource StateReadyBrush}"
+                                                                                                     VerticalAlignment="Center"
+                                                                                                     Margin="0,0,6,0" />
+                                                                                    <TextBlock Text="In use"
+                                                                                               FontFamily="{StaticResource FontUi}"
+                                                                                               FontSize="{StaticResource FsSm}"
+                                                                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                                                                               VerticalAlignment="Center" />
+                                                                                </StackPanel>
+                                                                                <Button x:Name="EngineUseButton"
+                                                                                        Style="{StaticResource ModelTableActionButtonStyle}"
+                                                                                        Content="Use"
+                                                                                        Command="{Binding UseCommand}"
+                                                                                        Visibility="{Binding ShowUseButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                        AutomationProperties.Name="{Binding UseAutomationName}"
+                                                                                        ToolTip="{Binding UseToolTip}" />
+                                                                                <Button x:Name="EngineDownloadButton"
+                                                                                        Style="{StaticResource ModelTableActionButtonStyle}"
+                                                                                        Content="Download"
+                                                                                        Command="{Binding DownloadCommand}"
+                                                                                        Visibility="{Binding ShowDownloadButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                        AutomationProperties.Name="{Binding DownloadAutomationName}"
+                                                                                        ToolTip="{Binding DownloadToolTip}" />
+                                                                                <Button x:Name="EngineCancelDownloadButton"
+                                                                                        Style="{StaticResource QuietButtonStyle}"
+                                                                                        Padding="{StaticResource PadButtonSm}"
+                                                                                        MinHeight="30"
+                                                                                        MinWidth="88"
+                                                                                        FontSize="{StaticResource FsSm}"
+                                                                                        Content="Cancel"
+                                                                                        Command="{Binding CancelDownloadCommand}"
+                                                                                        Visibility="{Binding ShowCancelButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                        AutomationProperties.Name="{Binding CancelAutomationName}"
+                                                                                        ToolTip="{Binding CancelToolTip}" />
+                                                                                <Button x:Name="EngineRetryDownloadButton"
+                                                                                        Style="{StaticResource ModelTableActionButtonStyle}"
+                                                                                        Content="Retry"
+                                                                                        Command="{Binding DownloadCommand}"
+                                                                                        Visibility="{Binding ShowRetryButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                        AutomationProperties.Name="{Binding RetryAutomationName}"
+                                                                                        ToolTip="{Binding RetryToolTip}" />
+                                                                                <Button x:Name="EngineSetupStepsToggleButton"
+                                                                                        Style="{StaticResource QuietButtonStyle}"
+                                                                                        Content="{Binding SetupStepsToggleLabel}"
+                                                                                        FontSize="{StaticResource FsSm}"
+                                                                                        Padding="8,4"
+                                                                                        MinHeight="30"
+                                                                                        Command="{Binding ToggleSetupStepsCommand}"
+                                                                                        Visibility="{Binding ShowSidecarMissingButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                        AutomationProperties.Name="{Binding SetupStepsToggleAutomationName}"
+                                                                                        ToolTip="{Binding SetupStepsToggleToolTip}" />
+                                                                            </Grid>
+                                                                        </Grid>
+
+                                                                        <!-- Inline downloadable engine status sub-rows (4 states) -->
+                                                                        <TextBlock x:Name="EngineNotDownloadedText"
+                                                                                   Text="{Binding StatusText}"
+                                                                                   FontFamily="{StaticResource FontUi}"
+                                                                                   FontSize="{StaticResource FsXs}"
+                                                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                                                   TextWrapping="Wrap"
+                                                                                   Margin="0,8,0,0"
+                                                                                   Visibility="{Binding ShowNotDownloadedCaption, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                   AutomationProperties.Name="{Binding StatusAutomationName}" />
+
+                                                                        <StackPanel x:Name="EngineDownloadingPanel"
+                                                                                    Margin="0,10,0,0"
+                                                                                    Visibility="{Binding ShowDownloadingPanel, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                            <TextBlock x:Name="EngineDownloadingText"
+                                                                                       Text="{Binding StatusText}"
+                                                                                       FontFamily="{StaticResource FontUi}"
+                                                                                       FontSize="{StaticResource FsXs}"
+                                                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                                                       TextWrapping="Wrap"
+                                                                                       Margin="0,0,0,6"
+                                                                                       AutomationProperties.Name="{Binding ProgressAutomationName}" />
+                                                                            <ProgressBar x:Name="EngineDownloadProgressBar"
+                                                                                         Minimum="0"
+                                                                                         Maximum="1"
+                                                                                         Value="{Binding DownloadProgressFraction, Mode=OneWay}"
+                                                                                         Height="3"
+                                                                                         Focusable="False"
+                                                                                         IsHitTestVisible="False">
+                                                                                <ProgressBar.Template>
+                                                                                    <ControlTemplate TargetType="{x:Type ProgressBar}">
+                                                                                        <Grid>
+                                                                                            <Border x:Name="PART_Track"
+                                                                                                    Background="{StaticResource FillTrackBrush}"
+                                                                                                    CornerRadius="2"
+                                                                                                    SnapsToDevicePixels="True" />
+                                                                                            <Border x:Name="PART_Indicator"
+                                                                                                    Background="{StaticResource AccentBrush}"
+                                                                                                    CornerRadius="2"
+                                                                                                    HorizontalAlignment="Left"
+                                                                                                    SnapsToDevicePixels="True" />
+                                                                                        </Grid>
+                                                                                    </ControlTemplate>
+                                                                                </ProgressBar.Template>
+                                                                            </ProgressBar>
+                                                                        </StackPanel>
+
+                                                                        <StackPanel x:Name="EngineReadyPanel"
+                                                                                    Orientation="Horizontal"
+                                                                                    VerticalAlignment="Center"
+                                                                                    Margin="0,8,0,0"
+                                                                                    Visibility="{Binding ShowReadyCaption, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                            <common:StateDot State="Ready"
+                                                                                             Size="8"
+                                                                                             VerticalAlignment="Center"
+                                                                                             Margin="0,0,8,0" />
+                                                                            <TextBlock x:Name="EngineReadyText"
+                                                                                       Text="{Binding StatusText}"
+                                                                                       FontFamily="{StaticResource FontUi}"
+                                                                                       FontSize="{StaticResource FsXs}"
+                                                                                       Foreground="{StaticResource StateReadyBrush}"
+                                                                                       TextWrapping="Wrap"
+                                                                                       VerticalAlignment="Center"
+                                                                                       AutomationProperties.Name="{Binding ReadyAutomationName}" />
+                                                                        </StackPanel>
+
+                                                                        <TextBlock x:Name="EngineSidecarMissingText"
+                                                                                   Text="{Binding StatusText}"
+                                                                                   FontFamily="{StaticResource FontUi}"
+                                                                                   FontSize="{StaticResource FsXs}"
+                                                                                   Foreground="{StaticResource StateThinkingBrush}"
+                                                                                   TextWrapping="Wrap"
+                                                                                   Margin="0,8,0,0"
+                                                                                   Visibility="{Binding ShowSidecarMissingCaption, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                   AutomationProperties.Name="{Binding SidecarMissingAutomationName}" />
+
+                                                                        <!-- On-demand Studio Natural setup steps (collapsed until requested) -->
+                                                                        <Border x:Name="EngineSetupStepsPanel"
+                                                                                Background="{StaticResource BgInsetBrush}"
+                                                                                BorderBrush="{StaticResource DividerBrush}"
+                                                                                BorderThickness="1"
+                                                                                CornerRadius="{StaticResource RSm}"
+                                                                                Padding="12,10"
+                                                                                Margin="0,10,0,0"
+                                                                                SnapsToDevicePixels="True"
+                                                                                Visibility="{Binding ShowSetupStepsPanel, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                AutomationProperties.Name="{Binding SetupStepsAutomationName}">
+                                                                            <StackPanel>
+                                                                                <TextBlock Text="Run this one-time setup to build the local Studio Natural engine:"
+                                                                                           FontFamily="{StaticResource FontUi}"
+                                                                                           FontSize="{StaticResource FsXs}"
+                                                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                                                           TextWrapping="Wrap"
+                                                                                           Margin="0,0,0,8" />
+                                                                                <Grid>
+                                                                                    <Grid.ColumnDefinitions>
+                                                                                        <ColumnDefinition Width="*" />
+                                                                                        <ColumnDefinition Width="Auto" />
+                                                                                    </Grid.ColumnDefinitions>
+                                                                                    <TextBlock x:Name="EngineSetupCommandTextBlock"
+                                                                                               Grid.Column="0"
+                                                                                               Text="{Binding SetupCommandText}"
+                                                                                               FontFamily="{StaticResource FontMono}"
+                                                                                               FontSize="{StaticResource FsXs}"
+                                                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                                                               TextWrapping="Wrap"
+                                                                                               VerticalAlignment="Center"
+                                                                                               Margin="0,0,8,0" />
+                                                                                    <Button x:Name="EngineCopySetupCommandButton"
+                                                                                            Grid.Column="1"
+                                                                                            Style="{StaticResource ModelTableActionButtonStyle}"
+                                                                                            Content="{Binding DataContext.ZonosCopyBuildCommandLabel, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                                                            Command="{Binding DataContext.CopyZonosBuildCommandCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                                                            VerticalAlignment="Center"
+                                                                                            AutomationProperties.Name="Copy Studio Natural setup command"
+                                                                                            ToolTip="Copy the setup command to your clipboard" />
+                                                                                </Grid>
+                                                                            </StackPanel>
+                                                                        </Border>
+
+                                                                        <TextBlock x:Name="EngineErrorText"
+                                                                                   Text="{Binding StatusText}"
+                                                                                   FontFamily="{StaticResource FontUi}"
+                                                                                   FontSize="{StaticResource FsXs}"
+                                                                                   Foreground="{StaticResource StateErrorBrush}"
+                                                                                   TextWrapping="Wrap"
+                                                                                   Margin="0,8,0,0"
+                                                                                   Visibility="{Binding ShowErrorCaption, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                                   AutomationProperties.Name="{Binding ErrorAutomationName}" />
+                                                                    </StackPanel>
+                                                                </Border>
+                                                                <!-- Active row accent indicator (no layout shift) -->
+                                                                <Border Width="3"
+                                                                        HorizontalAlignment="Left"
+                                                                        Background="{StaticResource AccentBrush}"
+                                                                        IsHitTestVisible="False"
+                                                                        Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <Border x:Name="VoiceEngineFooterDivider">
+                                                <Border.Style>
+                                                    <Style TargetType="{x:Type Border}" BasedOn="{StaticResource SettingsRowDividerStyle}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                            </Border>
+
+                                            <!-- Active engine system footprint footer (wide layout; compact rows show full summary inline) -->
+                                            <StackPanel x:Name="VoiceEngineFooterPanel" Margin="14,9,14,9">
+                                                <StackPanel.Style>
+                                                    <Style TargetType="{x:Type StackPanel}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCompactVoiceEngineTable}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </StackPanel.Style>
+                                                <TextBlock x:Name="TtsEngineSystemUsageText"
+                                                           Text="{Binding SelectedTtsEngineSystemUsageSummary}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextWrapping="Wrap"
+                                                           AutomationProperties.Name="Voice engine system usage" />
+                                            </StackPanel>
+
+                                            <TextBlock Text="{Binding TtsEngineError}"
+                                                       Style="{StaticResource SettingsRowErrorStyle}"
+                                                       Margin="14,0,14,10"
+                                                       Visibility="{Binding TtsEngineError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                        </StackPanel>
+                                    </Border>
+                                </Border>
+
+                                <!-- ZONOS3-Mini GPU & idle unload controls (only when selected or installed) -->
+                                <StackPanel x:Name="ZonosOptionsCard"
+                                            Margin="0,12,0,0"
+                                            Visibility="{Binding ShowZonosOptionsCard, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <TextBlock Text="ZONOS3-Mini performance" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                                    <Border Style="{StaticResource GroupedCardBorderStyle}">
+                                        <StackPanel>
+                                            <settings:SettingRowControl x:Name="ZonosUseGpuRow"
+                                                                        Title="Use NVIDIA GPU (CUDA) for faster speech"
+                                                                        Description="Uses ~1.2 GB VRAM while speaking, auto-unloads when idle, and falls back to CPU if CUDA is unavailable.">
+                                                <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                          IsChecked="{Binding ZonosUseGpu, Mode=TwoWay}"
+                                                          AutomationProperties.Name="Use NVIDIA GPU CUDA for ZONOS3-Mini"
+                                                          ToolTip="Keep unchecked to run ZONOS3-Mini on CPU with 0 MB VRAM" />
+                                            </settings:SettingRowControl>
+
+                                            <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                            <settings:SettingRowControl x:Name="ZonosIdleUnloadRow"
+                                                                        Title="Idle auto-unload"
+                                                                        Description="Frees RAM and VRAM after ZONOS3-Mini sits idle."
+                                                                        Error="{Binding ZonosIdleUnloadError}">
+                                                <ComboBox Style="{StaticResource DarkComboBoxStyle}"
+                                                          Width="160"
+                                                          ItemsSource="{Binding ZonosIdleUnloadOptions}"
+                                                          SelectedValuePath="Value"
+                                                          DisplayMemberPath="Label"
+                                                          SelectedValue="{Binding ZonosIdleUnloadOptionValue, Mode=TwoWay}"
+                                                          AutomationProperties.Name="ZONOS3-Mini idle auto-unload"
+                                                          ToolTip="Stop the ZONOS3-Mini sidecar after this period of inactivity" />
+                                            </settings:SettingRowControl>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <StackPanel>
+                                <TextBlock Text="Voice replies &amp; chimes" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                                <Border Style="{StaticResource GroupedCardBorderStyle}">
+                                    <StackPanel>
+                                        <Grid x:Name="TtsVoiceRow">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel x:Name="TtsVoiceHeader" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
+                                                <TextBlock Text="TTS voice" Style="{StaticResource SettingsRowTitleStyle}" />
+                                                <TextBlock Text="{Binding TtsVoiceDescription}" Style="{StaticResource SettingsRowDescriptionStyle}" />
+                                                <TextBlock Text="{Binding TtsVoiceError}"
+                                                           Style="{StaticResource SettingsRowErrorStyle}"
+                                                           Visibility="{Binding TtsVoiceError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                            </StackPanel>
+                                            <StackPanel x:Name="TtsVoiceControls" Grid.Row="0" Grid.Column="1" Width="364" VerticalAlignment="Center">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid Grid.Column="0" Margin="0,0,8,0">
+                                                        <Grid Visibility="{Binding IsKokoroTtsSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                            <ComboBox x:Name="KokoroVoiceCombo"
+                                                                      Style="{StaticResource DarkComboBoxStyle}"
+                                                                      IsEditable="True"
+                                                                      IsTextSearchEnabled="False"
+                                                                      TextSearch.TextPath="Id"
+                                                                      ItemsSource="{Binding VoiceOptions}"
+                                                                      Text="{Binding TtsVoice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                      AutomationProperties.Name="TTS voice"
+                                                                      ToolTip="Pick an installed Kokoro voice or type a custom ID"
+                                                                      Template="{StaticResource EditableVoiceComboBoxTemplate}">
+                                                                <ComboBox.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <TextBlock Text="{Binding Label}"
+                                                                                   FontFamily="{StaticResource FontUi}"
+                                                                                   FontSize="{StaticResource FsBase}"
+                                                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                    </DataTemplate>
+                                                                </ComboBox.ItemTemplate>
+                                                            </ComboBox>
+                                                            <TextBlock Text="af_heart"
+                                                                       IsHitTestVisible="False"
+                                                                       FontFamily="{StaticResource FontUi}"
+                                                                       FontSize="{StaticResource FsBase}"
+                                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="13,0,8,0"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Visibility="{Binding TtsVoice, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                                                        </Grid>
+                                                        <ComboBox x:Name="CuratedVoiceCombo"
+                                                                  Style="{StaticResource DarkComboBoxStyle}"
+                                                                  ItemsSource="{Binding VoiceOptions}"
+                                                                  SelectedValuePath="Id"
+                                                                  SelectedValue="{Binding ActiveCuratedVoiceId, Mode=TwoWay}"
+                                                                  Visibility="{Binding IsCuratedVoiceEngineSelected, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                  AutomationProperties.Name="{Binding CuratedVoiceAutomationName}"
+                                                                  ToolTip="{Binding CuratedVoiceToolTip}">
+                                                            <ComboBox.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <TextBlock Text="{Binding Label}"
+                                                                               FontFamily="{StaticResource FontUi}"
+                                                                               FontSize="{StaticResource FsBase}"
+                                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                </DataTemplate>
+                                                            </ComboBox.ItemTemplate>
+                                                        </ComboBox>
+                                                    </Grid>
+                                                    <Button x:Name="TestVoiceButton"
+                                                            Grid.Column="1"
+                                                            Style="{StaticResource PillButtonStyle}"
+                                                            Content="{Binding VoiceTestButtonLabel}"
+                                                            Command="{Binding ToggleVoiceTestCommand}"
+                                                            VerticalAlignment="Center"
+                                                            AutomationProperties.Name="Test voice"
+                                                            ToolTip="Play a short sample with the selected voice" />
+                                                </Grid>
+                                                <TextBlock Text="{Binding VoicePreviewStatus}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding HasVoicePreviewStatus, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                <TextBlock Text="{Binding VoicePreviewHint}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding VoicePreviewHint, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                                <TextBlock Text="{Binding VoicePreviewError}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource StateErrorBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding HasVoicePreviewError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <settings:SettingRowControl x:Name="TtsSpeedRow"
+                                                                    Title="TTS speed"
+                                                                    Description="{Binding TtsSpeedDescription}"
+                                                                    Error="{Binding TtsSpeedError}">
+                                            <StackPanel Width="200">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Slider Style="{StaticResource DarkSliderStyle}"
+                                                            Width="140"
+                                                            IsEnabled="{Binding IsTtsSpeedEnabled}"
+                                                            Minimum="{Binding TtsSpeedSliderMinimum}"
+                                                            Maximum="{Binding TtsSpeedSliderMaximum}"
+                                                            TickFrequency="0.05"
+                                                            SmallChange="0.05"
+                                                            LargeChange="0.1"
+                                                            IsSnapToTickEnabled="True"
+                                                            Value="{Binding TtsSpeedValue, Mode=TwoWay}"
+                                                            AutomationProperties.Name="TTS speed" />
+                                                    <TextBlock Text="{Binding TtsSpeedLabel}"
+                                                               FontFamily="{StaticResource FontUi}"
+                                                               FontSize="{StaticResource FsSm}"
+                                                               Width="48"
+                                                               TextAlignment="Right"
+                                                               VerticalAlignment="Center"
+                                                               Margin="8,0,0,0">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="{x:Type TextBlock}">
+                                                                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsTtsSpeedEnabled}" Value="False">
+                                                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                                                        <Setter Property="Opacity" Value="0.45" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding TtsSpeedOutOfRangeHint}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding TtsSpeedOutOfRangeHint, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                            </StackPanel>
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <Grid x:Name="TtsVolumeRow">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel x:Name="TtsVolumeHeader" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
+                                                <TextBlock x:Name="TtsVolumeTitleText" Text="Voice volume" Style="{StaticResource SettingsRowTitleStyle}" />
+                                                <TextBlock x:Name="TtsVolumeDescriptionText"
+                                                           Text="Adjust AI speech loudness. Boost above 100% uses soft limiting to avoid clipping."
+                                                           Style="{StaticResource SettingsRowDescriptionStyle}" />
+                                            </StackPanel>
+                                            <StackPanel x:Name="TtsVolumeControls" Grid.Row="0" Grid.Column="1" Width="240" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Slider x:Name="TtsVolumeSlider"
+                                                        Style="{StaticResource DarkSliderStyle}"
+                                                        Width="140"
+                                                        Minimum="0"
+                                                        Maximum="200"
+                                                        TickFrequency="5"
+                                                        SmallChange="5"
+                                                        LargeChange="10"
+                                                        IsSnapToTickEnabled="True"
+                                                        Value="{Binding TtsVolumePercent, Mode=TwoWay}"
+                                                        AutomationProperties.Name="Voice volume" />
+                                                <TextBlock x:Name="TtsVolumeValueText"
+                                                           Text="{Binding TtsVolumeLabel}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           Width="92"
+                                                           TextAlignment="Right"
+                                                           VerticalAlignment="Center"
+                                                           Margin="8,0,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding IsKokoroTtsSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                        <settings:SettingRowControl x:Name="TtsDeviceRow"
+                                                                    Title="Text-to-speech device"
+                                                                    Description="{Binding TtsDeviceDescription}"
+                                                                    Error="{Binding TtsDeviceError}"
+                                                                    Visibility="{Binding IsKokoroTtsSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <StackPanel Width="200">
+                                                <ComboBox Style="{StaticResource DarkComboBoxStyle}"
+                                                          Width="200"
+                                                          IsEnabled="{Binding IsTtsDeviceEnabled}"
+                                                          ItemsSource="{Binding ComputeDeviceOptions}"
+                                                          SelectedValuePath="Value"
+                                                          DisplayMemberPath="Label"
+                                                          SelectedValue="{Binding TtsDevice, Mode=TwoWay}"
+                                                          AutomationProperties.Name="Text-to-speech device"
+                                                          ToolTip="Choose GPU (CUDA) or CPU for voice replies" />
+                                                <TextBlock Text="{Binding TtsActiveDeviceCaption}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsXs}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding TtsActiveDeviceCaption, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                            </StackPanel>
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}"
+                                                Visibility="{Binding IsSupertonicSelected, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                        <settings:SettingRowControl x:Name="SupertonicStepsRow"
+                                                                    Title="Supertonic quality"
+                                                                    Description="Denoising steps. More steps improve clarity at slightly higher CPU latency."
+                                                                    Error="{Binding SupertonicStepsError}"
+                                                                    Visibility="{Binding IsSupertonicSelected, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <ComboBox Style="{StaticResource DarkComboBoxStyle}"
+                                                      Width="200"
+                                                      ItemsSource="{Binding SupertonicStepOptions}"
+                                                      SelectedValuePath="Value"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValue="{Binding SupertonicStepsOptionValue, Mode=TwoWay}"
+                                                      AutomationProperties.Name="Supertonic quality"
+                                                      ToolTip="Choose denoising steps for Supertonic 3" />
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <settings:SettingRowControl Title="Speak typed replies"
+                                                                    Description="Read typed chat replies aloud. Off by default."
+                                                                    Error="{Binding SpeakTypedRepliesError}">
+                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                      IsChecked="{Binding SpeakTypedReplies, Mode=TwoWay}"
+                                                      AutomationProperties.Name="Speak typed replies"
+                                                      ToolTip="Read typed chat replies aloud" />
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <settings:SettingRowControl x:Name="MuteVoiceRepliesRow"
+                                                                    Title="Mute voice replies"
+                                                                    Description="Silence spoken replies while keeping live chat active."
+                                                                    Error="{Binding MuteVoiceRepliesError}">
+                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                      IsChecked="{Binding MuteVoiceReplies, Mode=TwoWay}"
+                                                      AutomationProperties.Name="Mute voice replies"
+                                                      ToolTip="Mute spoken voice replies" />
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <Grid x:Name="ChimesRow">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel x:Name="ChimesHeader" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
+                                                <TextBlock Text="Chimes" Style="{StaticResource SettingsRowTitleStyle}" />
+                                                <TextBlock Text="Short sounds for start, send, save, and errors. Kept low so it never covers game audio." Style="{StaticResource SettingsRowDescriptionStyle}" />
+                                            </StackPanel>
+                                            <StackPanel x:Name="ChimesControls" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                          IsChecked="{Binding ChimesEnabled, Mode=TwoWay}"
+                                                          VerticalAlignment="Center"
+                                                          AutomationProperties.Name="Chimes enabled"
+                                                          ToolTip="Play short status chimes" />
+                                                <Slider Style="{StaticResource DarkSliderStyle}"
+                                                        Width="100"
+                                                        Minimum="0"
+                                                        Maximum="100"
+                                                        TickFrequency="1"
+                                                        SmallChange="1"
+                                                        LargeChange="10"
+                                                        IsSnapToTickEnabled="True"
+                                                        Value="{Binding ChimesVolumePercent, Mode=TwoWay}"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,0,0"
+                                                        AutomationProperties.Name="Chimes volume" />
+                                                <TextBlock Text="{Binding ChimesVolumeLabel}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           Width="38"
+                                                           TextAlignment="Right"
+                                                           VerticalAlignment="Center"
+                                                           Margin="4,0,0,0" />
+                                                <Button x:Name="PlayChimeButton"
+                                                        Style="{StaticResource PillButtonStyle}"
+                                                        Content="Test chime"
+                                                        Command="{Binding PlayTestChimeCommand}"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,0,0"
+                                                        AutomationProperties.Name="Play test chime"
+                                                        ToolTip="Play the confirmation chime on the selected output device" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock x:Name="AudioTestErrorText"
+                                                   Text="{Binding AudioTestError}"
+                                                   FontFamily="{StaticResource FontUi}"
+                                                   FontSize="{StaticResource FsSm}"
+                                                   Foreground="{StaticResource StateErrorBrush}"
+                                                   TextWrapping="Wrap"
+                                                   LineHeight="19.5"
+                                                   LineStackingStrategy="BlockLineHeight"
+                                                   Margin="0,0,0,10"
+                                                   Visibility="{Binding HasAudioTestError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
 
                             <Grid Margin="4,16,4,0">
                                 <Grid.ColumnDefinitions>
@@ -2758,6 +2917,62 @@
                                                       VerticalAlignment="Center"
                                                       AutomationProperties.Name="Auto-stage copied items"
                                                       ToolTip="Automatically stage valid copied PoE2 items" />
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <settings:SettingRowControl x:Name="RequirePoe2ItemOnF10Row"
+                                                                    Title="Require copied PoE2 item when holding F10"
+                                                                    Description="Skips non-item clipboard text and shows a quick warning instead of sending it to the AI.">
+                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                      IsChecked="{Binding RequirePoe2ItemOnF10, Mode=TwoWay}"
+                                                      IsEnabled="{Binding CanEditRequirePoe2ItemOnF10}"
+                                                      VerticalAlignment="Center"
+                                                      AutomationProperties.Name="Require copied PoE2 item when holding F10"
+                                                      ToolTip="Skip non-item clipboard text when holding F10" />
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <settings:SettingRowControl x:Name="TradeLeagueRow"
+                                                                    Title="Trade2 league"
+                                                                    Description="Default league for voice-to-Trade2 search links. Pick a preset or enter a custom league name."
+                                                                    Error="{Binding TradeLeagueError}">
+                                            <ComboBox Style="{StaticResource DarkComboBoxStyle}"
+                                                      Template="{StaticResource EditableVoiceComboBoxTemplate}"
+                                                      IsEditable="True"
+                                                      StaysOpenOnEdit="True"
+                                                      Width="220"
+                                                      ItemsSource="{Binding TradeLeaguePresets}"
+                                                      Text="{Binding TradeLeague, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      AutomationProperties.Name="Trade2 league"
+                                                      ToolTip="Default league for PoE2 Trade2 search links" />
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <settings:SettingRowControl x:Name="WikiLookupRow"
+                                                                    Title="Auto-lookup PoE2 wiki facts (poe2wiki.net)"
+                                                                    Description="Checks poe2wiki.net for unique items, skill gems, and bosses with a 24-hour local cache.">
+                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                      IsChecked="{Binding WikiLookupEnabled, Mode=TwoWay}"
+                                                      IsEnabled="{Binding CanEditWikiLookupEnabled}"
+                                                      VerticalAlignment="Center"
+                                                      AutomationProperties.Name="Auto-lookup PoE2 wiki facts (poe2wiki.net)"
+                                                      ToolTip="Automatically look up PoE2 items, skill gems, and bosses on poe2wiki.net" />
+                                        </settings:SettingRowControl>
+
+                                        <Border Style="{StaticResource SettingsRowDividerStyle}" />
+
+                                        <settings:SettingRowControl x:Name="WikiCacheIconsRow"
+                                                                    Title="Cache wiki item &amp; gem icons locally"
+                                                                    Description="Stores small icons locally under strict size limits for Live chat cards.">
+                                            <CheckBox Style="{StaticResource DarkToggleSwitchStyle}"
+                                                      IsChecked="{Binding WikiCacheIcons, Mode=TwoWay}"
+                                                      IsEnabled="{Binding CanEditWikiCacheIcons}"
+                                                      VerticalAlignment="Center"
+                                                      AutomationProperties.Name="Cache wiki item and gem icons locally"
+                                                      ToolTip="Cache small poe2wiki.net item and gem icons locally" />
                                         </settings:SettingRowControl>
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />

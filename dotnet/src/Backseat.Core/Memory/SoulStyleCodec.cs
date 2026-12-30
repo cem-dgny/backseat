@@ -237,13 +237,17 @@ public static class SoulStyleCodec
     /// Applies structured preferences to SOUL.md, preserving all unrelated
     /// sections, custom sections, extra bullets, and the original line endings.
     /// </summary>
-    public static string Apply(string? existingMarkdown, SoulStyleState next)
+    public static string Apply(
+        string? existingMarkdown,
+        SoulStyleState next,
+        bool writeImplicitDefaultSpoiler = false)
     {
         ArgumentNullException.ThrowIfNull(next);
 
         string source = string.IsNullOrWhiteSpace(existingMarkdown)
             ? SoulStore.LoadDefaultTemplate()
             : existingMarkdown!;
+        SoulStyleState currentState = Parse(source);
         List<Line> lines = SplitLines(source);
         string newline = DetectNewline(source);
 
@@ -271,7 +275,18 @@ public static class SoulStyleCodec
                 newline);
         }
 
-        if (IsSelectableSpoilerGuard(next.SpoilerGuard))
+        bool spoilerSectionExists = FindSectionHeading(lines, SpoilersSectionTitles) >= 0;
+        bool spoilerMarkerExists = FindMarkerIndices(lines, SpoilersSectionTitles, MarkerKind.SpoilerGuard).Count > 0;
+        bool legacySpoilerBulletExists = HasExactLineInSection(
+            lines,
+            SpoilersSectionTitles,
+            LegacySpoilerGuardBullet);
+        if (IsSelectableSpoilerGuard(next.SpoilerGuard)
+            && (writeImplicitDefaultSpoiler
+                || spoilerMarkerExists
+                || legacySpoilerBulletExists
+                || !spoilerSectionExists
+                || next.SpoilerGuard != currentState.SpoilerGuard))
         {
             RemoveExactLineInSection(lines, SpoilersSectionTitles, LegacySpoilerGuardBullet);
             UpsertMarker(
@@ -308,6 +323,49 @@ public static class SoulStyleCodec
         else
         {
             SetCustomInstructionsSection(lines, customInstructions, newline);
+        }
+
+        return JoinLines(lines);
+    }
+
+    /// <summary>
+    /// Applies only global personality preferences (Tone and Reply length) to
+    /// SOUL.md. Legacy per-game spoiler, focus, and custom-instruction lines
+    /// already present are preserved verbatim and never newly added.
+    /// </summary>
+    public static string ApplyGlobal(
+        string? existingMarkdown,
+        SoulTone tone,
+        SoulReplyLength replyLength)
+    {
+        string source = string.IsNullOrWhiteSpace(existingMarkdown)
+            ? SoulStore.LoadDefaultTemplate()
+            : existingMarkdown!;
+        List<Line> lines = SplitLines(source);
+        string newline = DetectNewline(source);
+
+        if (IsSelectableTone(tone))
+        {
+            NormalizeLegacyWhoIAm(lines);
+            UpsertMarker(
+                lines,
+                VoiceSectionTitles,
+                VoiceSectionTitle,
+                MarkerKind.Tone,
+                ToneBullet(tone),
+                newline);
+        }
+
+        if (IsSelectableReplyLength(replyLength))
+        {
+            RemoveExactLineInSection(lines, VoiceSectionTitles, LegacyReplyLengthBullet);
+            UpsertMarker(
+                lines,
+                VoiceSectionTitles,
+                VoiceSectionTitle,
+                MarkerKind.ReplyLength,
+                ReplyLengthBullet(replyLength),
+                newline);
         }
 
         return JoinLines(lines);
@@ -421,6 +479,29 @@ public static class SoulStyleCodec
                 RemoveLines(lines, i, 1);
             }
         }
+    }
+
+    private static bool HasExactLineInSection(
+        List<Line> lines,
+        string[] sectionTitles,
+        string exactLine)
+    {
+        int heading = FindSectionHeading(lines, sectionTitles);
+        if (heading < 0)
+        {
+            return false;
+        }
+
+        int end = FindSectionEnd(lines, heading);
+        for (int i = heading + 1; i < end; i++)
+        {
+            if (string.Equals(lines[i].Text.Trim(), exactLine, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void UpsertMarker(

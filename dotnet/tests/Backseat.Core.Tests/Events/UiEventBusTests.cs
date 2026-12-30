@@ -278,6 +278,50 @@ public sealed class UiEventBusTests
     }
 
     [Fact]
+    public void PatchEngine_updates_only_requested_fields_and_preserves_everything_else()
+    {
+        var bus = new UiEventBus();
+        var initial = new EngineStatus
+        {
+            SttReady = true,
+            TtsReady = false,
+            LlmReady = true,
+            ClientLogReady = true,
+            SttModel = "large-v3-turbo",
+            TtsVoice = "alba",
+            TtsEngine = TtsEngineCatalog.PocketTts,
+            TtsDevice = "cpu",
+            TtsWarmupError = "warmup failed",
+            LlmModel = "sonnet",
+            LlmEffort = "high",
+            LlmProvider = "claude",
+            Device = "cuda",
+        };
+        bus.EmitEngine(initial);
+
+        bus.PatchEngine(engine => engine with { TtsReady = true });
+        Assert.Equal(
+            initial with { TtsReady = true },
+            bus.GetSnapshot().Engine);
+
+        bus.PatchEngine(engine => engine with { TtsWarmupError = "" });
+        Assert.Equal(
+            initial with { TtsReady = true, TtsWarmupError = "" },
+            bus.GetSnapshot().Engine);
+
+        bus.PatchEngine(engine => engine with { LlmModel = "gemini-4-neon-low", LlmProvider = "agy" });
+        Assert.Equal(
+            initial with
+            {
+                TtsReady = true,
+                TtsWarmupError = "",
+                LlmModel = "gemini-4-neon-low",
+                LlmProvider = "agy",
+            },
+            bus.GetSnapshot().Engine);
+    }
+
+    [Fact]
     public void Emit_profile_changed_updates_active_and_clears_turns()
     {
         var bus = new UiEventBus();

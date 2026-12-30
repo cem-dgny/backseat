@@ -3,11 +3,14 @@ using System.IO;
 using System.Windows.Input;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
+using Backseat.Core.Events;
+using Backseat.Core.Knowledge;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Packs;
 using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Poe2;
+using Backseat.Core.Poe2.Trade;
 using Backseat.Core.State;
 
 namespace Backseat.App.ViewModels;
@@ -33,6 +36,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private readonly IUiDispatcher _dispatcher;
     private readonly ToastService _toasts;
     private readonly IOrchestrator _orchestrator;
+    private readonly IUiNoticeSource? _noticeSource;
     private readonly IMemoryService? _memory;
     private readonly SoulStore? _soulStore;
     private readonly IGamePackStore? _packStore;
@@ -46,12 +50,16 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private readonly Action<string>? _onDismissPlayerProfilePrompt;
     private readonly Action? _onFirstRunHintsDismissed;
     private readonly Action<int>? _onCompanionWidthChanged;
+    private readonly Action<Uri>? _onOpenTrade2Uri;
+    private readonly Action<Uri>? _onOpenWikiUri;
+    private readonly string? _wikiIconCacheRoot;
     private readonly object _companionWidthLock = new();
     private readonly SystemClock _clock = new();
     private readonly HashSet<(bool IsSoul, int Rev)> _pendingUndos = [];
     private readonly HashSet<string> _dismissedPlayerProfilePrompts = new(StringComparer.OrdinalIgnoreCase);
 
     private CancellationTokenSource? _companionWidthDebounceCts;
+    private int _disposed;
     private bool _companionWidthDirty;
     private int _companionWidth = UiWindowState.CompanionWidthDefault;
     private double _workspaceWidth;
@@ -152,7 +160,10 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         Action? onFirstRunHintsDismissed = null,
         SoulStore? soulStore = null,
         IGamePackStore? packStore = null,
-        GamePackRuntimeCoordinator? packRuntime = null)
+        GamePackRuntimeCoordinator? packRuntime = null,
+        Action<Uri>? openExternalUri = null,
+        Action<Uri>? openWikiExternalUri = null,
+        string? wikiIconCacheRoot = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -162,6 +173,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         _toasts = toasts;
         _orchestrator = orchestrator;
+        if (orchestrator is IUiNoticeSource noticeSource)
+        {
+            _noticeSource = noticeSource;
+            _noticeSource.NoticeRaised += OnNoticeRaised;
+        }
         _memory = memory;
         _soulStore = soulStore;
         _packStore = packStore;
@@ -177,6 +193,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _onFirstRunHintsDismissed = onFirstRunHintsDismissed;
         _starterPrompts = BuildStarterPrompts(_activeProfileKey, _activeProfileDisplayName);
         _onCompanionWidthChanged = onCompanionWidthChanged;
+        _onOpenTrade2Uri = openExternalUri;
+        _onOpenWikiUri = openWikiExternalUri;
+        _wikiIconCacheRoot = string.IsNullOrWhiteSpace(wikiIconCacheRoot) ? null : wikiIconCacheRoot;
         _configService = configService;
         _companionWidth = initialCompanionWidth.HasValue
             ? UiWindowState.ClampCompanionWidth(initialCompanionWidth.Value)
@@ -209,7 +228,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             canStartInterview: () => State != UiState.Starting && SupportsMemory,
             createQuickGame: resolvedQuickAdd,
             resourceLinksStore: resourceLinksStore,
-            packStore: packStore);
+            packStore: packStore,
+            soulStore: _soulStore);
         GearDiff = new GearDiffViewModel(orchestrator, toasts, gearDiffCalculator);
 
         Staging = new StagingViewModel();
@@ -244,6 +264,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             UndoChange,
             rev => _memory is not null && !_pendingUndos.Contains((false, rev)));
         ViewHandoffCommand = new RelayCommand(OpenHandoffInCompanion);
+        SwitchProviderCommand = new RelayCommand(() =>
+        {
+            IsCompanionOpen = true;
+            Companion.OpenProviderPicker();
+        });
         ToggleCompanionCommand = new RelayCommand(() => IsCompanionOpen = !IsCompanionOpen);
         RemoveStagedItemCommand = new RelayCommand<string>(
             itemId =>
@@ -273,6 +298,16 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        if (_noticeSource is not null)
+        {
+            _noticeSource.NoticeRaised -= OnNoticeRaised;
+        }
+
         CancellationTokenSource? cts;
         lock (_companionWidthLock)
         {
@@ -287,7 +322,49 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             cts.Dispose();
         }
 
+        foreach (TurnItemViewModel turn in Turns)
+        {
+            turn.DisposeTrade2();
+        }
+
         _companion.Dispose();
+    }
+
+    private void OnNoticeRaised(UiNotice notice)
+    {
+        if (Volatile.Read(ref _disposed) != 0
+            || notice is null
+            || string.IsNullOrWhiteSpace(notice.Message))
+        {
+            return;
+        }
+
+        string message = notice.Message.Trim();
+        bool isError = string.Equals(notice.Severity, "error", StringComparison.OrdinalIgnoreCase);
+        if (_dispatcher.CheckAccess())
+        {
+            ShowNoticeOnUiThread(message, isError);
+            return;
+        }
+
+        _dispatcher.BeginInvoke(() => ShowNoticeOnUiThread(message, isError));
+    }
+
+    private void ShowNoticeOnUiThread(string message, bool isError)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (isError)
+        {
+            _toasts.ShowError(message);
+        }
+        else
+        {
+            _toasts.ShowInfo(message);
+        }
     }
 
     public ObservableCollection<TurnItemViewModel> Turns { get; } = [];
@@ -347,6 +424,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public ICommand ViewHandoffCommand { get; }
 
+    private ICommand SwitchProviderCommand { get; }
+
     public ICommand ToggleCompanionCommand { get; }
 
     public ICommand RemoveStagedItemCommand { get; }
@@ -381,6 +460,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _state, value))
             {
                 NotifyComposerDerived();
+                UpdateTurnRetryAvailability();
                 if (StartPlayerProfileInterviewCommand is { } startInterview)
                 {
                     startInterview.NotifyCanExecuteChanged();
@@ -687,11 +767,15 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public string ReadyHint => ReadyHintFormatter.Format(PttVerb, VisionKey, ConversationKey);
 
-    public string VisionHintText => "Ask about what is on screen, plus any staged clipboard items";
+    public string VisionHintText => IsTapMode
+        ? "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too."
+        : "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.";
 
     public string ClipboardHintText => "Grab live clipboard text on demand (optional)";
 
-    public string TalkHintText => "Ask out loud; staged clipboard items attach automatically";
+    public string TalkHintText => IsTapMode
+        ? "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically."
+        : "Hold to talk. Ask out loud; staged clipboard items attach automatically.";
 
     public string WelcomeFooterHint => "Copy items with Ctrl+C to stage them, or just type / paste below.";
 
@@ -727,6 +811,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _isSending, value))
             {
                 NotifyComposerDerived();
+                UpdateTurnRetryAvailability();
             }
         }
     }
@@ -854,9 +939,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public string WelcomeTitle => "Ask Backseat while you play";
 
-    public string WelcomeDescription => IsTapMode
-        ? "Tap a key in game, ask out loud, and hear the answer in your headset. Screenshots and staged items ride along with the question."
-        : "Hold a key in game, ask out loud, and hear the answer in your headset. Screenshots and staged items ride along with the question.";
+    public string WelcomeDescription =>
+        "Ask out loud while you play and hear the answer in your headset. Screenshots and staged items ride along with the question.";
 
     public string ActiveProfileKey
     {
@@ -1228,16 +1312,22 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
         _markers = snapshot.CompactionMarkers is null ? [] : [.. snapshot.CompactionMarkers];
 
-        ErrorCardViewModel? nextErrorCard = snapshot.Error is null
+        bool providerLimit = ErrorCardViewModel.IsProviderLimit(
+            snapshot.Error?.Message,
+            snapshot.Error?.Code);
+        bool shownOnTurn = providerLimit && effectiveSnapshot.Turns.LastOrDefault() is { Status: "error" } failed
+            && failed.ErrorMessage == snapshot.Error?.Message;
+        ErrorCardViewModel? nextErrorCard = snapshot.Error is null || shownOnTurn
             ? null
             : new ErrorCardViewModel
             {
+                Code = snapshot.Error.Code ?? string.Empty,
                 Title = string.IsNullOrWhiteSpace(snapshot.Error.Title)
                     ? "Something went wrong"
                     : snapshot.Error.Title,
                 Message = snapshot.Error.Message ?? string.Empty,
-                Hint = snapshot.Error.Hint ?? string.Empty,
-                ResetCommand = ResetSessionCommand,
+                Hint = providerLimit ? string.Empty : snapshot.Error.Hint ?? string.Empty,
+                ResetCommand = providerLimit ? SwitchProviderCommand : ResetSessionCommand,
             };
         _errorCard = nextErrorCard is not null && _errorCard is not null && SameErrorCard(_errorCard, nextErrorCard)
             ? _errorCard
@@ -1558,6 +1648,112 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    public bool ApplyTrade2Search(string turnId, Trade2SearchOffer offer)
+    {
+        if (string.IsNullOrEmpty(turnId))
+        {
+            return false;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => ApplyTrade2Search(turnId, offer));
+            return true;
+        }
+
+        Trade2SearchOffer? sanitized = SnapshotBuilder.TrySanitizeTrade2Search(offer);
+        if (sanitized is null)
+        {
+            return false;
+        }
+
+        TurnItemViewModel? turn = Turns.FirstOrDefault(item =>
+            string.Equals(item.TurnId, turnId, StringComparison.Ordinal));
+        if (turn is null)
+        {
+            return false;
+        }
+
+        turn.SetTrade2Search(sanitized);
+        SyncAllTurnRecord(turnId, record => record with { Trade2Search = sanitized });
+        return true;
+    }
+
+    private void OpenTrade2Uri(Uri uri)
+    {
+        if (!Poe2TradeLinkBuilder.IsAllowedTrade2Uri(uri))
+        {
+            _toasts.ShowError("Blocked invalid Trade2 search link.");
+            return;
+        }
+
+        _onOpenTrade2Uri?.Invoke(uri);
+    }
+
+    private void CopyTrade2Link(string link)
+    {
+        _clipboard.WriteText(link);
+        _toasts.ShowSuccess("Copied Trade2 search link");
+    }
+
+    private void ReportTrade2Error(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            _toasts.ShowError(message);
+        }
+    }
+
+    public bool ApplyWikiKnowledge(string turnId, WikiKnowledgeCardInfo knowledge)
+    {
+        if (string.IsNullOrEmpty(turnId))
+        {
+            return false;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => ApplyWikiKnowledge(turnId, knowledge));
+            return true;
+        }
+
+        WikiKnowledgeCardInfo? sanitized = SnapshotBuilder.TrySanitizeWikiKnowledge(knowledge, _wikiIconCacheRoot);
+        if (sanitized is null)
+        {
+            return false;
+        }
+
+        TurnItemViewModel? turn = Turns.FirstOrDefault(item =>
+            string.Equals(item.TurnId, turnId, StringComparison.Ordinal));
+        if (turn is null)
+        {
+            return false;
+        }
+
+        turn.SetWikiKnowledge(sanitized);
+        SyncAllTurnRecord(turnId, record => record with { WikiKnowledge = sanitized });
+        return true;
+    }
+
+    private void OpenWikiUri(Uri uri)
+    {
+        if (!Poe2WikiNetworkGuard.IsAllowedWikiPageUri(uri))
+        {
+            _toasts.ShowError("Blocked invalid poe2wiki.net link.");
+            return;
+        }
+
+        _onOpenWikiUri?.Invoke(uri);
+    }
+
+    private void ReportWikiError(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            _toasts.ShowError(message);
+        }
+    }
+
     public void ApplyContextReloaded(UiContextReloadedEvent evt)
     {
         ArgumentNullException.ThrowIfNull(evt);
@@ -1648,6 +1844,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         return string.Equals(left.Title, right.Title, StringComparison.Ordinal)
             && string.Equals(left.Message, right.Message, StringComparison.Ordinal)
             && string.Equals(left.Hint, right.Hint, StringComparison.Ordinal)
+            && string.Equals(left.Code, right.Code, StringComparison.Ordinal)
             && ReferenceEquals(left.ResetCommand, right.ResetCommand);
     }
 
@@ -2042,6 +2239,84 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         catch (Exception)
         {
             await _dispatcher.InvokeAsync(() => _toasts.ShowError("Could not copy question")).ConfigureAwait(true);
+        }
+    }
+
+    public void RetryTurn(string? turnId)
+    {
+        _ = RetryTurnAsync(turnId);
+    }
+
+    public async Task RetryTurnAsync(string? turnId)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || string.IsNullOrEmpty(turnId))
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            await _dispatcher.InvokeAsync(() => RetryTurnCoreAsync(turnId)).ConfigureAwait(true);
+            return;
+        }
+
+        await RetryTurnCoreAsync(turnId).ConfigureAwait(true);
+    }
+
+    private async Task RetryTurnCoreAsync(string turnId)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        TurnItemViewModel? turn = Turns.FirstOrDefault(item =>
+            string.Equals(item.TurnId, turnId, StringComparison.Ordinal));
+        if (turn is null || !turn.CanRetry)
+        {
+            return;
+        }
+
+        var request = new RetryTurnRequest
+        {
+            TurnId = turn.TurnId,
+            Prompt = turn.Question,
+            Mode = turn.Mode,
+            Attachments = [.. turn.AttachmentSummaries],
+            SpeakReply = turn.Mode == PttMode.Typed ? SpeakTypedReplies : true,
+        };
+
+        IsSending = true;
+        try
+        {
+            bool accepted = await _orchestrator.RetryTurnAsync(request).ConfigureAwait(true);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            if (!accepted)
+            {
+                if (string.IsNullOrWhiteSpace(request.Prompt))
+                {
+                    _toasts.ShowError("Cannot retry this turn because its attachments are no longer available");
+                }
+                else
+                {
+                    _toasts.ShowInfo("Cannot retry while listening, thinking, or compacting");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _toasts.ShowError($"Could not retry message: {RelativeTimeFormatter.ErrorText(ex)}");
+            }
+        }
+        finally
+        {
+            IsSending = false;
         }
     }
 
@@ -2540,6 +2815,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         ClearReplayTracking();
         _sessionRestored = null;
         ResetTurnWindow();
+        foreach (TurnItemViewModel turn in Turns)
+        {
+            turn.DisableRetry();
+        }
+
         Turns.Clear();
         _markers = [];
         Staging.ClearLocal();
@@ -2856,7 +3136,15 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                 ReplayAnswer,
                 CopyQuestion,
                 RaiseOpenImage,
-                HandleChipUndo);
+                HandleChipUndo,
+                OpenTrade2Uri,
+                CopyTrade2Link,
+                ReportTrade2Error,
+                _dispatcher,
+                OpenWikiUri,
+                ReportWikiError,
+                _wikiIconCacheRoot,
+                RetryTurn) { SwitchProviderCommand = SwitchProviderCommand };
             item.Apply(record, snapshot, isLast: false, isPending: false, _pendingUndos);
             Turns.Insert(offset, item);
         }
@@ -2889,6 +3177,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     private void ResetTurnWindow()
     {
+        foreach (TurnItemViewModel turn in Turns)
+        {
+            turn.DisposeTrade2();
+        }
+
         _allTurnRecords.Clear();
         _visibleTurnLimit = DefaultVisibleTurnWindow;
         _earlierMessagesCount = 0;
@@ -2983,6 +3276,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         {
             if (!currentIds.Contains(Turns[index].TurnId))
             {
+                Turns[index].DisposeTrade2();
+                Turns[index].DisableRetry();
                 Turns.RemoveAt(index);
             }
         }
@@ -3020,7 +3315,15 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                     ReplayAnswer,
                     CopyQuestion,
                     RaiseOpenImage,
-                    HandleChipUndo);
+                    HandleChipUndo,
+                    OpenTrade2Uri,
+                    CopyTrade2Link,
+                    ReportTrade2Error,
+                    _dispatcher,
+                    OpenWikiUri,
+                    ReportWikiError,
+                    _wikiIconCacheRoot,
+                    RetryTurn) { SwitchProviderCommand = SwitchProviderCommand };
                 Turns.Insert(index, item);
             }
 
@@ -3241,7 +3544,15 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             ReplayAnswer,
             CopyQuestion,
             RaiseOpenImage,
-            HandleChipUndo);
+            HandleChipUndo,
+            OpenTrade2Uri,
+            CopyTrade2Link,
+            ReportTrade2Error,
+            _dispatcher,
+            OpenWikiUri,
+            ReportWikiError,
+            _wikiIconCacheRoot,
+            RetryTurn) { SwitchProviderCommand = SwitchProviderCommand };
         var record = new TurnRecord
         {
             TurnId = string.Empty,
@@ -3414,6 +3725,23 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         NotifyCancelDerived();
     }
 
+    private bool IsTurnInProgress =>
+        _isSending || State is UiState.Listening or UiState.Thinking or UiState.Speaking;
+
+    private void UpdateTurnRetryAvailability()
+    {
+        bool inProgress = IsTurnInProgress;
+        foreach (TurnItemViewModel turn in Turns)
+        {
+            turn.SetTurnInProgress(inProgress);
+        }
+
+        foreach (TurnItemViewModel turn in StreamItems.OfType<TurnItemViewModel>())
+        {
+            turn.SetTurnInProgress(inProgress);
+        }
+    }
+
     private void NotifySnapshotDerived()
     {
         string[] names =
@@ -3576,6 +3904,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
         NotifyComposerDerived();
         NotifyUndoCommand();
+        UpdateTurnRetryAvailability();
     }
 
     private bool HasPlayerProfileBullets()

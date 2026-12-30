@@ -3,6 +3,7 @@ using System.Globalization;
 using Backseat.Core.Contracts;
 using Backseat.Core.Hotkeys;
 using Backseat.Core.Llm;
+using Backseat.Core.Poe2.Trade;
 using Tomlyn;
 
 namespace Backseat.Core.Config;
@@ -119,10 +120,17 @@ public static class ConfigValidator
         cfg.Tts.SupertonicVoice = ValidateTtsSupertonicVoiceValue(cfg.Tts.SupertonicVoice);
         cfg.Tts.SupertonicLanguage = ValidateTtsSupertonicLanguageValue(cfg.Tts.SupertonicLanguage);
         cfg.Tts.SupertonicSteps = ValidateTtsSupertonicStepsValue(cfg.Tts.SupertonicSteps);
+        cfg.Tts.ZonosVoice = ValidateTtsZonosVoiceValue(cfg.Tts.ZonosVoice);
+        cfg.Tts.ZonosIdleUnloadMinutes = ValidateTtsZonosIdleUnloadMinutesValue(cfg.Tts.ZonosIdleUnloadMinutes);
 
         if (!(cfg.Tts.Speed >= 0.5 && cfg.Tts.Speed <= 2.0))
         {
             throw Error($"tts.speed must be between 0.5 and 2.0, got {FormatDoubleForMessage(cfg.Tts.Speed)}");
+        }
+
+        if (!double.IsFinite(cfg.Tts.Volume) || cfg.Tts.Volume < 0.0 || cfg.Tts.Volume > 2.0)
+        {
+            throw Error($"tts.volume must be between 0.0 and 2.0, got {FormatDoubleForMessage(cfg.Tts.Volume)}");
         }
 
         if (cfg.Stt.BeamSize < 1)
@@ -145,6 +153,7 @@ public static class ConfigValidator
         ValidateHotkeysConfig(cfg.Hotkeys);
         ValidateControllerHotkeysConfig(cfg.ControllerHotkeys);
         ValidateUiTheme(cfg.Ui);
+        cfg.Poe2.TradeLeague = ValidatePoe2TradeLeagueValue(cfg.Poe2.TradeLeague);
 
         if (cfg.Profiles.Count == 0)
         {
@@ -469,9 +478,9 @@ public static class ConfigValidator
     {
         string original = raw ?? string.Empty;
         string normalized = original.Trim().ToLowerInvariant();
-        if (normalized is not (TtsEngineCatalog.Kokoro or TtsEngineCatalog.PocketTts or TtsEngineCatalog.Supertonic))
+        if (normalized is not (TtsEngineCatalog.Kokoro or TtsEngineCatalog.PocketTts or TtsEngineCatalog.Supertonic or TtsEngineCatalog.Zonos))
         {
-            throw Error($"tts.engine must be 'kokoro', 'pocket_tts', or 'supertonic', got '{original.Trim()}'");
+            throw Error($"tts.engine must be 'kokoro', 'pocket_tts', 'supertonic', or 'zonos', got '{original.Trim()}'");
         }
 
         return normalized;
@@ -514,6 +523,34 @@ public static class ConfigValidator
         return value;
     }
 
+    internal static string ValidateTtsZonosVoiceValue(string? raw)
+    {
+        string original = raw ?? string.Empty;
+        string normalized = original.Trim().ToLowerInvariant();
+        if (!IsPocketVoiceSlug(normalized))
+        {
+            throw Error(
+                $"tts.zonos_voice must be 1 to 64 characters of [a-z0-9_-], got '{original.Trim()}'");
+        }
+
+        // Unknown but well-formed voice slugs fall back cleanly to the default
+        // preset voice so removed or future IDs never break startup.
+        return TtsEngineCatalog.IsKnownZonosVoice(normalized)
+            ? normalized
+            : TtsEngineCatalog.DefaultZonosVoice;
+    }
+
+    internal static int ValidateTtsZonosIdleUnloadMinutesValue(int value)
+    {
+        if (value < TtsEngineCatalog.MinZonosIdleUnloadMinutes || value > TtsEngineCatalog.MaxZonosIdleUnloadMinutes)
+        {
+            throw Error(
+                $"tts.zonos_idle_unload_minutes must be between {TtsEngineCatalog.MinZonosIdleUnloadMinutes} and {TtsEngineCatalog.MaxZonosIdleUnloadMinutes}, got {value}");
+        }
+
+        return value;
+    }
+
     internal static string ValidateTtsPocketVoiceValue(string? raw)
     {
         string original = raw ?? string.Empty;
@@ -529,6 +566,18 @@ public static class ConfigValidator
         return TtsEngineCatalog.IsKnownPocketVoice(normalized)
             ? normalized
             : TtsEngineCatalog.DefaultPocketVoice;
+    }
+
+    public static string ValidatePoe2TradeLeagueValue(string? raw)
+    {
+        if (!Poe2TradeLeagues.TryNormalizeLeague(raw, out string normalized))
+        {
+            string display = (raw ?? string.Empty).Trim();
+            throw Error(
+                $"poe2.trade_league must be 1 to {Poe2TradeLeagues.MaxLeagueLength} characters using letters, digits, spaces, apostrophes, or hyphens, got '{display}'");
+        }
+
+        return normalized;
     }
 
     private static bool IsPocketVoiceSlug(string value)

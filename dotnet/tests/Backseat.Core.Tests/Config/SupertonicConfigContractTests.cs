@@ -111,7 +111,7 @@ public sealed class SupertonicConfigContractTests
             () => new ConfigLoader().Load(path));
 
         Assert.Contains(
-            "tts.engine must be 'kokoro', 'pocket_tts', or 'supertonic', got 'piper'",
+            "tts.engine must be 'kokoro', 'pocket_tts', 'supertonic', or 'zonos', got 'piper'",
             error.Message,
             StringComparison.Ordinal);
     }
@@ -461,9 +461,9 @@ public sealed class SupertonicConfigContractTests
     [Fact]
     public void Catalog_exposes_three_engines_in_display_order_with_supertonic_metadata()
     {
-        Assert.Equal(3, TtsEngineCatalog.Engines.Count);
+        Assert.Equal(4, TtsEngineCatalog.Engines.Count);
         Assert.Equal(
-            ["kokoro", "pocket_tts", "supertonic"],
+            ["kokoro", "pocket_tts", "supertonic", "zonos"],
             TtsEngineCatalog.Engines.Select(static e => e.Key).ToArray());
 
         TtsEngineDescriptor kokoro = TtsEngineCatalog.GetDescriptor(TtsEngineCatalog.Kokoro);

@@ -57,6 +57,31 @@ internal sealed class PocketTtsFakeConfigService : IConfigService
             View.Tts.SupertonicSteps = TtsEngineCatalog.NormalizeSupertonicSteps(steps);
         }
 
+        if (patch.Tts?.ZonosVoice is not null)
+        {
+            string normalizedVoice = TtsEngineCatalog.NormalizeZonosVoice(patch.Tts.ZonosVoice);
+            View.Tts.ZonosVoice = normalizedVoice;
+            Config.Tts.ZonosVoice = normalizedVoice;
+        }
+
+        if (patch.Tts?.ZonosUseGpu is bool zonosUseGpu)
+        {
+            View.Tts.ZonosUseGpu = zonosUseGpu;
+            Config.Tts.ZonosUseGpu = zonosUseGpu;
+        }
+
+        if (patch.Tts?.ZonosIdleUnloadMinutes is int zonosIdleMinutes)
+        {
+            int normalizedMinutes = TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(zonosIdleMinutes);
+            View.Tts.ZonosIdleUnloadMinutes = normalizedMinutes;
+            Config.Tts.ZonosIdleUnloadMinutes = normalizedMinutes;
+        }
+
+        if (patch.Tts?.Engine is not null)
+        {
+            Config.Tts.Engine = TtsEngineCatalog.NormalizeKey(patch.Tts.Engine);
+        }
+
         var restart = new List<string>();
         if (patch.Poe2?.Enabled is not null)
         {
@@ -195,8 +220,8 @@ public sealed class PocketTtsSettingsViewModelTests
         using (vm)
         {
             Assert.Same(TtsEngineCatalog.Engines, vm.TtsEngineOptions);
-            Assert.Equal(3, vm.TtsEngineOptions.Count);
-            Assert.Equal(3, vm.TtsEngineRows.Count);
+            Assert.Equal(4, vm.TtsEngineOptions.Count);
+            Assert.Equal(4, vm.TtsEngineRows.Count);
             Assert.Equal(TtsEngineCatalog.Kokoro, vm.TtsEngine);
             Assert.True(vm.IsKokoroTtsSelected);
             Assert.False(vm.IsPocketTtsSelected);
@@ -258,7 +283,7 @@ public sealed class PocketTtsSettingsViewModelTests
             Assert.Equal("Alba (Warm Female, Default)", vm.VoiceOptions[0].Label);
             Assert.False(vm.IsTtsSpeedEnabled);
             Assert.Equal(
-                "Applies to Kokoro-82M and Supertonic 3 only. Pocket TTS uses natural voice pacing.",
+                "Applies to Kokoro-82M, Supertonic 3, and ZONOS3-Mini only. Pocket TTS uses natural voice pacing.",
                 vm.TtsSpeedDescription);
             Assert.False(vm.IsTtsDeviceEnabled);
             Assert.Equal(

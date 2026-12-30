@@ -6,9 +6,12 @@ using Backseat.Core.Config;
 using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
+using Backseat.Core.Packs;
+using Backseat.Core.Profiles;
 using Backseat.Core.Security;
 using Backseat.Core.Tests.Config;
 using Backseat.Core.Tests.Infrastructure;
+using Backseat.Core.Tests.Packs;
 using Xunit;
 
 namespace Backseat.Core.Tests.Llm;
@@ -286,6 +289,70 @@ public sealed class OpenAiCompatibleBackendTests
             "keep game-specific build and reminder facts in per-game Saved Notes unless the player asks to put them in Soul or memory is disabled/stateless",
             system,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("\u2014", system);
+    }
+
+    [Fact]
+    public async Task Http_system_prompt_preserves_installed_pack_coaching_focus_options()
+    {
+        using var temp = new TempDirectory();
+        string workspace = temp.CreateDirectory("workspace");
+        string packDir = Path.Combine(workspace, "profiles", "packs", "factorio");
+        Directory.CreateDirectory(packDir);
+        JsonObject manifest = PackTestData.MinimalManifest("factorio");
+        manifest["name"] = "Factorio Pack";
+        manifest["coachingFocusOptions"] = new JsonArray("Bases & Builds", "Boss Routes");
+        File.WriteAllText(Path.Combine(packDir, "pack.json"), manifest.ToJsonString());
+        File.WriteAllText(Path.Combine(packDir, "prompt.md"), "# Factorio Copilot\n");
+        var packStore = new GamePackStore(workspace);
+        Assert.True(packStore.TryGetInstalled("factorio", out InstalledGamePack? installed));
+
+        string memoryRoot = Path.Combine(workspace, "profiles", "memory");
+        var coaching = new GameCoachingStore(
+            memoryRoot,
+            focusOptionsProvider: (key, display) =>
+                string.Equals(key, "factorio", StringComparison.OrdinalIgnoreCase)
+                    ? GameCoachingFocusCatalog.Resolve(key, display, "generic", installed.Manifest)
+                    : GameCoachingFocusCatalog.Resolve(key, display, "generic"));
+        var soulStore = new SoulStore(
+            Path.Combine(workspace, SoulStore.FileName),
+            coachingStore: coaching);
+        soulStore.EnsureSeeded();
+        coaching.SaveState(
+            "factorio",
+            new GameCoachingState(
+                SoulSpoilerGuard.LightHints,
+                ["Boss Routes"],
+                "Pack reminder."),
+            "Factorio",
+            "generic");
+
+        var secretStore = new InMemorySecretStore();
+        secretStore.SetSecret(SecretKeys.OpenAiApiKey, HttpTestData.OpenAiKey);
+        var handler = new StubHttpHandler();
+        handler.EnqueueSse(HttpTestData.OpenAiChunk("Use a main bus."));
+        await using var backend = new OpenAiCompatibleBackend(
+            HttpTestData.OpenAiConfig(),
+            secretStore,
+            httpMessageHandler: handler,
+            memoryConfig: new MemoryConfig { Enabled = false },
+            soulStore: soulStore,
+            coachingStore: coaching);
+        var profile = new GameProfile("factorio", "Factorio")
+        {
+            PackId = "factorio",
+            MemorySchema = "generic",
+            SystemPrompt = "FACTORIO PROFILE LINE",
+        };
+        await backend.StartAsync(profile);
+
+        await HttpTestData.CollectAsync(backend, HttpTestData.Request("How should I route belts?"));
+
+        string system = HttpTestData.OpenAiSystemPrompt(handler.Requests[0].Body);
+        Assert.Contains("[GAME COACHING: Factorio]", system, StringComparison.Ordinal);
+        Assert.Contains("- Coaching focus: Boss Routes", system, StringComparison.Ordinal);
+        Assert.Contains("Pack reminder.", system, StringComparison.Ordinal);
+        Assert.Contains("FACTORIO PROFILE LINE", system, StringComparison.Ordinal);
         Assert.DoesNotContain("\u2014", system);
     }
 

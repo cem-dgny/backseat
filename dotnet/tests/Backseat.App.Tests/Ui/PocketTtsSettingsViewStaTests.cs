@@ -46,8 +46,9 @@ public sealed class PocketTtsSettingsViewStaTests
                 vm.OpenSection(SettingsSection.VoiceAndAudio);
 
                 var view = new SettingsView { DataContext = vm };
-                var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
-                advanced.IsExpanded = true;
+                Assert.Null(view.FindName("AdvancedExpander"));
+                var ttsDeviceRow = Assert.IsType<SettingRowControl>(view.FindName("TtsDeviceRow"));
+                var zonosOptionsCard = Assert.IsType<StackPanel>(view.FindName("ZonosOptionsCard"));
 
                 var tableHeader = Assert.IsType<Grid>(view.FindName("VoiceEngineTableHeader"));
                 var rowsControl = Assert.IsType<ItemsControl>(view.FindName("VoiceEngineRowsItemsControl"));
@@ -96,6 +97,8 @@ public sealed class PocketTtsSettingsViewStaTests
                     Assert.Equal(Visibility.Visible, kokoroHost.Visibility);
                     Assert.Equal(Visibility.Collapsed, curatedCombo.Visibility);
                     Assert.True(FindSliderByName(view, "TTS speed").IsEnabled);
+                    Assert.Equal(Visibility.Visible, ttsDeviceRow.Visibility);
+                    Assert.Equal(Visibility.Collapsed, zonosOptionsCard.Visibility);
                     Assert.True(FindComboByName(view, "Text-to-speech device").IsEnabled);
                 }
 
@@ -122,13 +125,10 @@ public sealed class PocketTtsSettingsViewStaTests
                     Assert.Equal(10, curatedCombo.Items.Count);
                     Assert.False(FindSliderByName(view, "TTS speed").IsEnabled);
                     Assert.Equal(
-                        "Applies to Kokoro-82M and Supertonic 3 only. Pocket TTS uses natural voice pacing.",
+                        "Applies to Kokoro-82M, Supertonic 3, and ZONOS3-Mini only. Pocket TTS uses natural voice pacing.",
                         speedRow.Description);
-                    Assert.False(FindComboByName(view, "Text-to-speech device").IsEnabled);
-                    Assert.Contains(
-                        FindVisualChildren<TextBlock>(view),
-                        block => block.Visibility == Visibility.Visible
-                            && block.Text == "Kyutai Pocket TTS runs on CPU only (0 MB GPU VRAM)");
+                    Assert.Equal(Visibility.Collapsed, ttsDeviceRow.Visibility);
+                    Assert.Equal(Visibility.Collapsed, zonosOptionsCard.Visibility);
 
                     scroll.ScrollToEnd();
                     RenderAndMaybeSave(view, width, height, $"voice-audio-pocket-advanced-{width}x{height}.png");

@@ -125,6 +125,36 @@ public sealed class HandoffCodecTests
     }
 
     [Fact]
+    public void Empty_goal_handoff_seed_omits_goal_and_keeps_labeled_unconfirmed_question()
+    {
+        DateTimeOffset now = DateTimeOffset.Parse(
+            "2026-12-16T12:00:00Z",
+            System.Globalization.CultureInfo.InvariantCulture);
+        Handoff handoff = HandoffCodec.ParseHandoffReply(
+            Reply(
+                currentGoal: [],
+                openQuestions: ["Unconfirmed suggestion: Push through Deshar"]),
+            profile: "poe2",
+            createdAt: "2026-12-16T12:00:00Z",
+            turnsSummarized: 2,
+            reason: CompactionReason.Idle);
+
+        string markdown = HandoffCodec.RenderHandoffMarkdown(handoff);
+        string[] lines = markdown.Split('\n');
+        int goalIndex = Array.IndexOf(lines, "## Current Goal");
+        Assert.Equal("- None", lines[goalIndex + 1]);
+        Assert.Contains("reason=idle", lines[0], StringComparison.Ordinal);
+
+        string seed = HandoffCodec.RenderHandoffSeed(handoff, now, maxAgeHours: 72);
+        Assert.DoesNotContain("Current goal:", seed, StringComparison.Ordinal);
+        Assert.Contains(
+            "Open questions: Unconfirmed suggestion: Push through Deshar",
+            seed,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("\u2014", seed, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Parse_reply_validates_item_limits_and_prompt_markers()
     {
         Assert.Throws<HandoffRejected>(() =>

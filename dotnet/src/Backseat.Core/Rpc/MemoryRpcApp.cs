@@ -163,7 +163,7 @@ public sealed class MemoryRpcApp
                     return RunSync("Memory search failed", () => SearchMemory(request));
 
                 case ("GET", "/api/soul"):
-                    return RunSync("Soul could not be read", () => GetSoul());
+                    return RunSync("Soul could not be read", () => GetSoul(request));
 
                 case ("POST", "/api/soul"):
                     return RunSync("Soul update failed", () => PostSoul(request));
@@ -985,10 +985,11 @@ public sealed class MemoryRpcApp
         };
     }
 
-    private RpcResponse GetSoul()
+    private RpcResponse GetSoul(RpcRequest request)
     {
         SoulStore store = RequireSoulStore();
-        SoulStyleState state = store.ReadStyleState();
+        string profile = ResolveSoulProfile(request);
+        SoulStyleState state = store.ReadStyleState(profile);
         return RpcResponse.Json(
             200,
             new JsonObject
@@ -1004,7 +1005,7 @@ public sealed class MemoryRpcApp
     {
         SoulStore store = RequireSoulStore();
         JsonObject payload = ReadJsonObject(request, allowEmpty: false);
-        ValidateOptionalSoulSession(request);
+        string profile = ResolveSoulProfile(request, payload);
         SoulUpdateRequest update = ParseSoulUpdateRequest(payload);
         string? turnId = _bus?.ActiveTurnId();
         if (!string.IsNullOrEmpty(turnId))
@@ -1017,7 +1018,8 @@ public sealed class MemoryRpcApp
             SoulUpdateResult result = store.ApplyStructuredUpdate(
                 update,
                 MemoryOrigin.Agent,
-                string.IsNullOrEmpty(turnId) ? null : turnId);
+                string.IsNullOrEmpty(turnId) ? null : turnId,
+                profileKey: profile);
             return RpcResponse.Json(200, MemoryJson.SoulUpdateResultJson(result));
         }
         finally
@@ -1033,7 +1035,7 @@ public sealed class MemoryRpcApp
     {
         SoulStore store = RequireSoulStore();
         JsonObject payload = ReadJsonObject(request, allowEmpty: true);
-        ValidateOptionalSoulSession(request);
+        _ = ResolveSoulProfile(request, payload);
         int? soulRev = null;
         JsonNode? revNode = null;
         if (payload.TryGetPropertyValue("soul_rev", out JsonNode? soulRevNode) && soulRevNode is not null)
@@ -1066,20 +1068,103 @@ public sealed class MemoryRpcApp
         return RpcResponse.Json(200, MemoryJson.SoulUpdateResultJson(result));
     }
 
-    private void ValidateOptionalSoulSession(RpcRequest request)
+    private string ResolveSoulProfile(RpcRequest request, JsonObject? payload = null)
     {
-        string? sessionRaw = request.HeaderOrNull(SessionHeader);
-        if (string.IsNullOrWhiteSpace(sessionRaw))
+        string? explicitProfile = ResolveSoulExplicitProfile(request, payload);
+        string? sessionRaw = ResolveSoulSessionId(request, payload);
+        if (!string.IsNullOrWhiteSpace(sessionRaw)
+            && _memory is not null
+            && _cfg.Memory.Enabled)
         {
-            return;
+            (string boundProfile, _) = AgentProfile(_memory, sessionRaw);
+            if (!string.IsNullOrEmpty(explicitProfile)
+                && !string.Equals(explicitProfile, boundProfile, StringComparison.Ordinal))
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ProfileMismatch,
+                    $"Session is bound to profile '{boundProfile}', not '{explicitProfile}'",
+                    "Use the session's bound profile or omit profile.");
+            }
+
+            return boundProfile;
         }
 
-        if (_memory is null || !_cfg.Memory.Enabled)
+        return ExplicitProfile(explicitProfile);
+    }
+
+    private static string? ResolveSoulExplicitProfile(RpcRequest request, JsonObject? payload)
+    {
+        string? query = request.QueryParam("profile");
+        string? body = null;
+        if (payload is not null
+            && payload.TryGetPropertyValue("profile", out JsonNode? profileNode)
+            && profileNode is not null)
         {
-            return;
+            if (profileNode is JsonValue profileValue
+                && profileValue.TryGetValue<string>(out string? bodyProfile))
+            {
+                body = bodyProfile;
+            }
+            else
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ValidationError,
+                    "profile must be a string",
+                    "Pass a configured profile key.");
+            }
         }
 
-        _ = AgentProfile(_memory, sessionRaw);
+        string? queryTrim = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
+        string? bodyTrim = string.IsNullOrWhiteSpace(body) ? null : body.Trim();
+        if (queryTrim is not null
+            && bodyTrim is not null
+            && !string.Equals(queryTrim, bodyTrim, StringComparison.Ordinal))
+        {
+            throw new MemoryOpError(
+                MemoryErrorCodes.ProfileMismatch,
+                "profile query parameter does not match body profile",
+                "Send one profile key.");
+        }
+
+        return bodyTrim ?? queryTrim;
+    }
+
+    private static string? ResolveSoulSessionId(RpcRequest request, JsonObject? payload)
+    {
+        string? header = request.HeaderOrNull(SessionHeader);
+        string? query = request.QueryParam("session_id");
+        string? body = null;
+        if (payload is not null
+            && payload.TryGetPropertyValue("session_id", out JsonNode? sessionNode)
+            && sessionNode is not null
+            && sessionNode is JsonValue sessionValue
+            && sessionValue.TryGetValue<string>(out string? parsedSession))
+        {
+            body = parsedSession;
+        }
+
+        string? resolved = null;
+        foreach (string? candidateRaw in new[] { header, query, body })
+        {
+            if (string.IsNullOrWhiteSpace(candidateRaw))
+            {
+                continue;
+            }
+
+            string candidate = candidateRaw.Trim();
+            if (resolved is not null
+                && !string.Equals(resolved, candidate, StringComparison.Ordinal))
+            {
+                throw new MemoryOpError(
+                    MemoryErrorCodes.ProfileMismatch,
+                    "Session header does not match session_id",
+                    "Send one session id.");
+            }
+
+            resolved = candidate;
+        }
+
+        return resolved;
     }
 
     private SoulStore RequireSoulStore()

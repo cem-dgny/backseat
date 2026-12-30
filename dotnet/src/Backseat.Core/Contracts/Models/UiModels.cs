@@ -32,6 +32,36 @@ public sealed record TurnTimings
     public int? TotalMs { get; init; }
 }
 
+public sealed record Trade2SearchOffer
+{
+    public string Uri { get; init; } = "";
+
+    public string League { get; init; } = "";
+
+    public string Summary { get; init; } = "";
+
+    public IReadOnlyList<string> SummaryPills { get; init; } = [];
+
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
+
+public sealed record WikiKnowledgeCardInfo
+{
+    public string Title { get; init; } = "";
+
+    public string KindLabel { get; init; } = "Wiki";
+
+    public string Summary { get; init; } = "";
+
+    public IReadOnlyList<string> KeyFacts { get; init; } = [];
+
+    public string SourceUri { get; init; } = "";
+
+    public string CachedIconPath { get; init; } = "";
+
+    public bool FromCache { get; init; }
+}
+
 public sealed record TurnRecord
 {
     public string TurnId { get; init; } = "";
@@ -63,6 +93,10 @@ public sealed record TurnRecord
     public string? ErrorMessage { get; init; }
 
     public IReadOnlyList<MemoryChangeInfo> MemoryChanges { get; init; } = [];
+
+    public Trade2SearchOffer? Trade2Search { get; init; }
+
+    public WikiKnowledgeCardInfo? WikiKnowledge { get; init; }
 }
 
 public sealed record StagedItemInfo
@@ -147,6 +181,8 @@ public sealed record EngineStatus
     public string TtsEngine { get; init; } = TtsEngineCatalog.Kokoro;
 
     public string TtsDevice { get; init; } = "cuda";
+
+    public string TtsWarmupError { get; init; } = "";
 
     public string LlmModel { get; init; } = "";
 
@@ -424,3 +460,7 @@ public sealed record UiConversationEvent(bool Active, string Reason) : UiEvent;
 public sealed record UiPob2BuildEvent(Pob2BuildSummary? Build) : UiEvent;
 
 public sealed record UiPackLiveStateEvent(PackLiveState? State) : UiEvent;
+
+public sealed record UiTrade2SearchEvent(string TurnId, Trade2SearchOffer Offer) : UiEvent;
+
+public sealed record UiWikiKnowledgeEvent(string TurnId, WikiKnowledgeCardInfo Knowledge) : UiEvent;

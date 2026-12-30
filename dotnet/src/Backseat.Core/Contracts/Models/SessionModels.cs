@@ -39,6 +39,10 @@ public sealed record ChatSessionTurnRecord
     public int? TtftMs { get; init; }
     public int? TotalMs { get; init; }
     public IReadOnlyList<ChatSessionAttachmentRecord> Attachments { get; init; } = [];
+
+    public Trade2SearchOffer? Trade2Search { get; init; }
+
+    public WikiKnowledgeCardInfo? WikiKnowledge { get; init; }
 }
 
 public sealed record ChatSessionCompactionRecord

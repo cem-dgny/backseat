@@ -14,8 +14,8 @@ namespace Backseat.App.Services;
 /// Wraps <see cref="IConfigService"/> so successful patches apply live side
 /// effects: hotkey listener reload, snapshot hotkey update, and compaction
 /// threshold broadcast. Shared-config hot-reloadable values (chimes volume,
-/// TTS speed, memory enabled/history limit) apply automatically because all
-/// runtime components read the same <see cref="AppConfig"/> instance.
+/// TTS speed, TTS volume, memory enabled/history limit) apply automatically
+/// because all runtime components read the same <see cref="AppConfig"/> instance.
 /// </summary>
 public sealed class SettingsServiceAdapter : IConfigService, IDisposable
 {
@@ -31,7 +31,9 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
     private readonly Action? _onAutoStageConfigChanged;
     private readonly Action<string, string?>? _onPob2PathChanged;
     private readonly Func<string, CancellationToken, Task>? _onTtsEngineChanged;
+    private readonly Func<bool, int, CancellationToken, Task>? _onZonosOptionsChanged;
     private readonly Action<string>? _onThemeChanged;
+    private readonly IAudioPlayer? _player;
     private readonly string _runningSttDevice;
     private readonly string _runningTtsDevice;
     private readonly object _warmupGate = new();
@@ -50,7 +52,9 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         Action<string, string?>? onPob2PathChanged = null,
         Func<string, CancellationToken, Task>? onTtsEngineChanged = null,
         IControllerHotkeyService? controllerHotkeys = null,
-        Action<string>? onThemeChanged = null)
+        Action<string>? onThemeChanged = null,
+        Func<bool, int, CancellationToken, Task>? onZonosOptionsChanged = null,
+        IAudioPlayer? player = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         _inner = inner;
@@ -63,7 +67,9 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         _onAutoStageConfigChanged = onAutoStageConfigChanged;
         _onPob2PathChanged = onPob2PathChanged;
         _onTtsEngineChanged = onTtsEngineChanged;
+        _onZonosOptionsChanged = onZonosOptionsChanged;
         _onThemeChanged = onThemeChanged;
+        _player = player;
         _runningSttDevice = NormalizeComputeDevice(inner.Config.Stt.Device);
         _runningTtsDevice = NormalizeComputeDevice(inner.Config.Tts.Device);
     }
@@ -84,8 +90,12 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         int previousAutoAtTurns = before.Llm.CompactAtTurns;
         string previousTtsVoice = before.Tts.Voice;
         string previousTtsEngine = TtsEngineCatalog.NormalizeKey(before.Tts.Engine);
+        double previousTtsVolume = before.Tts.Volume;
         string previousPocketVoice = before.Tts.PocketVoice ?? string.Empty;
         string previousSupertonicVoice = before.Tts.SupertonicVoice ?? string.Empty;
+        string previousZonosVoice = before.Tts.ZonosVoice ?? string.Empty;
+        bool previousZonosUseGpu = before.Tts.ZonosUseGpu;
+        int previousZonosIdleUnloadMinutes = before.Tts.ZonosIdleUnloadMinutes;
         bool previousTtsMuted = before.Audio.TtsMuted;
         string previousRecordingMode = before.Audio.RecordingMode;
         string previousDetector = before.Audio.SilenceDetector;
@@ -138,6 +148,18 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         }
 
         _bus?.SetHotkeys(SnapshotBuilder.HotkeysView(config.Hotkeys));
+        if (Math.Abs(config.Tts.Volume - previousTtsVolume) > 1e-9 && _player is not null)
+        {
+            try
+            {
+                _player.SetVolume(config.Tts.Volume);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Failed to apply TTS volume after config patch");
+            }
+        }
+
         string nextTheme = ThemeCatalog.NormalizeTheme(config.Ui.Theme);
         if (!string.Equals(previousTheme, nextTheme, StringComparison.Ordinal))
         {
@@ -200,6 +222,12 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
             config.Tts.SupertonicVoice ?? string.Empty,
             previousSupertonicVoice,
             StringComparison.Ordinal);
+        bool zonosVoiceChanged = !string.Equals(
+            config.Tts.ZonosVoice ?? string.Empty,
+            previousZonosVoice,
+            StringComparison.Ordinal);
+        bool zonosUseGpuChanged = config.Tts.ZonosUseGpu != previousZonosUseGpu;
+        bool zonosIdleUnloadChanged = config.Tts.ZonosIdleUnloadMinutes != previousZonosIdleUnloadMinutes;
 
         if (ttsEngineChanged && _onTtsEngineChanged is not null)
         {
@@ -214,34 +242,54 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
             }
         }
 
+        if ((zonosUseGpuChanged || zonosIdleUnloadChanged) && _onZonosOptionsChanged is not null)
+        {
+            try
+            {
+                await _onZonosOptionsChanged(
+                        config.Tts.ZonosUseGpu,
+                        config.Tts.ZonosIdleUnloadMinutes,
+                        CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "ZONOS3-Mini options change callback failed after config patch");
+            }
+        }
+
         if (_bus is not null
             && (!string.Equals(previousTtsVoice, config.Tts.Voice, StringComparison.Ordinal)
                 || ttsEngineChanged
                 || pocketVoiceChanged
-                || supertonicVoiceChanged))
+                || supertonicVoiceChanged
+                || zonosVoiceChanged
+                || zonosUseGpuChanged))
         {
             bool cpuOnlyActive = TtsEngineCatalog.IsCpuOnly(normalizedTtsEngine);
             string activeVoice = normalizedTtsEngine switch
             {
                 TtsEngineCatalog.PocketTts => TtsEngineCatalog.NormalizePocketVoice(config.Tts.PocketVoice),
                 TtsEngineCatalog.Supertonic => TtsEngineCatalog.NormalizeSupertonicVoice(config.Tts.SupertonicVoice),
+                TtsEngineCatalog.Zonos => TtsEngineCatalog.NormalizeZonosVoice(config.Tts.ZonosVoice),
                 _ => config.Tts.Voice,
             };
-            string ttsDevice = cpuOnlyActive
-                ? "cpu"
-                : NormalizeComputeDevice(config.Tts.Device);
+            string ttsDevice = TtsEngineCatalog.IsZonos(normalizedTtsEngine)
+                ? (config.Tts.ZonosUseGpu ? "cuda" : "cpu")
+                : cpuOnlyActive
+                    ? "cpu"
+                    : NormalizeComputeDevice(config.Tts.Device);
             if (ttsDevice.Length == 0)
             {
                 ttsDevice = _bus.Snapshot.Engine.TtsDevice;
             }
 
-            EngineStatus engine = SnapshotBuilder.CloneEngine(_bus.Snapshot.Engine) with
+            _bus.PatchEngine(engine => engine with
             {
                 TtsVoice = activeVoice,
                 TtsEngine = normalizedTtsEngine,
                 TtsDevice = ttsDevice,
-            };
-            _bus.EmitEngine(engine);
+            });
         }
 
         if (!previousTtsMuted && config.Audio.TtsMuted && _orchestrator is not null)
@@ -359,7 +407,10 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
             || string.Equals(key, "tts.pocket_voice", StringComparison.Ordinal)
             || string.Equals(key, "tts.supertonic_voice", StringComparison.Ordinal)
             || string.Equals(key, "tts.supertonic_lang", StringComparison.Ordinal)
-            || string.Equals(key, "tts.supertonic_steps", StringComparison.Ordinal)) > 0;
+            || string.Equals(key, "tts.supertonic_steps", StringComparison.Ordinal)
+            || string.Equals(key, "tts.zonos_voice", StringComparison.Ordinal)
+            || string.Equals(key, "tts.zonos_use_gpu", StringComparison.Ordinal)
+            || string.Equals(key, "tts.zonos_idle_unload_minutes", StringComparison.Ordinal)) > 0;
         if (!patchedStt && !patchedTts)
         {
             return changed ? result with { RestartRequired = restart } : result;
@@ -383,7 +434,7 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         {
             string currentTts = NormalizeComputeDevice(result.Config?.Tts?.Device ?? _inner.Config.Tts.Device);
             string currentEngine = result.Config?.Tts?.Engine ?? _inner.Config.Tts.Engine;
-            if (TtsEngineCatalog.IsCpuOnly(currentEngine))
+            if (TtsEngineCatalog.IsCpuOnly(currentEngine) || TtsEngineCatalog.IsZonos(currentEngine))
             {
                 changed |= restart.RemoveAll(static key =>
                     string.Equals(key, "tts.device", StringComparison.Ordinal)) > 0;

@@ -1141,6 +1141,8 @@ internal sealed class FakeMemoryService : IMemoryService
 
     public List<(string Profile, string Query, int Limit)> SearchCalls { get; } = [];
 
+    public List<(string Profile, string Query, MemorySearchFilter Filter)> SearchFilterCalls { get; } = [];
+
     public Dictionary<string, string> FileContents { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<MemorySearchHit> SearchHits { get; set; } = [];
@@ -1256,6 +1258,16 @@ internal sealed class FakeMemoryService : IMemoryService
         }
 
         return SearchHits.Take(limit).ToArray();
+    }
+
+    public IReadOnlyList<MemorySearchHit> Search(
+        string profileKey,
+        string query,
+        MemorySearchFilter filter)
+    {
+        MemorySearchFilter effective = filter ?? new MemorySearchFilter();
+        SearchFilterCalls.Add((profileKey, query, effective));
+        return SearchMemory(profileKey, query, effective.MaxResults);
     }
 
     public ApplyResult AddMemoryFact(

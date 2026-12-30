@@ -1,10 +1,15 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Input;
 using System.Windows.Media;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
+using Backseat.Core.Events;
+using Backseat.Core.Knowledge;
+using Backseat.Core.Poe2.Trade;
 
 namespace Backseat.App.ViewModels;
 
@@ -241,6 +246,17 @@ public sealed class TurnItemViewModel : ObservableObject
     private readonly Action<string>? _onReplay;
     private readonly Action<string>? _onCopyQuestion;
     private readonly Action<ImageLightboxRequest>? _onOpenImage;
+    private readonly Action<Uri>? _onOpenTrade2Uri;
+    private readonly Action<string>? _onCopyTrade2Link;
+    private readonly Action<string>? _onTrade2Error;
+    private readonly Action<Uri>? _onOpenWikiUri;
+    private readonly Action<string>? _onWikiError;
+    private readonly Action<string>? _onRetry;
+    private readonly string? _wikiIconCacheRoot;
+    private readonly IUiDispatcher? _dispatcher;
+    private readonly List<AttachmentSummary> _attachmentSummaries = [];
+    private Trade2SearchCardViewModel? _trade2Search;
+    private WikiKnowledgeCardViewModel? _wikiKnowledge;
 
     private PttMode _mode = PttMode.Vision;
     private TurnModeInfo _modeInfo = new("F9", "IconScreen", "screen");
@@ -260,6 +276,8 @@ public sealed class TurnItemViewModel : ObservableObject
     private bool _isReplaying;
     private bool _isChipsExpanded;
     private bool _isTapMode;
+    private bool _turnInProgress;
+    private bool _retryDisabled;
 
     public TurnItemViewModel() : this(string.Empty, null, null, null)
     {
@@ -273,7 +291,15 @@ public sealed class TurnItemViewModel : ObservableObject
         Action<string>? onReplay = null,
         Action<string>? onCopyQuestion = null,
         Action<ImageLightboxRequest>? onOpenImage = null,
-        Action<ChangeKind, int>? onUndoByKind = null)
+        Action<ChangeKind, int>? onUndoByKind = null,
+        Action<Uri>? onOpenTrade2Uri = null,
+        Action<string>? onCopyTrade2Link = null,
+        Action<string>? onTrade2Error = null,
+        IUiDispatcher? dispatcher = null,
+        Action<Uri>? onOpenWikiUri = null,
+        Action<string>? onWikiError = null,
+        string? wikiIconCacheRoot = null,
+        Action<string>? onRetry = null)
     {
         TurnId = turnId ?? string.Empty;
         _onUndo = onUndo;
@@ -283,9 +309,18 @@ public sealed class TurnItemViewModel : ObservableObject
         _onReplay = onReplay;
         _onCopyQuestion = onCopyQuestion;
         _onOpenImage = onOpenImage;
+        _onOpenTrade2Uri = onOpenTrade2Uri;
+        _onCopyTrade2Link = onCopyTrade2Link;
+        _onTrade2Error = onTrade2Error;
+        _onOpenWikiUri = onOpenWikiUri;
+        _onWikiError = onWikiError;
+        _onRetry = onRetry;
+        _wikiIconCacheRoot = string.IsNullOrWhiteSpace(wikiIconCacheRoot) ? null : wikiIconCacheRoot;
+        _dispatcher = dispatcher;
         CopyAnswerCommand = new RelayCommand(() => _onCopy?.Invoke(TurnId), () => CanCopy);
         CopyQuestionCommand = new RelayCommand(() => _onCopyQuestion?.Invoke(TurnId), () => CanCopyQuestion);
         ReplayCommand = new RelayCommand(() => _onReplay?.Invoke(TurnId), () => CanReplay);
+        RetryCommand = new RelayCommand(ExecuteRetry, () => CanRetry);
         StopSpeakingCommand = new RelayCommand(() => _onStopSpeaking?.Invoke());
         ToggleChipsCommand = new RelayCommand(ToggleChips, () => HasMoreChips);
     }
@@ -360,6 +395,12 @@ public sealed class TurnItemViewModel : ObservableObject
 
     public bool CanReplay => !_isPending && !IsStreaming && !_isReplaying && !string.IsNullOrWhiteSpace(_answer);
 
+    public bool HasRetryableContent =>
+        !string.IsNullOrWhiteSpace(_question)
+        || _attachmentSummaries.Any(static attachment => attachment.Preview is not null);
+
+    public bool CanRetry => IsFailed && HasRetryableContent && !_turnInProgress && !_retryDisabled;
+
     public bool MetaTextVisible => !string.IsNullOrWhiteSpace(MetaText);
 
     public bool HasAssistantActions => CanCopy || CanReplay || StopSpeakingVisible;
@@ -370,6 +411,8 @@ public sealed class TurnItemViewModel : ObservableObject
 
     public ICommand ReplayCommand { get; }
 
+    public ICommand RetryCommand { get; }
+
     public ICommand StopSpeakingCommand { get; }
 
     public ICommand ToggleChipsCommand { get; }
@@ -378,9 +421,18 @@ public sealed class TurnItemViewModel : ObservableObject
 
     public bool IsFailed => IsError;
 
+    public bool HasError => IsFailed;
+
+    public ICommand? SwitchProviderCommand { get; init; }
+
+    public bool ShowSwitchProvider => IsError && SwitchProviderCommand is not null
+        && ErrorCardViewModel.IsProviderLimit(_errorMessage);
+
     public string ErrorMessageDisplay => _errorMessage ?? string.Empty;
 
     public ObservableCollection<AttachmentViewModel> Attachments { get; } = [];
+
+    public IReadOnlyList<AttachmentSummary> AttachmentSummaries => _attachmentSummaries;
 
     public bool HasAttachments => Attachments.Count > 0;
 
@@ -393,6 +445,14 @@ public sealed class TurnItemViewModel : ObservableObject
     public ObservableCollection<MemoryChipViewModel> VisibleMemoryChanges { get; } = [];
 
     public bool HasMemoryChanges => MemoryChanges.Count > 0;
+
+    public Trade2SearchCardViewModel? Trade2Search => _trade2Search;
+
+    public bool HasTrade2Search => _trade2Search is not null;
+
+    public WikiKnowledgeCardViewModel? WikiKnowledge => _wikiKnowledge;
+
+    public bool HasWikiKnowledge => _wikiKnowledge is not null;
 
     public bool IsChipsExpanded => _isChipsExpanded;
 
@@ -559,6 +619,7 @@ public sealed class TurnItemViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(pendingUndos);
 
         _isPending = isPending;
+        _turnInProgress = snapshot.State is UiState.Listening or UiState.Thinking or UiState.Speaking;
         _mode = turn.Mode;
         _isTapMode = string.Equals(snapshot.Ui?.RecordingMode, "tap_silence", StringComparison.OrdinalIgnoreCase);
         _modeInfo = BuildModeInfo(snapshot, turn.Mode);
@@ -592,10 +653,12 @@ public sealed class TurnItemViewModel : ObservableObject
         bool turnActive = IsThinking || IsSpeaking;
 
         Attachments.Clear();
+        _attachmentSummaries.Clear();
         if (turn.Attachments is not null)
         {
             foreach (AttachmentSummary attachment in turn.Attachments)
             {
+                _attachmentSummaries.Add(attachment);
                 Attachments.Add(new AttachmentViewModel(attachment, _onOpenImage));
             }
         }
@@ -620,6 +683,8 @@ public sealed class TurnItemViewModel : ObservableObject
         }
 
         RebuildChips(turn.MemoryChanges, pendingUndos);
+        SetTrade2Search(turn.Trade2Search);
+        SetWikiKnowledge(turn.WikiKnowledge);
         NotifyAll();
     }
 
@@ -713,6 +778,46 @@ public sealed class TurnItemViewModel : ObservableObject
         {
             replay.NotifyCanExecuteChanged();
         }
+    }
+
+    internal void SetTurnInProgress(bool inProgress)
+    {
+        if (_turnInProgress == inProgress)
+        {
+            return;
+        }
+
+        _turnInProgress = inProgress;
+        OnPropertyChanged(nameof(CanRetry));
+        if (RetryCommand is RelayCommand retry)
+        {
+            retry.NotifyCanExecuteChanged();
+        }
+    }
+
+    internal void DisableRetry()
+    {
+        if (_retryDisabled)
+        {
+            return;
+        }
+
+        _retryDisabled = true;
+        OnPropertyChanged(nameof(CanRetry));
+        if (RetryCommand is RelayCommand retry)
+        {
+            retry.NotifyCanExecuteChanged();
+        }
+    }
+
+    private void ExecuteRetry()
+    {
+        if (!CanRetry)
+        {
+            return;
+        }
+
+        _onRetry?.Invoke(TurnId);
     }
 
     internal void UpdateLiveLevel(double micLevel, double recordingElapsed)
@@ -849,6 +954,91 @@ public sealed class TurnItemViewModel : ObservableObject
             || string.Equals(status, "listening", StringComparison.OrdinalIgnoreCase);
     }
 
+    internal void SetTrade2Search(Trade2SearchOffer? offer)
+    {
+        Trade2SearchOffer? sanitized = SnapshotBuilder.TrySanitizeTrade2Search(offer);
+        if (sanitized is null)
+        {
+            if (_trade2Search is null)
+            {
+                return;
+            }
+
+            _trade2Search.Dispose();
+            _trade2Search = null;
+            OnPropertyChanged(nameof(Trade2Search));
+            OnPropertyChanged(nameof(HasTrade2Search));
+            return;
+        }
+
+        if (_trade2Search is not null
+            && string.Equals(_trade2Search.UriText, sanitized.Uri, StringComparison.Ordinal)
+            && string.Equals(_trade2Search.League, sanitized.League, StringComparison.Ordinal)
+            && _trade2Search.SummaryPills.SequenceEqual(sanitized.SummaryPills, StringComparer.Ordinal)
+            && _trade2Search.Warnings.SequenceEqual(sanitized.Warnings, StringComparer.Ordinal))
+        {
+            return;
+        }
+
+        _trade2Search?.Dispose();
+        _trade2Search = new Trade2SearchCardViewModel(
+            sanitized,
+            _onOpenTrade2Uri,
+            _onCopyTrade2Link,
+            _onTrade2Error,
+            _dispatcher);
+        OnPropertyChanged(nameof(Trade2Search));
+        OnPropertyChanged(nameof(HasTrade2Search));
+    }
+
+    internal void DisposeTrade2()
+    {
+        if (_trade2Search is not null)
+        {
+            _trade2Search.Dispose();
+            _trade2Search = null;
+        }
+
+        _wikiKnowledge = null;
+    }
+
+    internal void SetWikiKnowledge(WikiKnowledgeCardInfo? info)
+    {
+        WikiKnowledgeCardInfo? sanitized = SnapshotBuilder.TrySanitizeWikiKnowledge(info, _wikiIconCacheRoot);
+        if (sanitized is null)
+        {
+            if (_wikiKnowledge is null)
+            {
+                return;
+            }
+
+            _wikiKnowledge = null;
+            OnPropertyChanged(nameof(WikiKnowledge));
+            OnPropertyChanged(nameof(HasWikiKnowledge));
+            return;
+        }
+
+        if (_wikiKnowledge is not null
+            && string.Equals(_wikiKnowledge.Title, sanitized.Title, StringComparison.Ordinal)
+            && string.Equals(_wikiKnowledge.KindLabel, sanitized.KindLabel, StringComparison.Ordinal)
+            && string.Equals(_wikiKnowledge.Summary, sanitized.Summary, StringComparison.Ordinal)
+            && string.Equals(_wikiKnowledge.SourceUriText, sanitized.SourceUri, StringComparison.Ordinal)
+            && string.Equals(_wikiKnowledge.CachedIconPath, sanitized.CachedIconPath, StringComparison.Ordinal)
+            && _wikiKnowledge.FromCache == sanitized.FromCache
+            && _wikiKnowledge.KeyFacts.SequenceEqual(sanitized.KeyFacts, StringComparer.Ordinal))
+        {
+            return;
+        }
+
+        _wikiKnowledge = new WikiKnowledgeCardViewModel(
+            sanitized,
+            _onOpenWikiUri,
+            _onWikiError,
+            _wikiIconCacheRoot);
+        OnPropertyChanged(nameof(WikiKnowledge));
+        OnPropertyChanged(nameof(HasWikiKnowledge));
+    }
+
     private void RebuildChips(
         IReadOnlyList<MemoryChangeInfo>? changes,
         IReadOnlySet<(bool IsSoul, int Rev)> pendingUndos)
@@ -915,6 +1105,7 @@ public sealed class TurnItemViewModel : ObservableObject
             nameof(Status),
             nameof(ErrorMessage),
             nameof(ErrorMessageDisplay),
+            nameof(ShowSwitchProvider),
             nameof(Model),
             nameof(SttMs),
             nameof(TtftMs),
@@ -942,13 +1133,20 @@ public sealed class TurnItemViewModel : ObservableObject
             nameof(CanCopy),
             nameof(CanCopyQuestion),
             nameof(CanReplay),
+            nameof(HasRetryableContent),
+            nameof(CanRetry),
             nameof(MetaTextVisible),
             nameof(HasAssistantActions),
             nameof(HasErrorMessage),
             nameof(IsFailed),
+            nameof(HasError),
             nameof(HasAttachments),
             nameof(HasToolSteps),
             nameof(HasMemoryChanges),
+            nameof(Trade2Search),
+            nameof(HasTrade2Search),
+            nameof(WikiKnowledge),
+            nameof(HasWikiKnowledge),
             nameof(IsChipsExpanded),
             nameof(HasMoreChips),
             nameof(ChipsOverflow),
@@ -997,6 +1195,410 @@ public sealed class TurnItemViewModel : ObservableObject
         if (ReplayCommand is RelayCommand replay)
         {
             replay.NotifyCanExecuteChanged();
+        }
+
+        if (RetryCommand is RelayCommand retry)
+        {
+            retry.NotifyCanExecuteChanged();
+        }
+    }
+}
+
+public sealed class WikiKnowledgeCardViewModel : ObservableObject
+{
+    public const int MaxDisplayedFacts = 3;
+
+    private readonly Action<Uri>? _onOpenUri;
+    private readonly Action<string>? _onError;
+    private readonly ImageSource? _iconImage;
+
+    public WikiKnowledgeCardViewModel(
+        WikiKnowledgeCardInfo info,
+        Action<Uri>? onOpenUri = null,
+        Action<string>? onError = null,
+        string? iconCacheRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        _onOpenUri = onOpenUri;
+        _onError = onError;
+        Title = info.Title ?? string.Empty;
+        KindLabel = string.IsNullOrWhiteSpace(info.KindLabel) ? "Wiki" : info.KindLabel;
+        Summary = info.Summary ?? string.Empty;
+        KeyFacts = info.KeyFacts is { Count: > 0 } ? [.. info.KeyFacts] : [];
+        DisplayFacts = KeyFacts.Count <= MaxDisplayedFacts
+            ? KeyFacts
+            : KeyFacts.Take(MaxDisplayedFacts).ToArray();
+        SourceUriText = info.SourceUri ?? string.Empty;
+        CachedIconPath = info.CachedIconPath ?? string.Empty;
+        FromCache = info.FromCache;
+        _iconImage = WikiIconLoader.LoadSafeIcon(CachedIconPath, iconCacheRoot);
+        OpenCommand = new RelayCommand(ExecuteOpen, () => HasSourceUri);
+    }
+
+    public string Title { get; }
+
+    public string KindLabel { get; }
+
+    public string Summary { get; }
+
+    public bool HasSummary => !string.IsNullOrWhiteSpace(Summary);
+
+    public IReadOnlyList<string> KeyFacts { get; }
+
+    public IReadOnlyList<string> DisplayFacts { get; }
+
+    public bool HasKeyFacts => DisplayFacts.Count > 0;
+
+    public string SourceUriText { get; }
+
+    public bool HasSourceUri => TryGetValidatedUri(out _);
+
+    public string CachedIconPath { get; }
+
+    public bool FromCache { get; }
+
+    public ImageSource? IconImage => _iconImage;
+
+    public bool HasIconImage => _iconImage is not null;
+
+    public bool HasFallbackIcon => _iconImage is null;
+
+    public string FallbackIconKey => KindLabel switch
+    {
+        "Item" => "IconShield",
+        "Skill Gem" => "IconGem",
+        "Boss" => "IconSwords",
+        _ => "IconBook",
+    };
+
+    public string OpenButtonTooltip => $"Open {Title} on poe2wiki.net";
+
+    public ICommand OpenCommand { get; }
+
+    public void ExecuteOpen()
+    {
+        if (!TryGetValidatedUri(out Uri? uri))
+        {
+            _onError?.Invoke("Blocked invalid poe2wiki.net link.");
+            return;
+        }
+
+        _onOpenUri?.Invoke(uri);
+    }
+
+    private bool TryGetValidatedUri([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(SourceUriText))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(SourceUriText, UriKind.Absolute, out Uri? parsed))
+        {
+            return false;
+        }
+
+        if (!Poe2WikiNetworkGuard.IsAllowedWikiPageUri(parsed))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+}
+
+public sealed class Trade2SearchCardViewModel : ObservableObject, IDisposable
+{
+    public static readonly TimeSpan DefaultCopiedResetDelay = TimeSpan.FromSeconds(2);
+
+    private readonly Action<Uri>? _onOpenUri;
+    private readonly Action<string>? _onCopyLink;
+    private readonly Action<string>? _onError;
+    private readonly IUiDispatcher? _dispatcher;
+    private readonly TimeSpan _copiedResetDelay;
+    private readonly object _copyLock = new();
+    private CancellationTokenSource? _copyResetCts;
+    private int _copyVersion;
+    private bool _isCopied;
+    private int _disposed;
+
+    public Trade2SearchCardViewModel(
+        Trade2SearchOffer offer,
+        Action<Uri>? onOpenUri = null,
+        Action<string>? onCopyLink = null,
+        Action<string>? onError = null,
+        IUiDispatcher? dispatcher = null,
+        TimeSpan? copiedResetDelay = null)
+    {
+        ArgumentNullException.ThrowIfNull(offer);
+        _onOpenUri = onOpenUri;
+        _onCopyLink = onCopyLink;
+        _onError = onError;
+        _dispatcher = dispatcher;
+        _copiedResetDelay = copiedResetDelay is TimeSpan delay && delay > TimeSpan.Zero
+            ? delay
+            : DefaultCopiedResetDelay;
+        UriText = offer.Uri ?? string.Empty;
+        League = string.IsNullOrWhiteSpace(offer.League)
+            ? Poe2TradeLeagues.DefaultSeasonalLeague
+            : offer.League;
+        Summary = offer.Summary ?? string.Empty;
+        SummaryPills = offer.SummaryPills is { Count: > 0 } ? [.. offer.SummaryPills] : [];
+        Warnings = offer.Warnings is { Count: > 0 } ? [.. offer.Warnings] : [];
+        OpenCommand = new RelayCommand(ExecuteOpen, () => !string.IsNullOrWhiteSpace(UriText));
+        CopyCommand = new RelayCommand(ExecuteCopy, () => !string.IsNullOrWhiteSpace(UriText));
+    }
+
+    public string UriText { get; }
+
+    public string League { get; }
+
+    public string Summary { get; }
+
+    public IReadOnlyList<string> SummaryPills { get; }
+
+    public bool HasSummaryPills => SummaryPills.Count > 0;
+
+    public IReadOnlyList<string> Warnings { get; }
+
+    public string WarningsText => string.Join(" ", Warnings);
+
+    public bool HasWarnings => Warnings.Count > 0;
+
+    public string OpenButtonTooltip => $"Open PoE2 Trade2 search in browser ({League})";
+
+    public bool IsCopied
+    {
+        get => _isCopied;
+        private set
+        {
+            if (!SetProperty(ref _isCopied, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(CopyButtonLabel));
+            OnPropertyChanged(nameof(CopyButtonIcon));
+        }
+    }
+
+    public string CopyButtonLabel => _isCopied ? "Copied" : "Copy link";
+
+    public string CopyButtonIcon => _isCopied ? "IconCheck" : "IconCopy";
+
+    public ICommand OpenCommand { get; }
+
+    public ICommand CopyCommand { get; }
+
+    public void ExecuteOpen()
+    {
+        if (!TryGetValidatedUri(out Uri? uri))
+        {
+            _onError?.Invoke("Blocked invalid Trade2 search link.");
+            return;
+        }
+
+        _onOpenUri?.Invoke(uri);
+    }
+
+    public void ExecuteCopy()
+    {
+        if (!TryGetValidatedUri(out Uri? uri))
+        {
+            _onError?.Invoke("Blocked invalid Trade2 search link.");
+            return;
+        }
+
+        if (_onCopyLink is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _onCopyLink(uri.OriginalString);
+        }
+        catch (COMException)
+        {
+            _onError?.Invoke("Could not copy Trade2 link to clipboard.");
+            return;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _onError?.Invoke("Could not copy Trade2 link to clipboard.");
+            return;
+        }
+
+        MarkCopiedTemporarily();
+    }
+
+    public void ResetCopyState()
+    {
+        CancelCopyReset();
+        if (_isCopied)
+        {
+            IsCopied = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        CancelCopyReset();
+    }
+
+    private bool TryGetValidatedUri([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(UriText))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(UriText, UriKind.Absolute, out Uri? parsed))
+        {
+            return false;
+        }
+
+        if (!Poe2TradeLinkBuilder.IsAllowedTrade2Uri(parsed))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
+    private void MarkCopiedTemporarily()
+    {
+        int version;
+        CancellationTokenSource next;
+        CancellationTokenSource? previous;
+        lock (_copyLock)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            version = ++_copyVersion;
+            previous = _copyResetCts;
+            next = new CancellationTokenSource();
+            _copyResetCts = next;
+        }
+
+        SafeCancel(previous);
+
+        IsCopied = true;
+        _ = RunCopyResetAsync(next, version);
+    }
+
+    private async Task RunCopyResetAsync(CancellationTokenSource cts, int version)
+    {
+        try
+        {
+            await Task.Delay(_copiedResetDelay, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        finally
+        {
+            lock (_copyLock)
+            {
+                if (ReferenceEquals(_copyResetCts, cts))
+                {
+                    _copyResetCts = null;
+                }
+            }
+
+            cts.Dispose();
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        bool isCurrent;
+        lock (_copyLock)
+        {
+            isCurrent = Volatile.Read(ref _disposed) == 0 && version == _copyVersion;
+        }
+
+        if (!isCurrent)
+        {
+            return;
+        }
+
+        if (_dispatcher is not null)
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                bool shouldReset;
+                lock (_copyLock)
+                {
+                    shouldReset = Volatile.Read(ref _disposed) == 0 && version == _copyVersion;
+                }
+
+                if (shouldReset)
+                {
+                    IsCopied = false;
+                }
+            });
+        }
+        else
+        {
+            bool shouldReset;
+            lock (_copyLock)
+            {
+                shouldReset = Volatile.Read(ref _disposed) == 0 && version == _copyVersion;
+            }
+
+            if (shouldReset)
+            {
+                IsCopied = false;
+            }
+        }
+    }
+
+    private void CancelCopyReset()
+    {
+        CancellationTokenSource? cts;
+        lock (_copyLock)
+        {
+            _copyVersion++;
+            cts = _copyResetCts;
+            _copyResetCts = null;
+        }
+
+        SafeCancel(cts);
+    }
+
+    private static void SafeCancel(CancellationTokenSource? cts)
+    {
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 }
@@ -1063,11 +1665,98 @@ public sealed class CompactionNoticeItem
 
 public sealed class ErrorCardViewModel
 {
+    private static readonly string[] ProviderLimitPhrases =
+    [
+        "quota reached",
+        "quota exceeded",
+        "quota exhausted",
+        "quota limit",
+        "out of quota",
+        "insufficient quota",
+        "exceeded your current quota",
+        "daily limit",
+        "free limit",
+        "usage limit",
+        "rate limit",
+        "rate limited",
+        "too many requests",
+        "resource exhausted",
+        "http 429",
+        "status 429",
+        "code 429",
+        "error 429",
+    ];
+
+    internal static bool IsProviderLimit(string? message, string? errorCode = null)
+    {
+        if (IsProviderLimitCode(errorCode))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return false;
+        }
+
+        string normalized = NormalizeProviderLimitText(message);
+        foreach (string phrase in ProviderLimitPhrases)
+        {
+            if (normalized.Contains(phrase, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsProviderLimitCode(string? errorCode)
+    {
+        if (string.IsNullOrWhiteSpace(errorCode))
+        {
+            return false;
+        }
+
+        string normalized = NormalizeProviderLimitText(errorCode);
+        return normalized is "quota exhausted" or "rate limited" or "too many requests"
+            or "resource exhausted" or "insufficient quota" or "http 429" or "status 429";
+    }
+
+    private static string NormalizeProviderLimitText(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        bool pendingSpace = false;
+        foreach (char c in text)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                if (pendingSpace && builder.Length > 0)
+                {
+                    builder.Append(' ');
+                }
+
+                pendingSpace = false;
+                builder.Append(char.ToLowerInvariant(c));
+            }
+            else
+            {
+                pendingSpace = true;
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    public string Code { get; init; } = string.Empty;
+
     public string Title { get; init; } = "Something went wrong";
 
     public string Message { get; init; } = string.Empty;
 
     public string Hint { get; init; } = string.Empty;
+
+    public string ActionLabel => IsProviderLimit(Message, Code) ? "Switch provider" : "Reset session";
 
     public bool HasHint => !string.IsNullOrWhiteSpace(Hint);
 

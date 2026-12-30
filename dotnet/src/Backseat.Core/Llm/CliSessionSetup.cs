@@ -30,7 +30,8 @@ public sealed class CliSessionSetup : IAgySessionSetup
         ILogger? logger = null,
         Func<GameProfile, string>? pob2ContextProvider = null,
         SoulStore? soulStore = null,
-        TrustedResourceLinksStore? resourceLinksStore = null)
+        TrustedResourceLinksStore? resourceLinksStore = null,
+        GameCoachingStore? coachingStore = null)
     {
         ArgumentNullException.ThrowIfNull(memory);
         ArgumentNullException.ThrowIfNull(rpcUrl);
@@ -50,7 +51,8 @@ public sealed class CliSessionSetup : IAgySessionSetup
             logger: logger,
             pob2ContextProvider: pob2ContextProvider,
             soulStore: soulStore,
-            resourceLinksStore: resourceLinksStore);
+            resourceLinksStore: resourceLinksStore,
+            coachingStore: coachingStore);
     }
 
     public IReadOnlyDictionary<string, string> Environment { get; private set; }

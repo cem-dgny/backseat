@@ -831,6 +831,20 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
                 }
 
                 return;
+            case UiTrade2SearchEvent trade2Event:
+                if (!_live.ApplyTrade2Search(trade2Event.TurnId, trade2Event.Offer))
+                {
+                    RefreshSnapshot();
+                }
+
+                return;
+            case UiWikiKnowledgeEvent wikiEvent:
+                if (!_live.ApplyWikiKnowledge(wikiEvent.TurnId, wikiEvent.Knowledge))
+                {
+                    RefreshSnapshot();
+                }
+
+                return;
             case UiTurnDoneEvent turnDoneEvent:
                 if (_live.ApplyTurnDone(turnDoneEvent))
                 {

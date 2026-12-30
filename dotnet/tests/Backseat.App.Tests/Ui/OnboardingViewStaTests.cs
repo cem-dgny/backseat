@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Onboarding;
 using Backseat.App.Tests.Infrastructure;
 using Backseat.App.Themes;
@@ -288,6 +289,282 @@ public sealed class OnboardingViewStaTests
     }
 
     [Fact]
+    public void Late_chatgpt_login_success_after_back_does_not_publish_provider_or_connect()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                var fakeCodex = new FakeCodexRuntimeManager
+                {
+                    InitialStatus = CreateInstalledStatus(),
+                    IgnoreCancellation = true,
+                    LoginStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                    LoginGate = new TaskCompletionSource<CodexLoginResult>(
+                        TaskCreationOptions.RunContinuationsAsynchronously),
+                };
+                var selections = new List<(string Provider, string? Model)>();
+                using var vm = new OnboardingViewModel(codexRuntime: fakeCodex);
+                vm.ProviderSelected += (provider, model) => selections.Add((provider, model));
+
+                vm.OpenChatGptPath();
+                Task setupTask = vm.StartChatGptSetupAsync();
+                await fakeCodex.LoginStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(ChatGptSetupPhase.BrowserWaiting, vm.ChatGptPhase);
+                Assert.Equal(1, fakeCodex.BrowserLoginCalls);
+
+                vm.BackToChoiceCommand.Execute(null);
+                Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+                Assert.Equal(ChatGptSetupPhase.Idle, vm.ChatGptPhase);
+
+                fakeCodex.LoginGate.TrySetResult(new CodexLoginResult(true, CodexAuthState.SignedIn, "Signed in"));
+                await setupTask;
+                Assert.Equal(string.Empty, vm.SelectedProviderKey);
+                Assert.Null(vm.SelectedModel);
+                Assert.Empty(selections);
+                Assert.False(vm.IsAiStageCompleted);
+                Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+                Assert.Equal(ChatGptSetupPhase.Idle, vm.ChatGptPhase);
+
+                // Same protection for the device-code sign-in path.
+                var deviceCodex = new FakeCodexRuntimeManager
+                {
+                    InitialStatus = CreateInstalledStatus(),
+                    IgnoreCancellation = true,
+                    DeviceStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                    DeviceGate = new TaskCompletionSource<CodexLoginResult>(
+                        TaskCreationOptions.RunContinuationsAsynchronously),
+                };
+                var deviceSelections = new List<(string Provider, string? Model)>();
+                using var deviceVm = new OnboardingViewModel(codexRuntime: deviceCodex);
+                deviceVm.ProviderSelected += (provider, model) => deviceSelections.Add((provider, model));
+                deviceVm.OpenChatGptPath();
+                Task deviceTask = deviceVm.StartDeviceCodeLoginAsync();
+                await deviceCodex.DeviceStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(ChatGptSetupPhase.DeviceCode, deviceVm.ChatGptPhase);
+
+                deviceVm.BackToChoiceCommand.Execute(null);
+                Assert.Equal(OnboardingStep.Choice, deviceVm.CurrentStep);
+
+                deviceCodex.DeviceGate.TrySetResult(new CodexLoginResult(true, CodexAuthState.SignedIn, "Signed in"));
+                await deviceTask;
+                Assert.Equal(string.Empty, deviceVm.SelectedProviderKey);
+                Assert.Null(deviceVm.SelectedModel);
+                Assert.Empty(deviceSelections);
+                Assert.False(deviceVm.IsAiStageCompleted);
+                Assert.Equal(OnboardingStep.Choice, deviceVm.CurrentStep);
+            });
+        });
+    }
+
+    [Fact]
+    public void Queued_device_code_and_url_from_cancelled_attempt_do_not_overwrite_new_attempt()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                var firstGate = new TaskCompletionSource<CodexLoginResult>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var secondGate = new TaskCompletionSource<CodexLoginResult>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var fakeCodex = new FakeCodexRuntimeManager
+                {
+                    InitialStatus = CreateInstalledStatus(),
+                    IgnoreCancellation = true,
+                    DeviceGates = new Queue<TaskCompletionSource<CodexLoginResult>>(),
+                };
+                fakeCodex.DeviceGates.Enqueue(firstGate);
+                fakeCodex.DeviceGates.Enqueue(secondGate);
+                var queuedUi = new QueuedSynchronizationContext();
+
+                OnboardingViewModel vm;
+                SynchronizationContext? previousContext = SynchronizationContext.Current;
+                SynchronizationContext.SetSynchronizationContext(queuedUi);
+                try
+                {
+                    vm = new OnboardingViewModel(codexRuntime: fakeCodex);
+                }
+                finally
+                {
+                    SynchronizationContext.SetSynchronizationContext(previousContext);
+                }
+
+                using (vm)
+                {
+                    vm.OpenChatGptPath();
+                    Task firstAttempt = vm.StartDeviceCodeLoginAsync();
+                    Assert.Equal(1, fakeCodex.DeviceAuthCalls);
+                    Assert.Equal(ChatGptSetupPhase.DeviceCode, vm.ChatGptPhase);
+
+                    // Queue the first attempt's code and URL without draining the UI dispatcher.
+                    fakeCodex.EmitDeviceLine(
+                        "Visit https://auth.openai.com/codex/device and enter code OLD1-1111");
+                    Assert.Equal(1, queuedUi.PendingCount);
+
+                    // Go Back and start a fresh attempt before the queued callback runs.
+                    vm.BackToChoiceCommand.Execute(null);
+                    Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+                    Assert.Equal(string.Empty, vm.DeviceCode);
+                    Assert.Equal(string.Empty, vm.DeviceVerificationUrl);
+
+                    vm.OpenChatGptPath();
+                    Task secondAttempt = vm.StartDeviceCodeLoginAsync();
+                    Assert.Equal(2, fakeCodex.DeviceAuthCalls);
+                    Assert.Equal(ChatGptSetupPhase.DeviceCode, vm.ChatGptPhase);
+                    Assert.Equal(string.Empty, vm.DeviceCode);
+                    Assert.Equal(string.Empty, vm.DeviceVerificationUrl);
+                    Assert.Equal("Requesting a one-time sign-in code...", vm.DeviceCodeStatusText);
+
+                    queuedUi.Drain();
+
+                    Assert.Equal(string.Empty, vm.DeviceCode);
+                    Assert.Equal(string.Empty, vm.DeviceVerificationUrl);
+                    Assert.Equal("Requesting a one-time sign-in code...", vm.DeviceCodeStatusText);
+                    Assert.Equal(ChatGptSetupPhase.DeviceCode, vm.ChatGptPhase);
+
+                    // The new attempt still renders its own code and URL.
+                    fakeCodex.EmitDeviceLine(
+                        "Visit https://auth.openai.com/codex/device and enter code NEW2-2222");
+                    Assert.Equal(1, queuedUi.PendingCount);
+                    queuedUi.Drain();
+                    Assert.Equal("NEW2-2222", vm.DeviceCode);
+                    Assert.Equal("https://auth.openai.com/codex/device", vm.DeviceVerificationUrl);
+
+                    // Finish both attempts; stale success must not connect the provider.
+                    vm.BackToChoiceCommand.Execute(null);
+                    firstGate.TrySetResult(new CodexLoginResult(true, CodexAuthState.SignedIn, "Signed in"));
+                    secondGate.TrySetResult(new CodexLoginResult(true, CodexAuthState.SignedIn, "Signed in"));
+                    await firstAttempt;
+                    await secondAttempt;
+
+                    Assert.False(vm.IsAiStageCompleted);
+                    Assert.Equal(string.Empty, vm.SelectedProviderKey);
+                    Assert.Equal(ChatGptSetupPhase.Idle, vm.ChatGptPhase);
+                    Assert.Equal(string.Empty, vm.DeviceCode);
+                    Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);
+                }
+            });
+        });
+    }
+
+    [Fact]
+    public void Stepper_stage_exit_clears_cancelled_device_code_login_state()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                var fakeCodex = new FakeCodexRuntimeManager
+                {
+                    InitialStatus = CreateInstalledStatus(),
+                    DeviceStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                    DeviceGate = new TaskCompletionSource<CodexLoginResult>(
+                        TaskCreationOptions.RunContinuationsAsynchronously),
+                };
+                using var vm = new OnboardingViewModel(codexRuntime: fakeCodex);
+
+                // Unlock Game, return to AI, then start a device-code login.
+                await vm.ContinueFromAiCommand.ExecuteAsync();
+                Assert.True(vm.IsGameStage);
+                vm.BackStage();
+                Assert.True(vm.IsAiStage);
+                vm.OpenChatGptPath();
+                Task loginTask = vm.StartDeviceCodeLoginAsync();
+                await fakeCodex.DeviceStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                fakeCodex.EmitDeviceLine(
+                    "Visit https://auth.openai.com/codex/device and enter code WXYZ-4829");
+                Assert.Equal("WXYZ-4829", vm.DeviceCode);
+                Assert.Equal("https://auth.openai.com/codex/device", vm.DeviceVerificationUrl);
+                Assert.Equal(ChatGptSetupPhase.DeviceCode, vm.ChatGptPhase);
+                Assert.True(vm.IsChatGptBusy);
+
+                // Stepper stage exit invalidates the login and clears its busy/code state.
+                vm.GoToStage(OnboardingWizardStage.Game);
+                Assert.True(vm.IsGameStage);
+                Assert.False(vm.IsChatGptBusy);
+                Assert.Equal(ChatGptSetupPhase.Idle, vm.ChatGptPhase);
+                Assert.Equal(string.Empty, vm.DeviceCode);
+                Assert.Equal(string.Empty, vm.DeviceVerificationUrl);
+                Assert.Equal(
+                    "Enter this one-time code in your browser to finish signing in.",
+                    vm.DeviceCodeStatusText);
+                Assert.True(vm.StartChatGptSetupCommand.CanExecute(null));
+                await loginTask;
+
+                // Returning to AI keeps the cleared idle state and Start enabled.
+                vm.GoToStage(OnboardingWizardStage.Ai);
+                Assert.True(vm.IsAiStage);
+                Assert.Equal(ChatGptSetupPhase.Idle, vm.ChatGptPhase);
+                Assert.False(vm.IsChatGptBusy);
+                Assert.False(vm.HasDeviceCode);
+                Assert.False(vm.HasDeviceVerificationUrl);
+                Assert.Equal(
+                    "Enter this one-time code in your browser to finish signing in.",
+                    vm.DeviceCodeStatusText);
+                Assert.True(vm.StartChatGptSetupCommand.CanExecute(null));
+                Assert.False(vm.IsAiStageCompleted);
+            });
+        });
+    }
+
+    [Fact]
+    public void Stepper_stage_exit_clears_cancelled_api_key_checking_state()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                var gate = new TaskCompletionSource<OnboardingApiKeyTestResult>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var secrets = new InMemorySecretStore();
+                using var vm = new OnboardingViewModel(
+                    secretStore: secrets,
+                    testApiKeyAsync: async (_, _, ct) =>
+                    {
+                        started.TrySetResult();
+                        return await gate.Task.WaitAsync(ct).ConfigureAwait(false);
+                    });
+
+                // Unlock Game, return to AI, then start a Gemini check.
+                await vm.ContinueFromAiCommand.ExecuteAsync();
+                Assert.True(vm.IsGameStage);
+                vm.BackStage();
+                Assert.True(vm.IsAiStage);
+                vm.OpenApiKeyPath("gemini");
+                Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(vm.IsTestingApiKey);
+                Assert.False(vm.CanTestApiKey);
+                Assert.Contains("Checking your key", vm.ApiKeyStatusMessage, StringComparison.Ordinal);
+
+                // Stepper stage exit invalidates the check and clears its busy/status state.
+                vm.GoToStage(OnboardingWizardStage.Game);
+                Assert.True(vm.IsGameStage);
+                Assert.False(vm.IsTestingApiKey);
+                Assert.True(vm.CanTestApiKey);
+                Assert.Equal("Test & Connect", vm.TestApiKeyButtonText);
+                Assert.Equal(string.Empty, vm.ApiKeyStatusMessage);
+                Assert.False(vm.HasApiKeyStatus);
+                Assert.False(await pending);
+
+                // Returning to AI keeps the cleared state and never saves the key.
+                vm.GoToStage(OnboardingWizardStage.Ai);
+                Assert.True(vm.IsAiStage);
+                Assert.True(vm.IsApiKeyStep);
+                Assert.False(vm.IsTestingApiKey);
+                Assert.Equal(string.Empty, vm.ApiKeyStatusMessage);
+                Assert.False(vm.HasApiKeyStatus);
+                Assert.Equal(string.Empty, vm.ApiKeyErrorMessage);
+                Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+                Assert.Equal(string.Empty, vm.SelectedProviderKey);
+                Assert.False(vm.IsAiStageCompleted);
+            });
+        });
+    }
+
+    [Fact]
     public void Path2_gemini_invalid_key_does_not_save_and_valid_key_saves_to_secret_store()
     {
         StaTestApplication.RunOnSta(() =>
@@ -441,6 +718,105 @@ public sealed class OnboardingViewStaTests
 
                 fakeCodex.InstallGate.TrySetCanceled();
                 await setupTask;
+            });
+        });
+    }
+
+    [Fact]
+    public void Late_gemini_check_after_back_and_skip_keeps_personalize_summary_skipped()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                var checkGate = new TaskCompletionSource<OnboardingApiKeyTestResult>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                CancellationToken checkToken = default;
+                var secrets = new InMemorySecretStore();
+                int fullWizardCompletions = 0;
+                int interviewsStarted = 0;
+                using var vm = new OnboardingViewModel(
+                    secretStore: secrets,
+                    testApiKeyAsync: (_, _, ct) =>
+                    {
+                        checkToken = ct;
+                        return checkGate.Task;
+                    },
+                    onFullWizardCompleted: () => fullWizardCompletions++,
+                    onCompleteAndPersonalize: () => interviewsStarted++);
+
+                var view = new OnboardingView { DataContext = vm };
+                Assert.NotEmpty(VisualFixture.RenderPng(view, 1280, 800));
+                FlushDispatcher(view);
+                var summary = Assert.IsType<OnboardingPersonalizeStepControl>(view.FindName("PersonalizeStepView"));
+                var stepper = Assert.IsType<OnboardingStepperControl>(view.FindName("WizardStepper"));
+                var aiCheck = EnumerateVisualTree(stepper).OfType<IconView>().First(icon => icon.Icon == "IconCheck");
+                var connect = Assert.IsType<Button>(summary.FindName("ConnectCoachButton"));
+                var interview = Assert.IsType<Button>(summary.FindName("PersonalizePrimaryButton"));
+                var goToLive = Assert.IsType<Button>(summary.FindName("GoToLiveButton"));
+                var skipAi = Assert.IsType<Button>(view.FindName("SkipAiStageButton"));
+
+                // First skip AI to reach Personalize, then come back through Connect coach.
+                skipAi.Command.Execute(skipAi.CommandParameter);
+                vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
+                vm.VoiceStep.SelectedEngineId = TtsEngineCatalog.Supertonic;
+                vm.SkipGameStep();
+                vm.SkipVoiceStep();
+                vm.ControlsStep.ControllerEnabled = true;
+                vm.SkipControlsStep();
+                FlushDispatcher(view);
+                Assert.True(vm.IsPersonalizeStage);
+                Assert.Equal(Visibility.Visible, goToLive.Visibility);
+                Assert.Equal(Visibility.Visible, connect.Visibility);
+
+                connect.Command.Execute(connect.CommandParameter);
+                Assert.True(vm.IsAiStage);
+                Assert.False(vm.IsPersonalizeStageCompleted);
+
+                vm.OpenApiKeyPath("gemini");
+                Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
+                Assert.True(checkToken.CanBeCanceled);
+                Assert.False(checkToken.IsCancellationRequested);
+
+                // Go Back from the API key sub-view, skip AI again, and reach Personalize.
+                vm.BackToChoiceCommand.Execute(null);
+                Assert.True(checkToken.IsCancellationRequested);
+                await vm.ContinueFromAiCommand.ExecuteAsync();
+                vm.SkipGameStep();
+                vm.SkipVoiceStep();
+                vm.SkipControlsStep();
+                FlushDispatcher(view);
+                Assert.True(vm.IsPersonalizeStage);
+
+                // The stale Gemini success arrives after AI was skipped again.
+                checkGate.SetResult(new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"]));
+                Assert.False(await pending);
+                FlushDispatcher(view);
+
+                Assert.False(vm.IsAiStageCompleted);
+                Assert.False(vm.CanPersonalizeSelectedGame);
+                Assert.Equal(Visibility.Collapsed, aiCheck.Visibility);
+                Assert.Equal(Visibility.Collapsed, interview.Visibility);
+                Assert.Equal(Visibility.Visible, connect.Visibility);
+                Assert.Equal(Visibility.Visible, goToLive.Visibility);
+                string text = CollectVisibleText(view);
+                Assert.Contains("AI setup skipped", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Ready to launch", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Quick voice or chat check-in", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Recommended", text, StringComparison.Ordinal);
+                Assert.False(secrets.HasSecret(SecretKeys.GeminiApiKey));
+                Assert.Equal(string.Empty, vm.SelectedProviderKey);
+                Assert.Equal(0, fullWizardCompletions);
+                Assert.Equal(0, interviewsStarted);
+
+                // The bound Go to Live command still completes without an interview.
+                Assert.True(goToLive.Command.CanExecute(goToLive.CommandParameter));
+                goToLive.Command.Execute(goToLive.CommandParameter);
+                FlushDispatcher(view);
+                Assert.True(vm.IsWizardCompleted);
+                Assert.True(vm.IsPersonalizeStageCompleted);
+                Assert.Equal(1, fullWizardCompletions);
+                Assert.Equal(0, interviewsStarted);
             });
         });
     }
@@ -606,6 +982,8 @@ public sealed class OnboardingViewStaTests
                 controlsStep.LoadFromConfig(config);
 
                 var fakeCodex = new FakeCodexRuntimeManager();
+                int fullWizardCompletions = 0;
+                int interviewsStarted = 0;
                 using var vm = new OnboardingViewModel(
                     codexRuntime: fakeCodex,
                     secretStore: new InMemorySecretStore(),
@@ -613,7 +991,9 @@ public sealed class OnboardingViewStaTests
                         new OnboardingApiKeyTestResult(true, "Connected", ["gemini-2.5-flash"])),
                     gameStep: gameStep,
                     voiceStep: voiceStep,
-                    controlsStep: controlsStep);
+                    controlsStep: controlsStep,
+                    onFullWizardCompleted: () => fullWizardCompletions++,
+                    onCompleteAndPersonalize: () => interviewsStarted++);
 
                 var view = new OnboardingView { DataContext = vm };
                 var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
@@ -639,11 +1019,82 @@ public sealed class OnboardingViewStaTests
                     Assert.Contains("Sign in with ChatGPT", step1Text, StringComparison.Ordinal);
                     Assert.Contains("Use Gemini (Antigravity), Claude Code, or Codex", step1Text, StringComparison.Ordinal);
 
+                    var summary = Assert.IsType<OnboardingPersonalizeStepControl>(view.FindName("PersonalizeStepView"));
+                    var stepper = Assert.IsType<OnboardingStepperControl>(view.FindName("WizardStepper"));
+                    var aiCheck = EnumerateVisualTree(stepper).OfType<IconView>().First(icon => icon.Icon == "IconCheck");
+                    var connect = Assert.IsType<Button>(summary.FindName("ConnectCoachButton"));
+                    var interview = Assert.IsType<Button>(summary.FindName("PersonalizePrimaryButton"));
+                    var goToLive = Assert.IsType<Button>(summary.FindName("GoToLiveButton"));
+                    var skipAi = Assert.IsType<Button>(view.FindName("SkipAiStageButton"));
+                    Assert.Equal("Set up game & voice first", skipAi.Content);
+                    skipAi.Command.Execute(skipAi.CommandParameter);
+                    vm.GameStep.SelectedChoice = OnboardingGameChoice.Poe2;
+                    await vm.ContinueFromGameAsync();
+                    vm.VoiceStep.SelectedEngineId = TtsEngineCatalog.Supertonic;
+                    vm.SkipVoiceStep();
+                    vm.ControlsStep.ControllerEnabled = true;
+                    vm.SkipControlsStep();
+                    FlushDispatcher(view);
+
+                    void CheckSummary(bool connected)
+                    {
+                        foreach (string theme in new[] { ThemeCatalog.CarbonCobalt, ThemeCatalog.ObsidianAzure })
+                        {
+                            ThemePaletteService.ApplyTheme(theme, Application.Current!.Resources);
+                            foreach ((int w, int h) in new[] { (760, 800), (1280, 820) })
+                            {
+                                FlushDispatcher(view);
+                                MaybeExport(view, w, h, $"summary_{connected}_{theme}_{w}.png");
+                                AssertNoVisibleClippingOrOverflow(view, w, $"Summary@{w}");
+                                Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5);
+                                string text = CollectVisibleText(view);
+                                Assert.Equal(connected, vm.IsAiStageCompleted);
+                                Assert.Equal(connected, aiCheck.Visibility == Visibility.Visible);
+                                Assert.Equal(connected, interview.Visibility == Visibility.Visible);
+                                Assert.Equal(!connected, connect.Visibility == Visibility.Visible);
+                                Assert.Equal(connected, text.Contains("Ready to launch", StringComparison.Ordinal));
+                                Assert.Equal(connected, text.Contains("Quick voice or chat check-in", StringComparison.Ordinal));
+                                Assert.Equal(connected, text.Contains("Recommended", StringComparison.Ordinal));
+                                Assert.Equal(!connected, text.Contains("AI setup skipped", StringComparison.Ordinal));
+                                Assert.Equal(!connected, text.Contains("Connect coach", StringComparison.Ordinal));
+                                Assert.Equal(!connected, text.Contains("Go to Live", StringComparison.Ordinal));
+                            }
+                        }
+                        ThemePaletteService.ApplyTheme(ThemeCatalog.CarbonCobalt, Application.Current!.Resources);
+                    }
+
+                    CheckSummary(false);
+                    Assert.Equal(Visibility.Visible, goToLive.Visibility);
+                    Assert.True(connect.IsEnabled);
+                    // The bound Go to Live command completes the wizard without starting an interview.
+                    goToLive.Command.Execute(goToLive.CommandParameter);
+                    FlushDispatcher(view);
+                    Assert.True(vm.IsWizardCompleted);
+                    Assert.True(vm.IsPersonalizeStageCompleted);
+                    Assert.False(vm.CanPersonalizeSelectedGame);
+                    Assert.Equal(1, fullWizardCompletions);
+                    Assert.Equal(0, interviewsStarted);
+                    connect.Command.Execute(connect.CommandParameter);
+                    Assert.True(vm.IsAiStage);
+                    Assert.True(vm.GameStep.IsPoe2Selected);
+                    Assert.Equal(TtsEngineCatalog.Supertonic, vm.VoiceStep.SelectedEngineId);
+                    Assert.True(vm.ControlsStep.ControllerEnabled);
+
                     // Connected card CTA text in full 4-step mode
                     vm.OpenApiKeyPath("gemini");
                     Assert.True(await vm.TestAndConnectApiKeyAsync("AIzaTestKey1234567890"));
                     FlushDispatcher(view);
                     Assert.Equal("Continue to Game", finishBtn.Content);
+                    vm.GoToStage(OnboardingWizardStage.Personalize);
+                    Assert.True(vm.GameStep.IsPoe2Selected);
+                    Assert.Equal(TtsEngineCatalog.Supertonic, vm.VoiceStep.SelectedEngineId);
+                    Assert.True(vm.ControlsStep.ControllerEnabled);
+                    Assert.Contains(vm.GameStep.SummaryLabel, vm.LaunchSummaryText, StringComparison.Ordinal);
+                    Assert.Contains(vm.VoiceStep.SummaryLabel, vm.LaunchSummaryText, StringComparison.Ordinal);
+                    Assert.Contains(vm.ControlsStep.SummaryLabel, vm.LaunchSummaryText, StringComparison.Ordinal);
+                    Assert.Contains("Google Gemini", vm.LaunchSummaryText, StringComparison.Ordinal);
+                    CheckSummary(true);
+                    vm.GoToStage(OnboardingWizardStage.Ai);
 
                     // AI-only reentry hides stepper and keeps Start using Backseat
                     vm.IsAiOnlyReentry = true;
@@ -784,6 +1235,91 @@ public sealed class OnboardingViewStaTests
                     FlushDispatcher(view);
                     MaybeExport(view, 1280, 800, "step2_game_obsidian_1280.png");
                     AssertNoVisibleClippingOrOverflow(view, 1280, "Step2Obsidian@1280");
+                }
+                finally
+                {
+                    ThemePaletteService.ApplyTheme(previousTheme, Application.Current!.Resources);
+                }
+            });
+        });
+    }
+
+    [Fact]
+    public void Choice_privacy_promise_copy_is_accurate_and_renders_cleanly_in_both_themes()
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            RunWithBindingTrace(async () =>
+            {
+                await Task.CompletedTask;
+
+                string xamlPath = Path.Combine(
+                    LocateRepoRoot(),
+                    "dotnet",
+                    "src",
+                    "Backseat.App",
+                    "Views",
+                    "OnboardingView.xaml");
+                string xaml = File.ReadAllText(xamlPath);
+                Assert.DoesNotContain("Nothing is sent to any server", xaml, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("until you press Talk", xaml, StringComparison.OrdinalIgnoreCase);
+
+                using var vm = new OnboardingViewModel(codexRuntime: new FakeCodexRuntimeManager());
+                var view = new OnboardingView { DataContext = vm };
+                var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+                var setupNote = Assert.IsType<TextBlock>(view.FindName("PrivacySetupNoteText"));
+                var liveNote = Assert.IsType<TextBlock>(view.FindName("PrivacyLiveNoteText"));
+
+                string? previousTheme = ThemePaletteService.CurrentThemeKey;
+                try
+                {
+                    foreach (string theme in new[] { ThemeCatalog.CarbonCobalt, ThemeCatalog.ObsidianAzure })
+                    {
+                        ThemePaletteService.ApplyTheme(theme, Application.Current!.Resources);
+                        foreach ((int width, int height) in new[] { (760, 800), (1280, 820) })
+                        {
+                            string label = $"{theme}@{width}x{height}";
+                            byte[] png = VisualFixture.RenderPng(view, width, height);
+                            Assert.True(png.Length > 200, $"{label}: rendered PNG was unexpectedly tiny.");
+                            FlushDispatcher(view);
+
+                            AssertNoVisibleClippingOrOverflow(view, width, label);
+                            Assert.Equal(Visibility.Collapsed, scroll.ComputedHorizontalScrollBarVisibility);
+                            Assert.True(
+                                scroll.ExtentWidth <= scroll.ViewportWidth + 0.5,
+                                $"{label}: ScrollViewer ExtentWidth {scroll.ExtentWidth} > ViewportWidth {scroll.ViewportWidth}.");
+
+                            Assert.Equal(TextWrapping.Wrap, setupNote.TextWrapping);
+                            Assert.Equal(TextWrapping.Wrap, liveNote.TextWrapping);
+                            Assert.Equal(TextTrimming.None, setupNote.TextTrimming);
+                            Assert.Equal(TextTrimming.None, liveNote.TextTrimming);
+                            Assert.True(setupNote.ActualWidth > 0 && setupNote.ActualHeight > 0, $"{label}: setup note collapsed.");
+                            Assert.True(liveNote.ActualWidth > 0 && liveNote.ActualHeight > 0, $"{label}: live note collapsed.");
+                            Assert.True(
+                                setupNote.ActualHeight + setupNote.Margin.Top + setupNote.Margin.Bottom
+                                    >= setupNote.DesiredSize.Height - 0.5,
+                                $"{label}: setup note height {setupNote.ActualHeight:F1} clipped below desired {setupNote.DesiredSize.Height:F1}.");
+                            Assert.True(
+                                liveNote.ActualHeight + liveNote.Margin.Top + liveNote.Margin.Bottom
+                                    >= liveNote.DesiredSize.Height - 0.5,
+                                $"{label}: live note height {liveNote.ActualHeight:F1} clipped below desired {liveNote.DesiredSize.Height:F1}.");
+
+                            string visibleText = CollectVisibleText(view);
+                            Assert.DoesNotContain(EmDash, visibleText);
+                            Assert.DoesNotContain("Nothing is sent to any server", visibleText, StringComparison.OrdinalIgnoreCase);
+                            Assert.DoesNotContain("until you press Talk", visibleText, StringComparison.OrdinalIgnoreCase);
+                            Assert.Contains(OnboardingViewModel.SetupPrivacyNoteText, visibleText, StringComparison.Ordinal);
+                            Assert.Contains(OnboardingViewModel.LivePrivacyNoteText, visibleText, StringComparison.Ordinal);
+                            Assert.Contains("Setup:", visibleText, StringComparison.Ordinal);
+                            Assert.Contains("Test & Connect", visibleText, StringComparison.Ordinal);
+                            Assert.Contains("Live:", visibleText, StringComparison.Ordinal);
+                            Assert.Contains("\"Send\"", visibleText, StringComparison.Ordinal);
+                            Assert.Contains("voice shortcut", visibleText, StringComparison.Ordinal);
+                            Assert.Contains("screenshots", visibleText, StringComparison.Ordinal);
+                            Assert.Contains("clipboard items", visibleText, StringComparison.Ordinal);
+                            Assert.Contains("Nothing is captured or sent in the background", visibleText, StringComparison.Ordinal);
+                        }
+                    }
                 }
                 finally
                 {
@@ -1027,6 +1563,27 @@ public sealed class OnboardingViewStaTests
         throw new DirectoryNotFoundException("Could not locate repository root.");
     }
 
+    private sealed class QueuedSynchronizationContext : SynchronizationContext
+    {
+        private readonly Queue<(SendOrPostCallback Callback, object? State)> _pending = new();
+
+        public int PendingCount => _pending.Count;
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            _pending.Enqueue((d, state));
+        }
+
+        public void Drain()
+        {
+            while (_pending.Count > 0)
+            {
+                (SendOrPostCallback callback, object? state) = _pending.Dequeue();
+                callback(state);
+            }
+        }
+    }
+
     private sealed class StringBuilderTraceListener(StringBuilder builder) : TraceListener
     {
         public override void Write(string? message)
@@ -1075,11 +1632,17 @@ public sealed class OnboardingViewStaTests
 
         public TaskCompletionSource<CodexLoginResult>? DeviceGate { get; set; }
 
+        public Queue<TaskCompletionSource<CodexLoginResult>>? DeviceGates { get; set; }
+
+        public bool IgnoreCancellation { get; set; }
+
         public bool CancelDownloadCalled { get; private set; }
 
         public int InstallCalls { get; private set; }
 
         public int BrowserLoginCalls { get; private set; }
+
+        public int DeviceAuthCalls { get; private set; }
 
         public void ReportProgress(CodexDownloadProgress progress)
             => _activeProgress?.Report(progress);
@@ -1117,7 +1680,9 @@ public sealed class OnboardingViewStaTests
             LoginStarted?.TrySetResult();
             if (LoginGate is not null)
             {
-                return await LoginGate.Task.WaitAsync(ct).ConfigureAwait(false);
+                return IgnoreCancellation
+                    ? await LoginGate.Task.ConfigureAwait(false)
+                    : await LoginGate.Task.WaitAsync(ct).ConfigureAwait(false);
             }
 
             return LoginResult;
@@ -1127,11 +1692,20 @@ public sealed class OnboardingViewStaTests
             Action<string>? onDeviceCodeLine = null,
             CancellationToken ct = default)
         {
+            DeviceAuthCalls++;
             _activeDeviceLine = onDeviceCodeLine;
             DeviceStarted?.TrySetResult();
-            if (DeviceGate is not null)
+            TaskCompletionSource<CodexLoginResult>? gate = DeviceGate;
+            if (DeviceGates is { Count: > 0 })
             {
-                return await DeviceGate.Task.WaitAsync(ct).ConfigureAwait(false);
+                gate = DeviceGates.Dequeue();
+            }
+
+            if (gate is not null)
+            {
+                return IgnoreCancellation
+                    ? await gate.Task.ConfigureAwait(false)
+                    : await gate.Task.WaitAsync(ct).ConfigureAwait(false);
             }
 
             return LoginResult;

@@ -25,6 +25,17 @@ public sealed class ProfileManagerViewModel : ObservableObject
         new("poe2", "PoE2"),
     ];
 
+    internal const string UnsavedSwitchBlockedMessage =
+        "Save or Revert unsaved changes before editing another game.";
+    internal const string UnsavedCreateBlockedMessage =
+        "Save or Revert unsaved changes before creating a new game profile.";
+    internal const string UnsavedDuplicateBlockedMessage =
+        "Save or Revert unsaved changes before duplicating a profile.";
+    internal const string UnsavedDeleteBlockedMessage =
+        "Save or Revert unsaved changes before deleting a profile.";
+    internal const string UnsavedReloadBlockedMessage =
+        "Save or Revert unsaved changes before reloading profiles.";
+
     private readonly IProfileManager? _manager;
     private readonly IUiDispatcher? _dispatcher;
     private readonly ToastService? _toasts;
@@ -67,6 +78,8 @@ public sealed class ProfileManagerViewModel : ObservableObject
     private string _editPackManualLogPathOriginal = string.Empty;
     private bool _isEditLoading;
     private string? _editError;
+    private string _editGuardHint = string.Empty;
+    private bool _lastHasUnsavedChanges;
 
     public ProfileManagerViewModel(
         IProfileManager? manager,
@@ -103,7 +116,9 @@ public sealed class ProfileManagerViewModel : ObservableObject
             onCompleted: _ => RefreshProfiles(),
             onPackRuntimeChanged: onPackRuntimeChanged);
 
-        ToggleNewProfileCommand = new RelayCommand(ToggleNewProfile, () => IsAvailable && !IsBusy);
+        ToggleNewProfileCommand = new RelayCommand(
+            ToggleNewProfile,
+            () => IsAvailable && !IsBusy && (IsCreatingProfile || !HasUnsavedChanges));
         OpenImportPackCommand = new RelayCommand(
             () => PackImport.Open(),
             () => IsPackImportAvailable && !IsBusy);
@@ -114,7 +129,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         ToggleAdvancedCommand = new RelayCommand(ToggleAdvanced, () => IsAvailable && !IsBusy);
         CreateProfileCommand = new AsyncRelayCommand(
             CreateProfileAsync,
-            () => IsAvailable && IsCreatingProfile && !IsBusy);
+            () => IsAvailable && IsCreatingProfile && !IsBusy && !HasUnsavedChanges);
         SaveEditCommand = new AsyncRelayCommand(
             SaveEditAsync,
             () => IsAvailable && HasEditingProfile && !IsBusy && !IsEditLoading);
@@ -157,7 +172,13 @@ public sealed class ProfileManagerViewModel : ObservableObject
     public bool EditPackClipboardAutoStage
     {
         get => _editPackClipboardAutoStage;
-        set => SetProperty(ref _editPackClipboardAutoStage, value);
+        set
+        {
+            if (SetProperty(ref _editPackClipboardAutoStage, value))
+            {
+                NotifyUnsavedChangesChanged();
+            }
+        }
     }
 
     public string EditPackManualLogPath
@@ -167,6 +188,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         {
             if (SetProperty(ref _editPackManualLogPath, value ?? string.Empty))
             {
+                NotifyUnsavedChangesChanged();
                 ClearEditPackLogCommand?.NotifyCanExecuteChanged();
             }
         }
@@ -294,18 +316,55 @@ public sealed class ProfileManagerViewModel : ObservableObject
         private set => SetProperty(ref _editingKey, value);
     }
 
+    private string _originalDisplayName = string.Empty;
+    private string _originalPrompt = string.Empty;
+
+    public bool HasUnsavedChanges => HasEditingProfile && (
+        EditDisplayName != _originalDisplayName ||
+        EditPromptContent != _originalPrompt ||
+        EditResourceLinksContent != _editResourceLinksOriginal ||
+        EditPackClipboardAutoStage != _editPackClipboardAutoStageOriginal ||
+        EditPackManualLogPath != _editPackManualLogPathOriginal);
+
+    public string EditGuardHint
+    {
+        get => _editGuardHint;
+        private set
+        {
+            string next = value ?? string.Empty;
+            if (SetProperty(ref _editGuardHint, next))
+            {
+                OnPropertyChanged(nameof(HasEditGuardHint));
+            }
+        }
+    }
+
+    public bool HasEditGuardHint => !string.IsNullOrEmpty(_editGuardHint);
+
     public bool HasEditingProfile => EditingKey is not null;
 
     public string EditDisplayName
     {
         get => _editDisplayName;
-        set => SetProperty(ref _editDisplayName, value ?? string.Empty);
+        set
+        {
+            if (SetProperty(ref _editDisplayName, value ?? string.Empty))
+            {
+                NotifyUnsavedChangesChanged();
+            }
+        }
     }
 
     public string EditPromptContent
     {
         get => _editPromptContent;
-        set => SetProperty(ref _editPromptContent, value ?? string.Empty);
+        set
+        {
+            if (SetProperty(ref _editPromptContent, value ?? string.Empty))
+            {
+                NotifyUnsavedChangesChanged();
+            }
+        }
     }
 
     public string EditResourceLinksContent
@@ -319,6 +378,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 return;
             }
 
+            NotifyUnsavedChangesChanged();
             if (!string.IsNullOrEmpty(_editResourceLinksHint))
             {
                 EditResourceLinksHint = string.Empty;
@@ -443,6 +503,12 @@ public sealed class ProfileManagerViewModel : ObservableObject
             return;
         }
 
+        if (HasUnsavedChanges)
+        {
+            SetEditGuardHint(UnsavedDeleteBlockedMessage);
+            return;
+        }
+
         foreach (ProfileRowViewModel other in Profiles)
         {
             if (!ReferenceEquals(other, row) && other.IsConfirmingDelete)
@@ -470,6 +536,12 @@ public sealed class ProfileManagerViewModel : ObservableObject
 
     public void ReloadProfiles()
     {
+        if (HasUnsavedChanges)
+        {
+            SetEditGuardHint(UnsavedReloadBlockedMessage);
+            return;
+        }
+
         EndEdit();
         IReadOnlyList<ProfileRecord> records = _manager?.List() ?? [];
         bool canDelete = records.Count > 1;
@@ -593,6 +665,12 @@ public sealed class ProfileManagerViewModel : ObservableObject
             return;
         }
 
+        if (HasUnsavedChanges)
+        {
+            SetEditGuardHint(UnsavedCreateBlockedMessage);
+            return;
+        }
+
         ClearPostCreatePrompt();
         ResetNewProfileFields();
         IsCreatingProfile = true;
@@ -704,6 +782,13 @@ public sealed class ProfileManagerViewModel : ObservableObject
     {
         if (_manager is null || !IsAvailable || IsBusy || !IsCreatingProfile)
         {
+            return;
+        }
+
+        if (HasUnsavedChanges)
+        {
+            NewError = UnsavedCreateBlockedMessage;
+            SetEditGuardHint(UnsavedCreateBlockedMessage);
             return;
         }
 
@@ -839,6 +924,23 @@ public sealed class ProfileManagerViewModel : ObservableObject
             return;
         }
 
+        if (HasEditingProfile && string.Equals(EditingKey, row.Key, StringComparison.Ordinal))
+        {
+            // Clicking Edit on the open profile keeps the current draft instead
+            // of reloading it from disk and discarding in-progress edits.
+            row.ErrorMessage = string.Empty;
+            EditGuardHint = string.Empty;
+            NotifyAllCommands();
+            return;
+        }
+
+        if (HasUnsavedChanges)
+        {
+            SetEditGuardHint(UnsavedSwitchBlockedMessage);
+            return;
+        }
+
+        EditGuardHint = string.Empty;
         await OnUiAsync(() =>
         {
             row.ErrorMessage = string.Empty;
@@ -873,6 +975,8 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 EditingKey = row.Key;
                 _editingRow = row;
                 row.IsEditing = true;
+                _originalDisplayName = snapshot.DisplayName;
+                _originalPrompt = snapshot.Content;
                 EditDisplayName = snapshot.DisplayName;
                 EditPromptContent = snapshot.Content;
                 _editResourceLinksOriginal = linksDoc?.Content ?? string.Empty;
@@ -919,6 +1023,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
             return;
         }
 
+        EditGuardHint = string.Empty;
         string key = EditingKey;
         string displayName = EditDisplayName;
         string prompt = EditPromptContent;
@@ -937,7 +1042,9 @@ public sealed class ProfileManagerViewModel : ObservableObject
             if (byteCount > TrustedResourceLinksStore.MaxBytes)
             {
                 await OnUiAsync(() =>
-                    EditError = $"{TrustedResourceLinksStore.FileName} must be at most {TrustedResourceLinksStore.MaxBytes} bytes.")
+                    EditError =
+                        $"Trusted resource links must be at most {TrustedResourceLinksStore.MaxBytes} bytes. "
+                        + "Shorten the list or use Reset to default.")
                     .ConfigureAwait(true);
                 return;
             }
@@ -1056,6 +1163,12 @@ public sealed class ProfileManagerViewModel : ObservableObject
             return;
         }
 
+        if (HasUnsavedChanges)
+        {
+            SetEditGuardHint(UnsavedDuplicateBlockedMessage);
+            return;
+        }
+
         string displayName = TruncateCopyName(row.DisplayName);
         await OnUiAsync(() =>
         {
@@ -1103,6 +1216,13 @@ public sealed class ProfileManagerViewModel : ObservableObject
             || Profiles.Count <= 1
             || !row.IsConfirmingDelete)
         {
+            return;
+        }
+
+        if (HasUnsavedChanges)
+        {
+            row.IsConfirmingDelete = false;
+            SetEditGuardHint(UnsavedDeleteBlockedMessage);
             return;
         }
 
@@ -1336,6 +1456,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         _editPackManualLogPath = string.Empty;
         _editPackManualLogPathOriginal = string.Empty;
         EditError = null;
+        EditGuardHint = string.Empty;
         OnPropertyChanged(nameof(EditResourceLinksContent));
         OnPropertyChanged(nameof(EditResourceLinksHint));
         OnPropertyChanged(nameof(HasEditResourceLinksHint));
@@ -1354,6 +1475,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         string defaultTemplate = TrustedResourceLinksStore.GetDefaultTemplate(EditingKey, EditDisplayName);
         _editResourceLinksContent = defaultTemplate;
         _editResourceLinksHint = "Default links loaded; click Save to apply";
+        NotifyUnsavedChangesChanged();
         OnPropertyChanged(nameof(EditResourceLinksContent));
         OnPropertyChanged(nameof(EditResourceLinksHint));
         OnPropertyChanged(nameof(HasEditResourceLinksHint));
@@ -1381,17 +1503,50 @@ public sealed class ProfileManagerViewModel : ObservableObject
 
     private void NotifyEditingChanged()
     {
+        bool unsaved = HasUnsavedChanges;
+        _lastHasUnsavedChanges = unsaved;
+        if (!unsaved)
+        {
+            EditGuardHint = string.Empty;
+        }
+
+        OnPropertyChanged(nameof(HasUnsavedChanges));
         OnPropertyChanged(nameof(HasEditingProfile));
         OnPropertyChanged(nameof(ShowEditResourceLinks));
         OnPropertyChanged(nameof(CanResetEditResourceLinks));
         OnPropertyChanged(nameof(ShowEditPackSettings));
         OnPropertyChanged(nameof(ShowEditPackClipboardToggle));
         OnPropertyChanged(nameof(ShowEditPackLogPath));
-        SaveEditCommand?.NotifyCanExecuteChanged();
-        RevertEditCommand?.NotifyCanExecuteChanged();
-        ResetEditResourceLinksCommand?.NotifyCanExecuteChanged();
-        ClearEditPackLogCommand?.NotifyCanExecuteChanged();
+        NotifyAllCommands();
     }
+
+    private void NotifyUnsavedChangesChanged()
+    {
+        bool unsaved = HasUnsavedChanges;
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        if (unsaved == _lastHasUnsavedChanges)
+        {
+            return;
+        }
+
+        _lastHasUnsavedChanges = unsaved;
+        if (!unsaved && HasEditGuardHint)
+        {
+            EditGuardHint = string.Empty;
+        }
+
+        NotifyAllCommands();
+    }
+
+    private void SetEditGuardHint(string message)
+    {
+        EditGuardHint = message;
+        NotifyAllCommands();
+    }
+
+    internal bool IsSwitchBlockedByUnsavedChanges(string? rowKey) =>
+        HasUnsavedChanges
+        && !string.Equals(EditingKey, rowKey, StringComparison.Ordinal);
 
     private string ResolvePackVersion(string? packId)
     {
@@ -1541,19 +1696,34 @@ public sealed class ProfileRowViewModel : ObservableObject
         }
     }
 
-    public bool CanDelete => _canDelete;
+    public bool CanDelete => _canDelete && !_owner.HasUnsavedChanges;
 
-    public bool CanEdit => _owner.IsAvailable && !_owner.IsBusy && !_owner.IsEditLoading && !IsEditing;
+    public bool CanEdit => _owner.IsAvailable
+        && !_owner.IsBusy
+        && !_owner.IsEditLoading
+        && !IsEditing
+        && !_owner.IsSwitchBlockedByUnsavedChanges(Key);
 
-    public bool CanDuplicate => _owner.IsAvailable && !_owner.IsBusy;
+    public bool CanDuplicate =>
+        _owner.IsAvailable
+        && !_owner.IsBusy
+        && !_owner.HasUnsavedChanges;
 
     public bool CanConfirmDelete => _owner.IsAvailable && !_owner.IsBusy && CanDelete && IsConfirmingDelete;
 
     public bool CanCancelDelete => _owner.IsAvailable && !_owner.IsBusy && IsConfirmingDelete;
 
-    public string DeleteDisabledTooltip => "At least one profile is required";
+    public string DeleteDisabledTooltip => !_canDelete
+        ? "At least one profile is required"
+        : "Save or Revert unsaved changes first";
 
     public string DeleteTooltip => CanDelete ? "Delete this profile" : DeleteDisabledTooltip;
+
+    public string EditTooltip => IsEditing
+        ? "This profile is already open for editing"
+        : _owner.IsSwitchBlockedByUnsavedChanges(Key)
+            ? ProfileManagerViewModel.UnsavedSwitchBlockedMessage
+            : "Edit name and prompt";
 
     public string ErrorMessage
     {
@@ -1591,8 +1761,10 @@ public sealed class ProfileRowViewModel : ObservableObject
         CancelDeleteCommand?.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanEdit));
         OnPropertyChanged(nameof(CanDuplicate));
+        OnPropertyChanged(nameof(CanDelete));
         OnPropertyChanged(nameof(CanConfirmDelete));
         OnPropertyChanged(nameof(CanCancelDelete));
         OnPropertyChanged(nameof(DeleteTooltip));
+        OnPropertyChanged(nameof(EditTooltip));
     }
 }

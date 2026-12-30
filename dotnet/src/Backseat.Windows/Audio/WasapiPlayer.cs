@@ -49,6 +49,10 @@ public sealed class WasapiPlayer : IAudioPlayer
 {
     public const int DefaultSampleRate = 24000;
     public const int WriteFrames = 480;
+    public const double MinVolume = 0.0;
+    public const double MaxVolume = 2.0;
+    public const double SoftKneeThreshold = 0.85;
+    public const double SoftKneeCeiling = 0.99;
 
     private static readonly TimeSpan QueueTakeTimeout = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan DeviceDrainWindow = TimeSpan.FromMilliseconds(500);
@@ -72,6 +76,7 @@ public sealed class WasapiPlayer : IAudioPlayer
     private Thread? _worker;
     private IAudioOutputSink? _sink;
     private int _reloadRequested;
+    private double _volume = 1.0;
     private volatile bool _closing;
     private bool _closed;
 
@@ -150,6 +155,20 @@ public sealed class WasapiPlayer : IAudioPlayer
     }
 
     public void Cancel() => _gate.Cancel();
+
+    public double Volume
+    {
+        get => Volatile.Read(ref _volume);
+        set => SetVolume(value);
+    }
+
+    public void SetVolume(double volume)
+    {
+        double clamped = double.IsFinite(volume)
+            ? Math.Clamp(volume, MinVolume, MaxVolume)
+            : 1.0;
+        Volatile.Write(ref _volume, clamped);
+    }
 
     public Task<bool> WaitUntilDoneAsync(TimeSpan? timeout = null, CancellationToken ct = default) =>
         _gate.WaitUntilDoneAsync(timeout, ct);
@@ -462,6 +481,7 @@ public sealed class WasapiPlayer : IAudioPlayer
         float[] samples = pcm.SampleRate == sink.SampleRate
             ? pcm.Samples
             : AudioResampler.ResampleMono(pcm.Samples, pcm.SampleRate, sink.SampleRate);
+        double gain = pcm.ApplyTtsVolume ? Volume : 1.0;
         long generation = chunk.Generation;
         int offset = 0;
         while (offset < samples.Length)
@@ -478,7 +498,7 @@ public sealed class WasapiPlayer : IAudioPlayer
             }
 
             int count = Math.Min(WriteFrames, samples.Length - offset);
-            sink.Write(samples.AsSpan(offset, count));
+            WriteSamples(sink, samples, offset, count, gain);
             offset += count;
             lastWriteTimestamp = Stopwatch.GetTimestamp();
             lastWriteGeneration = generation;
@@ -507,6 +527,79 @@ public sealed class WasapiPlayer : IAudioPlayer
         }
 
         return ShouldStop(generation) ? ChunkOutcome.Stopped : ChunkOutcome.Completed;
+    }
+
+    private static void WriteSamples(
+        IAudioOutputSink sink,
+        float[] samples,
+        int offset,
+        int count,
+        double gain)
+    {
+        if (gain == 1.0)
+        {
+            bool clean = true;
+            for (int i = 0; i < count; i++)
+            {
+                float sample = samples[offset + i];
+                if (!float.IsFinite(sample) || sample < -1f || sample > 1f)
+                {
+                    clean = false;
+                    break;
+                }
+            }
+
+            if (clean)
+            {
+                sink.Write(samples.AsSpan(offset, count));
+                return;
+            }
+
+            Span<float> sanitized = stackalloc float[count];
+            for (int i = 0; i < count; i++)
+            {
+                float sample = samples[offset + i];
+                sanitized[i] = float.IsFinite(sample) ? Math.Clamp(sample, -1f, 1f) : 0f;
+            }
+
+            sink.Write(sanitized);
+            return;
+        }
+
+        Span<float> buffer = stackalloc float[count];
+        for (int i = 0; i < count; i++)
+        {
+            buffer[i] = ProcessSample(samples[offset + i], gain);
+        }
+
+        sink.Write(buffer);
+    }
+
+    private static float ProcessSample(float sample, double gain)
+    {
+        if (!float.IsFinite(sample))
+        {
+            return 0f;
+        }
+
+        double scaled = sample * gain;
+        if (!double.IsFinite(scaled))
+        {
+            return 0f;
+        }
+
+        if (gain <= 1.0)
+        {
+            return (float)Math.Clamp(scaled, -1.0, 1.0);
+        }
+
+        double magnitude = Math.Abs(scaled);
+        double limited = magnitude <= SoftKneeThreshold
+            ? magnitude
+            : SoftKneeThreshold
+                + ((SoftKneeCeiling - SoftKneeThreshold)
+                    * Math.Tanh((magnitude - SoftKneeThreshold) / (SoftKneeCeiling - SoftKneeThreshold)));
+        return (float)(scaled < 0.0 ? -limited : limited);
     }
 
     private ChunkOutcome WaitForBufferRoom(IAudioOutputSink sink, long generation)

@@ -277,6 +277,13 @@ public sealed class AudioTestService : IAudioTestService, IVoicePreviewService
             return new VoicePreviewResult(false, false, "TTS speed must be between 0.5 and 2.0.");
         }
 
+        if (!double.IsFinite(request.Volume)
+            || request.Volume < WasapiPlayer.MinVolume
+            || request.Volume > WasapiPlayer.MaxVolume)
+        {
+            return new VoicePreviewResult(false, false, "TTS volume must be between 0.0 and 2.0.");
+        }
+
         string text = string.IsNullOrWhiteSpace(request.Text)
             ? VoicePreviewDefaults.SampleText
             : request.Text;
@@ -425,6 +432,7 @@ public sealed class AudioTestService : IAudioTestService, IVoicePreviewService
                         _devices,
                         _outputSinks,
                         deviceId);
+                    player.SetVolume(request.Volume);
                     lock (_previewLock)
                     {
                         if (_disposed || generation != _previewGeneration)
@@ -653,6 +661,7 @@ public sealed class AudioTestService : IAudioTestService, IVoicePreviewService
                     return;
                 }
 
+                pcm = pcm with { ApplyTtsVolume = false };
                 TimeSpan timeout = TimeSpan.FromSeconds(pcm.Samples.Length / (double)pcm.SampleRate)
                     + ChimePlaybackGrace;
                 WasapiPlayer? player = null;

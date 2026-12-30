@@ -217,7 +217,8 @@
                                          Text="{Binding NewSiteUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          KeyDown="OnAddSiteKeyDown"
                                          AutomationProperties.Name="New trusted site address" />
-                                <TextBlock Text="e.g. poe2db.tw"
+                                <TextBlock x:Name="NewSiteUrlPlaceholderText"
+                                           Text="{Binding NewSiteUrlPlaceholder}"
                                            FontFamily="{StaticResource FontUi}"
                                            FontSize="{StaticResource FsSm}"
                                            Foreground="{StaticResource TextMutedBrush}"

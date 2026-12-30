@@ -1,3 +1,5 @@
+using Backseat.Core.Poe2.Trade;
+
 namespace Backseat.Core.Contracts;
 
 public sealed record HotkeysConfigView
@@ -144,7 +146,15 @@ public sealed record TtsConfigView
 
     public int SupertonicSteps { get; set; } = TtsEngineCatalog.DefaultSupertonicSteps;
 
+    public string ZonosVoice { get; set; } = TtsEngineCatalog.DefaultZonosVoice;
+
+    public bool ZonosUseGpu { get; set; } = TtsEngineCatalog.DefaultZonosUseGpu;
+
+    public int ZonosIdleUnloadMinutes { get; set; } = TtsEngineCatalog.DefaultZonosIdleUnloadMinutes;
+
     public double Speed { get; set; } = 1.08;
+
+    public double Volume { get; set; } = 1.0;
 
     public string Device { get; set; } = "cuda";
 }
@@ -204,6 +214,14 @@ public sealed record Poe2ConfigView
     public bool AutoStageCopiedItems { get; set; }
 
     public string Pob2BuildPath { get; set; } = "";
+
+    public string TradeLeague { get; set; } = Poe2TradeLeagues.DefaultSeasonalLeague;
+
+    public bool WikiLookupEnabled { get; set; } = true;
+
+    public bool WikiCacheIcons { get; set; } = true;
+
+    public bool RequirePoe2ItemOnF10 { get; set; } = true;
 }
 
 public sealed record ConfigView
@@ -393,6 +411,14 @@ public sealed record Poe2ConfigPatch
     public bool? AutoStageCopiedItems { get; init; }
 
     public string? Pob2BuildPath { get; init; }
+
+    public string? TradeLeague { get; init; }
+
+    public bool? WikiLookupEnabled { get; init; }
+
+    public bool? WikiCacheIcons { get; init; }
+
+    public bool? RequirePoe2ItemOnF10 { get; init; }
 }
 
 public sealed record SttConfigPatch
@@ -414,7 +440,15 @@ public sealed record TtsConfigPatch
 
     public int? SupertonicSteps { get; init; }
 
+    public string? ZonosVoice { get; init; }
+
+    public bool? ZonosUseGpu { get; init; }
+
+    public int? ZonosIdleUnloadMinutes { get; init; }
+
     public double? Speed { get; init; }
+
+    public double? Volume { get; init; }
 
     public string? Device { get; init; }
 }

@@ -1,3 +1,7 @@
+using Backseat.App.Services;
+using Backseat.App.Tests.Services;
+using Backseat.Core.Events;
+using Backseat.Core.Orchestration;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
@@ -453,6 +457,56 @@ public sealed class PackCompanionStaTests
                 },
             });
         return vm;
+    }
+
+    [Theory]
+    [InlineData("poe2", CompanionSubView.GameStatus, CompanionSubView.Overview)]
+    [InlineData("poe2", CompanionSubView.EquippedGear, CompanionSubView.Overview)]
+    [InlineData("factorio", CompanionSubView.PackStatus, CompanionSubView.Overview)]
+    [InlineData("poe2", CompanionSubView.Session, CompanionSubView.Session)]
+    public async Task Shell_switch_to_chess_keeps_only_applicable_pages(
+        string source, CompanionSubView page, CompanionSubView expected)
+    {
+        var config = new AppTestConfigService();
+        var cfg = config.Config;
+        cfg.Memory.Enabled = false;
+        cfg.Audio.ChimesEnabled = false;
+        cfg.ActiveProfileKey = "general";
+        cfg.Profiles["chess"] = new GameProfile("chess", "Chess");
+        cfg.Profiles["factorio"] = new GameProfile("factorio", "Factorio") { PackId = "factorio" };
+        var bus = new UiEventBus();
+        var clipboard = new AppTestClipboard();
+        await using var core = new CopilotOrchestrator(cfg, new AppTestSpeechToText(),
+            new AppTestTextToSpeech(), new AppTestLlmBackend(), new AppTestRecorder(),
+            new AppTestPlayer(), new AppTestScreenCapture(), clipboard, eventSink: bus);
+        await core.SwitchProfileToAsync(source);
+        var dispatcher = new ImmediateUiDispatcher();
+        using var toasts = new ToastService(dispatcher, timerFactory: (_, _) => new NoopDisposable());
+        var profiles = new ProfileDocumentService(cfg, core);
+        var guides = new AppTestGuideService();
+        var audio = new AppTestAudioDeviceService();
+        var memory = new AppTestMemoryService();
+        var live = new LiveViewModel(dispatcher, toasts, core, memory, clipboard,
+            profileDocuments: profiles, configService: config, packStore: new InMemoryPackStore(CreateFactorioPack()));
+        using var shell = new ShellViewModel(dispatcher, toasts, core, config, profiles, guides, audio,
+            clipboard, memory, live, new CharacterViewModel(dispatcher, toasts, core, memory, clipboard, bus),
+            new GuidesViewModel(dispatcher, toasts, profiles, guides, () => []),
+            new SettingsViewModel(dispatcher, toasts, config, audio), bus);
+        var companion = live.Companion;
+        Assert.Equal(source, companion.ActiveProfileKey);
+        companion.NavigateTo(page);
+        Assert.Equal(page, companion.ActiveSubView);
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        companion.PropertyChanged += (_, evt) =>
+        {
+            if (evt.PropertyName == nameof(companion.HasSnapshot) && companion.ActiveProfileKey == "chess")
+                changed.TrySetResult();
+        };
+        await shell.ActivateProfileAsync("chess");
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("chess", cfg.ActiveProfileKey);
+        Assert.Equal("chess", companion.ActiveProfileKey);
+        Assert.Equal(expected, companion.ActiveSubView);
     }
 
     private static InstalledGamePack CreateFactorioPack() => new()

@@ -116,7 +116,11 @@ public static class ConfigDefaultsCatalog
                 SupertonicVoice = defaults.Tts.SupertonicVoice,
                 SupertonicLanguage = defaults.Tts.SupertonicLanguage,
                 SupertonicSteps = defaults.Tts.SupertonicSteps,
+                ZonosVoice = defaults.Tts.ZonosVoice,
+                ZonosUseGpu = defaults.Tts.ZonosUseGpu,
+                ZonosIdleUnloadMinutes = defaults.Tts.ZonosIdleUnloadMinutes,
                 Speed = defaults.Tts.Speed,
+                Volume = defaults.Tts.Volume,
                 Device = defaults.Tts.Device,
             },
             Ui = new UiConfigPatch
@@ -151,7 +155,11 @@ public static class ConfigDefaultsCatalog
             && SameText(view.Tts.SupertonicVoice, defaults.Tts.SupertonicVoice)
             && SameText(view.Tts.SupertonicLanguage, defaults.Tts.SupertonicLanguage)
             && view.Tts.SupertonicSteps == defaults.Tts.SupertonicSteps
+            && SameText(view.Tts.ZonosVoice, defaults.Tts.ZonosVoice)
+            && view.Tts.ZonosUseGpu == defaults.Tts.ZonosUseGpu
+            && view.Tts.ZonosIdleUnloadMinutes == defaults.Tts.ZonosIdleUnloadMinutes
             && SameDouble(view.Tts.Speed, defaults.Tts.Speed)
+            && SameDouble(view.Tts.Volume, defaults.Tts.Volume)
             && SameText(view.Tts.Device, defaults.Tts.Device)
             && view.Ui.SpeakTypedReplies == defaults.Ui.SpeakTypedReplies;
     }
@@ -274,6 +282,10 @@ public static class ConfigDefaultsCatalog
                 ClientLogPath = defaults.ClientLogPath,
                 AutoStageCopiedItems = defaults.AutoStageCopiedItems,
                 Pob2BuildPath = defaults.Pob2BuildPath,
+                TradeLeague = defaults.TradeLeague,
+                WikiLookupEnabled = defaults.WikiLookupEnabled,
+                WikiCacheIcons = defaults.WikiCacheIcons,
+                RequirePoe2ItemOnF10 = defaults.RequirePoe2ItemOnF10,
             },
         };
     }
@@ -285,7 +297,11 @@ public static class ConfigDefaultsCatalog
         return view.Poe2.Enabled == defaults.Poe2.Enabled
             && SameText(view.Poe2.ClientLogPath, defaults.Poe2.ClientLogPath)
             && view.Poe2.AutoStageCopiedItems == defaults.Poe2.AutoStageCopiedItems
-            && SameText(view.Poe2.Pob2BuildPath, defaults.Poe2.Pob2BuildPath);
+            && SameText(view.Poe2.Pob2BuildPath, defaults.Poe2.Pob2BuildPath)
+            && SameText(view.Poe2.TradeLeague, defaults.Poe2.TradeLeague)
+            && view.Poe2.WikiLookupEnabled == defaults.Poe2.WikiLookupEnabled
+            && view.Poe2.WikiCacheIcons == defaults.Poe2.WikiCacheIcons
+            && view.Poe2.RequirePoe2ItemOnF10 == defaults.Poe2.RequirePoe2ItemOnF10;
     }
 
     /// <summary>Resets the System and Health window and tray behavior.</summary>

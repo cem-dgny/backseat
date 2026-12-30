@@ -71,7 +71,7 @@ public partial class MemoryBrowserPanelControl : UserControl
 
         if (SearchRow is not null)
         {
-            SearchRow.Margin = ShowHeader ? new Thickness(0, 12, 0, 0) : new Thickness(0);
+            SearchRow.Margin = new Thickness(0, 12, 0, 0);
         }
     }
 

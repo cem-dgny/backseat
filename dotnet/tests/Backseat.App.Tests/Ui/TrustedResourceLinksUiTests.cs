@@ -263,6 +263,115 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
     }
 
     [Fact]
+    public async Task Generic_profile_uses_neutral_placeholder_and_validation_errors_while_poe2_keeps_poe2_example()
+    {
+        var store = new TrustedResourceLinksStore(_tempRoot);
+        using var vm = new TrustedResourceLinksViewModel(store);
+
+        vm.LoadForProfile("poe2", "Path of Exile 2");
+        Assert.True(vm.IsPoe2Profile);
+        Assert.Equal("e.g. poe2db.tw", vm.NewSiteUrlPlaceholder);
+        vm.NewSiteUrl = "";
+        await vm.AddSiteCommand.ExecuteAsync();
+        Assert.Equal("Enter a site address (for example, poe2db.tw).", vm.AddSiteErrorText);
+
+        vm.LoadForProfile("chess", "Chess");
+        Assert.False(vm.IsPoe2Profile);
+        Assert.Equal("e.g. wiki.example.com", vm.NewSiteUrlPlaceholder);
+        Assert.DoesNotContain("poe2db.tw", vm.NewSiteUrlPlaceholder, StringComparison.OrdinalIgnoreCase);
+
+        (string Input, string Expected)[] invalidInputs =
+        [
+            ("", "Enter a site address (for example, wiki.example.com)."),
+            ("http://insecure.example.com", "Use an https:// site address (for example, https://wiki.example.com)."),
+            ("not-a-url", "Enter a valid website address (for example, wiki.example.com)."),
+        ];
+        foreach ((string input, string expected) in invalidInputs)
+        {
+            vm.NewSiteUrl = input;
+            await vm.AddSiteCommand.ExecuteAsync();
+            Assert.Equal(expected, vm.AddSiteErrorText);
+            Assert.DoesNotContain("poe2db.tw", vm.AddSiteErrorText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain('\u2014', vm.AddSiteErrorText);
+        }
+
+        // Switching back to PoE2 restores the PoE2 example, including by display name.
+        vm.LoadForProfile("poe2", "Path of Exile 2");
+        Assert.True(vm.IsPoe2Profile);
+        Assert.Equal("e.g. poe2db.tw", vm.NewSiteUrlPlaceholder);
+        vm.LoadForProfile("custom-genre", "Path of Exile 2");
+        Assert.True(vm.IsPoe2Profile);
+        Assert.Equal("e.g. poe2db.tw", vm.NewSiteUrlPlaceholder);
+        vm.NewSiteUrl = "";
+        await vm.AddSiteCommand.ExecuteAsync();
+        Assert.Equal("Enter a site address (for example, poe2db.tw).", vm.AddSiteErrorText);
+    }
+
+    [Fact]
+    public void Panel_switches_trusted_site_placeholder_live_between_poe2_and_chess_across_themes_and_widths()
+    {
+        RunWithBindingTrace(() =>
+        {
+            var store = new TrustedResourceLinksStore(_tempRoot);
+            using var vm = new TrustedResourceLinksViewModel(store);
+            vm.LoadForProfile("poe2", "Path of Exile 2");
+            var panel = new TrustedResourceLinksPanelControl { DataContext = vm };
+            var placeholder = Assert.IsType<TextBlock>(panel.FindName("NewSiteUrlPlaceholderText"));
+            Assert.NotEmpty(VisualFixture.RenderPng(panel, 320, 800));
+            Assert.Equal("e.g. poe2db.tw", placeholder.Text);
+
+            vm.LoadForProfile("chess", "Chess");
+            Assert.NotEmpty(VisualFixture.RenderPng(panel, 320, 800));
+            Assert.Equal("e.g. wiki.example.com", placeholder.Text);
+            Assert.DoesNotContain("poe2db.tw", placeholder.Text, StringComparison.OrdinalIgnoreCase);
+
+            string previousTheme = Backseat.App.Themes.ThemePaletteService.CurrentThemeKey;
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_QA_LIVE_COPY_DIR");
+            try
+            {
+                foreach (string theme in new[]
+                         {
+                             Backseat.Core.Contracts.ThemeCatalog.CarbonCobalt,
+                             Backseat.Core.Contracts.ThemeCatalog.ObsidianAzure,
+                         })
+                {
+                    Backseat.App.Themes.ThemePaletteService.ApplyTheme(theme);
+                    foreach (int width in new[] { 1280, 760, 560, 320 })
+                    {
+                        byte[] png = VisualFixture.RenderPng(panel, width, 800);
+                        Assert.NotEmpty(png);
+                        if (!string.IsNullOrWhiteSpace(captureDir))
+                        {
+                            Directory.CreateDirectory(captureDir);
+                            File.WriteAllBytes(
+                                Path.Combine(captureDir, $"trusted-sites-chess-{theme}-{width}.png"),
+                                png);
+                        }
+
+                        AssertNoHorizontalOverflow(panel, width);
+                        string[] texts = VisibleTexts(panel);
+                        Assert.Contains("e.g. wiki.example.com", texts);
+                        Assert.DoesNotContain(texts, text => text.Contains("poe2db.tw", StringComparison.OrdinalIgnoreCase));
+                        Assert.DoesNotContain(texts, text => text.Contains('\u2014'));
+                    }
+                }
+
+                vm.LoadForProfile("poe2", "Path of Exile 2");
+                Assert.NotEmpty(VisualFixture.RenderPng(panel, 320, 800));
+                Assert.Equal("e.g. poe2db.tw", placeholder.Text);
+                byte[] poe2Png = VisualFixture.RenderPng(panel, 560, 800);
+                Assert.NotEmpty(poe2Png);
+                Assert.Contains("e.g. poe2db.tw", VisibleTexts(panel));
+                AssertNoHorizontalOverflow(panel, 560);
+            }
+            finally
+            {
+                Backseat.App.Themes.ThemePaletteService.ApplyTheme(previousTheme);
+            }
+        });
+    }
+
+    [Fact]
     public async Task Custom_profile_reset_reports_restored_default_sites_and_oversized_save_sets_error()
     {
         var store = new TrustedResourceLinksStore(_tempRoot);

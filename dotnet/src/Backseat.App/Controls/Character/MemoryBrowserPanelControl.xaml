@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:common="clr-namespace:Backseat.App.Controls.Common"
              xmlns:live="clr-namespace:Backseat.App.Controls.Live"
+             xmlns:vm="clr-namespace:Backseat.App.ViewModels"
              x:Name="Root"
              Focusable="False"
              SnapsToDevicePixels="True">
@@ -64,11 +65,111 @@
             <Setter Property="Padding" Value="{StaticResource PadControlSm}" />
             <Setter Property="MinHeight" Value="24" />
         </Style>
+
+        <Style x:Key="BriefStatusPillStyle" TargetType="{x:Type Border}">
+            <Setter Property="Background" Value="{StaticResource BgPanelBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RXl}" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasBriefContent}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="SearchFilterChipStyle"
+               TargetType="{x:Type Button}"
+               BasedOn="{StaticResource BaseButtonStyle}">
+            <Setter Property="Background" Value="{StaticResource FillKeyBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Padding" Value="10,3" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Margin" Value="0,0,6,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{StaticResource RXl}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="False"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgActiveBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BorderRimBrush}" />
+                            </Trigger>
+                            <Trigger Property="Tag" Value="Active">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="Tag" Value="Active" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentTintBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentInkBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SearchResultMetaPillStyle" TargetType="{x:Type Border}">
+            <Setter Property="Background" Value="{StaticResource BgPanelBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RXl}" />
+            <Setter Property="Padding" Value="6,1" />
+            <Setter Property="Margin" Value="0,0,6,2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+        </Style>
+
+        <Style x:Key="BriefStatusTextStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsXs}" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasBriefContent}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
     <StackPanel MaxWidth="{StaticResource PageMaxWidth}"
                 HorizontalAlignment="Stretch">
-        <Grid>
+        <Grid Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -125,9 +226,205 @@
                    FontSize="{StaticResource FsXs}"
                    Foreground="{StaticResource StateErrorBrush}"
                    TextWrapping="Wrap"
-                   Margin="0,8,0,0"
+                   Margin="0,0,0,10"
                    Visibility="{Binding HasMemoryError, Converter={StaticResource BoolToVisibilityConverter}}"
                    AutomationProperties.LiveSetting="Polite" />
+
+        <Border x:Name="PlaythroughBriefCard"
+                Style="{StaticResource CardBorderStyle}"
+                Padding="{StaticResource PadCard}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock Text="Playthrough Brief"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsBase}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <Border x:Name="BriefStatusPill"
+                                Style="{StaticResource BriefStatusPillStyle}"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="BriefStatusText"
+                                       Text="{Binding BriefStatusLabel}"
+                                       Style="{StaticResource BriefStatusTextStyle}" />
+                        </Border>
+                    </WrapPanel>
+                    <Button x:Name="RefreshBriefButton"
+                            Grid.Column="1"
+                            Style="{StaticResource QuietButtonStyle}"
+                            Padding="{StaticResource PadButtonSm}"
+                            MinHeight="26"
+                            Command="{Binding RefreshBriefCommand}"
+                            AutomationProperties.Name="Refresh playthrough brief"
+                            ToolTip="Rebuild your playthrough brief from your latest saved notes."
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <common:IconView Icon="IconRefresh"
+                                             Size="13"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                             VerticalAlignment="Center" />
+                            <TextBlock Text="Refresh"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                       VerticalAlignment="Center"
+                                       Margin="5,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <TextBlock x:Name="BriefEmptyText"
+                           Text="{Binding BriefEmptyText}"
+                           Style="{StaticResource BodyTextStyle}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           Margin="0,8,0,0"
+                           Visibility="{Binding ShowBriefEmpty, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <ItemsControl x:Name="BriefSectionList"
+                              ItemsSource="{Binding BriefSections}"
+                              Focusable="False"
+                              Margin="0,8,0,0"
+                              Visibility="{Binding HasBriefContent, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="0,0,0,6">
+                                <TextBlock Text="{Binding Title}"
+                                           FontFamily="{StaticResource FontUi}"
+                                           FontSize="{StaticResource FsXs}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,3" />
+                                <ItemsControl ItemsSource="{Binding Items}"
+                                              Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="&#x00B7;"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource AccentInkBrush}"
+                                                           Margin="0,0,6,0"
+                                                           VerticalAlignment="Top" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding}"
+                                                           FontFamily="{StaticResource FontUi}"
+                                                           FontSize="{StaticResource FsSm}"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <Border x:Name="CleanupUndoBanner"
+                Background="{StaticResource AccentTintBrush}"
+                BorderBrush="{StaticResource AccentBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource RMd}"
+                Padding="12,8"
+                Margin="0,8,0,0"
+                Visibility="{Binding ShowCleanupUndoBanner, Converter={StaticResource BoolToVisibilityConverter}}"
+                SnapsToDevicePixels="True">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="CleanupSummaryTextBlock"
+                           Grid.Column="0"
+                           Text="{Binding CleanupSummaryText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0"
+                           AutomationProperties.LiveSetting="Polite" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="UndoCleanupButton"
+                            Content="Undo"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="{StaticResource PadButtonSm}"
+                            MinHeight="26"
+                            FontSize="{StaticResource FsXs}"
+                            Command="{Binding UndoCleanupCommand}"
+                            AutomationProperties.Name="Undo cleanup"
+                            ToolTip="Revert the last saved notes cleanup." />
+                    <Button x:Name="DismissCleanupUndoButton"
+                            Style="{StaticResource IconButtonStyle}"
+                            Width="24"
+                            Height="24"
+                            MinHeight="24"
+                            Margin="4,0,0,0"
+                            Command="{Binding DismissCleanupFeedbackCommand}"
+                            AutomationProperties.Name="Dismiss cleanup message"
+                            ToolTip="Dismiss this message.">
+                        <common:IconView Icon="IconClose"
+                                         Size="12"
+                                         Foreground="{StaticResource TextSecondaryBrush}"
+                                         VerticalAlignment="Center" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Border x:Name="CleanupInfoBanner"
+                Style="{StaticResource InsetWellStyle}"
+                Padding="12,8"
+                Margin="0,8,0,0"
+                Visibility="{Binding ShowCleanupInfoBanner, Converter={StaticResource BoolToVisibilityConverter}}"
+                SnapsToDevicePixels="True">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="CleanupInfoTextBlock"
+                           Grid.Column="0"
+                           Text="{Binding CleanupSummaryText}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0"
+                           AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="DismissCleanupInfoButton"
+                        Grid.Column="1"
+                        Style="{StaticResource IconButtonStyle}"
+                        Width="24"
+                        Height="24"
+                        MinHeight="24"
+                        Command="{Binding DismissCleanupFeedbackCommand}"
+                        AutomationProperties.Name="Dismiss cleanup message"
+                        ToolTip="Dismiss this message."
+                        VerticalAlignment="Center">
+                    <common:IconView Icon="IconClose"
+                                     Size="12"
+                                     Foreground="{StaticResource TextMutedBrush}"
+                                     VerticalAlignment="Center" />
+                </Button>
+            </Grid>
+        </Border>
 
         <Grid x:Name="SearchRow" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
@@ -159,10 +456,231 @@
                     ToolTip="Clear search and show all saved notes." />
         </Grid>
 
-        <Border Style="{StaticResource InsetWellStyle}"
+        <StackPanel x:Name="SearchFilterPanel" Margin="0,8,0,0">
+            <WrapPanel x:Name="SearchDateFilterRow" VerticalAlignment="Center">
+                <TextBlock Text="Date"
+                           Style="{StaticResource MutedTextStyle}"
+                           Width="40"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,4" />
+                <Button x:Name="SearchDateAllTimeChip"
+                        Content="All time"
+                        Command="{Binding SelectSearchDatePresetCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchDatePreset.AllTime}"
+                        AutomationProperties.Name="Filter search by all time"
+                        ToolTip="Search notes from all dates.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchDateAllTime}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="SearchDate7dChip"
+                        Content="7d"
+                        Command="{Binding SelectSearchDatePresetCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchDatePreset.Last7Days}"
+                        AutomationProperties.Name="Filter search by last 7 days"
+                        ToolTip="Search notes from the last 7 days.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchDateLast7Days}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="SearchDate30dChip"
+                        Content="30d"
+                        Command="{Binding SelectSearchDatePresetCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchDatePreset.Last30Days}"
+                        AutomationProperties.Name="Filter search by last 30 days"
+                        ToolTip="Search notes from the last 30 days.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchDateLast30Days}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="SearchDateCustomChip"
+                        Content="Custom"
+                        Command="{Binding SelectSearchDatePresetCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchDatePreset.Custom}"
+                        AutomationProperties.Name="Filter search by custom date range"
+                        ToolTip="Enter a custom YYYY-MM-DD date range.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchDateCustom}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+            </WrapPanel>
+
+            <StackPanel x:Name="CustomDateRangePanel"
+                        Margin="0,2,0,2"
+                        Visibility="{Binding IsCustomDateRangeVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                <WrapPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,8,4" VerticalAlignment="Center">
+                        <TextBlock Text="From"
+                                   Style="{StaticResource MutedTextStyle}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,6,0" />
+                        <Grid>
+                            <TextBox x:Name="CustomFromDateTextBox"
+                                     Text="{Binding CustomFromDateText, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkTextBoxStyle}"
+                                     FontSize="{StaticResource FsXs}"
+                                     Width="112"
+                                     MinHeight="28"
+                                     Padding="8,3"
+                                     MaxLength="10"
+                                     AutomationProperties.Name="Custom search start date YYYY-MM-DD" />
+                            <TextBlock Text="YYYY-MM-DD"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="9,0,0,0"
+                                       IsHitTestVisible="False"
+                                       Visibility="{Binding CustomFromDateText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                        </Grid>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,6,4" VerticalAlignment="Center">
+                        <TextBlock Text="To"
+                                   Style="{StaticResource MutedTextStyle}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,6,0" />
+                        <Grid>
+                            <TextBox x:Name="CustomToDateTextBox"
+                                     Text="{Binding CustomToDateText, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkTextBoxStyle}"
+                                     FontSize="{StaticResource FsXs}"
+                                     Width="112"
+                                     MinHeight="28"
+                                     Padding="8,3"
+                                     MaxLength="10"
+                                     AutomationProperties.Name="Custom search end date YYYY-MM-DD" />
+                            <TextBlock Text="YYYY-MM-DD"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsXs}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="9,0,0,0"
+                                       IsHitTestVisible="False"
+                                       Visibility="{Binding CustomToDateText, Converter={StaticResource NullOrEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+                        </Grid>
+                    </StackPanel>
+                    <Button x:Name="ClearCustomDatesButton"
+                            Content="Clear dates"
+                            Style="{StaticResource QuietUtilityLinkStyle}"
+                            Command="{Binding ClearCustomDatesCommand}"
+                            Margin="0,0,0,4"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="Clear custom dates"
+                            ToolTip="Clear custom start and end dates." />
+                </WrapPanel>
+                <TextBlock x:Name="SearchValidationText"
+                           Text="{Binding SearchValidationMessage}"
+                           FontFamily="{StaticResource FontUi}"
+                           FontSize="{StaticResource FsXs}"
+                           Foreground="{StaticResource StateThinkingBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,4"
+                           Visibility="{Binding HasSearchValidationMessage, Converter={StaticResource BoolToVisibilityConverter}}"
+                           AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+
+            <WrapPanel x:Name="SearchScopeFilterRow" Margin="0,2,0,0" VerticalAlignment="Center">
+                <TextBlock Text="Scope"
+                           Style="{StaticResource MutedTextStyle}"
+                           Width="40"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,4" />
+                <Button x:Name="SearchScopeAllChip"
+                        Content="All"
+                        Command="{Binding SelectSearchScopeCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchScopeOption.All}"
+                        AutomationProperties.Name="Search all note sources"
+                        ToolTip="Search journals, saved notes, and topics.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchScopeAll}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="SearchScopeJournalsChip"
+                        Content="Journals"
+                        Command="{Binding SelectSearchScopeCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchScopeOption.Journals}"
+                        AutomationProperties.Name="Search journals only"
+                        ToolTip="Search session log entries only.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchScopeJournals}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="SearchScopeSavedNotesChip"
+                        Content="Saved notes"
+                        Command="{Binding SelectSearchScopeCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchScopeOption.SavedNotes}"
+                        AutomationProperties.Name="Search saved notes"
+                        ToolTip="Search key facts and topic notes.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchScopeSavedNotes}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="SearchScopeTopicsChip"
+                        Content="Topics"
+                        Command="{Binding SelectSearchScopeCommand}"
+                        CommandParameter="{x:Static vm:MemorySearchScopeOption.Topics}"
+                        AutomationProperties.Name="Search topics only"
+                        ToolTip="Search topic notes only.">
+                    <Button.Style>
+                        <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SearchFilterChipStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSearchScopeTopics}" Value="True">
+                                    <Setter Property="Tag" Value="Active" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+            </WrapPanel>
+        </StackPanel>
+
+        <Border x:Name="SearchResultsWell"
+                Style="{StaticResource InsetWellStyle}"
                 Padding="8"
                 Margin="0,8,0,0"
-                Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibilityConverter}}">
+                Visibility="{Binding ShowSearchResultsWell, Converter={StaticResource BoolToVisibilityConverter}}">
             <StackPanel>
                 <TextBlock Text="No matching notes."
                            Style="{StaticResource MutedTextStyle}"
@@ -179,13 +697,32 @@
                                     MinHeight="0"
                                     Command="{Binding OpenCommand}"
                                     AutomationProperties.Name="{Binding AutomationName}"
-                                    Margin="0,0,0,2">
+                                    Margin="0,0,0,4">
                                 <StackPanel>
-                                    <TextBlock Text="{Binding MetaText}"
-                                               Style="{StaticResource MutedTextStyle}" />
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <Border Style="{StaticResource SearchResultMetaPillStyle}">
+                                            <TextBlock Text="{Binding SourceLabel}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       FontWeight="Medium"
+                                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                        </Border>
+                                        <Border Style="{StaticResource SearchResultMetaPillStyle}"
+                                                Visibility="{Binding HasEntryDate, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <TextBlock Text="{Binding EntryDateText}"
+                                                       FontFamily="{StaticResource FontUi}"
+                                                       FontSize="{StaticResource FsXs}"
+                                                       Foreground="{StaticResource TextMutedBrush}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding FileLabel}"
+                                                   Style="{StaticResource MutedTextStyle}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,0,2"
+                                                   Visibility="{Binding ShowLocationDetail, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </WrapPanel>
                                     <TextBlock Text="{Binding Snippet}"
                                                Style="{StaticResource BodyTextStyle}"
-                                               Margin="0,2,0,0" />
+                                               Margin="0,3,0,0" />
                                 </StackPanel>
                             </Button>
                         </DataTemplate>
@@ -317,11 +854,30 @@
                 <StackPanel>
                     <StackPanel x:Name="IndexPanel"
                                 Visibility="{Binding IsMemoryIndexSelected, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <TextBlock Text="Key facts"
-                                   FontFamily="{StaticResource FontUi}"
-                                   FontSize="{StaticResource FsBase}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Key facts"
+                                       FontFamily="{StaticResource FontUi}"
+                                       FontSize="{StaticResource FsBase}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <Button x:Name="CleanupMemoryButton"
+                                    Grid.Column="1"
+                                    Content="{Binding CleanupButtonLabel}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="{StaticResource PadButtonSm}"
+                                    MinHeight="26"
+                                    FontSize="{StaticResource FsXs}"
+                                    Command="{Binding CleanupMemoryCommand}"
+                                    AutomationProperties.Name="Clean up saved notes"
+                                    ToolTip="Merge duplicates, retire outdated progress notes, and archive overflow safely with undo."
+                                    VerticalAlignment="Center" />
+                        </Grid>
                         <TextBlock Text="No key facts yet. Add one below, or personalize your coach."
                                    Style="{StaticResource BodyTextStyle}"
                                    Margin="0,6,0,0"

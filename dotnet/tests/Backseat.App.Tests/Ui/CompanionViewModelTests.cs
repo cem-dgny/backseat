@@ -141,6 +141,76 @@ public sealed class CompanionViewModelTests
     }
 
     [Fact]
+    public void Build_guide_and_trusted_site_copy_switch_live_between_poe2_and_chess()
+    {
+        (CompanionViewModel vm, _, _, _) = CreateHarness(_ =>
+            Task.FromResult(new ProfileDocument { Key = "poe2", Content = string.Empty }));
+        var changed = new List<string?>();
+        var trustedChanged = new List<string?>();
+        vm.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        vm.TrustedLinks.PropertyChanged += (_, args) => trustedChanged.Add(args.PropertyName);
+
+        UiSnapshot poe2 = LiveTestData.Ready() with
+        {
+            ActiveProfile = "poe2",
+            Profiles = [new ProfileSummary { Key = "poe2", DisplayName = "Path of Exile 2" }],
+            Memory = new MemoryView { Profile = "poe2", SchemaKey = "poe2" },
+        };
+        vm.ApplySnapshot(poe2);
+        Assert.True(vm.IsPoe2Profile);
+        Assert.Equal(
+            "Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions.",
+            vm.BuildGuideIntroText);
+        Assert.Equal(
+            "Your active leveling or endgame guide that Backseat checks before giving build advice.",
+            vm.BuildGuideRowTooltip);
+        Assert.Equal("No build notes in this profile. Open Build Guide to add notes.", vm.BuildEmptyText);
+        Assert.Equal("e.g. poe2db.tw", vm.TrustedLinks.NewSiteUrlPlaceholder);
+
+        changed.Clear();
+        UiSnapshot chess = poe2 with
+        {
+            ActiveProfile = "chess",
+            Profiles = [new ProfileSummary { Key = "chess", DisplayName = "Chess" }],
+            Memory = new MemoryView { Profile = "chess", SchemaKey = "generic" },
+        };
+        vm.ApplySnapshot(chess);
+        Assert.False(vm.IsPoe2Profile);
+        Assert.Contains("Strategy notes", vm.BuildGuideIntroText, StringComparison.Ordinal);
+        Assert.Contains("Strategy notes", vm.BuildGuideRowTooltip, StringComparison.Ordinal);
+        Assert.Contains("Strategy notes", vm.BuildEmptyText, StringComparison.Ordinal);
+        Assert.Equal("e.g. wiki.example.com", vm.TrustedLinks.NewSiteUrlPlaceholder);
+        Assert.Contains(nameof(CompanionViewModel.IsPoe2Profile), changed);
+        Assert.Contains(nameof(CompanionViewModel.BuildGuideIntroText), changed);
+        Assert.Contains(nameof(CompanionViewModel.BuildGuideRowTooltip), changed);
+        Assert.Contains(nameof(CompanionViewModel.BuildEmptyText), changed);
+        Assert.Contains(nameof(TrustedResourceLinksViewModel.NewSiteUrlPlaceholder), trustedChanged);
+        foreach (string text in new[]
+                 {
+                     vm.BuildGuideIntroText,
+                     vm.BuildGuideRowTooltip,
+                     vm.BuildEmptyText,
+                     vm.TrustedLinks.NewSiteUrlPlaceholder,
+                 })
+        {
+            Assert.DoesNotContain("gem", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("passive", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("gear", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("poe2db.tw", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain('\u2014', text);
+        }
+
+        changed.Clear();
+        vm.ApplySnapshot(poe2);
+        Assert.True(vm.IsPoe2Profile);
+        Assert.Equal(
+            "Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions.",
+            vm.BuildGuideIntroText);
+        Assert.Equal("e.g. poe2db.tw", vm.TrustedLinks.NewSiteUrlPlaceholder);
+        Assert.Contains(nameof(CompanionViewModel.BuildGuideIntroText), changed);
+    }
+
+    [Fact]
     public async Task Profile_change_reloads_and_ignores_stale_response()
     {
         var first = new TaskCompletionSource<ProfileDocument>(TaskCreationOptions.RunContinuationsAsynchronously);

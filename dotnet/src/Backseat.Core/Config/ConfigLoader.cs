@@ -643,8 +643,20 @@ public sealed class ConfigLoader : IConfigLoader
                 case "supertonic_steps":
                     cfg.SupertonicSteps = ConfigValidator.CoerceInt("tts", key, value);
                     break;
+                case "zonos_voice":
+                    cfg.ZonosVoice = ConfigValidator.CoerceString("tts", key, value);
+                    break;
+                case "zonos_use_gpu":
+                    cfg.ZonosUseGpu = ConfigValidator.CoerceBool("tts", key, value);
+                    break;
+                case "zonos_idle_unload_minutes":
+                    cfg.ZonosIdleUnloadMinutes = ConfigValidator.CoerceInt("tts", key, value);
+                    break;
                 case "speed":
                     cfg.Speed = ConfigValidator.CoerceDouble("tts", key, value);
+                    break;
+                case "volume":
+                    cfg.Volume = ConfigValidator.CoerceDouble("tts", key, value);
                     break;
                 case "device":
                     cfg.Device = ConfigValidator.CoerceString("tts", key, value);
@@ -805,6 +817,18 @@ public sealed class ConfigLoader : IConfigLoader
                     break;
                 case "pob2_build_path":
                     cfg.Pob2BuildPath = ConfigValidator.CoerceString("poe2", key, value);
+                    break;
+                case "trade_league":
+                    cfg.TradeLeague = ConfigValidator.CoerceString("poe2", key, value);
+                    break;
+                case "wiki_lookup_enabled":
+                    cfg.WikiLookupEnabled = ConfigValidator.CoerceBool("poe2", key, value);
+                    break;
+                case "wiki_cache_icons":
+                    cfg.WikiCacheIcons = ConfigValidator.CoerceBool("poe2", key, value);
+                    break;
+                case "require_poe2_item_on_f10":
+                    cfg.RequirePoe2ItemOnF10 = ConfigValidator.CoerceBool("poe2", key, value);
                     break;
                 default:
                     LogUnknownKey("poe2", key);

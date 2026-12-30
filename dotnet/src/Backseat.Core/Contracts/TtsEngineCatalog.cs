@@ -55,6 +55,7 @@ public static class TtsEngineCatalog
     public const string Kokoro = "kokoro";
     public const string PocketTts = "pocket_tts";
     public const string Supertonic = "supertonic";
+    public const string Zonos = "zonos";
     public const string DefaultEngine = Kokoro;
     public const string DefaultKokoroVoice = "af_heart";
     public const string DefaultPocketVoice = "alba";
@@ -64,10 +65,16 @@ public static class TtsEngineCatalog
     public const int DefaultSupertonicSteps = 5;
     public const int MinSupertonicSteps = 3;
     public const int MaxSupertonicSteps = 20;
+    public const string DefaultZonosVoice = "savannah";
+    public const bool DefaultZonosUseGpu = false;
+    public const int DefaultZonosIdleUnloadMinutes = 5;
+    public const int MinZonosIdleUnloadMinutes = 1;
+    public const int MaxZonosIdleUnloadMinutes = 60;
 
     public const string KokoroOptionLabel = "Kokoro-82M (Fast)";
     public const string PocketOptionLabel = "Kyutai Pocket TTS (Natural)";
     public const string SupertonicOptionLabel = "Supertonic 3 (Expressive, 31 langs)";
+    public const string ZonosOptionLabel = "Studio Natural (ZONOS3-Mini)";
 
     public const string KokoroSystemUsageSummary =
         "CPU or CUDA GPU \u00b7 ~80-320 MB disk";
@@ -75,6 +82,12 @@ public static class TtsEngineCatalog
         "CPU only \u00b7 0 MB GPU VRAM \u00b7 ~250-350 MB RAM \u00b7 ~132 MB disk (+ ~6 MB/voice)";
     public const string SupertonicSystemUsageSummary =
         "CPU only \u00b7 0 MB GPU VRAM \u00b7 ~550-750 MB RAM \u00b7 ~398 MB disk (+ ~0.3 MB/voice)";
+    public const string ZonosCpuSystemUsageSummary =
+        "CPU (0 VRAM) \u00b7 ~1.06 GB disk \u00b7 27 preset voices";
+    public const string ZonosGpuSystemUsageSummary =
+        "CUDA (~1.2 GB VRAM) \u00b7 ~1.06 GB disk \u00b7 27 preset voices";
+    public const string ZonosBuildCommand =
+        "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-zonos3-server.ps1";
 
     private static readonly TtsVoiceDescriptor[] PocketVoiceArray =
     [
@@ -266,6 +279,39 @@ public static class TtsEngineCatalog
             291_479),
     ];
 
+    private static readonly TtsVoiceDescriptor[] ZonosVoiceArray =
+    [
+        new TtsVoiceDescriptor("savannah", "Savannah (American Female, Default)", "Female, American English, natural conversational tone", "Female", "American English", "Natural", "Apache-2.0", 7_752, IsDefault: true),
+        new TtsVoiceDescriptor("cillian", "Cillian (Irish Male)", "Male, Irish English, warm conversational tone", "Male", "Irish English", "Warm", "Apache-2.0", 6_712),
+        new TtsVoiceDescriptor("imogen", "Imogen (British Female)", "Female, British English, clear articulate tone", "Female", "British English", "Clear", "Apache-2.0", 8_512),
+        new TtsVoiceDescriptor("jett", "Jett (Energetic Male)", "Male, English, upbeat energetic delivery", "Male", "English", "Energetic", "Apache-2.0", 7_392),
+        new TtsVoiceDescriptor("morgana", "Morgana (Witch Female)", "Female, English, theatrical witch voice", "Female", "English", "Theatrical", "Apache-2.0", 13_232),
+        new TtsVoiceDescriptor("rupert", "Rupert (British Male)", "Male, British English, steady composed tone", "Male", "British English", "Steady", "Apache-2.0", 8_832),
+        new TtsVoiceDescriptor("sakura", "Sakura (Anime Female)", "Female, English, bright anime style", "Female", "English", "Bright", "Apache-2.0", 9_952),
+        new TtsVoiceDescriptor("thaddeus", "Thaddeus (Announcer Male)", "Male, English, projected announcer voice", "Male", "English", "Announcer", "Apache-2.0", 10_152),
+        new TtsVoiceDescriptor("willow", "Willow (ASMR Female)", "Female, English, soft ASMR whisper tone", "Female", "English", "ASMR", "Apache-2.0", 15_832),
+        new TtsVoiceDescriptor("wyatt", "Wyatt (American Male)", "Male, American English, friendly casual tone", "Male", "American English", "Friendly", "Apache-2.0", 11_032),
+        new TtsVoiceDescriptor("gaspard", "Gaspard (French Male)", "Male, French, calm conversational tone", "Male", "French", "Calm", "Apache-2.0", 12_272),
+        new TtsVoiceDescriptor("liesel", "Liesel (German Female)", "Female, German, warm clear tone", "Female", "German", "Warm", "Apache-2.0", 7_712),
+        new TtsVoiceDescriptor("wolfgang", "Wolfgang (German Male)", "Male, German, steady deep tone", "Male", "German", "Steady", "Apache-2.0", 8_272),
+        new TtsVoiceDescriptor("ananya", "Ananya (Hindi Female)", "Female, Hindi, clear friendly tone", "Female", "Hindi", "Clear", "Apache-2.0", 8_552),
+        new TtsVoiceDescriptor("arjun", "Arjun (Hindi Male)", "Male, Hindi, calm confident tone", "Male", "Hindi", "Calm", "Apache-2.0", 7_912),
+        new TtsVoiceDescriptor("ginevra", "Ginevra (Italian Female)", "Female, Italian, warm expressive tone", "Female", "Italian", "Warm", "Apache-2.0", 7_592),
+        new TtsVoiceDescriptor("lorenzo", "Lorenzo (Italian Male)", "Male, Italian, steady conversational tone", "Male", "Italian", "Steady", "Apache-2.0", 8_272),
+        new TtsVoiceDescriptor("minjun", "Minjun (Korean Male)", "Male, Korean, calm clear tone", "Male", "Korean", "Calm", "Apache-2.0", 8_072),
+        new TtsVoiceDescriptor("seoyeon", "Seoyeon (Korean Female)", "Female, Korean, bright natural tone", "Female", "Korean", "Bright", "Apache-2.0", 7_832),
+        new TtsVoiceDescriptor("haoran", "Haoran (Mandarin Male)", "Male, Mandarin Chinese, energetic delivery", "Male", "Mandarin Chinese", "Energetic", "Apache-2.0", 7_392),
+        new TtsVoiceDescriptor("meilin", "Meilin (Mandarin Female)", "Female, Mandarin Chinese, energetic delivery", "Female", "Mandarin Chinese", "Energetic", "Apache-2.0", 7_672),
+        new TtsVoiceDescriptor("leonor", "Leonor (Portuguese Female)", "Female, Portuguese, warm natural tone", "Female", "Portuguese", "Warm", "Apache-2.0", 8_232),
+        new TtsVoiceDescriptor("thiago", "Thiago (Portuguese Male)", "Male, Portuguese, friendly conversational tone", "Male", "Portuguese", "Friendly", "Apache-2.0", 9_632),
+        new TtsVoiceDescriptor("rodrigo", "Rodrigo (Spanish Male)", "Male, Spanish, steady clear tone", "Male", "Spanish", "Steady", "Apache-2.0", 7_192),
+        new TtsVoiceDescriptor("ximena", "Ximena (Spanish Female)", "Female, Spanish, warm expressive tone", "Female", "Spanish", "Warm", "Apache-2.0", 8_752),
+        new TtsVoiceDescriptor("chaitanya", "Chaitanya (Telugu Male)", "Male, Telugu, clear confident tone", "Male", "Telugu", "Clear", "Apache-2.0", 7_152),
+        new TtsVoiceDescriptor("sravya", "Sravya (Telugu Female)", "Female, Telugu, warm friendly tone", "Female", "Telugu", "Warm", "Apache-2.0", 7_712),
+    ];
+
+    private static readonly int[] ZonosIdleUnloadPresetArray = [2, 5, 10, 15];
+
     private static readonly string[] SupertonicLanguageArray =
     [
         "en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es",
@@ -331,9 +377,40 @@ public static class TtsEngineCatalog
         SupportsSpeed: true,
         RequiresDownload: true);
 
-    /// <summary>All selectable engines in display order (Kokoro default first, then Pocket TTS, then Supertonic 3).</summary>
+    private static readonly TtsEngineDescriptor ZonosDescriptor = new(
+        Zonos,
+        "Studio Natural (ZONOS3-Mini)",
+        ZonosOptionLabel,
+        "Most natural human-like speech (27 preset voices)",
+        "~1.06 GB",
+        DefaultZonosVoice,
+        IsDefault: false,
+        new TtsEngineSystemUsage(
+            "Studio \u00b7 CPU (0 VRAM) \u00b7 Opt-in CUDA",
+            "0 MB GPU VRAM",
+            "Auto-unloads when idle",
+            ZonosCpuSystemUsageSummary,
+            CpuOnly: false,
+            SupportsCuda: true),
+        Array.AsReadOnly(ZonosVoiceArray),
+        SupportsSpeed: true,
+        RequiresDownload: true);
+
+    /// <summary>All selectable engines in display order (Kokoro default first, then Pocket TTS, Supertonic 3, and ZONOS3-Mini).</summary>
     public static IReadOnlyList<TtsEngineDescriptor> Engines { get; } =
-        Array.AsReadOnly([KokoroDescriptor, PocketTtsDescriptor, SupertonicDescriptor]);
+        Array.AsReadOnly([KokoroDescriptor, PocketTtsDescriptor, SupertonicDescriptor, ZonosDescriptor]);
+
+    /// <summary>The 27 built-in Apache-2.0 ZONOS3-Mini preset voices, savannah first.</summary>
+    public static IReadOnlyList<TtsVoiceDescriptor> ZonosVoices { get; } =
+        Array.AsReadOnly(ZonosVoiceArray);
+
+    /// <summary>Built-in ZONOS3-Mini voice IDs in display order.</summary>
+    public static IReadOnlyList<string> ZonosVoiceIds { get; } =
+        Array.AsReadOnly(ZonosVoiceArray.Select(static voice => voice.Id).ToArray());
+
+    /// <summary>Preset idle auto-unload durations in minutes shown in Settings.</summary>
+    public static IReadOnlyList<int> ZonosIdleUnloadMinutePresets { get; } =
+        Array.AsReadOnly(ZonosIdleUnloadPresetArray);
 
     /// <summary>The 10 curated CC0 / CC BY 4.0 Pocket TTS English voices, alba first.</summary>
     public static IReadOnlyList<TtsVoiceDescriptor> PocketVoices { get; } =
@@ -370,7 +447,7 @@ public static class TtsEngineCatalog
         return normalized.Length == 0 ? DefaultEngine : normalized;
     }
 
-    /// <summary>True only for the known keys "kokoro", "pocket_tts", and "supertonic" (case-insensitive, trimmed).</summary>
+    /// <summary>True only for the known keys "kokoro", "pocket_tts", "supertonic", and "zonos" (case-insensitive, trimmed).</summary>
     public static bool IsKnown(string? key)
     {
         if (string.IsNullOrWhiteSpace(key))
@@ -379,7 +456,7 @@ public static class TtsEngineCatalog
         }
 
         string normalized = key.Trim().ToLowerInvariant();
-        return normalized is Kokoro or PocketTts or Supertonic;
+        return normalized is Kokoro or PocketTts or Supertonic or Zonos;
     }
 
     /// <summary>True when the normalized engine key selects Pocket TTS.</summary>
@@ -390,13 +467,17 @@ public static class TtsEngineCatalog
     public static bool IsSupertonic(string? key) =>
         string.Equals(NormalizeKey(key), Supertonic, StringComparison.Ordinal);
 
+    /// <summary>True when the normalized engine key selects ZONOS3-Mini.</summary>
+    public static bool IsZonos(string? key) =>
+        string.Equals(NormalizeKey(key), Zonos, StringComparison.Ordinal);
+
     /// <summary>True when the engine always runs on CPU (Pocket TTS and Supertonic 3).</summary>
     public static bool IsCpuOnly(string? key) =>
         NormalizeKey(key) is PocketTts or Supertonic;
 
-    /// <summary>True when the engine honors the tts.speed setting (Kokoro and Supertonic 3).</summary>
+    /// <summary>True when the engine honors the tts.speed setting (Kokoro, Supertonic 3, and ZONOS3-Mini).</summary>
     public static bool SupportsSpeed(string? key) =>
-        NormalizeKey(key) is Kokoro or Supertonic;
+        NormalizeKey(key) is Kokoro or Supertonic or Zonos;
 
     /// <summary>Display name for an engine key. Unknown keys resolve to Kokoro-82M.</summary>
     public static string DisplayName(string? key) => GetDescriptor(key).DisplayName;
@@ -412,6 +493,7 @@ public static class TtsEngineCatalog
         {
             PocketTts => PocketTtsDescriptor,
             Supertonic => SupertonicDescriptor,
+            Zonos => ZonosDescriptor,
             _ => KokoroDescriptor,
         };
     }
@@ -425,6 +507,7 @@ public static class TtsEngineCatalog
             Kokoro => KokoroDescriptor,
             PocketTts => PocketTtsDescriptor,
             Supertonic => SupertonicDescriptor,
+            Zonos => ZonosDescriptor,
             _ => null,
         };
     }
@@ -573,4 +656,59 @@ public static class TtsEngineCatalog
     /// <summary>Clamps a Supertonic 3 denoising step count into the supported 3..20 range.</summary>
     public static int NormalizeSupertonicSteps(int steps) =>
         Math.Clamp(steps, MinSupertonicSteps, MaxSupertonicSteps);
+
+    /// <summary>True when the ID names one of the 27 built-in ZONOS3-Mini preset voices (case-insensitive).</summary>
+    public static bool IsKnownZonosVoice(string? voiceId)
+    {
+        if (string.IsNullOrWhiteSpace(voiceId))
+        {
+            return false;
+        }
+
+        string normalized = voiceId.Trim().ToLowerInvariant();
+        foreach (TtsVoiceDescriptor voice in ZonosVoiceArray)
+        {
+            if (string.Equals(voice.Id, normalized, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Trims and lowercases a ZONOS3-Mini voice ID, falling back to savannah when unknown.</summary>
+    public static string NormalizeZonosVoice(string? voiceId)
+    {
+        if (string.IsNullOrWhiteSpace(voiceId))
+        {
+            return DefaultZonosVoice;
+        }
+
+        string normalized = voiceId.Trim().ToLowerInvariant();
+        return IsKnownZonosVoice(normalized) ? normalized : DefaultZonosVoice;
+    }
+
+    /// <summary>Returns a ZONOS3-Mini voice descriptor, falling back to savannah when unknown.</summary>
+    public static TtsVoiceDescriptor GetZonosVoice(string? voiceId)
+    {
+        string normalized = NormalizeZonosVoice(voiceId);
+        foreach (TtsVoiceDescriptor voice in ZonosVoiceArray)
+        {
+            if (string.Equals(voice.Id, normalized, StringComparison.Ordinal))
+            {
+                return voice;
+            }
+        }
+
+        return ZonosVoiceArray[0];
+    }
+
+    /// <summary>Clamps a ZONOS3-Mini idle auto-unload timeout into the supported 1..60 minute range.</summary>
+    public static int NormalizeZonosIdleUnloadMinutes(int minutes) =>
+        Math.Clamp(minutes, MinZonosIdleUnloadMinutes, MaxZonosIdleUnloadMinutes);
+
+    /// <summary>Returns the system usage summary for ZONOS3-Mini matching its compute mode.</summary>
+    public static string ZonosSystemUsageSummary(bool useGpu) =>
+        useGpu ? ZonosGpuSystemUsageSummary : ZonosCpuSystemUsageSummary;
 }

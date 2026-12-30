@@ -311,7 +311,71 @@ public sealed class MemCliRunnerTests
         CliRunResult showResult = await CliTestSupport.RunAsync(["show", "--profile", "general"], env);
         Assert.Equal(4, showResult.ExitCode);
         Assert.Equal("profile_mismatch", showResult.Json!["code"]!.GetValue<string>());
+
+        CliRunResult soulShowResult = await CliTestSupport.RunAsync(
+            ["soul", "show", "--profile", "general"],
+            env);
+        Assert.Equal(4, soulShowResult.ExitCode);
+        Assert.Equal("profile_mismatch", soulShowResult.Json!["code"]!.GetValue<string>());
+
+        CliRunResult soulUpdateResult = await CliTestSupport.RunAsync(
+            ["soul", "update", "--profile", "general", "--tone", "dry_tactical"],
+            env);
+        Assert.Equal(4, soulUpdateResult.ExitCode);
+        Assert.Equal("profile_mismatch", soulUpdateResult.Json!["code"]!.GetValue<string>());
         Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task OnlineSoulRequestsCarrySessionProfileIsolation()
+    {
+        using var temp = new TempDirectory();
+        string inbox = temp.CreateDirectory("inbox");
+        await using var server = new RecordingHttpServer();
+        Dictionary<string, string?> env = CliTestSupport.OnlineEnv(
+            server.Url,
+            inbox,
+            profile: "hades",
+            sessionId: "s-hades-session");
+
+        server.Responses.Enqueue((200, SoulShowResponse(2, "dry_tactical")));
+        CliRunResult show = await CliTestSupport.RunAsync(["soul", "show"], env);
+        Assert.Equal(0, show.ExitCode);
+        RecordedRpcRequest showRequest = Assert.Single(server.Requests);
+        Assert.Equal("/api/soul", showRequest.Path);
+        Assert.Equal("hades", showRequest.Query["profile"]);
+        Assert.Equal("s-hades-session", showRequest.Query["session_id"]);
+
+        server.Requests.Clear();
+        server.Responses.Enqueue((200, SoulUpdateResponse(3, false, "Player asked", "dry_tactical")));
+        CliRunResult update = await CliTestSupport.RunAsync(
+            [
+                "soul",
+                "update",
+                "--spoiler-guard",
+                "no_spoilers",
+                "--add-instruction",
+                "Hades rule",
+            ],
+            env);
+        Assert.Equal(0, update.ExitCode);
+        RecordedRpcRequest updateRequest = Assert.Single(server.Requests);
+        Assert.Equal("/api/soul", updateRequest.Path);
+        JsonObject updateBody = Assert.IsType<JsonObject>(JsonNode.Parse(updateRequest.Body));
+        Assert.Equal("hades", updateBody["profile"]!.GetValue<string>());
+        Assert.Equal("s-hades-session", updateBody["session_id"]!.GetValue<string>());
+        Assert.Equal("no_spoilers", updateBody["spoiler_guard"]!.GetValue<string>());
+
+        server.Requests.Clear();
+        server.Responses.Enqueue((200, SoulUpdateResponse(4, false, "Undid: Player asked", "dry_tactical")));
+        CliRunResult undo = await CliTestSupport.RunAsync(["soul", "undo", "--rev", "3"], env);
+        Assert.Equal(0, undo.ExitCode);
+        RecordedRpcRequest undoRequest = Assert.Single(server.Requests);
+        Assert.Equal("/api/soul/undo", undoRequest.Path);
+        JsonObject undoBody = Assert.IsType<JsonObject>(JsonNode.Parse(undoRequest.Body));
+        Assert.Equal("hades", undoBody["profile"]!.GetValue<string>());
+        Assert.Equal("s-hades-session", undoBody["session_id"]!.GetValue<string>());
+        Assert.Equal(3, undoBody["soul_rev"]!.GetValue<int>());
     }
 
     [Fact]
@@ -1317,7 +1381,8 @@ public sealed class MemCliRunnerTests
         Assert.Equal("GET", showRequest.Method);
         Assert.Equal("/api/soul", showRequest.Path);
         Assert.Equal("mem-token-abc", showRequest.Headers["X-Backseat-Mem-Token"]);
-        Assert.Empty(showRequest.Query);
+        Assert.Equal("poe2", showRequest.Query["profile"]);
+        Assert.Equal("s-1234567890ab", showRequest.Query["session_id"]);
 
         server.Requests.Clear();
         server.Responses.Enqueue((200, SoulUpdateResponse(3, false, "Player asked", "dry_tactical")));
@@ -1365,8 +1430,8 @@ public sealed class MemCliRunnerTests
         Assert.Equal("Old rule", updateBody["remove_custom_instruction"]!.GetValue<string>());
         Assert.Equal("Player asked", updateBody["reason"]!.GetValue<string>());
         Assert.False(updateBody.ContainsKey("set_custom_instructions"));
-        Assert.False(updateBody.ContainsKey("session_id"));
-        Assert.False(updateBody.ContainsKey("profile"));
+        Assert.Equal("s-1234567890ab", updateBody["session_id"]!.GetValue<string>());
+        Assert.Equal("poe2", updateBody["profile"]!.GetValue<string>());
 
         server.Requests.Clear();
         server.Responses.Enqueue((200, SoulUpdateResponse(4, false, "Cleared", "hype_friendly")));
@@ -1392,8 +1457,8 @@ public sealed class MemCliRunnerTests
         Assert.Equal("/api/soul/undo", undoRequest.Path);
         JsonObject undoBody = Assert.IsType<JsonObject>(JsonNode.Parse(undoRequest.Body));
         Assert.Equal(3, undoBody["soul_rev"]!.GetValue<int>());
-        Assert.False(undoBody.ContainsKey("session_id"));
-        Assert.False(undoBody.ContainsKey("profile"));
+        Assert.Equal("s-1234567890ab", undoBody["session_id"]!.GetValue<string>());
+        Assert.Equal("poe2", undoBody["profile"]!.GetValue<string>());
 
         server.Requests.Clear();
         server.Responses.Enqueue((200, SoulUpdateResponse(6, false, "Undid: Player asked", "hype_friendly")));
@@ -1401,7 +1466,9 @@ public sealed class MemCliRunnerTests
         Assert.Equal(0, undoLatest.ExitCode);
         JsonObject undoLatestBody = Assert.IsType<JsonObject>(
             JsonNode.Parse(Assert.Single(server.Requests).Body));
-        Assert.Empty(undoLatestBody);
+        Assert.False(undoLatestBody.ContainsKey("soul_rev"));
+        Assert.Equal("s-1234567890ab", undoLatestBody["session_id"]!.GetValue<string>());
+        Assert.Equal("poe2", undoLatestBody["profile"]!.GetValue<string>());
 
         server.Requests.Clear();
         server.Responses.Enqueue((
@@ -1485,7 +1552,19 @@ public sealed class MemCliRunnerTests
         Assert.True(File.Exists(soulPath));
         string written = File.ReadAllText(soulPath);
         Assert.Contains("- Tone: Hype & friendly", written, StringComparison.Ordinal);
-        Assert.Contains("## Custom Instructions\n- Celebrate boss kills", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Custom Instructions", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Spoiler guard:", written, StringComparison.Ordinal);
+        string coachingPath = Path.Combine(
+            temp.Root,
+            "profiles",
+            "memory",
+            "poe2",
+            GameCoachingStore.FileName);
+        Assert.True(File.Exists(coachingPath));
+        string writtenCoaching = File.ReadAllText(coachingPath);
+        Assert.Contains("- Spoiler guard: No spoilers", writtenCoaching, StringComparison.Ordinal);
+        Assert.Contains("- Coaching focus: Builds & Gear", writtenCoaching, StringComparison.Ordinal);
+        Assert.Contains("## Custom Instructions\n- Celebrate boss kills", writtenCoaching, StringComparison.Ordinal);
 
         CliRunResult showAfter = await CliTestSupport.RunAsync(
             ["soul", "show", "--offline", "--config", configPath]);

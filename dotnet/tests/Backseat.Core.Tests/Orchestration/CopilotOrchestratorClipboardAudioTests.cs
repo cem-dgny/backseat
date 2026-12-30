@@ -218,7 +218,8 @@ public sealed class CopilotOrchestratorClipboardAudioTests
                 width: 160,
                 height: 90);
             Assert.True(await h.Orch.StageClipboardImageAsync());
-            h.Clipboard.Value = "LIVE CLIPBOARD TEXT";
+            string liveItem = TestItems.Item("Live Clipboard Item");
+            h.Clipboard.Value = liveItem;
 
             await h.RunPttAsync(PttMode.Voice, 0.0, 1.0);
             FakeLlm llm = Assert.IsType<FakeLlm>(h.Llm);
@@ -229,7 +230,7 @@ public sealed class CopilotOrchestratorClipboardAudioTests
             Assert.Equal(0, h.Clipboard.ReadCalls);
 
             await h.RunPttAsync(PttMode.Clipboard, 2.0, 3.0);
-            Assert.Equal(["LIVE CLIPBOARD TEXT"], llm.Requests[1].ClipboardItems);
+            Assert.Equal([liveItem], llm.Requests[1].ClipboardItems);
             Assert.Empty(llm.Requests[1].Images);
             Assert.Equal(0, h.Staging.ImageCount);
         }

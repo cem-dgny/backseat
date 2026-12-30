@@ -133,6 +133,9 @@ public sealed class GamePackManifest
     [JsonPropertyName("starterPrompts")]
     public IReadOnlyList<string> StarterPrompts { get; set; } = [];
 
+    [JsonPropertyName("coachingFocusOptions")]
+    public IReadOnlyList<string> CoachingFocusOptions { get; set; } = [];
+
     [JsonPropertyName("trustedSites")]
     public IReadOnlyList<PackTrustedSite> TrustedSites { get; set; } = [];
 

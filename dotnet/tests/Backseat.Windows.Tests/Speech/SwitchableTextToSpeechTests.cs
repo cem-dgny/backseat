@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Backseat.Core.Contracts;
 using Backseat.Speech.PocketTts;
 using Backseat.Speech.Supertonic;
@@ -841,6 +842,538 @@ public sealed class SwitchableTextToSpeechTests
         Assert.Throws<ObjectDisposedException>(() => switchable.Synthesize("Hello."));
     }
 
+    [Fact]
+    public async Task SwitchEngineAsync_raises_state_change_and_becomes_ready_across_all_engine_pairs()
+    {
+        var config = new AppConfig();
+        var pocketManager = new FakePocketTtsModelManager
+        {
+            Status = new PocketTtsModelStatus(
+                PocketTtsDownloadState.Ready,
+                true,
+                0,
+                0,
+                1.0,
+                ["alba"]),
+        };
+        var supertonicManager = new FakeSupertonicModelManager
+        {
+            Status = new TtsEngineDownloadStatus(
+                TtsEngineDownloadState.Ready,
+                true,
+                0,
+                0,
+                1.0,
+                ["F1"]),
+        };
+        var zonosManager = new SwitchableFakeZonosModelManager();
+        var createdByKey = new Dictionary<string, List<FakeStreamingTextToSpeech>>(StringComparer.Ordinal)
+        {
+            [TtsEngineCatalog.Kokoro] = [],
+            [TtsEngineCatalog.PocketTts] = [],
+            [TtsEngineCatalog.Supertonic] = [],
+            [TtsEngineCatalog.Zonos] = [],
+        };
+
+        FakeStreamingTextToSpeech CreateEngine(string key, string voice)
+        {
+            var engine = new FakeStreamingTextToSpeech { Voice = voice };
+            lock (createdByKey)
+            {
+                createdByKey[key].Add(engine);
+            }
+
+            return engine;
+        }
+
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            kokoroFactory: () => CreateEngine(TtsEngineCatalog.Kokoro, "af_heart"),
+            pocketFactory: () => CreateEngine(TtsEngineCatalog.PocketTts, "alba"),
+            supertonicFactory: () => CreateEngine(TtsEngineCatalog.Supertonic, "F1"),
+            zonosFactory: () => CreateEngine(TtsEngineCatalog.Zonos, "savannah"),
+            pocketModelManager: pocketManager,
+            supertonicModelManager: supertonicManager,
+            zonosModelManager: zonosManager,
+            isKokoroModelDownloaded: () => true);
+        var changes = new List<TtsEngineStateChange>();
+        switchable.StateChanged += change =>
+        {
+            lock (changes)
+            {
+                changes.Add(change);
+            }
+        };
+
+        string[] engines =
+        [
+            TtsEngineCatalog.Kokoro,
+            TtsEngineCatalog.PocketTts,
+            TtsEngineCatalog.Supertonic,
+            TtsEngineCatalog.Zonos,
+        ];
+
+        foreach (string from in engines)
+        {
+            await switchable.SwitchEngineAsync(from);
+            await WaitUntilAsync(() => switchable.ActiveEngineKey == from && switchable.IsReady);
+
+            foreach (string to in engines)
+            {
+                if (string.Equals(from, to, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                lock (changes)
+                {
+                    changes.Clear();
+                }
+
+                FakeStreamingTextToSpeech? previous = createdByKey[from].LastOrDefault();
+                await switchable.SwitchEngineAsync(to);
+
+                await WaitUntilAsync(() =>
+                {
+                    if (switchable.ActiveEngineKey != to || !switchable.IsReady || switchable.WarmupError is not null)
+                    {
+                        return false;
+                    }
+
+                    lock (changes)
+                    {
+                        return changes.Any(change =>
+                            string.Equals(change.EngineKey, to, StringComparison.Ordinal)
+                            && change.IsReady
+                            && change.WarmupError is null);
+                    }
+                });
+
+                Assert.Equal(to, switchable.ActiveEngineKey);
+                Assert.True(switchable.IsReady);
+                Assert.Null(switchable.WarmupError);
+                FakeStreamingTextToSpeech latest = createdByKey[to][^1];
+                Assert.True(latest.IsReady);
+                if (previous is not null && !string.Equals(from, TtsEngineCatalog.Zonos, StringComparison.Ordinal))
+                {
+                    Assert.True(previous.IsDisposed);
+                }
+
+                await switchable.SwitchEngineAsync(from);
+                await WaitUntilAsync(() => switchable.ActiveEngineKey == from && switchable.IsReady);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SwitchEngineAsync_background_warmup_failure_sets_error_and_raises_state_change()
+    {
+        var config = new AppConfig();
+        var logger = new TestListLogger();
+        var pocketManager = new FakePocketTtsModelManager
+        {
+            Status = new PocketTtsModelStatus(
+                PocketTtsDownloadState.Ready,
+                true,
+                0,
+                0,
+                1.0,
+                ["alba"]),
+        };
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            pocketFactory: () => new FakeStreamingTextToSpeech
+            {
+                WarmupException = new InvalidOperationException("pocket weights corrupt"),
+            },
+            logger: logger,
+            pocketModelManager: pocketManager,
+            isKokoroModelDownloaded: () => false);
+        var changes = new List<TtsEngineStateChange>();
+        switchable.StateChanged += change =>
+        {
+            lock (changes)
+            {
+                changes.Add(change);
+            }
+        };
+
+        await switchable.SwitchEngineAsync(TtsEngineCatalog.PocketTts);
+
+        await WaitUntilAsync(() =>
+        {
+            lock (changes)
+            {
+                return changes.Any(change =>
+                    string.Equals(change.EngineKey, TtsEngineCatalog.PocketTts, StringComparison.Ordinal)
+                    && !change.IsReady
+                    && change.WarmupError == "pocket weights corrupt");
+            }
+        });
+
+        Assert.Equal(TtsEngineCatalog.PocketTts, switchable.ActiveEngineKey);
+        Assert.False(switchable.IsReady);
+        Assert.Equal("pocket weights corrupt", switchable.WarmupError);
+        Assert.Contains(
+            logger.Entries,
+            entry => entry.Level == LogLevel.Warning
+                && entry.Message.Contains("Background warmup for TTS engine 'pocket_tts' failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Explicit_warmup_failure_records_error_and_clears_ready_state()
+    {
+        var config = new AppConfig();
+        config.Tts.Engine = TtsEngineCatalog.PocketTts;
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            pocketFactory: () => new FakeStreamingTextToSpeech
+            {
+                WarmupException = new InvalidOperationException("pocket model load failed"),
+            },
+            isKokoroModelDownloaded: () => false);
+
+        Assert.Throws<InvalidOperationException>(() => switchable.Warmup());
+
+        Assert.False(switchable.IsReady);
+        Assert.Equal("pocket model load failed", switchable.WarmupError);
+    }
+
+    [Fact]
+    public async Task SwitchEngineAsync_away_from_slow_zonos_does_not_block_new_engine_warmup()
+    {
+        var config = new AppConfig();
+        config.Tts.Engine = TtsEngineCatalog.Zonos;
+        using var zonosGate = new ManualResetEventSlim();
+        using var zonosDisposeStarted = new ManualResetEventSlim();
+        var zonos = new FakeStreamingTextToSpeech
+        {
+            Voice = "savannah",
+            DisposeGate = zonosGate,
+            DisposeStarted = zonosDisposeStarted,
+        };
+        var supertonic = new FakeStreamingTextToSpeech { Voice = "F1" };
+        var supertonicManager = new FakeSupertonicModelManager
+        {
+            Status = new TtsEngineDownloadStatus(
+                TtsEngineDownloadState.Ready,
+                true,
+                0,
+                0,
+                1.0,
+                ["F1"]),
+        };
+        var zonosManager = new SwitchableFakeZonosModelManager();
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            supertonicFactory: () => supertonic,
+            zonosFactory: () => zonos,
+            supertonicModelManager: supertonicManager,
+            zonosModelManager: zonosManager,
+            isKokoroModelDownloaded: () => false);
+        switchable.Warmup();
+        Assert.True(switchable.IsReady);
+
+        try
+        {
+            await switchable.SwitchEngineAsync(TtsEngineCatalog.Supertonic).WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => switchable.ActiveEngineKey == TtsEngineCatalog.Supertonic
+                && switchable.IsReady
+                && supertonic.WarmupCalls.Count == 1);
+
+            Assert.True(zonosDisposeStarted.Wait(TimeSpan.FromSeconds(2)));
+            Assert.False(zonos.IsDisposed);
+            Assert.Equal(TtsEngineCatalog.Supertonic, switchable.ActiveEngineKey);
+            Assert.True(switchable.IsReady);
+            Assert.Null(switchable.WarmupError);
+            Assert.Single(supertonic.WarmupCalls);
+        }
+        finally
+        {
+            zonosGate.Set();
+        }
+
+        await WaitUntilAsync(() => zonos.IsDisposed);
+    }
+
+    [Fact]
+    public async Task Rapid_reselect_skips_older_generation_warmup_after_newer_is_ready()
+    {
+        var config = new AppConfig();
+        var pocketManager = new FakePocketTtsModelManager
+        {
+            Status = new PocketTtsModelStatus(
+                PocketTtsDownloadState.Ready,
+                true,
+                0,
+                0,
+                1.0,
+                ["alba"]),
+        };
+        int created = 0;
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            pocketFactory: () =>
+            {
+                created++;
+                return new FakeStreamingTextToSpeech { Voice = "alba" };
+            },
+            pocketModelManager: pocketManager,
+            isKokoroModelDownloaded: () => false);
+        var queuedWork = new Queue<Func<Task>>();
+        switchable.BackgroundWorkScheduler = work => queuedWork.Enqueue(work);
+        var changes = new List<TtsEngineStateChange>();
+        switchable.StateChanged += change =>
+        {
+            lock (changes)
+            {
+                changes.Add(change);
+            }
+        };
+
+        await switchable.SwitchEngineAsync(TtsEngineCatalog.PocketTts);
+        Assert.Single(queuedWork);
+        Func<Task> olderWarmup = queuedWork.Dequeue();
+
+        await switchable.SwitchEngineAsync(TtsEngineCatalog.PocketTts);
+        Assert.Single(queuedWork);
+        Func<Task> newerWarmup = queuedWork.Dequeue();
+
+        await newerWarmup();
+        await WaitUntilAsync(() => switchable.ActiveEngineKey == TtsEngineCatalog.PocketTts
+            && switchable.IsReady);
+        Assert.Equal(1, created);
+        lock (changes)
+        {
+            changes.Clear();
+        }
+
+        // The older-generation task completes after the newer engine is ready.
+        await olderWarmup();
+
+        Assert.Equal(1, created);
+        Assert.True(switchable.IsReady);
+        Assert.Equal(TtsEngineCatalog.PocketTts, switchable.ActiveEngineKey);
+        Assert.Null(switchable.WarmupError);
+        lock (changes)
+        {
+            Assert.Empty(changes);
+        }
+    }
+
+    [Fact]
+    public async Task SwitchEngineAsync_to_zonos_times_out_pending_stop_without_overlapping_sidecar()
+    {
+        var config = new AppConfig();
+        config.Tts.Engine = TtsEngineCatalog.Zonos;
+        using var stopGate = new ManualResetEventSlim();
+        using var stopStarted = new ManualResetEventSlim();
+        var createdZonos = new List<FakeStreamingTextToSpeech>();
+        var supertonic = new FakeStreamingTextToSpeech { Voice = "F1" };
+        var supertonicManager = new FakeSupertonicModelManager
+        {
+            Status = new TtsEngineDownloadStatus(
+                TtsEngineDownloadState.Ready,
+                true,
+                0,
+                0,
+                1.0,
+                ["F1"]),
+        };
+        var zonosManager = new SwitchableFakeZonosModelManager();
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            supertonicFactory: () => supertonic,
+            zonosFactory: () =>
+            {
+                bool first = createdZonos.Count == 0;
+                var engine = new FakeStreamingTextToSpeech
+                {
+                    Voice = "savannah",
+                    DisposeGate = first ? stopGate : null,
+                    DisposeStarted = first ? stopStarted : null,
+                };
+                createdZonos.Add(engine);
+                return engine;
+            },
+            supertonicModelManager: supertonicManager,
+            zonosModelManager: zonosManager,
+            isKokoroModelDownloaded: () => false)
+        {
+            ZonosStopWaitTimeout = TimeSpan.FromMilliseconds(800),
+        };
+
+        switchable.Warmup();
+        Assert.Single(createdZonos);
+        await switchable.SwitchEngineAsync(TtsEngineCatalog.Supertonic);
+        await WaitUntilAsync(() => switchable.ActiveEngineKey == TtsEngineCatalog.Supertonic
+            && switchable.IsReady);
+        Assert.True(stopStarted.Wait(TimeSpan.FromSeconds(2)));
+        FakeStreamingTextToSpeech firstZonos = createdZonos[0];
+
+        Task switchBack = Task.Run(() => switchable.SwitchEngineAsync(TtsEngineCatalog.Zonos));
+        await Task.Delay(50);
+
+        // The stop wait must happen outside _gate so the current engine stays usable.
+        SpeechPcm synthesized = await Task.Run(() => switchable.SynthesizeWith("Hello.", "F1", 1.0))
+            .WaitAsync(TimeSpan.FromMilliseconds(500));
+        Assert.NotEmpty(synthesized.Samples);
+
+        await switchBack.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Single(createdZonos);
+        Assert.Equal(TtsEngineCatalog.Zonos, switchable.ActiveEngineKey);
+        Assert.False(switchable.IsReady);
+        Assert.Equal(
+            "Previous ZONOS3-Mini voice server is still shutting down; try again in a moment.",
+            switchable.WarmupError);
+        Assert.False(firstZonos.IsDisposed);
+
+        stopGate.Set();
+        await WaitUntilAsync(() => firstZonos.IsDisposed);
+
+        await switchable.SwitchEngineAsync(TtsEngineCatalog.Zonos).WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitUntilAsync(() => switchable.ActiveEngineKey == TtsEngineCatalog.Zonos
+            && switchable.IsReady
+            && switchable.WarmupError is null);
+        Assert.Equal(2, createdZonos.Count);
+    }
+
+    [Fact]
+    public async Task Dispose_suppresses_state_changed_from_in_flight_background_warmup()
+    {
+        var config = new AppConfig();
+        var pocketManager = new FakePocketTtsModelManager
+        {
+            Status = new PocketTtsModelStatus(
+                PocketTtsDownloadState.Ready,
+                true,
+                0,
+                0,
+                1.0,
+                ["alba"]),
+        };
+        using var warmupStarted = new ManualResetEventSlim();
+        using var warmupGate = new ManualResetEventSlim();
+        var pocket = new FakeStreamingTextToSpeech
+        {
+            WarmupStarted = warmupStarted,
+            WarmupGate = warmupGate,
+        };
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            pocketFactory: () => pocket,
+            pocketModelManager: pocketManager,
+            isKokoroModelDownloaded: () => false);
+        var changes = new List<TtsEngineStateChange>();
+        switchable.StateChanged += change =>
+        {
+            lock (changes)
+            {
+                changes.Add(change);
+            }
+        };
+
+        await switchable.SwitchEngineAsync(TtsEngineCatalog.PocketTts);
+        Assert.True(await Task.Run(() => warmupStarted.Wait(TimeSpan.FromSeconds(2))));
+        lock (changes)
+        {
+            changes.Clear();
+        }
+
+        Task disposeTask = Task.Run(() => switchable.Dispose());
+        FieldInfo disposeRequested = typeof(SwitchableTextToSpeech).GetField(
+            "_disposeRequested",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.True(SpinWait.SpinUntil(
+            () => (int)disposeRequested.GetValue(switchable)! != 0,
+            TimeSpan.FromSeconds(2)));
+
+        warmupGate.Set();
+        await disposeTask.WaitAsync(TimeSpan.FromSeconds(2));
+
+        lock (changes)
+        {
+            Assert.Empty(changes);
+        }
+
+        Assert.True(pocket.IsDisposed);
+    }
+
+    [Fact]
+    public void Successful_synthesis_and_preview_publish_ready_transition_without_prior_error()
+    {
+        var config = new AppConfig();
+        config.Tts.Engine = TtsEngineCatalog.PocketTts;
+        var pocket = new FakeStreamingTextToSpeech
+        {
+            Chunks = [new SpeechPcm([5f], 24000)],
+            SynthesizeMarksReady = true,
+        };
+        using var switchable = new SwitchableTextToSpeech(
+            config,
+            pocketFactory: () => pocket,
+            isKokoroModelDownloaded: () => false);
+        var changes = new List<TtsEngineStateChange>();
+        switchable.StateChanged += change =>
+        {
+            lock (changes)
+            {
+                changes.Add(change);
+            }
+        };
+
+        Assert.False(switchable.IsReady);
+        SpeechPcm pcm = switchable.SynthesizeWith("Hello.", "alba", 1.0);
+
+        Assert.Equal([5f], pcm.Samples);
+        Assert.True(switchable.IsReady);
+        Assert.Null(switchable.WarmupError);
+        lock (changes)
+        {
+            Assert.Contains(changes, change =>
+                change.EngineKey == TtsEngineCatalog.PocketTts
+                && change.IsReady
+                && change.WarmupError is null);
+        }
+
+        var previewPocket = new FakeStreamingTextToSpeech
+        {
+            Chunks = [new SpeechPcm([0.2f], 24000)],
+            SynthesizeMarksReady = true,
+        };
+        using var previewSwitchable = new SwitchableTextToSpeech(
+            config,
+            pocketFactory: () => previewPocket,
+            isKokoroModelDownloaded: () => false);
+        var previewChanges = new List<TtsEngineStateChange>();
+        previewSwitchable.StateChanged += change =>
+        {
+            lock (previewChanges)
+            {
+                previewChanges.Add(change);
+            }
+        };
+
+        Assert.False(previewSwitchable.IsReady);
+        SpeechPcm preview = previewSwitchable.SynthesizeWithEngine(
+            TtsEngineCatalog.PocketTts,
+            "Preview.",
+            "alba",
+            1.0,
+            CancellationToken.None);
+
+        Assert.Equal([0.2f], preview.Samples);
+        Assert.True(previewSwitchable.IsReady);
+        lock (previewChanges)
+        {
+            Assert.Contains(previewChanges, change =>
+                change.EngineKey == TtsEngineCatalog.PocketTts
+                && change.IsReady
+                && change.WarmupError is null);
+        }
+    }
+
     private static int WarningCount(TestListLogger logger) =>
         logger.Entries.Count(entry =>
             entry.Level == LogLevel.Warning
@@ -932,6 +1465,8 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
 
     public bool IsReady { get; set; }
 
+    public bool SynthesizeMarksReady { get; set; }
+
     public IReadOnlyList<VoiceOption> Voices { get; set; } = PocketVoiceCatalog.Options;
 
     public List<SpeechPcm> Chunks { get; set; } = [new SpeechPcm([3f, 4f], 24000)];
@@ -953,6 +1488,10 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
     public ManualResetEventSlim? WarmupGate { get; set; }
 
     public ManualResetEventSlim? WarmupStarted { get; set; }
+
+    public ManualResetEventSlim? DisposeGate { get; set; }
+
+    public ManualResetEventSlim? DisposeStarted { get; set; }
 
     public int DisposeCount { get; private set; }
 
@@ -983,6 +1522,11 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
             throw SynthesizeException;
         }
 
+        if (SynthesizeMarksReady)
+        {
+            IsReady = true;
+        }
+
         return Chunks.Count > 0 ? Chunks[0] : new SpeechPcm([], 24000);
     }
 
@@ -999,6 +1543,11 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
             throw SynthesizeException;
         }
 
+        if (SynthesizeMarksReady)
+        {
+            IsReady = true;
+        }
+
         StreamStarted?.Set();
         StreamRelease?.Wait(TimeSpan.FromSeconds(5));
         cancellationToken.ThrowIfCancellationRequested();
@@ -1010,5 +1559,44 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
 
     public IReadOnlyList<VoiceOption> ListVoices() => Voices;
 
-    public void Dispose() => DisposeCount++;
+    public void Dispose()
+    {
+        DisposeStarted?.Set();
+        DisposeGate?.Wait(TimeSpan.FromSeconds(5));
+        DisposeCount++;
+    }
+}
+
+internal sealed class SwitchableFakeZonosModelManager : IZonosModelManager
+{
+    public string EngineKey => TtsEngineCatalog.Zonos;
+
+    public bool IsServerBinaryInstalled { get; set; } = true;
+
+    public bool AreWeightsInstalled { get; set; } = true;
+
+    public string ServerExecutablePath => @"C:\temp\zonos3-server.exe";
+
+    public string ModelsDirectory => @"C:\temp\zonos3-mini";
+
+    public TtsEngineDownloadStatus GetStatus() => new(
+        TtsEngineDownloadState.Ready,
+        true,
+        0,
+        1_000_000,
+        1.0,
+        []);
+
+    public Task<TtsEngineDownloadStatus> EnsureCoreModelsAsync(
+        IProgress<double>? progress = null,
+        CancellationToken ct = default) => Task.FromResult(GetStatus());
+
+    public Task<string> EnsureVoiceAsync(
+        string voiceId,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default) => Task.FromResult(@"C:\temp\voice.safetensors");
+
+    public void CancelActiveDownload()
+    {
+    }
 }

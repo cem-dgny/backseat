@@ -6,6 +6,7 @@ using System.Windows;
 using Backseat.App.Infrastructure;
 using Backseat.Core.Contracts;
 using Backseat.Core.Guides;
+using Backseat.Core.Profiles;
 using Microsoft.Win32;
 
 namespace Backseat.App.ViewModels;
@@ -162,6 +163,11 @@ public sealed class GuidesViewModel : ObservableObject
         + "Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and Leveling Notes (use ## Act 1, ## Act 2, ## Endgame headings if it has stages).\n"
         + "Keep exact skill names, important stats, and short bullet points with no fluff.";
 
+    public const string GenericBuildGuidePromptText =
+        "Turn the strategy notes below into a clean game plan summary for my gaming copilot using # and ## headings.\n"
+        + "Include Goals, Priorities, Tactics, and Setup Notes (use ## Early Game, ## Mid Game, ## Late Game headings if it has stages).\n"
+        + "Keep exact names, important numbers, and short bullet points with no fluff.";
+
     private const string FilePickerFilter =
         "Guide files (*.md;*.txt;*.build;*.json)|*.md;*.txt;*.build;*.json|All files (*.*)|*.*";
 
@@ -246,6 +252,8 @@ public sealed class GuidesViewModel : ObservableObject
     }
 
     public string ActiveProfileKey => _activeProfileKey;
+
+    public bool IsPoe2Profile => GameCoachingFocusCatalog.IsPoe2(_activeProfileKey, _profileDisplayName);
 
     public string HeaderMeta
     {
@@ -341,7 +349,9 @@ public sealed class GuidesViewModel : ObservableObject
         && Stages.Count > 0
         && ((_guidesSupported && ActiveGuide is not null) || !_guidesSupported);
 
-    public string NoGuidesMessage => $"Add a build guide from a link, guide file, or pasted build notes for {HeaderMeta}.";
+    public string NoGuidesMessage => IsPoe2Profile
+        ? $"Add a build guide from a link, guide file, or pasted build notes for {HeaderMeta}."
+        : $"Add strategy notes from a link, guide file, or pasted plan for {HeaderMeta}.";
 
     public bool IsGuidePanelOpen => _panelMode != GuidesPanelMode.None;
 
@@ -357,15 +367,50 @@ public sealed class GuidesViewModel : ObservableObject
         {
             if (!IsReplacePanel)
             {
-                return "Add build guide";
+                return IsPoe2Profile ? "Add build guide" : "Add strategy notes";
             }
 
             string name = ActiveGuide?.Name ?? "";
-            return name.Length > 0 ? $"Replace {name}" : "Replace build guide";
+            if (name.Length > 0)
+            {
+                return $"Replace {name}";
+            }
+
+            return IsPoe2Profile ? "Replace build guide" : "Replace strategy notes";
         }
     }
 
     public string GuidePanelCurrentLabel => $"Current guide: {ActiveGuideName}";
+
+    public string GuidePanelNotesLabel => IsPoe2Profile
+        ? "Or paste your build notes"
+        : "Or paste your strategy notes";
+
+    public string GuidePanelNotesPlaceholder => IsPoe2Profile
+        ? "Paste skills, gear priorities, or leveling tips here..."
+        : "Paste a plan, strategy notes, or tips here...";
+
+    public string GuidePanelSaveTooltip => IsPoe2Profile
+        ? "Save this build guide and set it as active for this profile."
+        : "Save these strategy notes and set them as active for this profile.";
+
+    public string GuideHintTitle => IsPoe2Profile
+        ? "Bring in any online build guide in a few seconds."
+        : "Bring in notes from a website in a few seconds.";
+
+    public string GuideHintStepOne => IsPoe2Profile
+        ? "Copy a guide from Mobalytics, Maxroll, or poe.ninja, click Copy prompt, paste both into ChatGPT, Claude, Gemini, or Backseat, then paste the result below or save it as a text file to upload."
+        : "Copy a guide or strategy notes from your game's wiki or community site, click Copy prompt, paste both into an AI chat or Backseat, then paste the result below or save it as a text file to upload.";
+
+    public string GuideHintStepTwo => IsPoe2Profile
+        ? "Upload the saved text file above, or paste the formatted guide straight into the box below."
+        : "Upload the saved text file above, or paste the formatted notes straight into the box below.";
+
+    public string StageListTooltip => IsPoe2Profile
+        ? "Select a build stage to inspect its gear, skill, and leveling notes."
+        : "Select a stage to inspect its plan, tactics, and notes.";
+
+    public string ActiveGuideLabel => IsPoe2Profile ? "Active build guide" : "Active strategy notes";
 
     public string GuideSubmitLabel
     {
@@ -434,7 +479,9 @@ public sealed class GuidesViewModel : ObservableObject
 
     public string CopyBuildGuidePromptLabel => _buildGuidePromptCopied ? "Copied" : "Copy prompt";
 
-    public string BuildGuidePromptPreview => BuildGuidePromptText;
+    public string EffectiveBuildGuidePromptText => IsPoe2Profile ? BuildGuidePromptText : GenericBuildGuidePromptText;
+
+    public string BuildGuidePromptPreview => EffectiveBuildGuidePromptText;
 
     public bool IsRemoveConfirming => _removeConfirming;
 
@@ -616,9 +663,11 @@ public sealed class GuidesViewModel : ObservableObject
     {
         try
         {
-            _copyText(BuildGuidePromptText);
+            _copyText(EffectiveBuildGuidePromptText);
             BuildGuidePromptCopied = true;
-            _toasts.ShowSuccess("Prompt copied. Paste it with a build guide into any AI or Backseat.");
+            _toasts.ShowSuccess(IsPoe2Profile
+                ? "Prompt copied. Paste it with a build guide into any AI or Backseat."
+                : "Prompt copied. Paste it with your strategy notes into any AI or Backseat.");
         }
         catch (Exception ex)
         {
@@ -1576,6 +1625,7 @@ public sealed class GuidesViewModel : ObservableObject
 
     private static readonly string[] ViewStatePropertyNames =
     [
+        nameof(IsPoe2Profile),
         nameof(HeaderMeta),
         nameof(IsLoading),
         nameof(HasLoadError),
@@ -1610,6 +1660,14 @@ public sealed class GuidesViewModel : ObservableObject
         nameof(ShowGuidePanelCurrent),
         nameof(GuidePanelTitle),
         nameof(GuidePanelCurrentLabel),
+        nameof(GuidePanelNotesLabel),
+        nameof(GuidePanelNotesPlaceholder),
+        nameof(GuidePanelSaveTooltip),
+        nameof(GuideHintTitle),
+        nameof(GuideHintStepOne),
+        nameof(GuideHintStepTwo),
+        nameof(StageListTooltip),
+        nameof(ActiveGuideLabel),
         nameof(GuideSubmitLabel),
         nameof(GuidePanelName),
         nameof(GuidePanelNotes),
@@ -1621,6 +1679,8 @@ public sealed class GuidesViewModel : ObservableObject
         nameof(IsBuildGuideHintExpanded),
         nameof(BuildGuidePromptCopied),
         nameof(CopyBuildGuidePromptLabel),
+        nameof(EffectiveBuildGuidePromptText),
+        nameof(BuildGuidePromptPreview),
         nameof(IsRemoveConfirming),
         nameof(ShowAddGuideHeader),
         nameof(AddGuideIsPrimary),

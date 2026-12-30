@@ -23,6 +23,7 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
     private readonly IClock _clock;
     private readonly int _maxTurnsHistory;
     private readonly int _subscriberQueueSize;
+    private readonly string? _wikiIconCacheRoot;
     private readonly List<Subscriber> _subscribers = [];
     private UiSnapshot _snapshot;
 
@@ -31,13 +32,15 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         int maxTurnsHistory = 50,
         int subscriberQueueSize = 128,
         ILogger? logger = null,
-        IClock? clock = null)
+        IClock? clock = null,
+        string? wikiIconCacheRoot = null)
     {
         _maxTurnsHistory = Math.Max(1, maxTurnsHistory);
         _subscriberQueueSize = Math.Max(8, subscriberQueueSize);
         _logger = logger ?? NullLogger.Instance;
         _clock = clock ?? new SystemClock();
-        _snapshot = initial is null ? new UiSnapshot() : SnapshotBuilder.Clone(initial);
+        _wikiIconCacheRoot = string.IsNullOrWhiteSpace(wikiIconCacheRoot) ? null : wikiIconCacheRoot;
+        _snapshot = initial is null ? new UiSnapshot() : SnapshotBuilder.Clone(initial, _wikiIconCacheRoot);
         _snapshot = _snapshot with
         {
             Staging = ProjectStaging(_snapshot.Staging, _clock.UtcNow),
@@ -50,7 +53,7 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
     {
         lock (_lock)
         {
-            UiSnapshot snapshot = SnapshotBuilder.Clone(_snapshot);
+            UiSnapshot snapshot = SnapshotBuilder.Clone(_snapshot, _wikiIconCacheRoot);
             return snapshot with
             {
                 Staging = ProjectStaging(snapshot.Staging, _clock.UtcNow),
@@ -266,6 +269,70 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         StartSubscribers(starts);
     }
 
+    public void EmitTrade2Search(string turnId, Trade2SearchOffer offer)
+    {
+        if (string.IsNullOrWhiteSpace(turnId))
+        {
+            return;
+        }
+
+        Trade2SearchOffer? sanitized = SnapshotBuilder.TrySanitizeTrade2Search(offer);
+        if (sanitized is null)
+        {
+            _logger.LogWarning("Rejected invalid Trade2 search offer for {TurnId}", turnId);
+            return;
+        }
+
+        Trade2SearchOffer payload = SnapshotBuilder.TrySanitizeTrade2Search(sanitized)!;
+        List<Subscriber> starts = [];
+        lock (_lock)
+        {
+            int index = FindTurnIndex(_snapshot, turnId);
+            if (index >= 0)
+            {
+                TurnRecord turn = _snapshot.Turns[index];
+                TurnRecord updated = turn with { Trade2Search = sanitized };
+                _snapshot = _snapshot with { Turns = ReplaceTurn(_snapshot, index, updated) };
+            }
+
+            BroadcastLocked(new UiTrade2SearchEvent(turnId, payload), starts);
+        }
+
+        StartSubscribers(starts);
+    }
+
+    public void EmitWikiKnowledge(string turnId, WikiKnowledgeCardInfo knowledge)
+    {
+        if (string.IsNullOrWhiteSpace(turnId))
+        {
+            return;
+        }
+
+        WikiKnowledgeCardInfo? sanitized = SnapshotBuilder.TrySanitizeWikiKnowledge(knowledge, _wikiIconCacheRoot);
+        if (sanitized is null)
+        {
+            _logger.LogWarning("Rejected invalid wiki knowledge card for {TurnId}", turnId);
+            return;
+        }
+
+        WikiKnowledgeCardInfo payload = SnapshotBuilder.TrySanitizeWikiKnowledge(sanitized, _wikiIconCacheRoot)!;
+        List<Subscriber> starts = [];
+        lock (_lock)
+        {
+            int index = FindTurnIndex(_snapshot, turnId);
+            if (index >= 0)
+            {
+                TurnRecord turn = _snapshot.Turns[index];
+                TurnRecord updated = turn with { WikiKnowledge = sanitized };
+                _snapshot = _snapshot with { Turns = ReplaceTurn(_snapshot, index, updated) };
+            }
+
+            BroadcastLocked(new UiWikiKnowledgeEvent(turnId, payload), starts);
+        }
+
+        StartSubscribers(starts);
+    }
+
     public IDisposable Subscribe(Action<UiEvent> onEvent, SynchronizationContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(onEvent);
@@ -276,7 +343,7 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
             _subscriberQueueSize);
         lock (_lock)
         {
-            UiSnapshot snapshotCopy = SnapshotBuilder.Clone(_snapshot);
+            UiSnapshot snapshotCopy = SnapshotBuilder.Clone(_snapshot, _wikiIconCacheRoot);
             snapshotCopy = snapshotCopy with
             {
                 Staging = ProjectStaging(snapshotCopy.Staging, _clock.UtcNow),
@@ -779,6 +846,28 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         StartSubscribers(starts);
     }
 
+    /// <summary>
+    /// Atomically transforms the latest engine status under the bus lock so a
+    /// partial update never overwrites a newer readiness value written
+    /// concurrently by another producer.
+    /// </summary>
+    public void PatchEngine(Func<EngineStatus, EngineStatus> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        List<Subscriber> starts = [];
+        lock (_lock)
+        {
+            EngineStatus current = SnapshotBuilder.CloneEngine(_snapshot.Engine);
+            EngineStatus next = update(current) ?? current;
+            EngineStatus stored = SnapshotBuilder.CloneEngine(next);
+            EngineStatus payload = SnapshotBuilder.CloneEngine(next);
+            _snapshot = _snapshot with { Engine = stored };
+            BroadcastLocked(new UiEngineEvent(payload), starts);
+        }
+
+        StartSubscribers(starts);
+    }
+
     public void EmitError(UiErrorInfo? error)
     {
         UiErrorInfo? stored = SnapshotBuilder.CloneError(error);
@@ -859,7 +948,7 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         IReadOnlyList<TurnRecord> turns,
         IReadOnlyList<CompactionMarker> markers)
     {
-        List<TurnRecord> turnsCopy = [.. SnapshotBuilder.CloneTurns(turns)];
+        List<TurnRecord> turnsCopy = [.. SnapshotBuilder.CloneTurns(turns, _wikiIconCacheRoot)];
         if (turnsCopy.Count > _maxTurnsHistory)
         {
             turnsCopy.RemoveRange(0, turnsCopy.Count - _maxTurnsHistory);

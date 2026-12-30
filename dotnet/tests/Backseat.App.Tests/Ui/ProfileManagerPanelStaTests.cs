@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -7,15 +10,261 @@ using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Settings;
 using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Tests.Services;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.Core.Contracts;
+using Backseat.Core.Memory;
 using Xunit;
 
 namespace Backseat.App.Tests.Ui;
 
 public sealed class ProfileManagerPanelStaTests
 {
+    [Theory]
+    [InlineData(ThemeCatalog.CarbonCobalt, 760, 800)]
+    [InlineData(ThemeCatalog.CarbonCobalt, 1280, 820)]
+    [InlineData(ThemeCatalog.ObsidianAzure, 760, 800)]
+    [InlineData(ThemeCatalog.ObsidianAzure, 1280, 820)]
+    public void Profile_draft_survives_back_and_actions_stay_pinned(string theme, int width, int height)
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            using var harness = new PanelHarness();
+            var view = harness.View;
+            var profiles = harness.Vm.Profiles;
+            void Render() => VisualFixture.RenderPng(view, width, height);
+            try
+            {
+                Themes.ThemePaletteService.ApplyTheme(theme);
+                Render();
+                Assert.Equal("Use Save for profile edits", harness.Vm.SaveStatusText);
+                foreach (bool save in new[] { false, true })
+                {
+                    profiles.Profiles[0].EditCommand.Execute(null);
+                    WaitForCompleted(profiles.PendingOperation);
+                    Render();
+                    Assert.False(profiles.HasUnsavedChanges);
+                    FindVisibleByAutomationName<TextBox>(view, "Edit profile display name").Text = "Draft name";
+                    Assert.True(profiles.HasUnsavedChanges);
+                    harness.Vm.BackToOverviewCommand.Execute(null);
+                    Render();
+                    harness.Vm.OpenSection(SettingsSection.GamesAndProfiles);
+                    Render();
+                    Assert.Equal("Draft name", profiles.EditDisplayName);
+                    Assert.Equal("Path of Exile 2", profiles.Profiles[0].DisplayName);
+                    var scroll = (ScrollViewer)view.FindName("ContentScroll");
+                    scroll.ScrollToEnd();
+                    Render();
+                    Assert.Contains(FindVisualChildren<TextBlock>(view),
+                        block => block.Text == "Unsaved" && IsEffectivelyVisible(block, view));
+                    Button action = FindVisibleByAutomationName<Button>(view, save ? "Save profile" : "Revert profile edit");
+                    Assert.InRange(action.TranslatePoint(new Point(), view).Y, 0, scroll.TranslatePoint(new Point(), view).Y);
+                    action.Command.Execute(null);
+                    WaitForCompleted(profiles.PendingOperation);
+                    Render();
+                    Assert.False(profiles.HasUnsavedChanges);
+                    Assert.Equal(save ? "Draft name" : "Path of Exile 2", profiles.Profiles[0].DisplayName);
+                }
+            }
+            finally
+            {
+                Themes.ThemePaletteService.ApplyTheme(ThemeCatalog.DefaultTheme);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unsaved_draft_blocks_switching_to_another_row_and_recovers_after_save_or_revert(bool saveAfterBlock)
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            SettingsViewStaTests.RunWithBindingTrace(() =>
+            {
+                using var harness = new PanelHarness();
+                SettingsView view = harness.View;
+                ProfileManagerViewModel profiles = harness.Vm.Profiles;
+                void Render() => VisualFixture.RenderPng(view, 1280, 800);
+                Render();
+                ProfileManagerPanelControl panel = Assert.Single(
+                    FindVisualChildren<ProfileManagerPanelControl>(view));
+
+                // Edit PoE2 to "Draft name" and save it.
+                Button poe2Edit = FindButtonsByAutomationName(panel, "Edit profile")[0];
+                Assert.True(poe2Edit.IsEnabled);
+                poe2Edit.Command.Execute(null);
+                WaitForCompleted(profiles.PendingOperation);
+                Render();
+                TextBox display = FindVisibleByAutomationName<TextBox>(view, "Edit profile display name");
+                display.Text = "Draft name";
+                view.UpdateLayout();
+                Assert.Equal("Draft name", profiles.EditDisplayName);
+                Button saveButton = FindVisibleByAutomationName<Button>(view, "Save profile");
+                saveButton.Command.Execute(null);
+                WaitForCompleted(profiles.PendingOperation);
+                Render();
+                Assert.False(profiles.HasEditingProfile);
+                Assert.Equal("Draft name", harness.Manager.Records.Single(row => row.Key == "poe2").DisplayName);
+
+                // Edit PoE2 again to "Lost name" and leave it unsaved.
+                poe2Edit = FindButtonsByAutomationName(panel, "Edit profile")[0];
+                Assert.True(poe2Edit.IsEnabled);
+                poe2Edit.Command.Execute(null);
+                WaitForCompleted(profiles.PendingOperation);
+                Render();
+                display = FindVisibleByAutomationName<TextBox>(view, "Edit profile display name");
+                display.Text = "Lost name";
+                view.UpdateLayout();
+                Render();
+                Assert.True(profiles.HasUnsavedChanges);
+                Assert.Equal("Lost name", profiles.EditDisplayName);
+                List<Button> editButtons = FindButtonsByAutomationName(panel, "Edit profile");
+                Assert.Equal(2, editButtons.Count);
+                Assert.All(editButtons, button => Assert.False(button.IsEnabled));
+                Assert.Equal(ProfileManagerViewModel.UnsavedSwitchBlockedMessage, editButtons[1].ToolTip);
+
+                // Attempting to Edit General Gaming must not discard the PoE2 draft.
+                ProfileRowViewModel generalRow = profiles.Profiles.Single(row => row.Key == "general");
+                int readsBefore = harness.Manager.ReadPromptCalls.Count;
+                generalRow.EditCommand.Execute(null);
+                WaitForCompleted(profiles.PendingOperation);
+                Render();
+                Assert.Equal("poe2", profiles.EditingKey);
+                Assert.True(profiles.HasEditingProfile);
+                Assert.True(profiles.HasUnsavedChanges);
+                Assert.Equal("Lost name", profiles.EditDisplayName);
+                Assert.Equal("## Act 1", profiles.EditPromptContent);
+                Assert.True(profiles.Profiles.Single(row => row.Key == "poe2").IsEditing);
+                Assert.False(profiles.Profiles.Single(row => row.Key == "general").IsEditing);
+                Assert.Equal(readsBefore, harness.Manager.ReadPromptCalls.Count);
+                Assert.Equal("Draft name", harness.Manager.Records.Single(row => row.Key == "poe2").DisplayName);
+                Assert.Single(harness.Manager.UpdateRequests);
+                Assert.True(profiles.HasEditGuardHint);
+                var pinnedGuardHint = Assert.IsType<TextBlock>(view.FindName("PinnedProfileEditGuardHint"));
+                Assert.True(IsEffectivelyVisible(pinnedGuardHint, view));
+                Assert.Equal(ProfileManagerViewModel.UnsavedSwitchBlockedMessage, pinnedGuardHint.Text);
+                Assert.Contains(
+                    FindVisualChildren<TextBlock>(view),
+                    block => IsEffectivelyVisible(block, view) && block.Text == "Unsaved");
+                Assert.All(
+                    FindButtonsByAutomationName(panel, "Edit profile"),
+                    button => Assert.False(button.IsEnabled));
+
+                // Save or Revert releases the guard, then switching succeeds cleanly.
+                if (saveAfterBlock)
+                {
+                    Button pinnedSave = FindVisibleByAutomationName<Button>(view, "Save profile");
+                    pinnedSave.Command.Execute(null);
+                    WaitForCompleted(profiles.PendingOperation);
+                }
+                else
+                {
+                    Button pinnedRevert = FindVisibleByAutomationName<Button>(view, "Revert profile edit");
+                    pinnedRevert.Command.Execute(null);
+                    WaitForCompleted(profiles.PendingOperation);
+                }
+
+                Render();
+                string expectedStoredPoe2 = saveAfterBlock ? "Lost name" : "Draft name";
+                Assert.Equal(
+                    expectedStoredPoe2,
+                    harness.Manager.Records.Single(row => row.Key == "poe2").DisplayName);
+                Assert.False(profiles.HasEditingProfile);
+                Assert.False(profiles.HasUnsavedChanges);
+                Assert.False(profiles.HasEditGuardHint);
+                List<Button> enabledEditButtons = FindButtonsByAutomationName(panel, "Edit profile");
+                Assert.Equal(2, enabledEditButtons.Count);
+                Assert.All(enabledEditButtons, button => Assert.True(button.IsEnabled));
+                enabledEditButtons[1].Command.Execute(null);
+                WaitForCompleted(profiles.PendingOperation);
+                Render();
+                Assert.Equal("general", profiles.EditingKey);
+                Assert.True(profiles.Profiles.Single(row => row.Key == "general").IsEditing);
+                Assert.False(profiles.Profiles.Single(row => row.Key == "poe2").IsEditing);
+                Assert.Equal("General Gaming", profiles.EditDisplayName);
+                Assert.Equal("## Voice & Response Style", profiles.EditPromptContent);
+                Assert.Equal(
+                    expectedStoredPoe2,
+                    harness.Manager.Records.Single(row => row.Key == "poe2").DisplayName);
+            });
+        });
+    }
+
+    [Theory]
+    [InlineData(1280, 820)]
+    [InlineData(760, 800)]
+    public void Oversized_trusted_resource_link_save_surfaces_validation_error_without_scrolling(
+        int width,
+        int height)
+    {
+        StaTestApplication.RunOnSta(() =>
+        {
+            SettingsViewStaTests.RunWithBindingTrace(() =>
+            {
+                using var temp = new TempDirectory();
+                var store = new TrustedResourceLinksStore(temp.Root);
+                using var harness = new PanelHarness(resourceLinksStore: store);
+                SettingsView view = harness.View;
+                ProfileManagerViewModel profiles = harness.Vm.Profiles;
+                VisualFixture.RenderPng(view, width, height);
+                ProfileRowViewModel poe2Row = profiles.Profiles.Single(row => row.Key == "poe2");
+                poe2Row.EditCommand.Execute(null);
+                WaitForCompleted(profiles.PendingOperation);
+                VisualFixture.RenderPng(view, width, height);
+
+                string longLink =
+                    "- https://poe2.example/" + new string('a', TrustedResourceLinksStore.MaxBytes) + "\n";
+                Assert.True(
+                    Encoding.UTF8.GetByteCount(longLink) > TrustedResourceLinksStore.MaxBytes);
+                TextBox linksBox = FindVisibleByAutomationName<TextBox>(view, "Edit trusted resource links");
+                linksBox.Text = longLink;
+                view.UpdateLayout();
+                Assert.True(profiles.HasUnsavedChanges);
+                Assert.True(
+                    Encoding.UTF8.GetByteCount(profiles.EditResourceLinksContent)
+                        > TrustedResourceLinksStore.MaxBytes);
+
+                Button save = FindVisibleByAutomationName<Button>(view, "Save profile");
+                save.Command.Execute(null);
+                WaitForCompleted(profiles.PendingOperation);
+                view.UpdateLayout();
+                VisualFixture.RenderPng(view, width, height);
+
+                Assert.True(profiles.HasEditingProfile);
+                Assert.True(profiles.HasUnsavedChanges);
+                Assert.True(profiles.HasEditError);
+                Assert.Contains("Trusted resource links", profiles.EditError, StringComparison.Ordinal);
+                Assert.Contains(
+                    TrustedResourceLinksStore.MaxBytes.ToString(CultureInfo.InvariantCulture),
+                    profiles.EditError,
+                    StringComparison.Ordinal);
+                Assert.False(store.Read("poe2", "Path of Exile 2").Exists);
+                Assert.False(File.Exists(store.GetPath("poe2")));
+                Assert.Empty(harness.Manager.UpdateRequests);
+
+                var pinnedError = Assert.IsType<TextBlock>(view.FindName("PinnedProfileEditError"));
+                Assert.True(IsEffectivelyVisible(pinnedError, view));
+                Assert.Equal(profiles.EditError, pinnedError.Text);
+                var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
+                scroll.ScrollToEnd();
+                view.UpdateLayout();
+                VisualFixture.RenderPng(view, width, height);
+                Assert.True(IsEffectivelyVisible(pinnedError, view));
+                Button pinnedSave = FindVisibleByAutomationName<Button>(view, "Save profile");
+                Point saveTop = pinnedSave.TranslatePoint(new Point(), view);
+                double saveBottom = saveTop.Y + pinnedSave.ActualHeight;
+                Point errorTop = pinnedError.TranslatePoint(new Point(), view);
+                Point scrollTop = scroll.TranslatePoint(new Point(), view);
+                Assert.InRange(errorTop.Y, saveTop.Y, saveBottom + 24);
+                Assert.True(errorTop.Y + pinnedError.ActualHeight <= scrollTop.Y + 1);
+                AssertNoHorizontalOverflow(view, width);
+                AssertScrollHasNoHorizontalOverflow(view, width);
+            });
+        });
+    }
+
     [Fact]
     public void Panel_renders_profiles_create_edit_and_delete_states_without_binding_errors()
     {
@@ -189,8 +438,8 @@ public sealed class ProfileManagerPanelStaTests
                     ((SolidColorBrush)Application.Current!.FindResource("BgInsetBrush")).Color,
                     ((SolidColorBrush)editPrompt.Background).Color);
 
-                Button saveButton = FindVisibleByAutomationName<Button>(panel, "Save profile");
-                Button revertButton = FindVisibleByAutomationName<Button>(panel, "Revert profile edit");
+                Button saveButton = FindVisibleByAutomationName<Button>(view, "Save profile");
+                Button revertButton = FindVisibleByAutomationName<Button>(view, "Revert profile edit");
                 Assert.Equal("Save", saveButton.Content);
                 Assert.Equal("Revert", revertButton.Content);
                 Assert.Equal("Save profile changes", saveButton.ToolTip);
@@ -204,6 +453,7 @@ public sealed class ProfileManagerPanelStaTests
                 WaitForCompleted(harness.Vm.Profiles.PendingOperation);
                 view.UpdateLayout();
                 Assert.False(harness.Vm.Profiles.HasEditingProfile);
+                Assert.False(harness.Vm.Profiles.HasUnsavedChanges);
 
                 Button firstDelete = FindButtonsByAutomationName(panel, "Delete profile")
                     .First(button => button.Visibility == Visibility.Visible);
@@ -489,7 +739,8 @@ public sealed class ProfileManagerPanelStaTests
         public PanelHarness(
             bool available = true,
             Action<AppTestProfileManager>? configure = null,
-            bool openGamesSection = true)
+            bool openGamesSection = true,
+            TrustedResourceLinksStore? resourceLinksStore = null)
         {
             Manager = new AppTestProfileManager();
             configure?.Invoke(Manager);
@@ -501,7 +752,8 @@ public sealed class ProfileManagerPanelStaTests
                 Toasts,
                 ConfigService,
                 DeviceService,
-                profileManager: available ? Manager : null);
+                profileManager: available ? Manager : null,
+                resourceLinksStore: resourceLinksStore);
             Vm.EnsureLoadedAsync().GetAwaiter().GetResult();
             Vm.Update(SettingsHarness.CreateSnapshot());
             if (openGamesSection)

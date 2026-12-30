@@ -17,6 +17,7 @@ using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Packs;
 using Backseat.Core.Packs.Runtime;
+using Backseat.Core.Poe2.Trade;
 using Backseat.Core.Security;
 using Backseat.Core.Updates;
 using Backseat.Windows.Audio;
@@ -151,6 +152,186 @@ public sealed class SettingsSoulEditorViewModel : ObservableObject, IDisposable
 
     public ICommand OpenSoulFileCommand => _soul.OpenSoulFileCommand;
 
+    // Split scope API for Wave 2: Global Personality (SOUL.md) and per-game coaching.md.
+
+    public string GlobalSoulDraftText
+    {
+        get => _soul.GlobalSoulDraftText;
+        set => _soul.GlobalSoulDraftText = value;
+    }
+
+    public string GlobalSoulRawText
+    {
+        get => _soul.GlobalSoulRawText;
+        set => _soul.GlobalSoulRawText = value;
+    }
+
+    public SoulTone SelectedGlobalSoulTone
+    {
+        get => _soul.SelectedGlobalSoulTone;
+        set => _soul.SelectedGlobalSoulTone = value;
+    }
+
+    public SoulTone GlobalSoulTone
+    {
+        get => _soul.GlobalSoulTone;
+        set => _soul.GlobalSoulTone = value;
+    }
+
+    public bool IsGlobalSoulToneCalmDirect => _soul.IsGlobalSoulToneCalmDirect;
+
+    public bool IsGlobalSoulToneHypeFriendly => _soul.IsGlobalSoulToneHypeFriendly;
+
+    public bool IsGlobalSoulToneDryTactical => _soul.IsGlobalSoulToneDryTactical;
+
+    public bool IsGlobalSoulToneCustom => _soul.IsGlobalSoulToneCustom;
+
+    public SoulReplyLength SelectedGlobalSoulReplyLength
+    {
+        get => _soul.SelectedGlobalSoulReplyLength;
+        set => _soul.SelectedGlobalSoulReplyLength = value;
+    }
+
+    public SoulReplyLength GlobalSoulReplyLength
+    {
+        get => _soul.GlobalSoulReplyLength;
+        set => _soul.GlobalSoulReplyLength = value;
+    }
+
+    public bool IsGlobalSoulReplyLengthShortVoice => _soul.IsGlobalSoulReplyLengthShortVoice;
+
+    public bool IsGlobalSoulReplyLengthBalanced => _soul.IsGlobalSoulReplyLengthBalanced;
+
+    public bool IsGlobalSoulReplyLengthDetailed => _soul.IsGlobalSoulReplyLengthDetailed;
+
+    public bool IsGlobalSoulReplyLengthCustom => _soul.IsGlobalSoulReplyLengthCustom;
+
+    public bool IsEditingRawGlobalSoul => _soul.IsEditingRawGlobalSoul;
+
+    public bool IsVisualGlobalSoulEditorVisible => _soul.IsVisualGlobalSoulEditorVisible;
+
+    public string RawGlobalSoulToggleLabel => _soul.RawGlobalSoulToggleLabel;
+
+    public bool HasOpenGlobalSoulFile => _soul.HasOpenGlobalSoulFile;
+
+    public string GlobalSoulError => _soul.GlobalSoulError;
+
+    public bool HasGlobalSoulError => _soul.HasGlobalSoulError;
+
+    public bool IsGlobalSoulDirty => _soul.IsGlobalSoulDirty;
+
+    public string GlobalSoulStatusText => _soul.GlobalSoulStatusText;
+
+    public string GlobalSoulSummaryText => _soul.GlobalSoulSummaryText;
+
+    public bool IsConfirmingResetGlobalSoul => _soul.IsConfirmingResetGlobalSoul;
+
+    public bool ShowResetGlobalSoulButton => _soul.ShowResetGlobalSoulButton;
+
+    public ICommand SaveGlobalSoulCommand => _soul.SaveGlobalSoulCommand;
+
+    public ICommand RequestResetGlobalSoulCommand => _soul.RequestResetGlobalSoulCommand;
+
+    public ICommand ConfirmResetGlobalSoulCommand => _soul.ConfirmResetGlobalSoulCommand;
+
+    public ICommand CancelResetGlobalSoulCommand => _soul.CancelResetGlobalSoulCommand;
+
+    public ICommand SelectGlobalSoulToneCommand => _soul.SelectGlobalSoulToneCommand;
+
+    public ICommand SelectGlobalSoulReplyLengthCommand => _soul.SelectGlobalSoulReplyLengthCommand;
+
+    public ICommand ToggleRawGlobalSoulEditorCommand => _soul.ToggleRawGlobalSoulEditorCommand;
+
+    public ICommand OpenGlobalSoulFileCommand => _soul.OpenGlobalSoulFileCommand;
+
+    public string ActiveGameDisplayName => _soul.ActiveGameDisplayName;
+
+    public string GameCoachingSubtitle => _soul.GameCoachingSubtitle;
+
+    public SoulSpoilerGuard SelectedCoachingSpoilerGuard
+    {
+        get => _soul.SelectedCoachingSpoilerGuard;
+        set => _soul.SelectedCoachingSpoilerGuard = value;
+    }
+
+    public SoulSpoilerGuard CoachingSpoilerGuard
+    {
+        get => _soul.CoachingSpoilerGuard;
+        set => _soul.CoachingSpoilerGuard = value;
+    }
+
+    public bool IsCoachingSpoilerGuardNoSpoilers => _soul.IsCoachingSpoilerGuardNoSpoilers;
+
+    public bool IsCoachingSpoilerGuardLightHints => _soul.IsCoachingSpoilerGuardLightHints;
+
+    public bool IsCoachingSpoilerGuardFullInfo => _soul.IsCoachingSpoilerGuardFullInfo;
+
+    public bool IsCoachingSpoilerGuardCustom => _soul.IsCoachingSpoilerGuardCustom;
+
+    public IReadOnlyList<SoulFocusOptionViewModel> CoachingFocusOptions => _soul.CoachingFocusOptions;
+
+    public IReadOnlyList<SoulFocusOptionViewModel> GameCoachingFocusOptions => _soul.GameCoachingFocusOptions;
+
+    public bool HasCoachingFocusOptions => _soul.HasCoachingFocusOptions;
+
+    public string CoachingCustomInstructions
+    {
+        get => _soul.CoachingCustomInstructions;
+        set => _soul.CoachingCustomInstructions = value;
+    }
+
+    public bool HasCoachingCustomInstructions => _soul.HasCoachingCustomInstructions;
+
+    public string CoachingCustomInstructionsPlaceholder => _soul.CoachingCustomInstructionsPlaceholder;
+
+    public string GameCoachingDraftText
+    {
+        get => _soul.GameCoachingDraftText;
+        set => _soul.GameCoachingDraftText = value;
+    }
+
+    public string GameCoachingRawText
+    {
+        get => _soul.GameCoachingRawText;
+        set => _soul.GameCoachingRawText = value;
+    }
+
+    public bool IsEditingRawGameCoaching => _soul.IsEditingRawGameCoaching;
+
+    public bool IsVisualGameCoachingEditorVisible => _soul.IsVisualGameCoachingEditorVisible;
+
+    public string RawGameCoachingToggleLabel => _soul.RawGameCoachingToggleLabel;
+
+    public bool HasOpenGameCoachingFile => _soul.HasOpenGameCoachingFile;
+
+    public string GameCoachingError => _soul.GameCoachingError;
+
+    public bool HasGameCoachingError => _soul.HasGameCoachingError;
+
+    public bool IsGameCoachingDirty => _soul.IsGameCoachingDirty;
+
+    public string GameCoachingStatusText => _soul.GameCoachingStatusText;
+
+    public string GameCoachingSummaryText => _soul.GameCoachingSummaryText;
+
+    public bool IsConfirmingResetGameCoaching => _soul.IsConfirmingResetGameCoaching;
+
+    public bool ShowResetGameCoachingButton => _soul.ShowResetGameCoachingButton;
+
+    public ICommand SaveGameCoachingCommand => _soul.SaveGameCoachingCommand;
+
+    public ICommand RequestResetGameCoachingCommand => _soul.RequestResetGameCoachingCommand;
+
+    public ICommand ConfirmResetGameCoachingCommand => _soul.ConfirmResetGameCoachingCommand;
+
+    public ICommand CancelResetGameCoachingCommand => _soul.CancelResetGameCoachingCommand;
+
+    public ICommand SelectCoachingSpoilerGuardCommand => _soul.SelectCoachingSpoilerGuardCommand;
+
+    public ICommand ToggleRawGameCoachingEditorCommand => _soul.ToggleRawGameCoachingEditorCommand;
+
+    public ICommand OpenGameCoachingFileCommand => _soul.OpenGameCoachingFileCommand;
+
     private void ExecuteBack()
     {
         if (_soul.BackCommand.CanExecute(null))
@@ -163,36 +344,7 @@ public sealed class SettingsSoulEditorViewModel : ObservableObject, IDisposable
 
     private void OnSoulPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.IsNullOrEmpty(e.PropertyName)
-            || e.PropertyName is nameof(SoulMemoryViewModel.SoulDraftText)
-                or nameof(SoulMemoryViewModel.SelectedSoulTone)
-                or nameof(SoulMemoryViewModel.IsSoulToneCalmDirect)
-                or nameof(SoulMemoryViewModel.IsSoulToneHypeFriendly)
-                or nameof(SoulMemoryViewModel.IsSoulToneDryTactical)
-                or nameof(SoulMemoryViewModel.IsSoulToneCustom)
-                or nameof(SoulMemoryViewModel.SelectedSoulReplyLength)
-                or nameof(SoulMemoryViewModel.IsSoulReplyLengthShortVoice)
-                or nameof(SoulMemoryViewModel.IsSoulReplyLengthBalanced)
-                or nameof(SoulMemoryViewModel.IsSoulReplyLengthDetailed)
-                or nameof(SoulMemoryViewModel.IsSoulReplyLengthCustom)
-                or nameof(SoulMemoryViewModel.SelectedSoulSpoilerGuard)
-                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardNoSpoilers)
-                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardLightHints)
-                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardFullInfo)
-                or nameof(SoulMemoryViewModel.IsSoulSpoilerGuardCustom)
-                or nameof(SoulMemoryViewModel.SoulCustomInstructions)
-                or nameof(SoulMemoryViewModel.HasSoulCustomInstructions)
-                or nameof(SoulMemoryViewModel.IsEditingRawSoul)
-                or nameof(SoulMemoryViewModel.IsVisualSoulEditorVisible)
-                or nameof(SoulMemoryViewModel.RawSoulToggleLabel)
-                or nameof(SoulMemoryViewModel.HasOpenSoulFile)
-                or nameof(SoulMemoryViewModel.IsSoulDirty)
-                or nameof(SoulMemoryViewModel.SoulStyleSummaryText)
-                or nameof(SoulMemoryViewModel.SoulError)
-                or nameof(SoulMemoryViewModel.HasSoulError)
-                or nameof(SoulMemoryViewModel.SoulStatusText)
-                or nameof(SoulMemoryViewModel.ShowResetSoulButton)
-                or nameof(SoulMemoryViewModel.IsConfirmingResetSoul))
+        if (!string.IsNullOrEmpty(e.PropertyName))
         {
             OnPropertyChanged(e.PropertyName);
         }
@@ -388,6 +540,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly IVoiceCatalog? _voiceCatalog;
     private readonly IPocketTtsModelManager? _pocketTtsModelManager;
     private readonly ISupertonicModelManager? _supertonicModelManager;
+    private readonly IZonosModelManager? _zonosModelManager;
+    private readonly Action<string>? _copyToClipboard;
     private readonly IVoiceActivityDetector? _vad;
     private readonly ICliProviderDetector? _providerDetector;
     private readonly ILlmModelDiscoveryService? _modelDiscovery;
@@ -430,6 +584,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 .Select(static voice => new VoiceOption(voice.Id, voice.Label))
                 .ToArray());
 
+    private static readonly IReadOnlyList<VoiceOption> ZonosVoiceOptionList =
+        Array.AsReadOnly(
+            TtsEngineCatalog.ZonosVoices
+                .Select(static voice => new VoiceOption(voice.Id, voice.Label))
+                .ToArray());
+
     private static readonly SettingOption[] DefaultSupertonicStepOptionList =
     [
         new("5", "Fast (5 steps, default)"),
@@ -437,8 +597,17 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         new("10", "High quality (10 steps)"),
     ];
 
+    private static readonly SettingOption[] DefaultZonosIdleUnloadOptionList =
+    [
+        new("2", "2 min"),
+        new("5", "5 min (default)"),
+        new("10", "10 min"),
+        new("15", "15 min"),
+    ];
+
     private const long DefaultPocketTtsCoreBytes = 125_459_750L;
     private const long DefaultSupertonicCoreBytes = 398_376_209L;
+    private const long DefaultZonosCoreBytes = 1_115_922_128L;
 
     private static readonly string[] RestartOnlySettingKeys =
     [
@@ -449,6 +618,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     ];
 
     private SettingsSection _activeSection = SettingsSection.Overview;
+    private string _lastSoulProfileKey = "poe2";
     private bool _hasSavedThisSession;
     private bool _justResetToDefaults;
 
@@ -494,6 +664,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string _noSpeechTimeoutMsText = string.Empty;
     private string _vadThresholdText = string.Empty;
     private double _chimesVolumePercent;
+    private double _ttsVolumePercent = 100.0;
 
     private string? _maxTurnsParseError;
     private string? _idleResetParseError;
@@ -527,6 +698,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _serverPocketTtsVoiceError;
     private string? _serverSupertonicVoiceError;
     private string? _serverSupertonicStepsError;
+    private string? _serverZonosVoiceError;
+    private string? _serverZonosIdleUnloadError;
     private string? _serverSttDeviceError;
     private string? _serverTtsDeviceError;
     private string? _serverModelError;
@@ -534,6 +707,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _serverScreenMaxWidthError;
     private string? _serverApiBaseUrlError;
     private string? _apiBaseUrlParseError;
+    private string? _serverTradeLeagueError;
+    private string? _tradeLeagueParseError;
 
     private string? _maxTurnsError;
     private string? _idleResetError;
@@ -554,12 +729,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _ttsEngineError;
     private string? _ttsVoiceError;
     private string? _supertonicStepsError;
+    private string? _zonosIdleUnloadError;
     private string? _sttDeviceError;
     private string? _ttsDeviceError;
     private string? _modelError;
     private string? _effortError;
     private string? _screenMaxWidthError;
     private string? _apiBaseUrlError;
+    private string? _tradeLeagueError;
 
     private bool _isMicTesting;
     private int _micTestSession;
@@ -577,10 +754,18 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, DownloadableEngineState> _downloadableEngines = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TtsEngineRowViewModel> _ttsEngineRowsByKey = new(StringComparer.Ordinal);
     private readonly ObservableCollection<SettingOption> _supertonicStepOptions = [];
+    private readonly ObservableCollection<SettingOption> _zonosIdleUnloadOptions = [];
+    private bool _zonosBuildCommandCopied;
+    private int _zonosVoiceEnsureSession;
+    private CancellationTokenSource? _zonosVoiceEnsureCts;
     private readonly List<ThemeOptionViewModel> _themeOptions = [];
     private readonly CancellationTokenSource _vadWarmupCts = new();
     private bool _disposed;
+    private readonly bool _ownsSoul;
+    private int _disposeState;
     private bool _lastTtsReady;
+    private string _lastTtsEngineKey = string.Empty;
+    private string _lastTtsWarmupError = string.Empty;
     private bool _refreshingVoiceOptions;
     private bool _isSettingScreenMaxWidth;
     private bool _vadWarmupInFlight;
@@ -610,10 +795,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private RelayCommand? _selectKokoroEngineCommand;
     private RelayCommand? _selectPocketTtsEngineCommand;
     private RelayCommand? _selectSupertonicEngineCommand;
+    private RelayCommand? _selectZonosEngineCommand;
     private AsyncRelayCommand? _downloadPocketTtsCommand;
     private RelayCommand? _cancelPocketTtsDownloadCommand;
     private AsyncRelayCommand? _downloadSupertonicCommand;
     private RelayCommand? _cancelSupertonicDownloadCommand;
+    private AsyncRelayCommand? _downloadZonosCommand;
+    private RelayCommand? _cancelZonosDownloadCommand;
+    private RelayCommand? _copyZonosBuildCommandCommand;
     private readonly RelayCommand _requestClearChatCommand;
     private readonly RelayCommand _cancelClearChatCommand;
     private readonly RelayCommand _confirmClearChatCommand;
@@ -671,7 +860,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         IAppUpdateService? updateService = null,
         Action? requestAppShutdown = null,
         Action<Uri>? openExternalUri = null,
-        IClock? clock = null)
+        IClock? clock = null,
+        IZonosModelManager? zonosModelManager = null,
+        Action<string>? copyToClipboard = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -688,6 +879,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _voiceCatalog = voiceCatalog;
         _pocketTtsModelManager = pocketTtsModelManager;
         _supertonicModelManager = supertonicModelManager;
+        _zonosModelManager = zonosModelManager;
+        _copyToClipboard = copyToClipboard;
         _vad = vad;
         _providerDetector = providerDetector;
         _modelDiscovery = modelDiscovery;
@@ -706,6 +899,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _lastVadReady = vad?.IsReady == true;
         InitializeTtsEngineRows();
         SyncSupertonicStepOptions();
+        SyncZonosIdleUnloadOptions();
         InitializeThemeOptions(config.Config.Ui.Theme);
 
         Profiles = new ProfileManagerViewModel(
@@ -720,10 +914,19 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Profiles.SetActiveProfile(config.Config.ActiveProfileKey);
         Profiles.Profiles.CollectionChanged += OnProfilesCollectionChanged;
 
+        _ownsSoul = soulViewModel is null;
         Soul = soulViewModel ?? new SoulMemoryViewModel(
             memory: null,
             getProfileKey: () => _config.Config.ActiveProfileKey,
-            soulStore: soulStore);
+            soulStore: soulStore,
+            getProfileDisplayName: () =>
+            {
+                string activeKey = _config.Config.ActiveProfileKey;
+                return _config.Config.Profiles.TryGetValue(activeKey, out GameProfile? profile)
+                    ? profile.DisplayName
+                    : activeKey;
+            });
+        _lastSoulProfileKey = _config.Config.ActiveProfileKey;
         Soul.PropertyChanged += OnSoulPropertyChanged;
         SoulEditor = new SettingsSoulEditorViewModel(Soul, () => ActiveSection = SettingsSection.Overview);
 
@@ -851,6 +1054,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _selectSupertonicEngineCommand = new RelayCommand(
             () => TtsEngine = TtsEngineCatalog.Supertonic,
             () => Draft is not null && !IsSupertonicSelected);
+        _selectZonosEngineCommand = new RelayCommand(
+            () => TtsEngine = TtsEngineCatalog.Zonos,
+            () => Draft is not null && !IsZonosSelected);
         _downloadPocketTtsCommand = _ttsEngineRowsByKey[TtsEngineCatalog.PocketTts].DownloadCommand;
         _cancelPocketTtsDownloadCommand = new RelayCommand(
             () => CancelEngineDownload(TtsEngineCatalog.PocketTts),
@@ -859,6 +1065,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _cancelSupertonicDownloadCommand = new RelayCommand(
             () => CancelEngineDownload(TtsEngineCatalog.Supertonic),
             () => CanCancelSupertonicDownload);
+        _downloadZonosCommand = _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].DownloadCommand;
+        _cancelZonosDownloadCommand = new RelayCommand(
+            () => CancelEngineDownload(TtsEngineCatalog.Zonos),
+            () => CanCancelZonosDownload);
+        _copyZonosBuildCommandCommand = new RelayCommand(CopyZonosBuildCommand);
         _requestClearChatCommand = new RelayCommand(
             () => IsConfirmingClearChat = true,
             () => ClearChatCommand is not null);
@@ -1233,15 +1444,31 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 Soul.CancelResetSoulCommand.Execute(null);
             }
 
+            if (_activeSection == SettingsSection.Soul && Soul.IsConfirmingResetGlobalSoul)
+            {
+                Soul.CancelResetGlobalSoulCommand.Execute(null);
+            }
+
+            if (_activeSection == SettingsSection.Soul && Soul.IsConfirmingResetGameCoaching)
+            {
+                Soul.CancelResetGameCoachingCommand.Execute(null);
+            }
+
             if (_activeSection == SettingsSection.VoiceAndAudio)
             {
                 StopMicTest();
                 StopVoicePreview();
+                if (_zonosBuildCommandCopied)
+                {
+                    _zonosBuildCommandCopied = false;
+                    OnPropertyChanged(nameof(ZonosCopyBuildCommandLabel));
+                }
             }
 
             _activeSection = value;
             if (_activeSection == SettingsSection.Soul)
             {
+                Soul.RefreshActiveProfile();
                 Soul.OpenSoulCommand.Execute(null);
             }
 
@@ -1254,6 +1481,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsVoiceAndAudioSection));
             OnPropertyChanged(nameof(IsHotkeysSection));
             OnPropertyChanged(nameof(IsGamesAndProfilesSection));
+            OnPropertyChanged(nameof(SaveStatusText));
             OnPropertyChanged(nameof(IsSystemAndHealthSection));
             _backToOverviewCommand.NotifyCanExecuteChanged();
         }
@@ -1325,6 +1553,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (IsSupertonicSelected)
             {
                 return $"{mic} \u00B7 Supertonic 3 ({SupertonicVoice}) \u00B7 CPU";
+            }
+
+            if (IsZonosSelected)
+            {
+                string computeLabel = ZonosUseGpu ? "CUDA" : "CPU";
+                return $"{mic} \u00B7 ZONOS3-Mini ({ZonosVoice}) \u00B7 {computeLabel}";
             }
 
             string voice = string.IsNullOrWhiteSpace(TtsVoice) ? TtsEngineCatalog.DefaultKokoroVoice : TtsVoice.Trim();
@@ -2787,6 +3021,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 return "Restart needed";
             }
 
+            if (IsGamesAndProfilesSection)
+            {
+                return "Use Save for profile edits";
+            }
+
             return _hasSavedThisSession ? "Saved" : "Changes save automatically";
         }
     }
@@ -3390,6 +3629,53 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public string ChimesVolumeLabel => _chimesVolumePercent.ToString("0", CultureInfo.InvariantCulture) + "%";
 
+    public double TtsVolumePercent
+    {
+        get => _ttsVolumePercent;
+        set
+        {
+            double clamped = double.IsFinite(value) ? Math.Clamp(value, 0, 200) : 0;
+            double rounded = Math.Round(clamped, MidpointRounding.AwayFromZero);
+            if (Draft is null)
+            {
+                if (SetProperty(ref _ttsVolumePercent, rounded))
+                {
+                    OnPropertyChanged(nameof(TtsVolumeLabel));
+                }
+
+                return;
+            }
+
+            if (Math.Abs(_ttsVolumePercent - rounded) < 1e-9
+                && Math.Abs(Draft.Tts.Volume - (rounded / 100.0)) < 1e-12)
+            {
+                return;
+            }
+
+            _ttsVolumePercent = rounded;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TtsVolumeLabel));
+            Draft.Tts.Volume = rounded / 100.0;
+            UpdateComputedState();
+            RequestAutoSave(immediate: false);
+        }
+    }
+
+    public string TtsVolumeLabel
+    {
+        get
+        {
+            int percent = (int)Math.Round(_ttsVolumePercent, MidpointRounding.AwayFromZero);
+            if (percent <= 0)
+            {
+                return "Muted (0%)";
+            }
+
+            string text = percent.ToString(CultureInfo.InvariantCulture) + "%";
+            return percent > 100 ? text + " (Boost)" : text;
+        }
+    }
+
     // ----- Audio test -----
 
     public bool IsMicTesting
@@ -3528,7 +3814,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             if (_downloadableEngines.TryGetValue(engine, out DownloadableEngineState? state)
                 && state.Manager is not null
-                && !state.Row.IsReady)
+                && (!state.Row.IsReady || state.Row.IsSidecarMissing))
+            {
+                return false;
+            }
+
+            if (CurrentTtsWarmupError(engine) is not null)
             {
                 return false;
             }
@@ -3551,7 +3842,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 return "Voice preview is unavailable.";
             }
 
-            if (_voicePreview.CanPreview != true || IsLoading || HasLoadError || Draft is null)
+            if (IsLoading || HasLoadError || Draft is null)
             {
                 return "Voice engine is still loading...";
             }
@@ -3570,6 +3861,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 {
                     return $"Download {shortName} first to preview voices.";
                 }
+
+                if (state.Row.IsSidecarMissing)
+                {
+                    return "Studio Natural needs extra setup before voice preview. Open Setup steps on its engine row.";
+                }
             }
 
             if (TtsEngineCatalog.SupportsSpeed(engine) && TtsSpeedError is not null)
@@ -3582,8 +3878,34 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 return "Pick a voice to preview.";
             }
 
+            if (CurrentTtsWarmupError(engine) is string warmupError)
+            {
+                return $"Voice engine failed to start: {warmupError}";
+            }
+
+            if (_voicePreview.CanPreview != true)
+            {
+                return "Voice engine is still loading...";
+            }
+
             return "Voice engine is still loading...";
         }
+    }
+
+    private string? CurrentTtsWarmupError(string engine)
+    {
+        EngineStatus? live = Engine;
+        if (live is null || string.IsNullOrWhiteSpace(live.TtsWarmupError))
+        {
+            return null;
+        }
+
+        return string.Equals(
+            TtsEngineCatalog.NormalizeKey(live.TtsEngine),
+            TtsEngineCatalog.NormalizeKey(engine),
+            StringComparison.Ordinal)
+            ? live.TtsWarmupError.Trim()
+            : null;
     }
 
     public bool IsPlayingTestChime
@@ -4117,11 +4439,23 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public ICommand SelectSupertonicEngineCommand => _selectSupertonicEngineCommand!;
 
+    public ICommand SelectZonosEngineCommand => _selectZonosEngineCommand!;
+
     public IReadOnlyList<VoiceOption> PocketVoiceOptions => PocketVoiceOptionList;
 
     public IReadOnlyList<VoiceOption> SupertonicVoiceOptions => SupertonicVoiceOptionList;
 
+    public IReadOnlyList<VoiceOption> ZonosVoiceOptions => ZonosVoiceOptionList;
+
     public IReadOnlyList<SettingOption> SupertonicStepOptions => _supertonicStepOptions;
+
+    public IReadOnlyList<SettingOption> ZonosIdleUnloadOptions => _zonosIdleUnloadOptions;
+
+    public string ZonosBuildCommandText => TtsEngineCatalog.ZonosBuildCommand;
+
+    public string ZonosCopyBuildCommandLabel => _zonosBuildCommandCopied ? "Copied" : "Copy command";
+
+    public ICommand CopyZonosBuildCommandCommand => _copyZonosBuildCommandCommand!;
 
     public string TtsEngine
     {
@@ -4146,6 +4480,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             }
 
             StopVoicePreview();
+            if (TtsEngineCatalog.IsZonos(current) && !TtsEngineCatalog.IsZonos(next))
+            {
+                CancelZonosVoiceEnsure(clearDownloadingStatus: true);
+            }
+
             Draft.Tts.Engine = next;
             _serverTtsEngineError = null;
             RefreshVoiceOptions(reloadCatalog: false);
@@ -4167,38 +4506,52 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public bool IsSupertonicSelected => TtsEngineCatalog.IsSupertonic(TtsEngine);
 
-    public bool IsKokoroTtsSelected => !IsPocketTtsSelected && !IsSupertonicSelected;
+    public bool IsZonosSelected => TtsEngineCatalog.IsZonos(TtsEngine);
 
-    public bool IsCuratedVoiceEngineSelected => IsPocketTtsSelected || IsSupertonicSelected;
+    public bool IsKokoroTtsSelected => !IsPocketTtsSelected && !IsSupertonicSelected && !IsZonosSelected;
 
-    public string CuratedVoiceAutomationName => IsSupertonicSelected
-        ? "Supertonic 3 voice"
-        : "Pocket TTS voice";
+    public bool IsCuratedVoiceEngineSelected => IsPocketTtsSelected || IsSupertonicSelected || IsZonosSelected;
 
-    public string CuratedVoiceToolTip => IsSupertonicSelected
-        ? "Pick a built-in Supertonic 3 voice"
-        : "Pick a built-in Pocket TTS English voice";
+    public string CuratedVoiceAutomationName => TtsEngine switch
+    {
+        TtsEngineCatalog.Supertonic => "Supertonic 3 voice",
+        TtsEngineCatalog.Zonos => "ZONOS3-Mini voice",
+        _ => "Pocket TTS voice",
+    };
 
-    public string SelectedTtsEngineSystemUsageSummary => SelectedTtsEngineDescriptor.SystemUsage.Summary;
+    public string CuratedVoiceToolTip => TtsEngine switch
+    {
+        TtsEngineCatalog.Supertonic => "Pick a built-in Supertonic 3 voice",
+        TtsEngineCatalog.Zonos => "Pick a built-in ZONOS3-Mini preset voice (27 preset voices)",
+        _ => "Pick a built-in Pocket TTS English voice",
+    };
+
+    public string SelectedTtsEngineSystemUsageSummary => IsZonosSelected
+        ? TtsEngineCatalog.ZonosSystemUsageSummary(ZonosUseGpu)
+        : SelectedTtsEngineDescriptor.SystemUsage.Summary;
 
     public string TtsVoiceDescription => TtsEngine switch
     {
         TtsEngineCatalog.PocketTts => "Pocket TTS English voice (~6 MB downloaded once on first use).",
         TtsEngineCatalog.Supertonic => "Supertonic 3 voice (10 presets, ~0.3 MB each).",
+        TtsEngineCatalog.Zonos => "ZONOS3-Mini preset voice (27 preset voices, default Savannah).",
         _ => "Kokoro voice. Pick an installed voice or type a custom ID.",
     };
 
     public bool IsTtsSpeedEnabled => TtsEngineCatalog.SupportsSpeed(TtsEngine);
 
     public string TtsSpeedDescription => IsTtsSpeedEnabled
-        ? "Adjusts speaking pace for Kokoro-82M and Supertonic 3."
-        : "Applies to Kokoro-82M and Supertonic 3 only. Pocket TTS uses natural voice pacing.";
+        ? "Adjusts speaking pace for Kokoro-82M, Supertonic 3, and ZONOS3-Mini."
+        : "Applies to Kokoro-82M, Supertonic 3, and ZONOS3-Mini only. Pocket TTS uses natural voice pacing.";
 
-    public bool IsTtsDeviceEnabled => !TtsEngineCatalog.IsCpuOnly(TtsEngine);
+    public bool IsTtsDeviceEnabled => IsKokoroTtsSelected;
 
-    public string TtsDeviceDescription => IsTtsDeviceEnabled
-        ? "Compute device for Kokoro voice synthesis. Requires restart."
-        : "Applies to Kokoro-82M only.";
+    public string TtsDeviceDescription => TtsEngine switch
+    {
+        TtsEngineCatalog.Zonos => "Applies to Kokoro-82M only. Use the ZONOS3-Mini GPU toggle above.",
+        TtsEngineCatalog.PocketTts or TtsEngineCatalog.Supertonic => "Applies to Kokoro-82M only.",
+        _ => "Compute device for Kokoro voice synthesis. Requires restart.",
+    };
 
     public string PocketTtsVoice
     {
@@ -4302,9 +4655,124 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _supertonicStepsError, value);
     }
 
+    public string ZonosVoice
+    {
+        get => TtsEngineCatalog.NormalizeZonosVoice(Draft?.Tts.ZonosVoice);
+        set
+        {
+            if (Draft is null || _refreshingVoiceOptions)
+            {
+                return;
+            }
+
+            string next = TtsEngineCatalog.NormalizeZonosVoice(value);
+            string current = TtsEngineCatalog.NormalizeZonosVoice(Draft.Tts.ZonosVoice);
+            if (string.Equals(current, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Draft.Tts.ZonosVoice = next;
+            _serverZonosVoiceError = null;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ActiveCuratedVoiceId));
+            OnPropertyChanged(nameof(ActiveTtsVoice));
+            OnPropertyChanged(nameof(VoiceAudioSummaryText));
+            RefreshErrors();
+            RequestAutoSave(immediate: true);
+            EnsureZonosVoiceDownloadedInBackground(next);
+        }
+    }
+
+    public bool ZonosUseGpu
+    {
+        get => Draft?.Tts.ZonosUseGpu ?? TtsEngineCatalog.DefaultZonosUseGpu;
+        set
+        {
+            if (Draft is null || Draft.Tts.ZonosUseGpu == value)
+            {
+                return;
+            }
+
+            Draft.Tts.ZonosUseGpu = value;
+            if (_ttsEngineRowsByKey.TryGetValue(TtsEngineCatalog.Zonos, out TtsEngineRowViewModel? zonosRow))
+            {
+                zonosRow.SetUseGpu(value);
+            }
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedTtsEngineSystemUsageSummary));
+            OnPropertyChanged(nameof(VoiceAudioSummaryText));
+            OnPropertyChanged(nameof(EngineTtsDescription));
+            OnPropertyChanged(nameof(EngineComputeDevicesText));
+            OnPropertyChanged(nameof(TtsActiveDeviceCaption));
+            RequestAutoSave(immediate: true);
+        }
+    }
+
+    public int ZonosIdleUnloadMinutes
+    {
+        get => TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(
+            Draft?.Tts.ZonosIdleUnloadMinutes ?? TtsEngineCatalog.DefaultZonosIdleUnloadMinutes);
+        set
+        {
+            if (Draft is null)
+            {
+                return;
+            }
+
+            int next = TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(value);
+            int current = TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(Draft.Tts.ZonosIdleUnloadMinutes);
+            if (current == next)
+            {
+                return;
+            }
+
+            Draft.Tts.ZonosIdleUnloadMinutes = next;
+            _serverZonosIdleUnloadError = null;
+            SyncZonosIdleUnloadOptions();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ZonosIdleUnloadOptionValue));
+            RefreshErrors();
+            RequestAutoSave(immediate: true);
+        }
+    }
+
+    public string ZonosIdleUnloadOptionValue
+    {
+        get => ZonosIdleUnloadMinutes.ToString(CultureInfo.InvariantCulture);
+        set
+        {
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+            {
+                ZonosIdleUnloadMinutes = parsed;
+            }
+        }
+    }
+
+    public string? ZonosIdleUnloadError
+    {
+        get => _zonosIdleUnloadError;
+        private set => SetProperty(ref _zonosIdleUnloadError, value);
+    }
+
+    public bool IsZonosServerBinaryInstalled =>
+        _zonosModelManager?.IsServerBinaryInstalled == true;
+
+    public bool AreZonosWeightsInstalled =>
+        _zonosModelManager?.AreWeightsInstalled == true
+        || _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].IsReady;
+
+    public bool ShowZonosOptionsCard => IsZonosSelected;
+
     public string ActiveCuratedVoiceId
     {
-        get => IsSupertonicSelected ? SupertonicVoice : PocketTtsVoice;
+        get => _refreshingVoiceOptions ? string.Empty : TtsEngine switch
+        {
+            TtsEngineCatalog.Supertonic => SupertonicVoice,
+            TtsEngineCatalog.Zonos => ZonosVoice,
+            _ => PocketTtsVoice,
+        };
         set
         {
             if (Draft is null || _refreshingVoiceOptions || string.IsNullOrWhiteSpace(value))
@@ -4315,6 +4783,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (IsSupertonicSelected)
             {
                 SupertonicVoice = value;
+            }
+            else if (IsZonosSelected)
+            {
+                ZonosVoice = value;
             }
             else if (IsPocketTtsSelected)
             {
@@ -4327,6 +4799,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         TtsEngineCatalog.PocketTts => PocketTtsVoice,
         TtsEngineCatalog.Supertonic => SupertonicVoice,
+        TtsEngineCatalog.Zonos => ZonosVoice,
         _ => TtsVoice,
     };
 
@@ -4394,9 +4867,44 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public ICommand CancelSupertonicDownloadCommand => _cancelSupertonicDownloadCommand!;
 
+    public TtsEngineDownloadState ZonosDownloadState =>
+        _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].DownloadState;
+
+    public bool IsZonosNotDownloaded => _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].IsNotDownloaded;
+
+    public bool IsZonosDownloading => _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].IsDownloading;
+
+    public bool IsZonosReady => _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].IsReady;
+
+    public bool IsZonosError => _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].IsError;
+
+    public bool IsZonosSidecarMissing => _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].IsSidecarMissing;
+
+    public double ZonosDownloadProgressFraction =>
+        _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].DownloadProgressFraction;
+
+    public int ZonosDownloadPercent =>
+        _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].DownloadPercent;
+
+    public string ZonosDownloadButtonLabel =>
+        _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].DownloadButtonLabel;
+
+    public string ZonosStatusText =>
+        _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].StatusText;
+
+    public bool CanDownloadZonos => _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].CanDownload;
+
+    public bool CanCancelZonosDownload => _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].CanCancelDownload;
+
+    public AsyncRelayCommand DownloadZonosCommand => _downloadZonosCommand!;
+
+    public ICommand CancelZonosDownloadCommand => _cancelZonosDownloadCommand!;
+
     public void RefreshPocketTtsModelStatus() => RefreshEngineModelStatus(TtsEngineCatalog.PocketTts);
 
     public void RefreshSupertonicModelStatus() => RefreshEngineModelStatus(TtsEngineCatalog.Supertonic);
+
+    public void RefreshZonosModelStatus() => RefreshEngineModelStatus(TtsEngineCatalog.Zonos);
 
     public void RefreshTtsModelStatuses()
     {
@@ -4655,6 +5163,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 return $"{SelectedTtsEngineDescriptor.DisplayName} runs on CPU only (0 MB GPU VRAM)";
             }
 
+            if (IsZonosSelected)
+            {
+                return ZonosUseGpu
+                    ? "ZONOS3-Mini uses CUDA (~1.2 GB VRAM) with automatic CPU fallback"
+                    : "ZONOS3-Mini runs on CPU only (0 MB GPU VRAM)";
+            }
+
             if (Engine is not { TtsReady: true })
             {
                 return string.Empty;
@@ -4718,6 +5233,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             Draft.Poe2.Enabled = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanEditAutoStageCopiedItems));
+            OnPropertyChanged(nameof(CanEditWikiLookupEnabled));
+            OnPropertyChanged(nameof(CanEditWikiCacheIcons));
+            OnPropertyChanged(nameof(CanEditRequirePoe2ItemOnF10));
             OnPropertyChanged(nameof(GamesProfilesSummaryText));
             UpdateComputedState();
             RequestAutoSave(immediate: true);
@@ -4737,6 +5255,65 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             }
 
             Draft.Poe2.AutoStageCopiedItems = value;
+            OnPropertyChanged();
+            UpdateComputedState();
+            RequestAutoSave(immediate: true);
+        }
+    }
+
+    public bool CanEditWikiLookupEnabled => Draft?.Poe2.Enabled ?? true;
+
+    public bool WikiLookupEnabled
+    {
+        get => Draft?.Poe2.WikiLookupEnabled ?? true;
+        set
+        {
+            if (Draft is null || Draft.Poe2.WikiLookupEnabled == value)
+            {
+                return;
+            }
+
+            Draft.Poe2.WikiLookupEnabled = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanEditWikiCacheIcons));
+            UpdateComputedState();
+            RequestAutoSave(immediate: true);
+        }
+    }
+
+    public bool CanEditWikiCacheIcons =>
+        (Draft?.Poe2.Enabled ?? true) && (Draft?.Poe2.WikiLookupEnabled ?? true);
+
+    public bool WikiCacheIcons
+    {
+        get => Draft?.Poe2.WikiCacheIcons ?? true;
+        set
+        {
+            if (Draft is null || Draft.Poe2.WikiCacheIcons == value)
+            {
+                return;
+            }
+
+            Draft.Poe2.WikiCacheIcons = value;
+            OnPropertyChanged();
+            UpdateComputedState();
+            RequestAutoSave(immediate: true);
+        }
+    }
+
+    public bool CanEditRequirePoe2ItemOnF10 => Draft?.Poe2.Enabled ?? true;
+
+    public bool RequirePoe2ItemOnF10
+    {
+        get => Draft?.Poe2.RequirePoe2ItemOnF10 ?? true;
+        set
+        {
+            if (Draft is null || Draft.Poe2.RequirePoe2ItemOnF10 == value)
+            {
+                return;
+            }
+
+            Draft.Poe2.RequirePoe2ItemOnF10 = value;
             OnPropertyChanged();
             UpdateComputedState();
             RequestAutoSave(immediate: true);
@@ -4787,6 +5364,57 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             UpdateComputedState();
             RequestAutoSave(immediate: false);
         }
+    }
+
+    public IReadOnlyList<string> TradeLeaguePresets => Poe2TradeLeagues.Presets;
+
+    public string TradeLeague
+    {
+        get => Draft?.Poe2.TradeLeague ?? Poe2TradeLeagues.DefaultSeasonalLeague;
+        set
+        {
+            if (Draft is null)
+            {
+                return;
+            }
+
+            string next = value ?? string.Empty;
+            if (string.Equals(Draft.Poe2.TradeLeague, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Draft.Poe2.TradeLeague = next;
+            _serverTradeLeagueError = null;
+            ValidateTradeLeague(next);
+            OnPropertyChanged();
+            RefreshErrors();
+            bool normalizedUnchanged = Baseline is not null
+                && Poe2TradeLeagues.TryNormalizeLeague(next, out string normalizedNext)
+                && string.Equals(normalizedNext, Baseline.Poe2.TradeLeague, StringComparison.Ordinal);
+            if (!normalizedUnchanged)
+            {
+                RequestAutoSave(immediate: false);
+            }
+        }
+    }
+
+    public string? TradeLeagueError
+    {
+        get => _tradeLeagueError;
+        private set => SetProperty(ref _tradeLeagueError, value);
+    }
+
+    private void ValidateTradeLeague(string? raw)
+    {
+        if (Poe2TradeLeagues.TryNormalizeLeague(raw, out _))
+        {
+            _tradeLeagueParseError = null;
+            return;
+        }
+
+        _tradeLeagueParseError =
+            $"Enter 1 to {Poe2TradeLeagues.MaxLeagueLength} characters using letters, digits, spaces, apostrophes, or hyphens.";
     }
 
     // ----- Inline errors -----
@@ -5137,6 +5765,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         TtsEngineCatalog.PocketTts => "Kyutai Pocket TTS \u00B7 CPU",
         TtsEngineCatalog.Supertonic => "Supertonic 3 \u00B7 CPU",
+        TtsEngineCatalog.Zonos => $"ZONOS3-Mini \u00B7 {(ZonosUseGpu ? "CUDA" : "CPU")}",
         _ => $"Kokoro TTS \u00B7 {FormatDeviceShort(TtsDevice)}",
     };
 
@@ -5151,9 +5780,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string EngineComputeDevicesText => TtsEngineCatalog.IsCpuOnly(EffectiveTtsEngineKey)
-        ? $"STT: {FormatDeviceShort(SttDevice)} \u00B7 TTS: CPU"
-        : $"STT: {FormatDeviceShort(SttDevice)} \u00B7 TTS: {FormatDeviceShort(TtsDevice)}";
+    public string EngineComputeDevicesText => EffectiveTtsEngineKey switch
+    {
+        TtsEngineCatalog.Zonos => $"STT: {FormatDeviceShort(SttDevice)} \u00B7 TTS: {(ZonosUseGpu ? "CUDA" : "CPU")}",
+        var key when TtsEngineCatalog.IsCpuOnly(key) => $"STT: {FormatDeviceShort(SttDevice)} \u00B7 TTS: CPU",
+        _ => $"STT: {FormatDeviceShort(SttDevice)} \u00B7 TTS: {FormatDeviceShort(TtsDevice)}",
+    };
 
     // ----- Lifecycle -----
 
@@ -5265,12 +5897,24 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void AdoptConfig(ConfigView view, IReadOnlyList<string> restartRequired)
+    private void AdoptConfig(
+        ConfigView view,
+        IReadOnlyList<string> restartRequired,
+        bool preserveTradeLeagueDraft = false)
     {
         _isAdoptingConfig = true;
         IsConfirmingClearChat = false;
         try
         {
+            string? preservedTradeLeague = null;
+            if (preserveTradeLeagueDraft
+                && Draft?.Poe2.TradeLeague is { Length: > 0 } currentLeague
+                && !string.Equals(currentLeague, view.Poe2.TradeLeague, StringComparison.Ordinal)
+                && string.Equals(currentLeague.Trim(), (view.Poe2.TradeLeague ?? string.Empty).Trim(), StringComparison.Ordinal))
+            {
+                preservedTradeLeague = currentLeague;
+            }
+
             CancelDebounce();
             _debouncePending = false;
             if (Recorder.IsRecording)
@@ -5285,6 +5929,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             Baseline = CloneConfig(view);
             Draft = CloneConfig(view);
+            if (preservedTradeLeague is not null)
+            {
+                Draft.Poe2.TradeLeague = preservedTradeLeague;
+            }
+
             AdoptConfigCore(view, restartRequired);
         }
         finally
@@ -5329,6 +5978,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _serverPocketTtsVoiceError = null;
         _serverSupertonicVoiceError = null;
         _serverSupertonicStepsError = null;
+        _serverZonosVoiceError = null;
+        _serverZonosIdleUnloadError = null;
         _serverSttDeviceError = null;
         _serverTtsDeviceError = null;
         _serverModelError = null;
@@ -5336,6 +5987,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _serverScreenMaxWidthError = null;
         _serverApiBaseUrlError = null;
         _apiBaseUrlParseError = null;
+        _serverTradeLeagueError = null;
+        _tradeLeagueParseError = null;
 
         _maxTurnsText = view.Llm.MaxTurns.ToString(CultureInfo.InvariantCulture);
         _idleResetSecondsText = view.Llm.IdleResetSeconds.ToString(CultureInfo.InvariantCulture);
@@ -5350,6 +6003,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _chimesVolumePercent = Math.Round(
             Math.Clamp(view.Audio.ChimesVolume * 100.0, 0, 100),
             MidpointRounding.AwayFromZero);
+        double ttsVolume = double.IsFinite(view.Tts.Volume) ? view.Tts.Volume : 1.0;
+        _ttsVolumePercent = Math.Round(
+            Math.Clamp(ttsVolume * 100.0, 0, 200),
+            MidpointRounding.AwayFromZero);
         _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(Provider);
         _modelRefreshError = _modelDiscoverySnapshot?.Error;
         RefreshApiKeyStatusForCurrentProvider();
@@ -5361,6 +6018,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         RebuildDeviceOptions();
         SyncSupertonicStepOptions();
+        SyncZonosIdleUnloadOptions();
         SyncTtsEngineRowSelections();
         RefreshVoiceOptions(reloadCatalog: true);
         RefreshTtsModelStatuses();
@@ -5549,6 +6207,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (IsZonosSelected)
+            {
+                SyncVoiceOptions(VoiceOptions, ZonosVoiceOptionList);
+                return;
+            }
+
             string draftVoice = (Draft?.Tts.Voice ?? string.Empty).Trim();
             string baselineVoice = (Baseline?.Tts.Voice ?? string.Empty).Trim();
             if (reloadCatalog)
@@ -5593,6 +6257,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         finally
         {
             _refreshingVoiceOptions = false;
+            OnPropertyChanged(nameof(ActiveCuratedVoiceId));
         }
     }
 
@@ -5609,7 +6274,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         desired.Add(new VoiceOption(voiceId, $"{voiceId} (Custom voice)"));
     }
 
-    private static void SyncVoiceOptions(
+    private void SyncVoiceOptions(
         ObservableCollection<VoiceOption> target,
         IReadOnlyList<VoiceOption> desired)
     {
@@ -5618,6 +6283,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // Release the old selection before replacing options at the same index.
+        // Otherwise WPF can retain SelectedValue with no selected item or text.
+        OnPropertyChanged(nameof(ActiveCuratedVoiceId));
         int common = Math.Min(target.Count, desired.Count);
         for (int index = 0; index < common; index++)
         {
@@ -6035,6 +6703,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ChimesEnabled));
         OnPropertyChanged(nameof(ChimesVolumePercent));
         OnPropertyChanged(nameof(ChimesVolumeLabel));
+        OnPropertyChanged(nameof(TtsVolumePercent));
+        OnPropertyChanged(nameof(TtsVolumeLabel));
         OnPropertyChanged(nameof(Provider));
         OnPropertyChanged(nameof(ModelPresetOptions));
         OnPropertyChanged(nameof(ModelPresets));
@@ -6063,6 +6733,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedTtsEngineDescriptor));
         OnPropertyChanged(nameof(IsPocketTtsSelected));
         OnPropertyChanged(nameof(IsSupertonicSelected));
+        OnPropertyChanged(nameof(IsZonosSelected));
         OnPropertyChanged(nameof(IsKokoroTtsSelected));
         OnPropertyChanged(nameof(IsCuratedVoiceEngineSelected));
         OnPropertyChanged(nameof(CuratedVoiceAutomationName));
@@ -6077,11 +6748,19 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SupertonicVoice));
         OnPropertyChanged(nameof(SupertonicSteps));
         OnPropertyChanged(nameof(SupertonicStepsOptionValue));
+        OnPropertyChanged(nameof(ZonosVoice));
+        OnPropertyChanged(nameof(ZonosUseGpu));
+        OnPropertyChanged(nameof(ZonosIdleUnloadMinutes));
+        OnPropertyChanged(nameof(ZonosIdleUnloadOptionValue));
+        OnPropertyChanged(nameof(IsZonosServerBinaryInstalled));
+        OnPropertyChanged(nameof(AreZonosWeightsInstalled));
+        OnPropertyChanged(nameof(ShowZonosOptionsCard));
         OnPropertyChanged(nameof(ActiveCuratedVoiceId));
         OnPropertyChanged(nameof(ActiveTtsVoice));
         OnPropertyChanged(nameof(ShowPocketTtsStatusPanel));
         RaiseTtsStatusProperties(TtsEngineCatalog.PocketTts);
         RaiseTtsStatusProperties(TtsEngineCatalog.Supertonic);
+        RaiseTtsStatusProperties(TtsEngineCatalog.Zonos);
         OnPropertyChanged(nameof(TtsVoice));
         OnPropertyChanged(nameof(TtsSpeedText));
         OnPropertyChanged(nameof(TtsSpeedValue));
@@ -6124,8 +6803,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Poe2Enabled));
         OnPropertyChanged(nameof(CanEditAutoStageCopiedItems));
         OnPropertyChanged(nameof(AutoStageCopiedItems));
+        OnPropertyChanged(nameof(CanEditWikiLookupEnabled));
+        OnPropertyChanged(nameof(WikiLookupEnabled));
+        OnPropertyChanged(nameof(CanEditWikiCacheIcons));
+        OnPropertyChanged(nameof(WikiCacheIcons));
+        OnPropertyChanged(nameof(CanEditRequirePoe2ItemOnF10));
+        OnPropertyChanged(nameof(RequirePoe2ItemOnF10));
         OnPropertyChanged(nameof(Pob2BuildPath));
         OnPropertyChanged(nameof(ClientLogPath));
+        OnPropertyChanged(nameof(TradeLeague));
         OnPropertyChanged(nameof(ShowLoading));
         OnPropertyChanged(nameof(ShowLoadError));
         OnPropertyChanged(nameof(ShowContent));
@@ -6145,6 +6831,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         NotifyTtsReadyIfChanged(snapshot.Engine);
         NotifyVadReadyIfChanged();
         Profiles.SetActiveProfile(snapshot.ActiveProfile);
+        if (!string.Equals(
+                _lastSoulProfileKey,
+                snapshot.ActiveProfile,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSoulProfileKey = snapshot.ActiveProfile;
+            Soul.RefreshActiveProfile();
+        }
+
         UpdateLive(snapshot.ClientLog, snapshot.Engine);
         if (snapshot.State == UiState.Listening)
         {
@@ -6473,6 +7168,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         if (!CanTestVoice || _voicePreview is null || Draft is null || _disposed)
         {
+            if (IsZonosSelected && IsZonosSidecarMissing)
+            {
+                HandleZonosSidecarMissing(TtsEngineCatalog.Zonos);
+            }
+
             return;
         }
 
@@ -6495,6 +7195,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string engine = TtsEngine;
         string voice = ActiveTtsVoice.Trim();
         double speed = Draft.Tts.Speed;
+        double volume = Draft.Tts.Volume;
         string? output = Draft.Audio.OutputDevice;
         try
         {
@@ -6522,7 +7223,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             VoicePreviewResult result = await _voicePreview
                 .PlayPreviewAsync(
-                    new VoicePreviewRequest(VoicePreviewDefaults.SampleText, voice, speed, output, engine),
+                    new VoicePreviewRequest(
+                        VoicePreviewDefaults.SampleText,
+                        voice,
+                        speed,
+                        output,
+                        engine,
+                        volume),
                     cts.Token)
                 .ConfigureAwait(true);
             if (session != _voicePreviewSession || _disposed)
@@ -6734,12 +7441,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             {
                 TtsEngineCatalog.PocketTts => pocketAdapter,
                 TtsEngineCatalog.Supertonic => _supertonicModelManager,
+                TtsEngineCatalog.Zonos => _zonosModelManager,
                 _ => null,
             };
             long defaultBytes = descriptor.Key switch
             {
                 TtsEngineCatalog.PocketTts => DefaultPocketTtsCoreBytes,
                 TtsEngineCatalog.Supertonic => DefaultSupertonicCoreBytes,
+                TtsEngineCatalog.Zonos => DefaultZonosCoreBytes,
                 _ => 0,
             };
 
@@ -6752,7 +7461,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 onCancelDownload: CancelEngineDownload,
                 onDownloadError: ex => OnEngineDownloadCommandError(descriptor.Key, ex),
                 canSelectEngine: () => Draft is not null,
-                hasModelManager: () => manager is not null);
+                hasModelManager: () => manager is not null,
+                onSidecarMissing: TtsEngineCatalog.IsZonos(descriptor.Key) ? HandleZonosSidecarMissing : null,
+                isSidecarInstalled: TtsEngineCatalog.IsZonos(descriptor.Key)
+                    ? () => _zonosModelManager?.IsServerBinaryInstalled == true
+                    : null);
+
+            if (TtsEngineCatalog.IsZonos(descriptor.Key))
+            {
+                row.SetUseGpu(ZonosUseGpu);
+            }
 
             row.UpdateSelection(string.Equals(selectedEngine, descriptor.Key, StringComparison.Ordinal));
             TtsEngineRows.Add(row);
@@ -6772,7 +7490,233 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string selected = TtsEngine;
         foreach (TtsEngineRowViewModel row in TtsEngineRows)
         {
+            if (TtsEngineCatalog.IsZonos(row.EngineKey))
+            {
+                row.SetUseGpu(ZonosUseGpu);
+                if (_zonosModelManager is not null)
+                {
+                    row.SetSidecarInstalled(_zonosModelManager.IsServerBinaryInstalled);
+                }
+            }
+
             row.UpdateSelection(string.Equals(row.EngineKey, selected, StringComparison.Ordinal));
+        }
+    }
+
+    private void SyncZonosIdleUnloadOptions()
+    {
+        int current = ZonosIdleUnloadMinutes;
+        var desired = new List<SettingOption>(DefaultZonosIdleUnloadOptionList);
+        string currentValue = current.ToString(CultureInfo.InvariantCulture);
+        if (!desired.Any(option => string.Equals(option.Value, currentValue, StringComparison.Ordinal)))
+        {
+            desired.Add(new SettingOption(currentValue, $"{currentValue} min (custom)"));
+        }
+
+        if (_zonosIdleUnloadOptions.Count == desired.Count
+            && _zonosIdleUnloadOptions.Zip(desired).All(pair =>
+                string.Equals(pair.First.Value, pair.Second.Value, StringComparison.Ordinal)
+                && string.Equals(pair.First.Label, pair.Second.Label, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        _zonosIdleUnloadOptions.Clear();
+        foreach (SettingOption option in desired)
+        {
+            _zonosIdleUnloadOptions.Add(option);
+        }
+    }
+
+    private void CopyZonosBuildCommand()
+    {
+        string command = TtsEngineCatalog.ZonosBuildCommand;
+        try
+        {
+            if (_copyToClipboard is not null)
+            {
+                _copyToClipboard(command);
+            }
+            else
+            {
+                System.Windows.Clipboard.SetText(command);
+            }
+
+            _zonosBuildCommandCopied = true;
+            OnPropertyChanged(nameof(ZonosCopyBuildCommandLabel));
+            _toasts.ShowSuccess("Copied ZONOS3-Mini build command.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _toasts.ShowError($"Could not copy command: {RelativeTimeFormatter.ErrorText(ex)}");
+        }
+    }
+
+    private void HandleZonosSidecarMissing(string engineKey)
+    {
+        _ = engineKey;
+        string message = "Studio Natural weights are ready, but zonos3-server.exe is not built yet. Open Setup steps on its engine row once.";
+        VoicePreviewStatus = message;
+        _toasts.ShowError(message);
+    }
+
+    private void CancelZonosVoiceEnsure(bool clearDownloadingStatus)
+    {
+        Interlocked.Increment(ref _zonosVoiceEnsureSession);
+        CancelPendingZonosVoiceEnsureCts();
+        if (clearDownloadingStatus
+            && VoicePreviewStatus.StartsWith("Downloading voice ", StringComparison.Ordinal))
+        {
+            VoicePreviewStatus = string.Empty;
+        }
+    }
+
+    private void CancelPendingZonosVoiceEnsureCts()
+    {
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _zonosVoiceEnsureCts, null);
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void EnsureZonosVoiceDownloadedInBackground(string voiceId)
+    {
+        if (Volatile.Read(ref _disposed) || _zonosModelManager is null || string.IsNullOrWhiteSpace(voiceId))
+        {
+            return;
+        }
+
+        int session = Interlocked.Increment(ref _zonosVoiceEnsureSession);
+        CancelPendingZonosVoiceEnsureCts();
+
+        TtsEngineDownloadStatus status;
+        try
+        {
+            status = _zonosModelManager.GetStatus();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ClearStaleZonosDownloadingStatus();
+            Trace.TraceWarning($"Failed to inspect ZONOS3-Mini status before voice ensure: {ex.Message}");
+            return;
+        }
+
+        if (status.InstalledVoices.Any(installed => string.Equals(installed, voiceId, StringComparison.OrdinalIgnoreCase)))
+        {
+            ClearStaleZonosDownloadingStatus();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        CancellationTokenSource? overwritten = Interlocked.Exchange(ref _zonosVoiceEnsureCts, cts);
+        if (overwritten is not null)
+        {
+            try
+            {
+                overwritten.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        if (Volatile.Read(ref _disposed) || Volatile.Read(ref _zonosVoiceEnsureSession) != session)
+        {
+            Interlocked.CompareExchange(ref _zonosVoiceEnsureCts, null, cts);
+            cts.Dispose();
+            return;
+        }
+
+        VoicePreviewStatus = $"Downloading voice {voiceId}...";
+        VoicePreviewError = null;
+        IZonosModelManager manager = _zonosModelManager;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await manager.EnsureVoiceAsync(voiceId, null, cts.Token).ConfigureAwait(false);
+                if (Volatile.Read(ref _zonosVoiceEnsureSession) != session || Volatile.Read(ref _disposed))
+                {
+                    return;
+                }
+
+                void OnReady()
+                {
+                    if (Volatile.Read(ref _zonosVoiceEnsureSession) != session || Volatile.Read(ref _disposed))
+                    {
+                        return;
+                    }
+
+                    RefreshEngineModelStatus(TtsEngineCatalog.Zonos);
+                    VoicePreviewStatus = $"Voice {voiceId} ready";
+                }
+
+                if (_dispatcher.CheckAccess())
+                {
+                    OnReady();
+                }
+                else
+                {
+                    _dispatcher.BeginInvoke(OnReady);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (Volatile.Read(ref _zonosVoiceEnsureSession) != session || Volatile.Read(ref _disposed))
+                {
+                    return;
+                }
+
+                void OnError()
+                {
+                    if (Volatile.Read(ref _zonosVoiceEnsureSession) != session || Volatile.Read(ref _disposed))
+                    {
+                        return;
+                    }
+
+                    string detail = RelativeTimeFormatter.ErrorText(ex);
+                    string message = detail.Length > 0
+                        ? $"Could not download voice '{voiceId}': {detail}"
+                        : $"Could not download voice '{voiceId}'.";
+                    VoicePreviewStatus = string.Empty;
+                    VoicePreviewError = message;
+                    _toasts.ShowError(message);
+                }
+
+                if (_dispatcher.CheckAccess())
+                {
+                    OnError();
+                }
+                else
+                {
+                    _dispatcher.BeginInvoke(OnError);
+                }
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _zonosVoiceEnsureCts, null, cts);
+                cts.Dispose();
+            }
+        });
+    }
+
+    private void ClearStaleZonosDownloadingStatus()
+    {
+        if (VoicePreviewStatus.StartsWith("Downloading voice ", StringComparison.Ordinal))
+        {
+            VoicePreviewStatus = string.Empty;
         }
     }
 
@@ -6803,7 +7747,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void RefreshEngineModelStatus(string engineKey)
     {
-        if (_disposed
+        if (Volatile.Read(ref _disposed)
             || !_downloadableEngines.TryGetValue(engineKey, out DownloadableEngineState? state)
             || state.Manager is null)
         {
@@ -6812,7 +7756,20 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         if (!_dispatcher.CheckAccess())
         {
-            _dispatcher.BeginInvoke(() => RefreshEngineModelStatus(engineKey));
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (Volatile.Read(ref _disposed))
+                {
+                    return;
+                }
+
+                RefreshEngineModelStatus(engineKey);
+            });
+            return;
+        }
+
+        if (Volatile.Read(ref _disposed))
+        {
             return;
         }
 
@@ -7055,6 +8012,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (string.Equals(engineKey, TtsEngineCatalog.Zonos, StringComparison.Ordinal)
+            && _zonosModelManager is not null)
+        {
+            state.Row.SetSidecarInstalled(_zonosModelManager.IsServerBinaryInstalled);
+        }
+
         state.Row.UpdateStatus(status);
         RaiseTtsStatusProperties(engineKey);
         OnPropertyChanged(nameof(CanTestVoice));
@@ -7095,15 +8058,37 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             _cancelSupertonicDownloadCommand?.NotifyCanExecuteChanged();
         }
 
+        else if (string.Equals(engineKey, TtsEngineCatalog.Zonos, StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(ZonosDownloadState));
+            OnPropertyChanged(nameof(IsZonosNotDownloaded));
+            OnPropertyChanged(nameof(IsZonosDownloading));
+            OnPropertyChanged(nameof(IsZonosReady));
+            OnPropertyChanged(nameof(IsZonosError));
+            OnPropertyChanged(nameof(IsZonosSidecarMissing));
+            OnPropertyChanged(nameof(IsZonosServerBinaryInstalled));
+            OnPropertyChanged(nameof(AreZonosWeightsInstalled));
+            OnPropertyChanged(nameof(ShowZonosOptionsCard));
+            OnPropertyChanged(nameof(ZonosDownloadProgressFraction));
+            OnPropertyChanged(nameof(ZonosDownloadPercent));
+            OnPropertyChanged(nameof(ZonosDownloadButtonLabel));
+            OnPropertyChanged(nameof(ZonosStatusText));
+            OnPropertyChanged(nameof(CanDownloadZonos));
+            OnPropertyChanged(nameof(CanCancelZonosDownload));
+            _cancelZonosDownloadCommand?.NotifyCanExecuteChanged();
+        }
+
         _selectKokoroEngineCommand?.NotifyCanExecuteChanged();
         _selectPocketTtsEngineCommand?.NotifyCanExecuteChanged();
         _selectSupertonicEngineCommand?.NotifyCanExecuteChanged();
+        _selectZonosEngineCommand?.NotifyCanExecuteChanged();
     }
 
     private static string ShortEngineLabel(string engineKey) => engineKey switch
     {
         TtsEngineCatalog.PocketTts => "Pocket TTS",
         TtsEngineCatalog.Supertonic => "Supertonic 3",
+        TtsEngineCatalog.Zonos => "ZONOS3-Mini",
         _ => "Kokoro-82M",
     };
 
@@ -7114,6 +8099,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedTtsEngineDescriptor));
         OnPropertyChanged(nameof(IsPocketTtsSelected));
         OnPropertyChanged(nameof(IsSupertonicSelected));
+        OnPropertyChanged(nameof(IsZonosSelected));
         OnPropertyChanged(nameof(IsKokoroTtsSelected));
         OnPropertyChanged(nameof(IsCuratedVoiceEngineSelected));
         OnPropertyChanged(nameof(CuratedVoiceAutomationName));
@@ -7130,6 +8116,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SupertonicVoice));
         OnPropertyChanged(nameof(SupertonicSteps));
         OnPropertyChanged(nameof(SupertonicStepsOptionValue));
+        OnPropertyChanged(nameof(ZonosVoice));
+        OnPropertyChanged(nameof(ZonosUseGpu));
+        OnPropertyChanged(nameof(ZonosIdleUnloadMinutes));
+        OnPropertyChanged(nameof(ZonosIdleUnloadOptionValue));
+        OnPropertyChanged(nameof(IsZonosServerBinaryInstalled));
+        OnPropertyChanged(nameof(AreZonosWeightsInstalled));
+        OnPropertyChanged(nameof(ShowZonosOptionsCard));
         OnPropertyChanged(nameof(ActiveCuratedVoiceId));
         OnPropertyChanged(nameof(ActiveTtsVoice));
         OnPropertyChanged(nameof(VoiceAudioSummaryText));
@@ -7139,6 +8132,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowPocketTtsStatusPanel));
         RaiseTtsStatusProperties(TtsEngineCatalog.PocketTts);
         RaiseTtsStatusProperties(TtsEngineCatalog.Supertonic);
+        RaiseTtsStatusProperties(TtsEngineCatalog.Zonos);
         OnPropertyChanged(nameof(CanTestVoice));
         OnPropertyChanged(nameof(VoicePreviewHint));
         _toggleVoiceTestCommand?.NotifyCanExecuteChanged();
@@ -7146,14 +8140,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposeState, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
+        Volatile.Write(ref _disposed, true);
         IsConfirmingClearChat = false;
         CancelDebounce();
+        CancelZonosVoiceEnsure(clearDownloadingStatus: false);
+
         foreach (DownloadableEngineState state in _downloadableEngines.Values)
         {
             state.DownloadSession++;
@@ -7198,6 +8194,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Profiles.Profiles.CollectionChanged -= OnProfilesCollectionChanged;
         Soul.PropertyChanged -= OnSoulPropertyChanged;
         SoulEditor.Dispose();
+        if (_ownsSoul)
+        {
+            Soul.Dispose();
+        }
+
         Updates.PropertyChanged -= OnUpdatePropertyChanged;
         Updates.Dispose();
 
@@ -7323,12 +8324,19 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private void NotifyTtsReadyIfChanged(EngineStatus? engine)
     {
         bool ready = engine?.TtsReady == true;
-        if (ready == _lastTtsReady)
+        string engineKey = engine is null ? string.Empty : TtsEngineCatalog.NormalizeKey(engine.TtsEngine);
+        string warmupError = engine?.TtsWarmupError ?? string.Empty;
+        bool readyChanged = ready != _lastTtsReady;
+        bool engineChanged = !string.Equals(engineKey, _lastTtsEngineKey, StringComparison.Ordinal);
+        bool errorChanged = !string.Equals(warmupError, _lastTtsWarmupError, StringComparison.Ordinal);
+        if (!readyChanged && !engineChanged && !errorChanged)
         {
             return;
         }
 
         _lastTtsReady = ready;
+        _lastTtsEngineKey = engineKey;
+        _lastTtsWarmupError = warmupError;
         if (ready)
         {
             RefreshVoiceOptions(reloadCatalog: true);
@@ -7392,6 +8400,18 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         if (_activeSection == SettingsSection.Soul && Soul.IsConfirmingResetSoul)
         {
             Soul.CancelResetSoulCommand.Execute(null);
+            return true;
+        }
+
+        if (_activeSection == SettingsSection.Soul && Soul.IsConfirmingResetGlobalSoul)
+        {
+            Soul.CancelResetGlobalSoulCommand.Execute(null);
+            return true;
+        }
+
+        if (_activeSection == SettingsSection.Soul && Soul.IsConfirmingResetGameCoaching)
+        {
+            Soul.CancelResetGameCoachingCommand.Execute(null);
             return true;
         }
 
@@ -7510,9 +8530,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             TtsEngineCatalog.PocketTts => NormalizeError(_serverPocketTtsVoiceError) ?? NormalizeError(_serverTtsVoiceError),
             TtsEngineCatalog.Supertonic => NormalizeError(_serverSupertonicVoiceError) ?? NormalizeError(_serverTtsVoiceError),
+            TtsEngineCatalog.Zonos => NormalizeError(_serverZonosVoiceError) ?? NormalizeError(_serverTtsVoiceError),
             _ => NormalizeError(_serverTtsVoiceError),
         };
         SupertonicStepsError = NormalizeError(_serverSupertonicStepsError);
+        ZonosIdleUnloadError = NormalizeError(_serverZonosIdleUnloadError);
         SttDeviceError = NormalizeError(_serverSttDeviceError);
         TtsDeviceError = NormalizeError(_serverTtsDeviceError);
         ModelError = NormalizeError(_serverModelError);
@@ -7525,6 +8547,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         EffortError = NormalizeError(effortConflict) ?? NormalizeError(_serverEffortError);
         ScreenMaxWidthError = NormalizeError(_serverScreenMaxWidthError);
         ApiBaseUrlError = NormalizeError(_apiBaseUrlParseError) ?? NormalizeError(_serverApiBaseUrlError);
+        TradeLeagueError = NormalizeError(_tradeLeagueParseError) ?? NormalizeError(_serverTradeLeagueError);
 
         UpdateComputedState();
     }
@@ -7593,7 +8616,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             || !string.IsNullOrEmpty(_minSpeechParseError)
             || !string.IsNullOrEmpty(_noSpeechTimeoutParseError)
             || !string.IsNullOrEmpty(_vadThresholdParseError)
-            || !string.IsNullOrEmpty(_apiBaseUrlParseError))
+            || !string.IsNullOrEmpty(_apiBaseUrlParseError)
+            || !string.IsNullOrEmpty(_tradeLeagueParseError))
         {
             return true;
         }
@@ -8073,7 +9097,17 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         int? supertonicSteps = draft.SupertonicSteps != baseline.SupertonicSteps
             ? TtsEngineCatalog.NormalizeSupertonicSteps(draft.SupertonicSteps)
             : null;
+        string? zonosVoice = DiffString(
+            TtsEngineCatalog.NormalizeZonosVoice(draft.ZonosVoice),
+            TtsEngineCatalog.NormalizeZonosVoice(baseline.ZonosVoice));
+        bool? zonosUseGpu = draft.ZonosUseGpu != baseline.ZonosUseGpu
+            ? draft.ZonosUseGpu
+            : null;
+        int? zonosIdleUnloadMinutes = draft.ZonosIdleUnloadMinutes != baseline.ZonosIdleUnloadMinutes
+            ? TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(draft.ZonosIdleUnloadMinutes)
+            : null;
         double? speed = Math.Abs(draft.Speed - baseline.Speed) > 1e-9 ? draft.Speed : null;
+        double? volume = Math.Abs(draft.Volume - baseline.Volume) > 1e-9 ? draft.Volume : null;
         string? device = DiffString(NormalizeComputeDevice(draft.Device), NormalizeComputeDevice(baseline.Device));
         if (engine is null
             && voice is null
@@ -8081,7 +9115,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             && supertonicVoice is null
             && supertonicLanguage is null
             && supertonicSteps is null
+            && zonosVoice is null
+            && zonosUseGpu is null
+            && zonosIdleUnloadMinutes is null
             && speed is null
+            && volume is null
             && device is null)
         {
             return null;
@@ -8095,7 +9133,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             SupertonicVoice = supertonicVoice,
             SupertonicLanguage = supertonicLanguage,
             SupertonicSteps = supertonicSteps,
+            ZonosVoice = zonosVoice,
+            ZonosUseGpu = zonosUseGpu,
+            ZonosIdleUnloadMinutes = zonosIdleUnloadMinutes,
             Speed = speed,
+            Volume = volume,
             Device = device,
         };
     }
@@ -8108,10 +9150,24 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             ? draft.AutoStageCopiedItems
             : null;
         string? pob2BuildPath = DiffString(draft.Pob2BuildPath, baseline.Pob2BuildPath);
+        string? tradeLeague = DiffTradeLeague(draft.TradeLeague, baseline.TradeLeague);
+        bool? wikiLookupEnabled = draft.WikiLookupEnabled != baseline.WikiLookupEnabled
+            ? draft.WikiLookupEnabled
+            : null;
+        bool? wikiCacheIcons = draft.WikiCacheIcons != baseline.WikiCacheIcons
+            ? draft.WikiCacheIcons
+            : null;
+        bool? requirePoe2ItemOnF10 = draft.RequirePoe2ItemOnF10 != baseline.RequirePoe2ItemOnF10
+            ? draft.RequirePoe2ItemOnF10
+            : null;
         if (enabled is null
             && clientLogPath is null
             && autoStage is null
-            && pob2BuildPath is null)
+            && pob2BuildPath is null
+            && tradeLeague is null
+            && wikiLookupEnabled is null
+            && wikiCacheIcons is null
+            && requirePoe2ItemOnF10 is null)
         {
             return null;
         }
@@ -8122,6 +9178,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             ClientLogPath = clientLogPath,
             AutoStageCopiedItems = autoStage,
             Pob2BuildPath = pob2BuildPath,
+            TradeLeague = tradeLeague,
+            WikiLookupEnabled = wikiLookupEnabled,
+            WikiCacheIcons = wikiCacheIcons,
+            RequirePoe2ItemOnF10 = requirePoe2ItemOnF10,
         };
     }
 
@@ -8130,6 +9190,24 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string draftValue = draft ?? string.Empty;
         string baselineValue = baseline ?? string.Empty;
         return string.Equals(draftValue, baselineValue, StringComparison.Ordinal) ? null : draftValue;
+    }
+
+    private static string? DiffTradeLeague(string? draft, string? baseline)
+    {
+        string draftValue = draft ?? string.Empty;
+        string baselineValue = baseline ?? string.Empty;
+        if (string.Equals(draftValue, baselineValue, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (Poe2TradeLeagues.TryNormalizeLeague(draftValue, out string normalizedDraft)
+            && string.Equals(normalizedDraft, baselineValue, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return draftValue;
     }
 
     // ----- Auto-save -----
@@ -8401,7 +9479,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                         IReadOnlyList<string> restart = MergeRestartRequired(result.RestartRequired, result.Config);
                         if (generation == _saveGeneration)
                         {
-                            AdoptConfig(result.Config, restart);
+                            AdoptConfig(result.Config, restart, preserveTradeLeagueDraft: true);
                         }
                         else
                         {
@@ -8561,6 +9639,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         "poe2.client_log_path" => "Path of Exile 2 Client.txt path",
         "poe2.auto_stage_copied_items" => "Auto-stage copied PoE2 items",
         "poe2.pob2_build_path" => "PoB2 build XML path",
+        "poe2.trade_league" => "PoE2 Trade2 league",
         "stt.device" => "Speech-to-text device",
         "tts.device" => "Text-to-speech device",
         _ => key,
@@ -8586,11 +9665,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             ?? TtsEngineError
             ?? TtsVoiceError
             ?? SupertonicStepsError
+            ?? ZonosIdleUnloadError
             ?? SttDeviceError
             ?? TtsDeviceError
             ?? ModelError
             ?? EffortError
-            ?? ScreenMaxWidthError;
+            ?? ScreenMaxWidthError
+            ?? ApiBaseUrlError
+            ?? TradeLeagueError;
         if (!string.IsNullOrWhiteSpace(error))
         {
             return error;
@@ -8900,12 +9982,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _serverPocketTtsVoiceError = null;
         _serverSupertonicVoiceError = null;
         _serverSupertonicStepsError = null;
+        _serverZonosVoiceError = null;
+        _serverZonosIdleUnloadError = null;
         _serverSttDeviceError = null;
         _serverTtsDeviceError = null;
         _serverModelError = null;
         _serverEffortError = null;
         _serverScreenMaxWidthError = null;
         _serverApiBaseUrlError = null;
+        _serverTradeLeagueError = null;
         foreach (KeybindFieldViewModel row in HotkeyRows)
         {
             row.SetError(null);
@@ -8988,6 +10073,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             case "tts.supertonic_steps":
                 _serverSupertonicStepsError = message;
                 break;
+            case "tts.zonos_voice":
+                _serverZonosVoiceError = message;
+                break;
+            case "tts.zonos_idle_unload_minutes":
+                _serverZonosIdleUnloadError = message;
+                break;
             case "stt.device":
                 _serverSttDeviceError = message;
                 break;
@@ -9005,6 +10096,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 break;
             case "llm.api_base_url":
                 _serverApiBaseUrlError = message;
+                break;
+            case "poe2.trade_league":
+                _serverTradeLeagueError = message;
                 break;
             default:
                 if (string.Equals(section, "hotkeys", StringComparison.Ordinal))
@@ -9222,7 +10316,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 SupertonicVoice = TtsEngineCatalog.NormalizeSupertonicVoice(source.Tts.SupertonicVoice),
                 SupertonicLanguage = TtsEngineCatalog.NormalizeSupertonicLanguage(source.Tts.SupertonicLanguage),
                 SupertonicSteps = TtsEngineCatalog.NormalizeSupertonicSteps(source.Tts.SupertonicSteps),
+                ZonosVoice = TtsEngineCatalog.NormalizeZonosVoice(source.Tts.ZonosVoice),
+                ZonosUseGpu = source.Tts.ZonosUseGpu,
+                ZonosIdleUnloadMinutes = TtsEngineCatalog.NormalizeZonosIdleUnloadMinutes(source.Tts.ZonosIdleUnloadMinutes),
                 Speed = source.Tts.Speed,
+                Volume = source.Tts.Volume,
                 Device = source.Tts.Device,
             },
             Llm = new LlmConfigView
@@ -9257,6 +10355,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 ClientLogPath = source.Poe2.ClientLogPath,
                 AutoStageCopiedItems = source.Poe2.AutoStageCopiedItems,
                 Pob2BuildPath = source.Poe2.Pob2BuildPath,
+                TradeLeague = source.Poe2.TradeLeague,
+                WikiLookupEnabled = source.Poe2.WikiLookupEnabled,
+                WikiCacheIcons = source.Poe2.WikiCacheIcons,
+                RequirePoe2ItemOnF10 = source.Poe2.RequirePoe2ItemOnF10,
             },
             Ui = new UiConfigView
             {

@@ -35,10 +35,5 @@ public partial class SoulEditorPanelControl : UserControl
         {
             HeaderGrid.Visibility = ShowHeader ? Visibility.Visible : Visibility.Collapsed;
         }
-
-        if (SubtitleText is not null)
-        {
-            SubtitleText.Margin = ShowHeader ? new Thickness(0, 6, 0, 0) : new Thickness(0);
-        }
     }
 }

@@ -48,8 +48,9 @@ public sealed class SupertonicSettingsViewStaTests
                 vm.OpenSection(SettingsSection.VoiceAndAudio);
 
                 var view = new SettingsView { DataContext = vm };
-                var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
-                advanced.IsExpanded = true;
+                Assert.Null(view.FindName("AdvancedExpander"));
+                var ttsDeviceRow = Assert.IsType<SettingRowControl>(view.FindName("TtsDeviceRow"));
+                var zonosOptionsCard = Assert.IsType<StackPanel>(view.FindName("ZonosOptionsCard"));
 
                 var rowsControl = Assert.IsType<ItemsControl>(view.FindName("VoiceEngineRowsItemsControl"));
                 var engineUsage = Assert.IsType<TextBlock>(view.FindName("TtsEngineSystemUsageText"));
@@ -59,7 +60,7 @@ public sealed class SupertonicSettingsViewStaTests
                 var scroll = Assert.IsType<ScrollViewer>(view.FindName("ContentScroll"));
 
                 VisualFixture.RenderPng(view, 1280, 800);
-                Assert.Equal(3, rowsControl.Items.Count);
+                Assert.Equal(4, rowsControl.Items.Count);
                 FrameworkElement supertonicRowEl = FindEngineRowContainer(rowsControl, TtsEngineCatalog.Supertonic);
                 var inUseBadge = FindNamedChild<StackPanel>(supertonicRowEl, "EngineInUseBadge");
                 var useButton = FindNamedChild<Button>(supertonicRowEl, "EngineUseButton");
@@ -94,14 +95,11 @@ public sealed class SupertonicSettingsViewStaTests
                     Assert.Equal(10, curatedCombo.Items.Count);
                     Assert.Equal("F1", curatedCombo.SelectedValue);
                     Assert.True(FindSliderByName(view, "TTS speed").IsEnabled);
-                    Assert.Equal("Adjusts speaking pace for Kokoro-82M and Supertonic 3.", speedRow.Description);
-                    Assert.False(FindComboByName(view, "Text-to-speech device").IsEnabled);
+                    Assert.Equal("Adjusts speaking pace for Kokoro-82M, Supertonic 3, and ZONOS3-Mini.", speedRow.Description);
+                    Assert.Equal(Visibility.Collapsed, ttsDeviceRow.Visibility);
+                    Assert.Equal(Visibility.Collapsed, zonosOptionsCard.Visibility);
                     Assert.Equal(Visibility.Visible, stepsRow.Visibility);
                     Assert.Equal(3, FindComboByName(view, "Supertonic quality").Items.Count);
-                    Assert.Contains(
-                        FindVisualChildren<TextBlock>(view),
-                        block => block.Visibility == Visibility.Visible
-                            && block.Text == "Supertonic 3 runs on CPU only (0 MB GPU VRAM)");
 
                     scroll.ScrollToEnd();
                     RenderAndMaybeSave(view, width, height, $"supertonic-advanced-{width}x{height}.png");
@@ -159,7 +157,8 @@ public sealed class SupertonicSettingsViewStaTests
                     Assert.Equal(Visibility.Visible, readyPanel.Visibility);
                     Assert.Equal(Visibility.Collapsed, downloadButton.Visibility);
                     Assert.Equal(Visibility.Collapsed, cancelButton.Visibility);
-                    Assert.Contains("OpenRAIL-M", readyText.Text, StringComparison.Ordinal);
+                    Assert.Equal("Ready \u00B7 CPU, 0 MB VRAM, 44.1 kHz", readyText.Text);
+                    Assert.DoesNotContain("OpenRAIL-M", readyText.Text, StringComparison.Ordinal);
                     Assert.True(Assert.IsType<Button>(view.FindName("TestVoiceButton")).IsEnabled);
                 }
 

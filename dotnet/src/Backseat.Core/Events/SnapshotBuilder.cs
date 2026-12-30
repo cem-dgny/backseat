@@ -1,7 +1,12 @@
+using System.Globalization;
+using System.Text;
 using Backseat.Core.Contracts;
+using Backseat.Core.Knowledge;
 using Backseat.Core.Llm;
+using Backseat.Core.Memory;
 using Backseat.Core.Packs;
 using Backseat.Core.Poe2;
+using Backseat.Core.Poe2.Trade;
 
 namespace Backseat.Core.Events;
 
@@ -179,6 +184,18 @@ public static class SnapshotBuilder
     {
         ArgumentNullException.ThrowIfNull(config);
         string ttsEngine = TtsEngineCatalog.NormalizeKey(config.Tts.Engine);
+        string ttsVoice = ttsEngine switch
+        {
+            TtsEngineCatalog.PocketTts => TtsEngineCatalog.NormalizePocketVoice(config.Tts.PocketVoice),
+            TtsEngineCatalog.Supertonic => TtsEngineCatalog.NormalizeSupertonicVoice(config.Tts.SupertonicVoice),
+            TtsEngineCatalog.Zonos => TtsEngineCatalog.NormalizeZonosVoice(config.Tts.ZonosVoice),
+            _ => config.Tts.Voice,
+        };
+        string ttsDevice = TtsEngineCatalog.IsZonos(ttsEngine)
+            ? (config.Tts.ZonosUseGpu ? "cuda" : "cpu")
+            : TtsEngineCatalog.IsCpuOnly(ttsEngine)
+                ? "cpu"
+                : config.Tts.Device;
         return new EngineStatus
         {
             SttReady = false,
@@ -186,9 +203,9 @@ public static class SnapshotBuilder
             LlmReady = false,
             ClientLogReady = false,
             SttModel = config.Stt.Model,
-            TtsVoice = config.Tts.Voice,
+            TtsVoice = ttsVoice,
             TtsEngine = ttsEngine,
-            TtsDevice = TtsEngineCatalog.IsCpuOnly(ttsEngine) ? "cpu" : config.Tts.Device,
+            TtsDevice = ttsDevice,
             LlmModel = config.Llm.Model,
             LlmEffort = config.Llm.Effort,
             LlmProvider = LlmProviderCatalog.NormalizeKey(config.Llm.Provider),
@@ -235,7 +252,9 @@ public static class SnapshotBuilder
         };
     }
 
-    public static UiSnapshot Clone(UiSnapshot snapshot)
+    public static UiSnapshot Clone(UiSnapshot snapshot) => Clone(snapshot, wikiIconCacheRoot: null);
+
+    public static UiSnapshot Clone(UiSnapshot snapshot, string? wikiIconCacheRoot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         return new UiSnapshot
@@ -250,7 +269,7 @@ public static class SnapshotBuilder
             Profiles = CloneProfiles(snapshot.Profiles),
             TurnCount = snapshot.TurnCount,
             MaxTurns = snapshot.MaxTurns,
-            Turns = CloneTurns(snapshot.Turns),
+            Turns = CloneTurns(snapshot.Turns, wikiIconCacheRoot),
             Staging = CloneStaging(snapshot.Staging),
             ClientLog = CloneClientLog(snapshot.ClientLog),
             GearSlots = CloneGearSlots(snapshot.GearSlots),
@@ -346,7 +365,316 @@ public static class SnapshotBuilder
         return copy;
     }
 
-    public static TurnRecord CloneTurn(TurnRecord turn) => new()
+    public const int MaxTrade2SummaryChars = 240;
+    public const int MaxTrade2PillChars = 64;
+    public const int MaxTrade2Pills = 16;
+    public const int MaxTrade2WarningChars = 200;
+    public const int MaxTrade2Warnings = 8;
+
+    public const int MaxWikiTitleChars = 120;
+    public const int MaxWikiSummaryChars = 280;
+    public const int MaxWikiKeyFacts = 4;
+    public const int MaxWikiKeyFactChars = 140;
+    public const int MaxWikiKindLabelChars = 24;
+
+    private const string Trade2PathPrefix = "/trade2/search/poe2/";
+
+    private static readonly HashSet<int> Trade2HiddenCodePoints =
+    [
+        0x034F,
+        0x180E,
+        0x00AD,
+        0x061C,
+        0x200B,
+        0x202E,
+    ];
+
+    public static Trade2SearchOffer? TrySanitizeTrade2Search(Trade2SearchOffer? offer)
+    {
+        if (offer is null || string.IsNullOrWhiteSpace(offer.Uri))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(offer.Uri, UriKind.Absolute, out Uri? uri)
+            || !Poe2TradeLinkBuilder.IsAllowedTrade2Uri(uri))
+        {
+            return null;
+        }
+
+        if (!TryExtractCanonicalTrade2League(uri, out string league))
+        {
+            return null;
+        }
+
+        string summary = SanitizeTrade2DisplayText(offer.Summary, MaxTrade2SummaryChars);
+        var pills = new List<string>(MaxTrade2Pills);
+        if (offer.SummaryPills is not null)
+        {
+            foreach (string? rawPill in offer.SummaryPills)
+            {
+                if (pills.Count >= MaxTrade2Pills)
+                {
+                    break;
+                }
+
+                string cleaned = SanitizeTrade2DisplayText(rawPill, MaxTrade2PillChars);
+                if (cleaned.Length > 0)
+                {
+                    pills.Add(cleaned);
+                }
+            }
+        }
+
+        var warnings = new List<string>(MaxTrade2Warnings);
+        if (offer.Warnings is not null)
+        {
+            foreach (string? rawWarning in offer.Warnings)
+            {
+                if (warnings.Count >= MaxTrade2Warnings)
+                {
+                    break;
+                }
+
+                string cleaned = SanitizeTrade2DisplayText(rawWarning, MaxTrade2WarningChars);
+                if (cleaned.Length > 0)
+                {
+                    warnings.Add(cleaned);
+                }
+            }
+        }
+
+        return new Trade2SearchOffer
+        {
+            Uri = uri.OriginalString,
+            League = league,
+            Summary = summary,
+            SummaryPills = pills,
+            Warnings = warnings,
+        };
+    }
+
+    private static bool TryExtractCanonicalTrade2League(Uri uri, out string league)
+    {
+        league = string.Empty;
+        string original = uri.OriginalString;
+        int schemeSep = original.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSep < 0)
+        {
+            return false;
+        }
+
+        int pathStart = original.IndexOf('/', schemeSep + 3);
+        if (pathStart < 0)
+        {
+            return false;
+        }
+
+        int pathEnd = original.IndexOfAny(['?', '#'], pathStart);
+        if (pathEnd < 0)
+        {
+            pathEnd = original.Length;
+        }
+
+        string rawPath = original[pathStart..pathEnd];
+        if (!rawPath.StartsWith(Trade2PathPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string segment = rawPath[Trade2PathPrefix.Length..];
+        string decoded;
+        try
+        {
+            decoded = Uri.UnescapeDataString(segment);
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+
+        return Poe2TradeLeagues.TryNormalizeLeague(decoded, out league);
+    }
+
+    private static string SanitizeTrade2DisplayText(string? raw, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || maxChars < 1)
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(Math.Min(raw.Length, maxChars));
+        bool pendingSpace = false;
+        foreach (Rune rune in raw.EnumerateRunes())
+        {
+            int value = rune.Value;
+            if (value == 0xFFFD)
+            {
+                continue;
+            }
+
+            if (value is '\r' or '\n' or '\t' or 0x2028 or 0x2029 || Rune.IsWhiteSpace(rune))
+            {
+                if (builder.Length > 0)
+                {
+                    pendingSpace = true;
+                }
+
+                continue;
+            }
+
+            UnicodeCategory category = Rune.GetUnicodeCategory(rune);
+            if (Trade2HiddenCodePoints.Contains(value)
+                || category is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.Surrogate)
+            {
+                continue;
+            }
+
+            int replacementLength = value == 0x2014 ? 1 : rune.Utf16SequenceLength;
+            int spaceLength = pendingSpace ? 1 : 0;
+            if (builder.Length + spaceLength + replacementLength > maxChars)
+            {
+                break;
+            }
+
+            if (pendingSpace)
+            {
+                builder.Append(' ');
+                pendingSpace = false;
+            }
+
+            if (value == 0x2014)
+            {
+                builder.Append('-');
+            }
+            else
+            {
+                builder.Append(rune.ToString());
+            }
+        }
+
+        return builder.ToString().Trim();
+    }
+
+    public static WikiKnowledgeCardInfo? TrySanitizeWikiKnowledge(
+        WikiKnowledgeCardInfo? info,
+        string? iconCacheRoot = null)
+    {
+        if (info is null)
+        {
+            return null;
+        }
+
+        string title = SanitizeWikiDisplayText(info.Title, MaxWikiTitleChars);
+        if (title.Length == 0)
+        {
+            return null;
+        }
+
+        string kindLabel = NormalizeWikiKindLabel(info.KindLabel);
+        string summary = SanitizeWikiDisplayText(info.Summary, MaxWikiSummaryChars);
+
+        var keyFacts = new List<string>(MaxWikiKeyFacts);
+        if (info.KeyFacts is not null)
+        {
+            foreach (string? rawFact in info.KeyFacts)
+            {
+                if (keyFacts.Count >= MaxWikiKeyFacts)
+                {
+                    break;
+                }
+
+                string cleaned = SanitizeWikiDisplayText(rawFact, MaxWikiKeyFactChars);
+                if (cleaned.Length > 0
+                    && !keyFacts.Exists(existing => string.Equals(existing, cleaned, StringComparison.OrdinalIgnoreCase)))
+                {
+                    keyFacts.Add(cleaned);
+                }
+            }
+        }
+
+        string sourceUriText = string.Empty;
+        if (!string.IsNullOrWhiteSpace(info.SourceUri)
+            && Uri.TryCreate(info.SourceUri.Trim(), UriKind.Absolute, out Uri? parsedUri)
+            && Poe2WikiNetworkGuard.IsAllowedWikiPageUri(parsedUri))
+        {
+            sourceUriText = parsedUri.AbsoluteUri;
+        }
+
+        string cachedIconPath = string.Empty;
+        string root = string.IsNullOrWhiteSpace(iconCacheRoot)
+            ? Poe2WikiPathSafety.DefaultCacheDirectory()
+            : iconCacheRoot;
+        if (!string.IsNullOrWhiteSpace(info.CachedIconPath)
+            && Poe2WikiIconCache.TryValidateCachedIconPath(info.CachedIconPath, root, out string validIconPath))
+        {
+            cachedIconPath = validIconPath;
+        }
+
+        return new WikiKnowledgeCardInfo
+        {
+            Title = title,
+            KindLabel = kindLabel,
+            Summary = summary,
+            KeyFacts = keyFacts,
+            SourceUri = sourceUriText,
+            CachedIconPath = cachedIconPath,
+            FromCache = info.FromCache,
+        };
+    }
+
+    private static string NormalizeWikiKindLabel(string? raw)
+    {
+        string cleaned = SanitizeWikiDisplayText(raw, MaxWikiKindLabelChars);
+        if (string.Equals(cleaned, "Item", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Item";
+        }
+
+        if (string.Equals(cleaned, "Skill Gem", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(cleaned, "SkillGem", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Skill Gem";
+        }
+
+        if (string.Equals(cleaned, "Boss", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Boss";
+        }
+
+        if (string.Equals(cleaned, "Mechanic", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Mechanic";
+        }
+
+        return "Wiki";
+    }
+
+    private static string SanitizeWikiDisplayText(string? raw, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || maxChars < 1)
+        {
+            return string.Empty;
+        }
+
+        string runesCleaned = SanitizeTrade2DisplayText(raw, raw.Length);
+        if (runesCleaned.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        string defenseCleaned = MemoryDefenseFilter.Shared.SanitizeForPromptBlock(runesCleaned, maxChars);
+        if (string.IsNullOrWhiteSpace(defenseCleaned))
+        {
+            return string.Empty;
+        }
+
+        return SanitizeTrade2DisplayText(defenseCleaned, maxChars);
+    }
+
+    public static TurnRecord CloneTurn(TurnRecord turn) => CloneTurn(turn, wikiIconCacheRoot: null);
+
+    public static TurnRecord CloneTurn(TurnRecord turn, string? wikiIconCacheRoot) => new()
     {
         TurnId = turn.TurnId,
         Question = turn.Question,
@@ -363,9 +691,16 @@ public static class SnapshotBuilder
         Status = turn.Status,
         ErrorMessage = turn.ErrorMessage,
         MemoryChanges = CloneChanges(turn.MemoryChanges),
+        Trade2Search = TrySanitizeTrade2Search(turn.Trade2Search),
+        WikiKnowledge = TrySanitizeWikiKnowledge(turn.WikiKnowledge, wikiIconCacheRoot),
     };
 
-    public static IReadOnlyList<TurnRecord> CloneTurns(IReadOnlyList<TurnRecord>? turns)
+    public static IReadOnlyList<TurnRecord> CloneTurns(IReadOnlyList<TurnRecord>? turns) =>
+        CloneTurns(turns, wikiIconCacheRoot: null);
+
+    public static IReadOnlyList<TurnRecord> CloneTurns(
+        IReadOnlyList<TurnRecord>? turns,
+        string? wikiIconCacheRoot)
     {
         if (turns is null || turns.Count == 0)
         {
@@ -375,7 +710,7 @@ public static class SnapshotBuilder
         var copy = new List<TurnRecord>(turns.Count);
         foreach (TurnRecord turn in turns)
         {
-            copy.Add(CloneTurn(turn));
+            copy.Add(CloneTurn(turn, wikiIconCacheRoot));
         }
 
         return copy;
@@ -469,6 +804,7 @@ public static class SnapshotBuilder
         TtsVoice = engine.TtsVoice,
         TtsEngine = TtsEngineCatalog.NormalizeKey(engine.TtsEngine),
         TtsDevice = engine.TtsDevice,
+        TtsWarmupError = engine.TtsWarmupError,
         LlmModel = engine.LlmModel,
         LlmEffort = engine.LlmEffort,
         LlmProvider = LlmProviderCatalog.NormalizeKey(engine.LlmProvider),

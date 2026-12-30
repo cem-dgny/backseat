@@ -29,7 +29,8 @@ public sealed class GeminiApiBackend : HttpConversationBackendBase
         SoulStore? soulStore = null,
         TrustedResourceLinksStore? resourceLinksStore = null,
         IClock? clock = null,
-        SecretRedactor? redactor = null)
+        SecretRedactor? redactor = null,
+        GameCoachingStore? coachingStore = null)
         : base(
             cfg,
             secretStore,
@@ -40,7 +41,8 @@ public sealed class GeminiApiBackend : HttpConversationBackendBase
             soulStore,
             resourceLinksStore,
             clock,
-            redactor)
+            redactor,
+            coachingStore)
     {
     }
 

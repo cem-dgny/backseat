@@ -483,12 +483,22 @@
                         </common:GroupedSectionControl.BodyContent>
                     </common:GroupedSectionControl>
 
-                    <TextBlock Text="Nothing is sent to any server until you press Talk."
-                               FontFamily="{StaticResource FontUi}"
-                               FontSize="{StaticResource FsXs}"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               TextWrapping="Wrap"
-                               Margin="4,16,4,0" />
+                    <StackPanel x:Name="PrivacyPromiseNote"
+                                Margin="4,16,4,0">
+                        <TextBlock x:Name="PrivacySetupNoteText"
+                                   Text="{Binding PrivacySetupNoteText}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="PrivacyLiveNoteText"
+                                   Text="{Binding PrivacyLiveNoteText}"
+                                   FontFamily="{StaticResource FontUi}"
+                                   FontSize="{StaticResource FsXs}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,4,0,0" />
+                    </StackPanel>
 
                     <Border BorderBrush="{StaticResource DividerBrush}"
                             BorderThickness="0,1,0,0"

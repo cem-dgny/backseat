@@ -267,11 +267,14 @@ public partial class SettingsView : UserControl
         SttDeviceRow.IsCompactStacked = stacked;
         TtsDeviceRow.IsCompactStacked = stacked;
         SupertonicStepsRow.IsCompactStacked = stacked;
+        ZonosUseGpuRow.IsCompactStacked = stacked;
+        ZonosIdleUnloadRow.IsCompactStacked = stacked;
         SilenceStopRow.IsCompactStacked = stacked;
         SilenceThresholdRow.IsCompactStacked = stacked;
         MinSpeechRow.IsCompactStacked = stacked;
         NoSpeechTimeoutRow.IsCompactStacked = stacked;
         ClientLogPathRow.IsCompactStacked = stacked;
+        TradeLeagueRow.IsCompactStacked = stacked;
 
         ControllerEnabledRow.IsCompactStacked = stacked;
         ControllerDeviceRow.IsCompactStacked = stacked;
@@ -297,6 +300,7 @@ public partial class SettingsView : UserControl
         {
             ApplyStackedRow(InputMicHeader, InputMicControls, width: double.NaN, HorizontalAlignment.Left);
             ApplyStackedRow(TtsVoiceHeader, TtsVoiceControls, width: double.NaN, HorizontalAlignment.Stretch);
+            ApplyStackedRow(TtsVolumeHeader, TtsVolumeControls, width: double.NaN, HorizontalAlignment.Left);
             ApplyStackedRow(ChimesHeader, ChimesControls, width: double.NaN, HorizontalAlignment.Left);
             ApplyStackedRow(ModelHeader, ModelControls, width: double.NaN, HorizontalAlignment.Stretch);
             ApplyStackedRow(SilenceDetectorHeader, SilenceDetectorControls, width: double.NaN, HorizontalAlignment.Stretch);
@@ -308,6 +312,7 @@ public partial class SettingsView : UserControl
         {
             ApplyHorizontalRow(InputMicHeader, InputMicControls, width: double.NaN, HorizontalAlignment.Right);
             ApplyHorizontalRow(TtsVoiceHeader, TtsVoiceControls, width: 364, HorizontalAlignment.Stretch);
+            ApplyHorizontalRow(TtsVolumeHeader, TtsVolumeControls, width: 240, HorizontalAlignment.Right);
             ApplyHorizontalRow(ChimesHeader, ChimesControls, width: double.NaN, HorizontalAlignment.Stretch);
             ApplyHorizontalRow(ModelHeader, ModelControls, width: 280, HorizontalAlignment.Stretch);
             ApplyHorizontalRow(SilenceDetectorHeader, SilenceDetectorControls, width: 280, HorizontalAlignment.Stretch);

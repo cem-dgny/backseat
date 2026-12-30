@@ -474,7 +474,7 @@ public sealed class OrchestratorSoulMemoryTests
         await using var h = new SoulHarness(temp, activeKey: "general");
         const string visible = "Use fire against that boss.";
         const string payload =
-            """{"reason":"Player asked","ops":[{"op":"soul.update","tone":"dry_tactical","add_focus_areas":["Boss Mechanics"]}]}""";
+            """{"reason":"Player asked","ops":[{"op":"soul.update","tone":"dry_tactical"}]}""";
         h.Llm.Deltas = [visible, "\n<backseat-mem>", payload, "</backseat-mem>"];
         h.Orch.MarkReady();
 
@@ -488,7 +488,7 @@ public sealed class OrchestratorSoulMemoryTests
 
         SoulStyleState state = h.Soul.ReadStyleState();
         Assert.Equal(SoulTone.DryTactical, state.Tone);
-        Assert.Equal(["Boss Mechanics"], state.FocusAreas);
+        Assert.Empty(state.FocusAreas);
         Assert.Contains(
             "- Tone: Dry & tactical",
             h.Soul.Read().Content,

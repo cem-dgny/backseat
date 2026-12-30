@@ -17,8 +17,7 @@ public sealed class AudioTestPanelStaTests
     {
         vm.OpenSection(SettingsSection.VoiceAndAudio);
         var view = new SettingsView { DataContext = vm };
-        var advanced = Assert.IsType<Expander>(view.FindName("AdvancedExpander"));
-        advanced.IsExpanded = true;
+        Assert.Null(view.FindName("AdvancedExpander"));
         return view;
     }
 

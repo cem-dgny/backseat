@@ -3,7 +3,9 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Backseat.Core.Audio;
 using Backseat.Core.Contracts;
+using Backseat.Core.Events;
 using Backseat.Core.Imaging;
+using Backseat.Core.Memory;
 using Backseat.Core.Orchestration;
 using Backseat.Core.Poe2;
 using Microsoft.Extensions.Logging;
@@ -18,6 +20,9 @@ internal static class TestItems
     public const string ValidCompactReply =
         "{\"current_goal\": [\"Reach level 45\"], \"recent_decisions\": [], "
         + "\"open_questions\": [], \"active_warnings\": []}";
+
+    public static string Item(string name) =>
+        $"Item Class: Helmets\nRarity: Rare\n{name}\nExpert Hood\n--------\n+80 to maximum Life";
 
     public static CapturedImage Shot(byte[] data, ulong dhash = 0, int width = 0, int height = 0)
     {
@@ -830,6 +835,12 @@ internal sealed class FakeMemory : IMemoryService
 
     public Exception? ClearError { get; set; }
 
+    public Exception? RecallError { get; set; }
+
+    public List<(string ProfileKey, string UserText, string? BriefText, int MaxHits, int MaxChars)> RecallCalls { get; } = [];
+
+    public Func<string, string, string?, int, int, MemoryRecallResult>? RecallHandler { get; set; }
+
     public ManualResetEventSlim? ApplyGate { get; set; }
 
     public ManualResetEventSlim ApplyStarted { get; } = new(false);
@@ -980,6 +991,27 @@ internal sealed class FakeMemory : IMemoryService
     public IReadOnlyList<string> RenderPromptParts(
         string profileKey,
         string liveCharacter = "") => PromptPartsData;
+
+    public MemoryRecallResult RecallForPrompt(
+        string profileKey,
+        string userText,
+        string? currentBriefText = null,
+        int maxHits = 3,
+        int maxChars = 700)
+    {
+        lock (_gate)
+        {
+            RecallCalls.Add((profileKey, userText, currentBriefText, maxHits, maxChars));
+        }
+
+        if (RecallError is not null)
+        {
+            throw RecallError;
+        }
+
+        return RecallHandler?.Invoke(profileKey, userText, currentBriefText, maxHits, maxChars)
+            ?? new MemoryRecallResult([], "", false);
+    }
 
     public string RenderUpdateContext(string profileKey, IReadOnlySet<ChangeKind> kinds)
     {
@@ -1399,7 +1431,8 @@ internal sealed class OrchestratorHarness
         bool blockPlayer = false,
         ILogger? logger = null,
         IImageImporter? imageImporter = null,
-        IVoiceActivityDetector? vad = null)
+        IVoiceActivityDetector? vad = null,
+        IChatSessionStore? sessions = null)
     {
         Cfg = cfg ?? new AppConfig();
         Stt = new FakeStt { Transcript = transcript };
@@ -1431,7 +1464,15 @@ internal sealed class OrchestratorHarness
             clock: clock,
             logger: logger,
             imageImporter: imageImporter,
-            vad: vad);
+            vad: vad,
+            sessions: sessions);
+        Orch.NoticeRaised += notice =>
+        {
+            lock (Notices)
+            {
+                Notices.Add(notice);
+            }
+        };
     }
 
     public AppConfig Cfg { get; }
@@ -1456,6 +1497,8 @@ internal sealed class OrchestratorHarness
 
     public IStagingManager Staging { get; }
 
+    public List<UiNotice> Notices { get; } = [];
+
     public CopilotOrchestrator Orch { get; }
 
     public async Task RunPttAsync(PttMode mode, double t0 = 0.0, double t1 = 1.0)
@@ -1473,7 +1516,8 @@ internal sealed class CompactionHarness
         bool compactCapable = true,
         AppConfig? cfg = null,
         Func<string>? compactionRequestProvider = null,
-        Func<string, ApplyResult>? compactionAcceptor = null)
+        Func<string, ApplyResult>? compactionAcceptor = null,
+        IChatSessionStore? sessions = null)
     {
         Order = [];
         Cfg = cfg ?? new AppConfig();
@@ -1520,7 +1564,8 @@ internal sealed class CompactionHarness
             eventSink: Sink,
             memory: Memory,
             compactionRequestProvider: compactionRequestProvider,
-            compactionAcceptor: compactionAcceptor);
+            compactionAcceptor: compactionAcceptor,
+            sessions: sessions);
     }
 
     public List<string> Order { get; }

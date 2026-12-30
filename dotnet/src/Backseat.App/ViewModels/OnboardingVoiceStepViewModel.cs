@@ -304,6 +304,12 @@ public sealed class OnboardingVoiceStepViewModel : ObservableObject, IDisposable
 
         foreach (TtsEngineDescriptor descriptor in TtsEngineCatalog.Engines)
         {
+            // Keep first-run onboarding lightweight: ZONOS3-Mini (~1.06 GB + native sidecar build)
+            // is offered in Settings -> Voice & Audio rather than the initial setup wizard.
+            if (TtsEngineCatalog.IsZonos(descriptor.Key))
+            {
+                continue;
+            }
             ITtsModelManager? manager = descriptor.Key switch
             {
                 TtsEngineCatalog.PocketTts => pocketAdapter,

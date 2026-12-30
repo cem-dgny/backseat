@@ -87,7 +87,7 @@ public sealed class ChimePlayer
 
         try
         {
-            _player.Enqueue(new SpeechPcm(Scale(unit, volume), _sampleRate));
+            _player.Enqueue(new SpeechPcm(Scale(unit, volume), _sampleRate, ApplyTtsVolume: false));
         }
         catch (Exception ex)
         {
@@ -106,7 +106,7 @@ public sealed class ChimePlayer
         int clamped = Math.Clamp(count, 1, _unitSnapCues.Length);
         try
         {
-            _player.Enqueue(new SpeechPcm(Scale(_unitSnapCues[clamped - 1], volume), _sampleRate));
+            _player.Enqueue(new SpeechPcm(Scale(_unitSnapCues[clamped - 1], volume), _sampleRate, ApplyTtsVolume: false));
         }
         catch (Exception ex)
         {

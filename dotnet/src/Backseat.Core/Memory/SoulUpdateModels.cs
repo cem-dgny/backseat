@@ -32,7 +32,21 @@ public sealed record SoulRevision(
     string? TurnId,
     int? Undoes,
     bool Undone,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc)
+{
+    /// <summary>Profile whose per-game coaching settings changed in this revision, if any.</summary>
+    public string? ProfileKey { get; init; }
+
+    public bool CoachingChanged { get; init; }
+
+    public string? PreviousCoachingContent { get; init; }
+
+    public bool PreviousCoachingExisted { get; init; }
+
+    public string? NewCoachingContent { get; init; }
+
+    public bool NewCoachingExisted { get; init; }
+}
 
 public sealed record SoulUpdateResult(
     int SoulRev,
@@ -45,4 +59,14 @@ public sealed record SoulUpdateResult(
 public sealed record SoulUpdateEvent(
     SoulDocument Document,
     ChangeSummary Change,
-    string? TurnId);
+    string? TurnId)
+{
+    /// <summary>
+    /// Non-null when the update was scoped to a game profile and also routed
+    /// per-game coaching fields to that profile's coaching.md.
+    /// </summary>
+    public string? ProfileKey { get; init; }
+
+    /// <summary>Combined global personality plus active game coaching state.</summary>
+    public SoulStyleState? CombinedState { get; init; }
+}

@@ -124,9 +124,9 @@ public sealed class SupertonicSettingsViewModelTests
         using (toasts)
         using (vm)
         {
-            Assert.Equal(3, vm.TtsEngineRows.Count);
+            Assert.Equal(4, vm.TtsEngineRows.Count);
             Assert.Equal(
-                [TtsEngineCatalog.Kokoro, TtsEngineCatalog.PocketTts, TtsEngineCatalog.Supertonic],
+                [TtsEngineCatalog.Kokoro, TtsEngineCatalog.PocketTts, TtsEngineCatalog.Supertonic, TtsEngineCatalog.Zonos],
                 vm.TtsEngineRows.Select(static row => row.EngineKey).ToArray());
 
             TtsEngineRowViewModel supertonicRow = vm.GetTtsEngineRow(TtsEngineCatalog.Supertonic);
@@ -178,7 +178,7 @@ public sealed class SupertonicSettingsViewModelTests
             Assert.Equal(10, vm.VoiceOptions.Count);
             Assert.Equal("F1", vm.ActiveCuratedVoiceId);
             Assert.True(vm.IsTtsSpeedEnabled);
-            Assert.Equal("Adjusts speaking pace for Kokoro-82M and Supertonic 3.", vm.TtsSpeedDescription);
+            Assert.Equal("Adjusts speaking pace for Kokoro-82M, Supertonic 3, and ZONOS3-Mini.", vm.TtsSpeedDescription);
             Assert.False(vm.IsTtsDeviceEnabled);
             Assert.Equal("Supertonic 3 runs on CPU only (0 MB GPU VRAM)", vm.TtsActiveDeviceCaption);
 
@@ -276,7 +276,8 @@ public sealed class SupertonicSettingsViewModelTests
             Assert.True(row.ShowInUseBadge);
             Assert.False(row.ShowUseButton);
             Assert.True(row.ShowReadyCaption);
-            Assert.Contains("OpenRAIL-M", vm.SupertonicStatusText, StringComparison.Ordinal);
+            Assert.Equal("Ready \u00B7 CPU, 0 MB VRAM, 44.1 kHz", vm.SupertonicStatusText);
+            Assert.DoesNotContain("OpenRAIL-M", vm.SupertonicStatusText, StringComparison.Ordinal);
             Assert.Contains("44.1 kHz", vm.SupertonicStatusText, StringComparison.Ordinal);
             Assert.True(vm.CanTestVoice);
 

@@ -6,9 +6,11 @@ using Backseat.Core.Audio;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
 using Backseat.Core.Imaging;
+using Backseat.Core.Knowledge;
 using Backseat.Core.Memory;
 using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Poe2;
+using Backseat.Core.Poe2.Trade;
 using Backseat.Core.Sessions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,14 +22,21 @@ namespace Backseat.Core.Orchestration;
 /// playback, compaction, and UI events. Mirrors Python
 /// <c>game_copilot.orchestrator.CopilotOrchestrator</c>.
 /// </summary>
-public sealed class CopilotOrchestrator : IOrchestrator
+public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
 {
+    public const string F10ClipboardSkippedWarning =
+        "Clipboard skipped on F10: text didn't look like a PoE2 item. Copy an item in-game with Ctrl+C first, or turn this check off in Settings > Path of Exile 2.";
+
     private const double ReapTimeoutSeconds = 6.0;
     private const double SessionFlushTimeoutSeconds = 2.0;
     private const int ConversationEchoCooldownMs = 250;
     private const int ConversationIdleTimeoutSeconds = 60;
     private const int ConversationMinSilenceStopMs = 1400;
     private const int ConversationMaxConsecutiveEmptyStt = 3;
+    private const int MaxRetryPayloadEntries = 8;
+    private const int MaxRetiredRetryTurnIds = 64;
+    private const int MaxRetryPromptChars = 32 * 1024;
+    private const int MaxRetryCacheBytes = 64 * 1024 * 1024;
 
     internal enum ConversationPhase
     {
@@ -52,6 +61,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
     private readonly IStagingManager _staging;
     private readonly IMemoryService? _memory;
     private readonly SoulStore? _soulStore;
+    private readonly GameCoachingStore? _coachingStore;
     private readonly TrustedResourceLinksStore? _resourceLinksStore;
     private readonly IUiEventSink? _eventSink;
     private readonly ClientLogTracker? _clientLog;
@@ -72,6 +82,17 @@ public sealed class CopilotOrchestrator : IOrchestrator
     private readonly object _sessionStateGate = new();
     private readonly object _sessionWriteGate = new();
     private Task _sessionWriteTail = Task.CompletedTask;
+    private readonly object _autoRefineGate = new();
+    private Task _autoRefineTail = Task.CompletedTask;
+    private readonly HashSet<Task> _backgroundPolishTasks = [];
+    private readonly CancellationTokenSource _lifecycleCts = new();
+    private bool _lifecycleClosed;
+    private readonly IPlaythroughBriefPolisher? _briefPolisher;
+    private readonly IPoe2TradeLinkBuilder _tradeLinkBuilder;
+    private readonly Poe2TradeQueryParser _tradeQueryParser = new();
+    private readonly IGameKnowledgeTool? _gameKnowledgeTool;
+    private readonly string? _wikiIconCacheRoot;
+    private string? _lastInjectedBriefKey;
     private readonly PendingContextBuffer _context = new();
     private readonly IPob2BuildService? _pob2BuildService;
     private readonly object _pob2Gate = new();
@@ -80,6 +101,12 @@ public sealed class CopilotOrchestrator : IOrchestrator
     private readonly CompactionController _compaction;
     private readonly HashSet<Task> _retiring = [];
     private readonly HashSet<TaskCompletionSource<bool>> _turnCompletions = [];
+    private readonly object _retryPayloadGate = new();
+    private readonly Dictionary<string, RetryPayload> _retryPayloads = new(StringComparer.Ordinal);
+    private readonly List<string> _retryPayloadOrder = [];
+    private long _retryPayloadBytes;
+    private readonly HashSet<string> _retiredRetryTurnIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _retiredRetryTurnOrder = new();
 
     private bool _closed;
     private bool _started;
@@ -145,7 +172,11 @@ public sealed class CopilotOrchestrator : IOrchestrator
         IPob2BuildService? pob2BuildService = null,
         SoulStore? soulStore = null,
         TrustedResourceLinksStore? resourceLinksStore = null,
-        GamePackRuntimeCoordinator? packRuntime = null)
+        GamePackRuntimeCoordinator? packRuntime = null,
+        IPlaythroughBriefPolisher? briefPolisher = null,
+        IPoe2TradeLinkBuilder? tradeLinkBuilder = null,
+        IGameKnowledgeTool? gameKnowledgeTool = null,
+        GameCoachingStore? coachingStore = null)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         ArgumentNullException.ThrowIfNull(stt);
@@ -174,10 +205,15 @@ public sealed class CopilotOrchestrator : IOrchestrator
         _staging = staging ?? new StagingManager(cfg.Screen, _clock);
         _memory = memory;
         _soulStore = soulStore;
+        _coachingStore = coachingStore ?? soulStore?.CoachingStore;
         _resourceLinksStore = resourceLinksStore;
         _eventSink = eventSink;
         _clientLog = clientLog;
         _packRuntime = packRuntime;
+        _briefPolisher = briefPolisher;
+        _tradeLinkBuilder = tradeLinkBuilder ?? new Poe2TradeLinkBuilder();
+        _gameKnowledgeTool = gameKnowledgeTool;
+        _wikiIconCacheRoot = (gameKnowledgeTool as Poe2WikiKnowledgeTool)?.IconCacheDirectory;
         _gearLocker = gearLocker;
         _gearLockerFactory = gearLockerFactory;
         _compactionRequestProvider = compactionRequestProvider;
@@ -206,6 +242,18 @@ public sealed class CopilotOrchestrator : IOrchestrator
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to subscribe to SOUL.md changes");
+            }
+        }
+
+        if (_coachingStore is not null)
+        {
+            try
+            {
+                _coachingStore.CoachingChanged += OnCoachingChanged;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to subscribe to coaching.md changes");
             }
         }
 
@@ -242,6 +290,8 @@ public sealed class CopilotOrchestrator : IOrchestrator
             _logger.LogWarning(ex, "Failed to subscribe to recorder audio frames");
         }
     }
+
+    public event Action<UiNotice>? NoticeRaised;
 
     public CopilotState State
     {
@@ -612,6 +662,95 @@ public sealed class CopilotOrchestrator : IOrchestrator
         bool speakReply,
         CancellationToken ct = default) =>
         SubmitTextTurnCoreAsync(text, speakReply, hiddenContext: null, ct);
+
+    public async Task<bool> RetryTurnAsync(
+        RetryTurnRequest request,
+        CancellationToken ct = default)
+    {
+        if (request is null)
+        {
+            return false;
+        }
+
+        DispatchLease lease = await EnterDispatchAsync().ConfigureAwait(false);
+        try
+        {
+            if (Closed || ct.IsCancellationRequested || _compaction.IsRunning)
+            {
+                return false;
+            }
+
+            if (!TryResolveRetryPayload(request, out RetryPayload payload))
+            {
+                return false;
+            }
+
+            if (IsConversationCooldown())
+            {
+                await ExitConversationForActionAsync("retry").ConfigureAwait(false);
+                if (Closed || ct.IsCancellationRequested)
+                {
+                    return false;
+                }
+            }
+
+            _compaction.CancelIdleTimer();
+            _compaction.ClearScheduledReason();
+
+            lock (_stateGate)
+            {
+                if (_closed || !_ready)
+                {
+                    return false;
+                }
+
+                if (_state is CopilotState.Recording or CopilotState.Processing or CopilotState.Speaking)
+                {
+                    return false;
+                }
+
+                if (_activeTask is { IsCompleted: false })
+                {
+                    return false;
+                }
+
+                try
+                {
+                    int gen = _generation;
+                    _activeMode = payload.Mode;
+                    _state = CopilotState.Processing;
+                    EmitStateLocked(UiState.Thinking, payload.Mode, "Thinking");
+                    StartTurnLocked(
+                        gen,
+                        [],
+                        payload.Mode,
+                        payload.Images,
+                        payload.Clips,
+                        releaseAt: _clock.MonotonicSeconds,
+                        precomputedTranscript: payload.Prompt,
+                        speakReply: request.SpeakReply);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to start retry turn");
+                    _activeMode = null;
+                    _state = CopilotState.Idle;
+                    if (!_closed)
+                    {
+                        EmitStateLocked(UiState.Ready);
+                    }
+
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        finally
+        {
+            lease.Dispose();
+        }
+    }
 
     private async Task<bool> SubmitTextTurnCoreAsync(
         string text,
@@ -1443,10 +1582,14 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
             await CancelCurrentTurnCoreAsync().ConfigureAwait(false);
             await FlushSessionWritesBoundedAsync("profile switch").ConfigureAwait(false);
+            GameProfile outgoingProfile = _cfg.ActiveProfile();
+            await RunAutoRefinementAsync(outgoingProfile.Key, "auto-session-refine").ConfigureAwait(false);
+            ScheduleBackgroundBriefPolish(outgoingProfile);
             DiscardSessionContext();
             GameProfile candidate = _cfg.Profiles[key];
             await _llm.ResetAsync(candidate).ConfigureAwait(false);
             _cfg.ActiveProfileKey = key;
+            ClearRetryPayloads(retireTurnIds: true);
             GameProfile profile = _cfg.ActiveProfile();
             EmitProfileChanged(profile);
             if (_packRuntime is not null)
@@ -1522,6 +1665,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
             _context.Reset();
             ClearPendingPob2Context();
+            ClearLastInjectedBriefKey();
             Interlocked.Exchange(ref _turnCount, 0);
             Interlocked.Exchange(ref _uncompactedTurnCount, 0);
             if (IsClosedNow())
@@ -1792,6 +1936,19 @@ public sealed class CopilotOrchestrator : IOrchestrator
             _consecutiveEmptyStt = 0;
         }
 
+        lock (_autoRefineGate)
+        {
+            _lifecycleClosed = true;
+            ClearRetryPayloads(retireTurnIds: false);
+            try
+            {
+                _lifecycleCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
         if (_packRuntime is not null)
         {
             try
@@ -1814,6 +1971,18 @@ public sealed class CopilotOrchestrator : IOrchestrator
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Failed to unsubscribe SOUL.md changes");
+            }
+        }
+
+        if (_coachingStore is not null)
+        {
+            try
+            {
+                _coachingStore.CoachingChanged -= OnCoachingChanged;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to unsubscribe coaching.md changes");
             }
         }
 
@@ -1896,6 +2065,16 @@ public sealed class CopilotOrchestrator : IOrchestrator
         await _sessionLock.WaitAsync().ConfigureAwait(false);
         try
         {
+            await RunAutoRefinementBoundedOnCloseAsync().ConfigureAwait(false);
+            bool allPolishFinished = await WaitBackgroundPolishTasksBoundedAsync().ConfigureAwait(false);
+            if (allPolishFinished)
+            {
+                lock (_autoRefineGate)
+                {
+                    _lifecycleCts.Dispose();
+                }
+            }
+
             try
             {
                 await _llm.CloseAsync().ConfigureAwait(false);
@@ -1997,6 +2176,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
     {
         _context.Reset();
         ClearPendingPob2Context();
+        ClearLastInjectedBriefKey();
         Interlocked.Exchange(ref _turnCount, 0);
         Interlocked.Exchange(ref _uncompactedTurnCount, 0);
     }
@@ -2005,6 +2185,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
     {
         _context.Reset();
         ClearPendingPob2Context();
+        ClearLastInjectedBriefKey();
         Interlocked.Exchange(ref _turnCount, 0);
         Interlocked.Exchange(ref _uncompactedTurnCount, 0);
     }
@@ -2127,6 +2308,8 @@ public sealed class CopilotOrchestrator : IOrchestrator
                         : "done",
                     ErrorMessage = null,
                     MemoryChanges = [],
+                    Trade2Search = SnapshotBuilder.TrySanitizeTrade2Search(turn.Trade2Search),
+                    WikiKnowledge = SnapshotBuilder.TrySanitizeWikiKnowledge(turn.WikiKnowledge, _wikiIconCacheRoot),
                 });
                 lastRetainedTurnId = turn.TurnId;
             }
@@ -2192,7 +2375,9 @@ public sealed class CopilotOrchestrator : IOrchestrator
         string createdAt,
         int? ttftMs,
         int? totalMs,
-        IReadOnlyList<AttachmentSummary> attachments)
+        IReadOnlyList<AttachmentSummary> attachments,
+        Trade2SearchOffer? trade2Search = null,
+        WikiKnowledgeCardInfo? wikiKnowledge = null)
     {
         if (_sessions is null)
         {
@@ -2234,6 +2419,8 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     Detail = attachment.Detail ?? "",
                 })
                 .ToArray(),
+            Trade2Search = SnapshotBuilder.TrySanitizeTrade2Search(trade2Search),
+            WikiKnowledge = SnapshotBuilder.TrySanitizeWikiKnowledge(wikiKnowledge, _wikiIconCacheRoot),
         };
 
         EnqueueSessionWrite(store => store.AppendTurn(profileKey, sessionId, record));
@@ -2534,6 +2721,41 @@ public sealed class CopilotOrchestrator : IOrchestrator
         }
     }
 
+    private void EmitNotice(UiNotice notice)
+    {
+        Action<UiNotice>? handlers = NoticeRaised;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handlers.Invoke(notice);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "UI notice listener failed");
+        }
+    }
+
+    private bool ShouldRequirePoe2ItemOnF10()
+    {
+        if (!_cfg.Poe2.Enabled || !_cfg.Poe2.RequirePoe2ItemOnF10)
+        {
+            return false;
+        }
+
+        try
+        {
+            return Poe2ProfileHelper.IsPoe2Profile(_cfg.ActiveProfile());
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     private void EmitStateLocked(
         UiState state,
         PttMode? mode = null,
@@ -2572,6 +2794,184 @@ public sealed class CopilotOrchestrator : IOrchestrator
             }
 
             EmitToSink(sink => sink.EmitSessionReset(0, _cfg.Llm.MaxTurns));
+        }
+    }
+
+    private bool TryResolveRetryPayload(RetryTurnRequest request, out RetryPayload payload)
+    {
+        lock (_retryPayloadGate)
+        {
+            if (!string.IsNullOrWhiteSpace(request.TurnId)
+                && _retiredRetryTurnIds.Contains(request.TurnId))
+            {
+                payload = null!;
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.TurnId)
+                && _retryPayloads.TryGetValue(request.TurnId, out RetryPayload? cached)
+                && string.Equals(cached.ProfileKey, _cfg.ActiveProfileKey, StringComparison.Ordinal))
+            {
+                payload = cached;
+                return true;
+            }
+        }
+
+        string prompt = request.Prompt ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            payload = null!;
+            return false;
+        }
+
+        payload = BuildRetryPayload(
+            _cfg.ActiveProfileKey,
+            prompt,
+            request.Mode,
+            request.Images is null ? [] : request.Images,
+            request.ClipboardItems is null ? [] : request.ClipboardItems);
+        return true;
+    }
+
+    private RetryPayload BuildRetryPayload(
+        string profileKey,
+        string prompt,
+        PttMode mode,
+        IReadOnlyList<CapturedImage> images,
+        IReadOnlyList<string> clips)
+    {
+        int maxImages = Math.Max(1, _cfg.Screen.MaxStagedImages) + 1;
+        int maxClips = Math.Max(1, _cfg.Screen.MaxStagedClips) + 1;
+        var keptImages = new List<CapturedImage>();
+        var keptClips = new List<string>();
+        long totalBytes = 0;
+        foreach (CapturedImage image in images)
+        {
+            if (keptImages.Count >= maxImages)
+            {
+                break;
+            }
+
+            if (image is null || image.Data is null || image.Data.Length == 0)
+            {
+                continue;
+            }
+
+            if (image.Data.Length > ImageImportLimits.MaxStageImageBytes)
+            {
+                continue;
+            }
+
+            if (totalBytes + image.Data.Length > MaxRetryCacheBytes)
+            {
+                break;
+            }
+
+            totalBytes += image.Data.Length;
+            keptImages.Add(image);
+        }
+
+        foreach (string clip in clips)
+        {
+            if (keptClips.Count >= maxClips)
+            {
+                break;
+            }
+
+            if (string.IsNullOrWhiteSpace(clip))
+            {
+                continue;
+            }
+
+            int byteCount = Encoding.UTF8.GetByteCount(clip);
+            if (byteCount > StagingManager.MaxItemTextBytes)
+            {
+                continue;
+            }
+
+            if (totalBytes + byteCount > MaxRetryCacheBytes)
+            {
+                break;
+            }
+
+            totalBytes += byteCount;
+            keptClips.Add(clip);
+        }
+
+        return new RetryPayload(
+            profileKey,
+            prompt,
+            mode,
+            keptImages.ToArray(),
+            keptClips.ToArray(),
+            totalBytes);
+    }
+
+    private void RememberRetryPayload(
+        string turnId,
+        string profileKey,
+        string prompt,
+        PttMode mode,
+        IReadOnlyList<CapturedImage> images,
+        IReadOnlyList<string> clips)
+    {
+        if (string.IsNullOrWhiteSpace(turnId)
+            || string.IsNullOrWhiteSpace(prompt)
+            || prompt.Length > MaxRetryPromptChars)
+        {
+            return;
+        }
+
+        RetryPayload payload = BuildRetryPayload(profileKey, prompt, mode, images, clips);
+        lock (_retryPayloadGate)
+        {
+            if (_retryPayloads.Remove(turnId, out RetryPayload? replaced))
+            {
+                _retryPayloadBytes = Math.Max(0, _retryPayloadBytes - replaced.ByteSize);
+            }
+
+            _retryPayloads[turnId] = payload;
+            _retryPayloadOrder.Remove(turnId);
+            _retryPayloadOrder.Add(turnId);
+            _retryPayloadBytes += payload.ByteSize;
+            while ((_retryPayloads.Count > MaxRetryPayloadEntries
+                    || _retryPayloadBytes > MaxRetryCacheBytes)
+                && _retryPayloadOrder.Count > 1)
+            {
+                string oldest = _retryPayloadOrder[0];
+                _retryPayloadOrder.RemoveAt(0);
+                if (_retryPayloads.Remove(oldest, out RetryPayload? evicted))
+                {
+                    _retryPayloadBytes = Math.Max(0, _retryPayloadBytes - evicted.ByteSize);
+                }
+            }
+        }
+    }
+
+    private void ClearRetryPayloads(bool retireTurnIds)
+    {
+        lock (_retryPayloadGate)
+        {
+            if (retireTurnIds)
+            {
+                foreach (string turnId in _retryPayloadOrder)
+                {
+                    if (_retiredRetryTurnIds.Add(turnId))
+                    {
+                        _retiredRetryTurnOrder.Enqueue(turnId);
+                    }
+                }
+
+                while (_retiredRetryTurnOrder.Count > MaxRetiredRetryTurnIds)
+                {
+                    string oldest = _retiredRetryTurnOrder.Dequeue();
+                    _retiredRetryTurnIds.Remove(oldest);
+                }
+            }
+
+            _retryPayloads.Clear();
+            _retryPayloadOrder.Clear();
+            _retryPayloadBytes = 0;
         }
     }
 
@@ -2721,6 +3121,17 @@ public sealed class CopilotOrchestrator : IOrchestrator
         }
 
         int epoch = _context.Epoch;
+        if (evt.Kinds.Contains(ChangeKind.Memory)
+            || evt.Kinds.Contains(ChangeKind.MemoryJournal)
+            || evt.Kinds.Contains(ChangeKind.Character)
+            || evt.Kinds.Contains(ChangeKind.Goals))
+        {
+            lock (_sessionStateGate)
+            {
+                _lastInjectedBriefKey = null;
+            }
+        }
+
         if (_eventSink is not null)
         {
             try
@@ -2793,6 +3204,76 @@ public sealed class CopilotOrchestrator : IOrchestrator
         {
             _logger.LogError(ex, "Failed to emit Soul UI update");
         }
+
+        if (!string.IsNullOrWhiteSpace(evt.ProfileKey)
+            && evt.CombinedState is not null
+            && string.Equals(evt.ProfileKey, _cfg.ActiveProfileKey, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var coaching = new GameCoachingState(
+                    evt.CombinedState.SpoilerGuard,
+                    evt.CombinedState.FocusAreas,
+                    evt.CombinedState.CustomInstructions);
+                string combined = MemoryRender.RenderSoulUpdateContext(
+                    evt.Document.Content,
+                    coaching,
+                    ResolveProfileDisplayName(evt.ProfileKey));
+                int epoch = _context.Epoch;
+                _context.Enqueue(combined, epoch);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to queue scoped Soul context update");
+            }
+        }
+    }
+
+    private void OnCoachingChanged(GameCoachingDocument document)
+    {
+        if (IsClosedNow() || document is null)
+        {
+            return;
+        }
+
+        if (!string.Equals(
+                document.ProfileKey,
+                _cfg.ActiveProfileKey,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            string globalContent = "";
+            if (_soulStore is not null)
+            {
+                globalContent = _soulStore.Read().Content;
+            }
+
+            string combined = MemoryRender.RenderSoulUpdateContext(
+                globalContent,
+                document.State,
+                ResolveProfileDisplayName(document.ProfileKey));
+            int epoch = _context.Epoch;
+            _context.Enqueue(combined, epoch);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to queue coaching.md context update");
+        }
+    }
+
+    private string ResolveProfileDisplayName(string profileKey)
+    {
+        if (_cfg.Profiles.TryGetValue(profileKey, out GameProfile? profile)
+            && !string.IsNullOrWhiteSpace(profile.DisplayName))
+        {
+            return profile.DisplayName;
+        }
+
+        return Backseat.Core.Profiles.GameCoachingFocusCatalog.ResolveDisplayName(profileKey);
     }
 
     private void OnResourceLinksChanged(TrustedResourceLinksDocument document)
@@ -3723,14 +4204,25 @@ public sealed class CopilotOrchestrator : IOrchestrator
         if (mode == PttMode.Clipboard)
         {
             string? liveClip = await CaptureClipboardAsync().ConfigureAwait(false);
+            bool clipboardSkipped = false;
+            if (!string.IsNullOrWhiteSpace(liveClip)
+                && ShouldRequirePoe2ItemOnF10()
+                && !ItemParser.IsPoe2ItemText(liveClip))
+            {
+                liveClip = null;
+                clipboardSkipped = true;
+            }
+
             CapturedImage? liveImage = null;
             if (string.IsNullOrWhiteSpace(liveClip)
                 && _staging.ImageCount == 0
-                && _staging.ClipCount == 0)
+                && _staging.ClipCount == 0
+                && !clipboardSkipped)
             {
                 liveImage = await CaptureClipboardImageAsync().ConfigureAwait(false);
             }
 
+            bool notifyClipboardSkipped = false;
             lock (_stateGate)
             {
                 if (gen != _generation)
@@ -3738,10 +4230,12 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     return;
                 }
 
+                notifyClipboardSkipped = clipboardSkipped;
+
                 IReadOnlyList<string> clips = _staging.DrainClips(liveClip);
                 IReadOnlyList<CapturedImage> images = _staging.DrainImages(liveImage);
                 EmitStagingState();
-                if (clips.Count == 0 && images.Count == 0)
+                if (clips.Count == 0 && images.Count == 0 && !clipboardSkipped)
                 {
                     _logger.LogWarning(
                         "Clipboard is empty and nothing is staged; ignoring clipboard PTT");
@@ -3757,6 +4251,13 @@ public sealed class CopilotOrchestrator : IOrchestrator
                 }
 
                 StartTurnLocked(gen, audio, mode, images, clips, releaseAt);
+            }
+
+            if (notifyClipboardSkipped)
+            {
+                _logger.LogWarning(
+                    "Clipboard skipped on F10 because the text does not look like a PoE2 item");
+                EmitNotice(new UiNotice(F10ClipboardSkippedWarning));
             }
 
             return;
@@ -3889,6 +4390,10 @@ public sealed class CopilotOrchestrator : IOrchestrator
         string? pob2Context = null;
         int pob2Version = 0;
         bool pob2Taken = false;
+        bool briefInjected = false;
+        string? injectedBriefKey = null;
+        string? previousBriefKey = null;
+        string? currentBriefText = null;
         string transcript = "";
         IReadOnlyList<AttachmentSummary> turnAttachments = [];
         DateTimeOffset turnStartedUtc = _clock.UtcNow;
@@ -4019,9 +4524,40 @@ public sealed class CopilotOrchestrator : IOrchestrator
             }
 
             (gearUpdates, gearEpoch) = _context.Take();
+            bool hasDurableMemoryDelta = false;
             foreach (string update in gearUpdates)
             {
+                if (update.Contains("[DURABLE MEMORY UPDATED", StringComparison.Ordinal))
+                {
+                    hasDurableMemoryDelta = true;
+                }
+
                 extraParts.Add(update);
+            }
+
+            if (!hasDurableMemoryDelta)
+            {
+                string briefBlock = BuildPlaythroughBriefPromptBlock(profile);
+                if (briefBlock.Length > 0)
+                {
+                    currentBriefText = briefBlock;
+                    string briefKey = $"{profile.Key}|{briefBlock}";
+                    lock (_sessionStateGate)
+                    {
+                        if (!string.Equals(_lastInjectedBriefKey, briefKey, StringComparison.Ordinal))
+                        {
+                            previousBriefKey = _lastInjectedBriefKey;
+                            injectedBriefKey = briefKey;
+                            _lastInjectedBriefKey = briefKey;
+                            briefInjected = true;
+                        }
+                    }
+
+                    if (briefInjected)
+                    {
+                        extraParts.Add(briefBlock);
+                    }
+                }
             }
 
             if (Poe2ProfileHelper.IsPoe2Profile(profile))
@@ -4041,6 +4577,60 @@ public sealed class CopilotOrchestrator : IOrchestrator
             if (pob2Taken && !string.IsNullOrEmpty(pob2Context))
             {
                 extraParts.Add(pob2Context);
+            }
+
+            Trade2SearchOffer? trade2SearchOffer = null;
+            WikiKnowledgeCardInfo? wikiKnowledgeCard = null;
+            if (Poe2ProfileHelper.IsPoe2Profile(profile))
+            {
+                trade2SearchOffer = TryBuildTrade2SearchOffer(transcript);
+                if (trade2SearchOffer is not null)
+                {
+                    extraParts.Add(BuildTrade2SearchPromptNote(trade2SearchOffer));
+                }
+                else if (_cfg.Poe2.Enabled && _cfg.Poe2.WikiLookupEnabled && _gameKnowledgeTool is not null)
+                {
+                    (wikiKnowledgeCard, string? wikiPromptBlock) =
+                        await TryLookupWikiKnowledgeAsync(transcript, token).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(wikiPromptBlock))
+                    {
+                        extraParts.Add(wikiPromptBlock);
+                    }
+                }
+            }
+
+            if (_memory is not null
+                && _cfg.Memory.Enabled
+                && !string.IsNullOrWhiteSpace(transcript))
+            {
+                try
+                {
+                    string? recallBrief = currentBriefText;
+                    if (recallBrief is null)
+                    {
+                        string fallbackBrief = BuildPlaythroughBriefPromptBlock(profile);
+                        if (fallbackBrief.Length > 0)
+                        {
+                            recallBrief = fallbackBrief;
+                        }
+                    }
+
+                    MemoryRecallResult recall = _memory.RecallForPrompt(
+                        profile.Key,
+                        transcript,
+                        recallBrief);
+                    if (!string.IsNullOrWhiteSpace(recall.PromptBlock))
+                    {
+                        extraParts.Add(recall.PromptBlock);
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Memory recall failed for profile '{Key}'; continuing the turn without recalled memory",
+                        profile.Key);
+                }
             }
 
             var request = new CopilotRequest(
@@ -4210,7 +4800,8 @@ public sealed class CopilotOrchestrator : IOrchestrator
                             SoulUpdateResult soulResult = _soulStore.ApplyStructuredUpdate(
                                 soulRequest,
                                 MemoryOrigin.Agent,
-                                turnId);
+                                turnId,
+                                profileKey: profile.Key);
                             if (!soulResult.NoOp)
                             {
                                 sideChannelStatus = SideChannelApplyStatus.Applied;
@@ -4327,6 +4918,16 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     SideChannelStatusText(sideChannelStatus),
                     sideChannelRev ?? 0);
                 string finalAnswer = answer.ToString().Trim();
+                if (trade2SearchOffer is not null)
+                {
+                    EmitToSink(sink => sink.EmitTrade2Search(turnId, trade2SearchOffer));
+                }
+
+                if (wikiKnowledgeCard is not null)
+                {
+                    EmitToSink(sink => sink.EmitWikiKnowledge(turnId, wikiKnowledgeCard));
+                }
+
                 EmitToSink(sink => sink.EmitTurnDone(
                     turnId,
                     finalAnswer,
@@ -4346,7 +4947,9 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     ChatSessionPath.FormatTimestamp(turnStartedUtc),
                     ttftMs,
                     timings.TotalMs,
-                    turnAttachments);
+                    turnAttachments,
+                    trade2SearchOffer,
+                    wikiKnowledgeCard);
                 turnPersisted = true;
                 _compaction.NotifyTurnCompleted();
                 if (ConversationActive)
@@ -4365,6 +4968,21 @@ public sealed class CopilotOrchestrator : IOrchestrator
             hadError = true;
             if (gen == Volatile.Read(ref _generation))
             {
+                if (!turnDoneEmitted
+                    && transcriptEmitted
+                    && !token.IsCancellationRequested
+                    && profile is not null
+                    && !string.IsNullOrWhiteSpace(transcript))
+                {
+                    RememberRetryPayload(
+                        turnId,
+                        profile.Key,
+                        transcript,
+                        mode,
+                        images,
+                        clips);
+                }
+
                 PlayChime(ChimeKind.Error);
                 EmitError(new UiErrorInfo
                 {
@@ -4437,6 +5055,17 @@ public sealed class CopilotOrchestrator : IOrchestrator
                     if (_pob2ContextVersion == pob2Version && _pendingPob2Context is null)
                     {
                         _pendingPob2Context = pob2Context;
+                    }
+                }
+            }
+
+            if (briefInjected && !answered)
+            {
+                lock (_sessionStateGate)
+                {
+                    if (string.Equals(_lastInjectedBriefKey, injectedBriefKey, StringComparison.Ordinal))
+                    {
+                        _lastInjectedBriefKey = previousBriefKey;
                     }
                 }
             }
@@ -4784,6 +5413,16 @@ public sealed class CopilotOrchestrator : IOrchestrator
         {
             string pocketVoice = (_cfg.Tts.PocketVoice ?? string.Empty).Trim();
             return pocketVoice.Length > 0 ? pocketVoice : TtsEngineCatalog.DefaultPocketVoice;
+        }
+
+        if (TtsEngineCatalog.IsSupertonic(_cfg.Tts.Engine))
+        {
+            return TtsEngineCatalog.NormalizeSupertonicVoice(_cfg.Tts.SupertonicVoice);
+        }
+
+        if (TtsEngineCatalog.IsZonos(_cfg.Tts.Engine))
+        {
+            return TtsEngineCatalog.NormalizeZonosVoice(_cfg.Tts.ZonosVoice);
         }
 
         return _cfg.Tts.Voice;
@@ -5161,6 +5800,14 @@ public sealed class CopilotOrchestrator : IOrchestrator
             PlayChime(ChimeKind.Stage);
             EmitConversation(true, "started");
             StartConversationListeningLocked();
+        }
+    }
+
+    private bool IsConversationCooldown()
+    {
+        lock (_stateGate)
+        {
+            return _conversationActive && _conversationPhase == ConversationPhase.Cooldown;
         }
     }
 
@@ -5828,14 +6475,266 @@ public sealed class CopilotOrchestrator : IOrchestrator
         }
     }
 
+    private void ClearLastInjectedBriefKey()
+    {
+        lock (_sessionStateGate)
+        {
+            _lastInjectedBriefKey = null;
+        }
+    }
+
     private void DiscardSessionContext()
     {
         _context.Reset();
         ClearPendingPob2Context();
+        ClearLastInjectedBriefKey();
+
         Interlocked.Exchange(ref _turnCount, 0);
         Interlocked.Exchange(ref _uncompactedTurnCount, 0);
         _staging.Clear();
         EmitStagingState();
+    }
+
+    internal PlaythroughSnapshot? BuildPlaythroughSnapshot(GameProfile profile)
+    {
+        if (!Poe2ProfileHelper.IsPoe2Profile(profile) || !_cfg.Poe2.Enabled || _clientLog is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            Poe2LiveState state = _clientLog.Poll();
+            if (string.IsNullOrWhiteSpace(state.Character)
+                && string.IsNullOrWhiteSpace(state.CharacterClass)
+                && state.Level is null
+                && string.IsNullOrWhiteSpace(state.Zone))
+            {
+                return null;
+            }
+
+            return new PlaythroughSnapshot
+            {
+                CharacterName = string.IsNullOrWhiteSpace(state.Character) ? null : state.Character,
+                CharacterClass = string.IsNullOrWhiteSpace(state.CharacterClass) ? null : state.CharacterClass,
+                Level = state.Level,
+                Zone = string.IsNullOrWhiteSpace(state.Zone) ? null : state.Zone,
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to read live PoE2 state for playthrough brief");
+            return null;
+        }
+    }
+
+    internal string BuildPlaythroughBriefPromptBlock(GameProfile profile)
+    {
+        if (_memory is null || !_cfg.Memory.Enabled || ProfilePolicies.IsStateless(profile.Key))
+        {
+            return "";
+        }
+
+        try
+        {
+            PlaythroughBriefResult? result = _memory.GetPlaythroughBrief(
+                profile.Key,
+                BuildPlaythroughSnapshot(profile));
+            return MemoryRender.RenderPlaythroughBriefBlock(result?.Text);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(
+                ex,
+                "Failed to build playthrough brief for profile '{Key}'",
+                profile.Key);
+            return "";
+        }
+    }
+
+    private Task RunAutoRefinementAsync(string profileKey, string reason)
+    {
+        if (_memory is null
+            || !_cfg.Memory.Enabled
+            || string.IsNullOrWhiteSpace(profileKey)
+            || ProfilePolicies.IsStateless(profileKey))
+        {
+            return Task.CompletedTask;
+        }
+
+        Task chained;
+        lock (_autoRefineGate)
+        {
+            Task previous = _autoRefineTail;
+            chained = RunAutoRefinementAfterAsync(previous, profileKey, reason);
+            _autoRefineTail = chained;
+        }
+
+        return chained;
+    }
+
+    private async Task RunAutoRefinementAfterAsync(Task previous, string profileKey, string reason)
+    {
+        try
+        {
+            await previous.ConfigureAwait(false);
+        }
+        catch
+        {
+            // Previous step already logged any recoverable failure.
+        }
+
+        if (_memory is null || !_cfg.Memory.Enabled || ProfilePolicies.IsStateless(profileKey))
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() =>
+                {
+                    MemoryRefinementReport preview = _memory.PreviewRefinement(profileKey);
+                    if (preview.Changes.Count == 0)
+                    {
+                        return;
+                    }
+
+                    MemoryRefinementReport report = _memory.RefineMemory(profileKey, reason: reason);
+                    if (report.Applied)
+                    {
+                        _logger.LogInformation(
+                            "Auto-refined memory for '{Key}' ({Reason}): merged {Merged}, superseded {Superseded}, archived {Archived}",
+                            profileKey,
+                            reason,
+                            report.MergedDuplicateCount,
+                            report.SupersededCount,
+                            report.ArchivedCount);
+                    }
+                })
+                .ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Auto-refinement failed for profile '{Key}' ({Reason})",
+                profileKey,
+                reason);
+        }
+    }
+
+    private void ScheduleBackgroundBriefPolish(GameProfile profile)
+    {
+        if (_briefPolisher is null
+            || _memory is null
+            || !_cfg.Memory.Enabled
+            || ProfilePolicies.IsStateless(profile.Key))
+        {
+            return;
+        }
+
+        PlaythroughSnapshot? snapshot = BuildPlaythroughSnapshot(profile);
+        string profileKey = profile.Key;
+        CancellationToken ct;
+        var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task trackedTask = completed.Task;
+        lock (_autoRefineGate)
+        {
+            if (_lifecycleClosed || IsClosedNow())
+            {
+                return;
+            }
+
+            ct = _lifecycleCts.Token;
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _backgroundPolishTasks.Add(trackedTask);
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _memory.CompilePlaythroughBriefAsync(profileKey, snapshot, _briefPolisher, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogDebug(
+                    ex,
+                    "Background playthrough brief polish failed for profile '{Key}'",
+                    profileKey);
+            }
+            finally
+            {
+                lock (_autoRefineGate)
+                {
+                    _backgroundPolishTasks.Remove(trackedTask);
+                }
+
+                completed.TrySetResult(true);
+            }
+        }, CancellationToken.None);
+    }
+
+    private async Task RunAutoRefinementBoundedOnCloseAsync()
+    {
+        string activeKey = _cfg.ActiveProfileKey;
+        Task refineTask = RunAutoRefinementAsync(activeKey, "auto-session-refine");
+        try
+        {
+            await refineTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning("Auto-refinement on close did not finish within 2s");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogDebug(ex, "Auto-refinement on close failed");
+        }
+    }
+
+    private async Task<bool> WaitBackgroundPolishTasksBoundedAsync()
+    {
+        Task[] tasks;
+        lock (_autoRefineGate)
+        {
+            tasks = [.. _backgroundPolishTasks];
+        }
+
+        if (tasks.Length == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning("Background playthrough brief polish tasks still unwinding after 2s");
+            return false;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogDebug(ex, "Background playthrough brief polish task faulted during close");
+            return true;
+        }
     }
 
     private bool ActiveProfileIsPoe2()
@@ -5848,6 +6747,245 @@ public sealed class CopilotOrchestrator : IOrchestrator
         {
             return false;
         }
+    }
+
+    private async Task<(WikiKnowledgeCardInfo? Card, string? PromptBlock)> TryLookupWikiKnowledgeAsync(
+        string userText,
+        CancellationToken token)
+    {
+        IGameKnowledgeTool? tool = _gameKnowledgeTool;
+        if (tool is null || !_cfg.Poe2.Enabled || !_cfg.Poe2.WikiLookupEnabled)
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            if (!tool.CanAnswer(userText, out _, out _))
+            {
+                return (null, null);
+            }
+
+            bool includeIcon = _cfg.Poe2.WikiCacheIcons;
+            GameKnowledgeResult result = await tool
+                .TryLookupFromQuestionAsync(userText, includeIcon: includeIcon, token)
+                .ConfigureAwait(false);
+            if (!result.Found || result.Entry is null)
+            {
+                return (null, null);
+            }
+
+            GameKnowledgeEntry entry = result.Entry;
+            WikiKnowledgeCardInfo? card = SnapshotBuilder.TrySanitizeWikiKnowledge(
+                new WikiKnowledgeCardInfo
+                {
+                    Title = entry.Title,
+                    KindLabel = MapKnowledgeKindLabel(entry.Kind),
+                    Summary = entry.Summary,
+                    KeyFacts = entry.KeyFacts ?? [],
+                    SourceUri = entry.SourceUri?.AbsoluteUri ?? string.Empty,
+                    CachedIconPath = includeIcon ? (entry.CachedIconPath ?? string.Empty) : string.Empty,
+                    FromCache = result.FromCache || entry.FromCache,
+                },
+                _wikiIconCacheRoot);
+            if (card is null)
+            {
+                return (null, null);
+            }
+
+            string? promptBlock = SanitizeWikiPromptBlock(result.PromptBlock);
+            return (card, promptBlock);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(ex, "PoE2 wiki knowledge lookup failed; continuing turn without wiki grounding");
+            return (null, null);
+        }
+    }
+
+    private static string MapKnowledgeKindLabel(GameKnowledgeKind kind) => kind switch
+    {
+        GameKnowledgeKind.Item => "Item",
+        GameKnowledgeKind.SkillGem => "Skill Gem",
+        GameKnowledgeKind.Boss => "Boss",
+        GameKnowledgeKind.Mechanic => "Mechanic",
+        _ => "Wiki",
+    };
+
+    private static string? SanitizeWikiPromptBlock(string? rawBlock)
+    {
+        if (string.IsNullOrWhiteSpace(rawBlock))
+        {
+            return null;
+        }
+
+        string trimmed = rawBlock.Trim();
+        int bodyBudget = Poe2WikiKnowledgeTool.MaxPromptBlockChars
+            - Poe2WikiKnowledgeTool.PromptBlockOpening.Length
+            - Poe2WikiKnowledgeTool.PromptBlockClosing.Length
+            - 2;
+        if (bodyBudget < 1)
+        {
+            return null;
+        }
+
+        string body = trimmed;
+        if (body.StartsWith(Poe2WikiKnowledgeTool.PromptBlockOpening, StringComparison.OrdinalIgnoreCase))
+        {
+            body = body[Poe2WikiKnowledgeTool.PromptBlockOpening.Length..];
+        }
+
+        if (body.EndsWith(Poe2WikiKnowledgeTool.PromptBlockClosing, StringComparison.OrdinalIgnoreCase))
+        {
+            body = body[..^Poe2WikiKnowledgeTool.PromptBlockClosing.Length];
+        }
+
+        string safeBody = MemoryDefenseFilter.Shared.SanitizeForPromptBlock(body, bodyBudget);
+        if (string.IsNullOrWhiteSpace(safeBody))
+        {
+            return null;
+        }
+
+        if (safeBody.Length > bodyBudget)
+        {
+            safeBody = Poe2WikiTextSanitizer.TruncateRunes(safeBody, bodyBudget).TrimEnd();
+        }
+
+        return string.Concat(
+            Poe2WikiKnowledgeTool.PromptBlockOpening,
+            "\n",
+            safeBody,
+            "\n",
+            Poe2WikiKnowledgeTool.PromptBlockClosing);
+    }
+
+    private Trade2SearchOffer? TryBuildTrade2SearchOffer(string userText)
+    {
+        try
+        {
+            if (!_tradeQueryParser.LooksLikeTradeSearchRequest(userText))
+            {
+                return null;
+            }
+
+            string activeLeague = _cfg.Poe2.TradeLeague;
+            Poe2TradeLinkResult result = _tradeLinkBuilder.BuildFromNaturalLanguage(userText, activeLeague);
+            if (!result.Success
+                || result.SearchUri is null
+                || !Poe2TradeLinkBuilder.IsAllowedTrade2Uri(result.SearchUri))
+            {
+                return null;
+            }
+
+            string resolvedLeague = result.Spec?.League ?? activeLeague;
+            return SnapshotBuilder.TrySanitizeTrade2Search(new Trade2SearchOffer
+            {
+                Uri = result.SearchUri.OriginalString,
+                League = resolvedLeague,
+                Summary = result.Summary ?? string.Empty,
+                SummaryPills = result.Spec?.SummaryPills is { Count: > 0 } pills ? [.. pills] : [],
+                Warnings = result.Warnings is { Count: > 0 } warnings ? [.. warnings] : [],
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(ex, "Failed to build PoE2 Trade2 search offer");
+            return null;
+        }
+    }
+
+    private static string BuildTrade2SearchPromptNote(Trade2SearchOffer offer)
+    {
+        string league = SanitizePromptNoteField(offer.League, 64);
+        var safePills = new List<string>(offer.SummaryPills.Count);
+        foreach (string rawPill in offer.SummaryPills)
+        {
+            string safePill = SanitizePromptNoteField(rawPill, 64);
+            if (safePill.Length > 0)
+            {
+                safePills.Add(safePill);
+            }
+        }
+
+        string filters = safePills.Count > 0
+            ? string.Join(", ", safePills)
+            : SanitizePromptNoteField(offer.Summary, 160);
+        var builder = new StringBuilder();
+        builder.AppendLine("[TRADE2 SEARCH READY]");
+        if (league.Length > 0)
+        {
+            builder.Append("A pre-filtered PoE2 Trade2 search button is already attached for the player in league \"");
+            builder.Append(league);
+            builder.AppendLine("\".");
+        }
+        else
+        {
+            builder.AppendLine("A pre-filtered PoE2 Trade2 search button is already attached for the player.");
+        }
+
+        if (filters.Length > 0)
+        {
+            builder.Append("Active filters: ");
+            builder.Append(filters);
+            builder.AppendLine(".");
+        }
+
+        builder.AppendLine("Answer naturally and concisely without inventing or reading out any raw URL.");
+        builder.Append("[/TRADE2 SEARCH READY]");
+        return builder.ToString();
+    }
+
+    private static string SanitizePromptNoteField(string? text, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(text) || maxChars < 1)
+        {
+            return string.Empty;
+        }
+
+        MemoryDefenseResult fact = MemoryDefenseFilter.Shared.SanitizeFact(text);
+        if (!fact.Accepted || fact.WasRedacted)
+        {
+            return string.Empty;
+        }
+
+        string blockSafe = MemoryDefenseFilter.Shared.SanitizeForPromptBlock(fact.SanitizedText, maxChars);
+        if (string.IsNullOrWhiteSpace(blockSafe))
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(Math.Min(blockSafe.Length, maxChars));
+        foreach (Rune rune in blockSafe.EnumerateRunes())
+        {
+            int value = rune.Value;
+            if (value is '\r' or '\n' or '\t')
+            {
+                if (builder.Length > 0 && builder[^1] != ' ')
+                {
+                    builder.Append(' ');
+                }
+
+                continue;
+            }
+
+            if (value is < 0x20 or 0x2014 or '[' or ']' or 0xFFFD)
+            {
+                continue;
+            }
+
+            if (builder.Length + rune.Utf16SequenceLength > maxChars)
+            {
+                break;
+            }
+
+            builder.Append(rune.ToString());
+        }
+
+        return builder.ToString().Trim();
     }
 
     private void ClearPendingPob2Context()
@@ -5873,6 +7011,9 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
             await CancelCurrentTurnCoreAsync().ConfigureAwait(false);
             await FlushSessionWritesBoundedAsync("profile switch").ConfigureAwait(false);
+            GameProfile outgoingProfile = _cfg.ActiveProfile();
+            await RunAutoRefinementAsync(outgoingProfile.Key, "auto-session-refine").ConfigureAwait(false);
+            ScheduleBackgroundBriefPolish(outgoingProfile);
             DiscardSessionContext();
             List<string> keys = [.. _cfg.Profiles.Keys];
             if (keys.Count == 0)
@@ -5908,6 +7049,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
             }
 
             _cfg.ActiveProfileKey = candidate.Key;
+            ClearRetryPayloads(retireTurnIds: true);
             GameProfile profile = _cfg.ActiveProfile();
             EmitProfileChanged(profile);
             RestoreActiveSession(profile.Key);
@@ -5938,6 +7080,8 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
             await CancelCurrentTurnCoreAsync().ConfigureAwait(false);
             GameProfile profile = _cfg.ActiveProfile();
+            await RunAutoRefinementAsync(profile.Key, "auto-session-refine").ConfigureAwait(false);
+            ScheduleBackgroundBriefPolish(profile);
             if (_memory is not null)
             {
                 try
@@ -5973,6 +7117,7 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
             _logger.LogInformation("Memory reset for profile {DisplayName}", profile.DisplayName);
             await ArchiveActiveSessionAsync(profile.Key).ConfigureAwait(false);
+            ClearRetryPayloads(retireTurnIds: true);
             EmitSessionReset();
             PlayChime(ChimeKind.Reset);
         }
@@ -6352,6 +7497,14 @@ public sealed class CopilotOrchestrator : IOrchestrator
 
         return lease;
     }
+
+    private sealed record RetryPayload(
+        string ProfileKey,
+        string Prompt,
+        PttMode Mode,
+        IReadOnlyList<CapturedImage> Images,
+        IReadOnlyList<string> Clips,
+        long ByteSize);
 
     private sealed class DispatchLease : IDisposable
     {

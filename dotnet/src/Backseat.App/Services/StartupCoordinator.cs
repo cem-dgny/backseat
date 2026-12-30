@@ -128,7 +128,6 @@ public sealed class StartupCoordinator
 
     public async Task RunAsync(CancellationToken ct = default)
     {
-        EngineStatus engine = _bus.Snapshot.Engine;
         string provider = LlmProviderCatalog.NormalizeKey(_config.Llm.Provider);
         string ttsEngineKey = TtsEngineCatalog.NormalizeKey(_config.Tts.Engine);
         var warmup = new WarmupProgressTracker(_bus, provider, ttsEngine: ttsEngineKey);
@@ -202,8 +201,7 @@ public sealed class StartupCoordinator
                 try
                 {
                     await _clientLogPoller.StartAsync().ConfigureAwait(false);
-                    engine = engine with { ClientLogReady = true };
-                    _bus.EmitEngine(engine);
+                    _bus.PatchEngine(current => current with { ClientLogReady = true });
                     warmup.SetDone(WarmupStepIds.ClientLog, "Watching Client.txt");
                 }
                 catch (Exception)
@@ -224,14 +222,14 @@ public sealed class StartupCoordinator
             var whisperProgress = new SynchronousProgress<double>(fraction =>
                 warmup.SetProgress(WarmupStepIds.Whisper, fraction * 100.0));
             await Task.Run(() => _speechToText.Warmup(whisperProgress), ct).ConfigureAwait(false);
-            engine = engine with
+            string? sttModel = string.IsNullOrWhiteSpace(_speechToText.ModelName)
+                ? null
+                : _speechToText.ModelName;
+            _bus.PatchEngine(current => current with
             {
                 SttReady = true,
-                SttModel = string.IsNullOrWhiteSpace(_speechToText.ModelName)
-                    ? engine.SttModel
-                    : _speechToText.ModelName,
-            };
-            _bus.EmitEngine(engine);
+                SttModel = sttModel ?? current.SttModel,
+            });
             _logger.LogInformation(
                 "Whisper STT ready (model={Model}, configured={Configured}, active={Active})",
                 _speechToText.ModelName,
@@ -245,10 +243,12 @@ public sealed class StartupCoordinator
             bool downloadableTts = TtsEngineCatalog.GetDescriptor(ttsEngineKey).RequiresDownload;
             string ttsEngineDisplay = WarmupProgressTracker.TtsDisplayName(ttsEngineKey);
             string ttsDownloadDisplay = WarmupProgressTracker.TtsDownloadDisplayName(ttsEngineKey);
+            string engineKeyBeforeTtsWarmup = TtsEngineCatalog.NormalizeKey(_bus.Snapshot.Engine.TtsEngine);
             string ttsVoice = ttsEngineKey switch
             {
                 TtsEngineCatalog.PocketTts => TtsEngineCatalog.NormalizePocketVoice(_config.Tts.PocketVoice),
                 TtsEngineCatalog.Supertonic => TtsEngineCatalog.NormalizeSupertonicVoice(_config.Tts.SupertonicVoice),
+                TtsEngineCatalog.Zonos => TtsEngineCatalog.NormalizeZonosVoice(_config.Tts.ZonosVoice),
                 _ => _config.Tts.Voice,
             };
             _bus.EmitState(
@@ -285,17 +285,33 @@ public sealed class StartupCoordinator
             }
 
             string activeTtsVoice = string.IsNullOrWhiteSpace(_textToSpeech.Voice)
-                ? (cpuOnlyTts ? ttsVoice : engine.TtsVoice)
+                ? ttsVoice
                 : _textToSpeech.Voice;
             string activeTtsDevice = cpuOnlyTts ? "cpu" : _textToSpeech.ActiveDevice;
-            engine = engine with
+            _bus.PatchEngine(current =>
             {
-                TtsReady = ttsReady,
-                TtsVoice = activeTtsVoice,
-                TtsEngine = ttsEngineKey,
-                TtsDevice = activeTtsDevice,
-            };
-            _bus.EmitEngine(engine);
+                string currentEngineKey = TtsEngineCatalog.NormalizeKey(current.TtsEngine);
+                bool engineChangedDuringWarmup =
+                    !string.Equals(currentEngineKey, engineKeyBeforeTtsWarmup, StringComparison.Ordinal)
+                    && !string.Equals(currentEngineKey, ttsEngineKey, StringComparison.Ordinal);
+                if (engineChangedDuringWarmup)
+                {
+                    return current;
+                }
+
+                if (!string.IsNullOrWhiteSpace(current.TtsWarmupError))
+                {
+                    return current;
+                }
+
+                return current with
+                {
+                    TtsReady = ttsReady,
+                    TtsVoice = activeTtsVoice,
+                    TtsEngine = ttsEngineKey,
+                    TtsDevice = activeTtsDevice,
+                };
+            });
             if (ttsReady)
             {
                 _logger.LogInformation(
@@ -422,14 +438,13 @@ public sealed class StartupCoordinator
                 else
                 {
                     llmReady = true;
-                    engine = engine with
+                    _bus.PatchEngine(current => current with
                     {
                         LlmReady = true,
                         LlmModel = string.IsNullOrWhiteSpace(_config.Llm.Model)
-                            ? engine.LlmModel
+                            ? current.LlmModel
                             : _config.Llm.Model,
-                    };
-                    _bus.EmitEngine(engine);
+                    });
                     _logger.LogInformation(
                         "LLM backend ready (provider={Provider}, model={Model}, profile={Profile})",
                         provider,

@@ -171,9 +171,9 @@
                                                   IsClickable="True"
                                                   Command="{Binding NavigateSubViewCommand}"
                                                   CommandParameter="{x:Static vm:CompanionSubView.BuildGuide}"
-                                                  ToolTip="Your active leveling or endgame guide that Backseat checks before giving build advice."
+                                                  ToolTip="{Binding BuildGuideRowTooltip}"
                                                   AutomationProperties.Name="Build Guide"
-                                                  AutomationProperties.HelpText="Your active leveling or endgame guide that Backseat checks before giving build advice." />
+                                                  AutomationProperties.HelpText="{Binding BuildGuideRowTooltip}" />
                         <common:GroupedRowControl IconKey="IconShield"
                                                   Title="Equipped Gear"
                                                   Subtitle="{Binding GearRowValueText}"
@@ -406,7 +406,7 @@
                     <StackPanel x:Name="BuildGuideSubView"
                                 Visibility="{Binding IsBuildGuideSubView, Converter={StaticResource BoolToVisibilityConverter}}">
                         <TextBlock x:Name="BuildGuideIntroText"
-                                   Text="Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions."
+                                   Text="{Binding BuildGuideIntroText}"
                                    Style="{StaticResource MutedTextStyle}"
                                    Margin="0,0,0,12" />
                         <TextBlock Text="{Binding BuildLoadingText}"

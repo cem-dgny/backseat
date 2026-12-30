@@ -40,6 +40,12 @@ public sealed record MemorySearchHit
     public int LineNumber { get; init; }
 
     public string Snippet { get; init; } = "";
+
+    public string SourceLabel { get; init; } = "";
+
+    public DateOnly? EntryDate { get; init; }
+
+    public double Score { get; init; }
 }
 
 public sealed record LegacyMemoryNote(string Text, string? CreatedAt = null);
@@ -342,6 +348,7 @@ public sealed class MemoryFileStore
                     .Select(Path.GetFileName)
                     .Where(name => name is not null)
                     .Select(name => name!)
+                    .Where(name => name.Length > 0 && name[0] != '.')
                     .Where(name => !string.Equals(name, "MEMORY.md", StringComparison.OrdinalIgnoreCase))
                     .OrderBy(name => name, StringComparer.Ordinal)
                     .ToList();
@@ -383,6 +390,7 @@ public sealed class MemoryFileStore
                     .Select(Path.GetFileName)
                     .Where(name => name is not null)
                     .Select(name => name!)
+                    .Where(name => name.Length > 0 && name[0] != '.')
                     .OrderBy(name => name, StringComparer.Ordinal)
                     .ToList();
             }

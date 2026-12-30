@@ -17,7 +17,8 @@ public sealed record VoicePreviewRequest(
     string Voice,
     double Speed,
     string? OutputDevice = null,
-    string? Engine = null);
+    string? Engine = null,
+    double Volume = 1.0);
 
 public sealed record VoicePreviewResult(
     bool Ok,
