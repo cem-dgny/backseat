@@ -93,6 +93,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         "hotkeys.reset_memory",
         "hotkeys.save_gear",
         "hotkeys.compact_session",
+        "hotkeys.toggle_mic_mute",
         "controller_hotkeys.enabled",
         "controller_hotkeys.device_mode",
         "controller_hotkeys.device_slot",
@@ -168,6 +169,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 ResetMemory = cfg.Hotkeys.ResetMemory,
                 SaveGear = cfg.Hotkeys.SaveGear,
                 CompactSession = cfg.Hotkeys.CompactSession,
+                ToggleMicMute = cfg.Hotkeys.ToggleMicMute,
             },
             ControllerHotkeys = new ControllerHotkeysConfigView
             {
@@ -639,6 +641,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             AddIfNotNull(section, "reset_memory", p.ResetMemory, static (key, value) => ValidateHotkeyPatchValue(key, value));
             AddIfNotNull(section, "save_gear", p.SaveGear, static (key, value) => ValidateHotkeyPatchValue(key, value));
             AddIfNotNull(section, "compact_session", p.CompactSession, static (key, value) => ValidateHotkeyPatchValue(key, value));
+            AddIfNotNull(section, "toggle_mic_mute", p.ToggleMicMute, static (key, value) => ValidateHotkeyPatchValue(key, value));
             AddSectionIfNotEmpty(sections, section);
         }
 
@@ -707,7 +710,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             {
                 string raw = ConfigValidator.RequirePatchString("audio", key, value);
                 string normalized = raw.Trim().ToLowerInvariant();
-                if (normalized is not ("hold" or "tap_silence"))
+                if (normalized is not ("hold" or "tap_silence" or "open_mic"))
                 {
                     throw new ConfigValidationException(
                         $"audio.recording_mode must be 'hold' or 'tap_silence', got '{raw}'");
@@ -1209,6 +1212,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             ResetMemory = hk.ResetMemory,
             SaveGear = hk.SaveGear,
             CompactSession = hk.CompactSession,
+            ToggleMicMute = hk.ToggleMicMute,
             PollHz = hk.PollHz,
         };
     }
@@ -1273,6 +1277,9 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 break;
             case "compact_session":
                 hk.CompactSession = text;
+                break;
+            case "toggle_mic_mute":
+                hk.ToggleMicMute = text;
                 break;
             default:
                 throw new ConfigValidationException($"Unsupported config key: hotkeys.{key}");

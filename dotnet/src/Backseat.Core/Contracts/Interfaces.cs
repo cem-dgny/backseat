@@ -25,6 +25,13 @@ public interface IAudioRecorder : IDisposable
 
     void BeginRecording();
 
+    /// <summary>
+    /// Starts a take without carrying the recorder's own pre-roll ring into
+    /// the buffered audio. Used by Open Mic, where the onset detector already
+    /// supplies the complete pre-roll plus onset PCM.
+    /// </summary>
+    void BeginRecordingWithoutPreroll() => BeginRecording();
+
     float[] EndRecording();
 
     /// <summary>
@@ -41,6 +48,18 @@ public interface IAudioFrameSource
 {
     /// <summary>Raised on the capture thread for each 480-sample (30 ms) 16 kHz mono block while recording.</summary>
     event AudioFrameHandler? FrameCaptured;
+
+    /// <summary>
+    /// Opt-in idle monitoring stream. Emits 480-sample (30 ms) 16 kHz mono PCM16
+    /// blocks while idle only after <see cref="SetIdleFrameMonitoring"/> enables it.
+    /// </summary>
+    event Action<ReadOnlyMemory<short>>? IdleFrameCaptured
+    {
+        add { }
+        remove { }
+    }
+
+    void SetIdleFrameMonitoring(bool enabled) { }
 }
 
 public interface IVoiceActivityDetector
@@ -586,6 +605,8 @@ public interface IUiEventSink
 
     void EmitConversation(bool active, string reason = "") { }
 
+    void EmitMicState(bool micMuted, bool openMicActive) { }
+
     void EmitPob2Build(Pob2BuildSummary? build) { }
 
     void EmitPackLiveState(PackLiveState? state) { }
@@ -610,6 +631,12 @@ public interface IUiEventSource
 public interface IOrchestrator : IAsyncDisposable
 {
     CopilotOrchestratorSnapshot Snapshot { get; }
+
+    bool IsMicMuted => false;
+
+    bool IsOpenMicActive => false;
+
+    string? LastError => null;
 
     Task StartAsync(CancellationToken ct);
 
@@ -655,6 +682,16 @@ public interface IOrchestrator : IAsyncDisposable
     Task ToggleConversationAsync(CancellationToken ct = default) => Task.CompletedTask;
 
     Task ExitConversationAsync(string reason = "external", CancellationToken ct = default) => Task.CompletedTask;
+
+    Task ToggleMicMuteAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    Task SetMicMutedAsync(bool muted, CancellationToken ct = default) => Task.CompletedTask;
+
+    Task RetryVadWarmupAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    void ReloadAudioConfiguration() { }
+
+    void ReportVadWarmupStatus(bool ready, string? error) { }
 
     Task CancelCurrentTurnAsync();
 

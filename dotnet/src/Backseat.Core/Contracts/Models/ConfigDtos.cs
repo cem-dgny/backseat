@@ -25,6 +25,8 @@ public sealed record HotkeysConfigView
     public string SaveGear { get; set; } = "CTRL+SHIFT+G";
 
     public string CompactSession { get; set; } = "";
+
+    public string ToggleMicMute { get; set; } = "";
 }
 
 public sealed record ControllerHotkeysConfigView
@@ -272,6 +274,8 @@ public sealed record HotkeysConfigPatch
     public string? SaveGear { get; init; }
 
     public string? CompactSession { get; init; }
+
+    public string? ToggleMicMute { get; init; }
 }
 
 public sealed record ControllerHotkeysConfigPatch

@@ -392,7 +392,7 @@
                     <live:StatusDockControl x:Name="SidebarStatusDock"
                                             Grid.Row="4"
                                             State="{Binding Live.State}"
-                                            Label="{Binding Live.StatusHeadline}"
+                                            Label="{Binding Live.DockHeadline}"
                                             Detail="{Binding Live.StatusDetail}"
                                             MicLevel="{Binding Live.MicLevel}"
                                             StopSpeakingCommand="{Binding Live.StopSpeakingCommand}"
@@ -401,6 +401,9 @@
                                             NewChatTooltip="{Binding Live.NewChatTooltip}"
                                             IsTtsMuted="{Binding Live.IsTtsMuted}"
                                             ToggleMuteCommand="{Binding Live.ToggleMuteCommand}"
+                                            IsOpenMicMode="{Binding Live.IsOpenMicMode}"
+                                            IsMicMuted="{Binding Live.IsMicMuted}"
+                                            ToggleMicMuteCommand="{Binding Live.ToggleMicMuteCommand}"
                                             Visibility="{Binding IsDockInSidebar, Converter={StaticResource BoolToVisibilityConverter}}"
                                             AutomationProperties.AutomationId="StatusDockSidebar"
                                             AutomationProperties.Name="Status" />
@@ -430,7 +433,7 @@
                 SnapsToDevicePixels="True">
             <live:StatusDockControl x:Name="BottomStatusDock"
                                     State="{Binding Live.State}"
-                                    Label="{Binding Live.StatusHeadline}"
+                                    Label="{Binding Live.DockHeadline}"
                                     Detail="{Binding Live.StatusDetail}"
                                     MicLevel="{Binding Live.MicLevel}"
                                     StopSpeakingCommand="{Binding Live.StopSpeakingCommand}"
@@ -439,6 +442,9 @@
                                     NewChatTooltip="{Binding Live.NewChatTooltip}"
                                     IsTtsMuted="{Binding Live.IsTtsMuted}"
                                     ToggleMuteCommand="{Binding Live.ToggleMuteCommand}"
+                                    IsOpenMicMode="{Binding Live.IsOpenMicMode}"
+                                    IsMicMuted="{Binding Live.IsMicMuted}"
+                                    ToggleMicMuteCommand="{Binding Live.ToggleMicMuteCommand}"
                                     AutomationProperties.AutomationId="StatusDockBottom"
                                     AutomationProperties.Name="Status" />
         </Border>

@@ -941,6 +941,26 @@ public sealed class HotkeyListenerServiceTests
                 ptt);
         }
     }
+
+    [Fact]
+    public void Toggle_mic_mute_hotkey_emits_distinct_action_kind()
+    {
+        var cfg = new HotkeysConfig { ToggleMicMute = "F12" };
+        (HotkeyListenerService listener, FakeNativeKeyState keys, List<PttEvent> ptt, List<ActionEvent> actions) =
+            CreateListener(cfg);
+        using (listener)
+        {
+            keys.Set(F12);
+            listener.PollOnce(now: 4.0);
+            listener.PollOnce(now: 4.02);
+            keys.Clear(F12);
+            listener.PollOnce(now: 4.1);
+
+            Assert.Empty(ptt);
+            Assert.Equal([new ActionEvent(HotkeyActionKind.ToggleMicMute, 4.0)], actions);
+            Assert.DoesNotContain(actions, evt => evt.Action == HotkeyActionKind.ToggleMute);
+        }
+    }
 }
 
 internal sealed class TrackingNativeKeyState : INativeKeyState

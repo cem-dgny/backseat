@@ -11,6 +11,22 @@ public sealed class CopilotOrchestratorTests
 {
     private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(30);
 
+    private static async Task WaitUntilAsync(Func<bool> condition, string message)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition(), message);
+    }
+
     private static AppConfig GearCfg(TempDirectory temp)
     {
         var cfg = new AppConfig();
@@ -143,7 +159,10 @@ public sealed class CopilotOrchestratorTests
             Assert.Null(h.Orch.ActiveTurnTask);
             Assert.Equal(1, h.Recorder.Begins);
             Assert.Equal(1, h.Recorder.Ends);
-            Assert.Empty(h.Screen.Calls);
+            await WaitUntilAsync(
+                () => h.Screen.Calls.Count == 1,
+                "vision screenshot capture did not start at the press edge");
+            Assert.Single(h.Screen.Calls);
             Assert.Empty(h.Stt.Calls);
             Assert.Empty(((FakeLlm)h.Llm).Requests);
             Assert.Empty(h.Tts.Synthesized);
@@ -725,8 +744,10 @@ public sealed class CopilotOrchestratorTests
             await h.Orch.HandlePttAsync(
                 new PttEvent(PttMode.Vision, PttAction.Release, 3.0));
             await h.Orch.WaitForTurnIdleAsync();
+            // The live screenshot is captured at the press edge, so the second
+            // take uses the handler result that began during press 2.1.
             Assert.Equal(
-                [new byte[] { 9 }, new byte[] { 7 }],
+                [new byte[] { 9 }, new byte[] { 8 }],
                 ((FakeLlm)h.Llm).Requests[0].Images.Select(image => image.Data).ToList());
         }
         finally

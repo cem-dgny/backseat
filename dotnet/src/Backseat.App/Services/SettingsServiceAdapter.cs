@@ -99,6 +99,11 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         bool previousTtsMuted = before.Audio.TtsMuted;
         string previousRecordingMode = before.Audio.RecordingMode;
         string previousDetector = before.Audio.SilenceDetector;
+        bool previousControllerTapVoice = before.ControllerHotkeys.Enabled
+            && string.Equals(
+                (before.ControllerHotkeys.VoiceTriggerMode ?? string.Empty).Trim(),
+                "tap",
+                StringComparison.OrdinalIgnoreCase);
         string previousInputDevice = before.Audio.InputDevice ?? string.Empty;
         string previousOutputDevice = before.Audio.OutputDevice ?? string.Empty;
         bool previousPoe2Enabled = before.Poe2.Enabled;
@@ -172,19 +177,34 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
             _bus?.SetUiSettings(nextUi);
         }
 
+        if (patch.Audio is not null && _orchestrator is not null)
+        {
+            try
+            {
+                _orchestrator.ReloadAudioConfiguration();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Failed to reload audio configuration after config patch");
+            }
+        }
+
         if (_vad is not null)
         {
             string recordingMode = (config.Audio.RecordingMode ?? string.Empty).Trim().ToLowerInvariant();
             string detector = (config.Audio.SilenceDetector ?? string.Empty).Trim().ToLowerInvariant();
-            bool wasTapVad = string.Equals(
-                    (previousRecordingMode ?? string.Empty).Trim(),
-                    "tap_silence",
-                    StringComparison.OrdinalIgnoreCase)
-                && string.Equals(
-                    (previousDetector ?? string.Empty).Trim(),
-                    "vad",
-                    StringComparison.OrdinalIgnoreCase);
-            if (recordingMode == "tap_silence" && detector == "vad" && (!wasTapVad || !_vad.IsReady))
+            string previousMode = (previousRecordingMode ?? string.Empty).Trim().ToLowerInvariant();
+            string previousDetectorValue = (previousDetector ?? string.Empty).Trim().ToLowerInvariant();
+            bool nextNeedsVad = detector == "vad"
+                && (recordingMode is "tap_silence" or "open_mic"
+                    || (config.ControllerHotkeys.Enabled
+                        && string.Equals(
+                            (config.ControllerHotkeys.VoiceTriggerMode ?? string.Empty).Trim(),
+                            "tap",
+                            StringComparison.OrdinalIgnoreCase)));
+            bool wasTapVad = previousDetectorValue == "vad"
+                && (previousMode is "tap_silence" or "open_mic" || previousControllerTapVoice);
+            if (nextNeedsVad && (!wasTapVad || !_vad.IsReady))
             {
                 StartVadWarmup(_vad);
             }
@@ -576,11 +596,14 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
             _warmupTasks.RemoveAll(static task => task.IsCompleted);
             Task warmup = Task.Run(async () =>
             {
+                bool ok = false;
+                string? error = null;
                 try
                 {
-                    if (!await vad.EnsureReadyAsync(null, ct).ConfigureAwait(false)
-                        && !ct.IsCancellationRequested)
+                    ok = await vad.EnsureReadyAsync(null, ct).ConfigureAwait(false);
+                    if (!ok && !ct.IsCancellationRequested)
                     {
+                        error = "Silero VAD warmup after settings change failed; using RMS volume fallback.";
                         _logger.LogWarning(
                             "Silero VAD warmup after settings change failed; tap mode will use RMS fallback.");
                     }
@@ -592,7 +615,20 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
                 {
                     if (!ct.IsCancellationRequested)
                     {
+                        error = "Silero VAD warmup after settings change failed; using RMS volume fallback.";
                         _logger.LogWarning(ex, "Silero VAD warmup after settings change failed");
+                    }
+                }
+
+                if (!ct.IsCancellationRequested)
+                {
+                    try
+                    {
+                        _orchestrator?.ReportVadWarmupStatus(ok, ok ? null : error);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        _logger.LogDebug(ex, "Failed to report VAD warmup status to orchestrator");
                     }
                 }
             }, CancellationToken.None);

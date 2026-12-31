@@ -357,6 +357,10 @@ public sealed record UiSnapshot
 
     public bool ConversationActive { get; init; }
 
+    public bool IsMicMuted { get; init; }
+
+    public bool IsOpenMicActive { get; init; }
+
     public Pob2BuildSummary? Pob2Build { get; init; }
 
     public PackLiveState? PackLiveState { get; init; }
@@ -371,6 +375,8 @@ public sealed record UiStateEvent(
     PttMode? Mode,
     string Detail,
     double? StartedAt) : UiEvent;
+
+public sealed record UiMicStateEvent(bool IsMicMuted, bool IsOpenMicActive) : UiEvent;
 
 public sealed record UiMicLevelEvent(double Level, double ElapsedSeconds) : UiEvent;
 

@@ -7,6 +7,7 @@
 
     <StreamGeometry x:Key="IconLive">M 2 10 V 13 M 6 6 V 17 M 10 3 V 21 M 14 8 V 15 M 18 5 V 18 M 22 10 V 13</StreamGeometry>
     <StreamGeometry x:Key="IconMic">M 12 2 A 3 3 0 0 0 9 5 V 12 A 3 3 0 0 0 15 12 V 5 A 3 3 0 0 0 12 2 Z M 19 10 V 12 A 7 7 0 0 1 5 12 V 10 M 12 19 V 22</StreamGeometry>
+    <StreamGeometry x:Key="IconMicOff">M 9 5 A 3 3 0 0 1 15 5 V 9.3 M 15 12 A 3 3 0 0 1 9 12 V 9.5 M 19 10 V 12 A 7 7 0 0 1 17.6 16.2 M 5 10 V 12 A 7 7 0 0 0 6.4 16.2 M 12 19 V 22 M 4 4 L 20 20</StreamGeometry>
 
     <StreamGeometry x:Key="IconCharacter">M 12 3 A 5 5 0 1 1 12 13 A 5 5 0 1 1 12 3 Z M 4 21 A 8 8 0 0 1 20 21</StreamGeometry>
     <StreamGeometry x:Key="IconUser">M 12 3 A 5 5 0 1 1 12 13 A 5 5 0 1 1 12 3 Z M 4 21 A 8 8 0 0 1 20 21</StreamGeometry>

@@ -130,10 +130,15 @@ public sealed class PreRollAudioBuffer
     /// oldest samples so the combined buffer still fits within max_record_s.
     /// The pre-roll ring is cleared so a quick re-press cannot replay it.
     /// </summary>
-    public void BeginRecording()
+    public void BeginRecording(bool includePreroll = true)
     {
         lock (_lock)
         {
+            if (!includePreroll)
+            {
+                _preroll.Clear();
+            }
+
             var chunks = new List<float[]>(_preroll.Count);
             int total = 0;
             foreach (float[] chunk in _preroll)

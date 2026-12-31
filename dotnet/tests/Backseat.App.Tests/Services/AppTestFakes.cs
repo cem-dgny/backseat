@@ -511,6 +511,8 @@ internal sealed class AppTestOrchestrator : IOrchestrator
 
     public int ReloadLlmCalls { get; private set; }
 
+    public int ToggleMicMuteCalls { get; private set; }
+
     public Func<CancellationToken, Task>? OnReloadLlm { get; set; }
 
     public Func<string, GameProfile>? OnSwitchProfile { get; set; }
@@ -592,6 +594,12 @@ internal sealed class AppTestOrchestrator : IOrchestrator
     public Task ResetSessionAsync() => Task.CompletedTask;
 
     public Task StopSpeakingAsync() => Task.CompletedTask;
+
+    public Task ToggleMicMuteAsync(CancellationToken ct = default)
+    {
+        ToggleMicMuteCalls++;
+        return Task.CompletedTask;
+    }
 
     public Task CancelCurrentTurnAsync() => Task.CompletedTask;
 

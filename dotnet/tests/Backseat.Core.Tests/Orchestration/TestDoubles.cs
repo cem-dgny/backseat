@@ -208,7 +208,13 @@ internal sealed class FakeRecorder : IAudioRecorder, IAudioFrameSource
 
     public int Begins { get; private set; }
 
+    public int BeginWithoutPrerollCalls { get; private set; }
+
     public int Ends { get; private set; }
+
+    public bool IdleMonitoringEnabled { get; private set; }
+
+    public List<bool> IdleMonitoringChanges { get; } = [];
 
     public int StartStreamCalls { get; private set; }
 
@@ -225,6 +231,8 @@ internal sealed class FakeRecorder : IAudioRecorder, IAudioFrameSource
     public event Action<double, double>? LevelChanged;
 
     public event AudioFrameHandler? FrameCaptured;
+
+    public event Action<ReadOnlyMemory<short>>? IdleFrameCaptured;
 
     public void StartStream()
     {
@@ -249,6 +257,12 @@ internal sealed class FakeRecorder : IAudioRecorder, IAudioFrameSource
         }
     }
 
+    public void BeginRecordingWithoutPreroll()
+    {
+        BeginWithoutPrerollCalls++;
+        BeginRecording();
+    }
+
     public float[] EndRecording()
     {
         Ends++;
@@ -268,6 +282,17 @@ internal sealed class FakeRecorder : IAudioRecorder, IAudioFrameSource
     public void RaiseFrame(ReadOnlySpan<float> frame)
     {
         FrameCaptured?.Invoke(frame);
+    }
+
+    public void SetIdleFrameMonitoring(bool enabled)
+    {
+        IdleMonitoringEnabled = enabled;
+        IdleMonitoringChanges.Add(enabled);
+    }
+
+    public void RaiseIdleFrame(ReadOnlyMemory<short> frame)
+    {
+        IdleFrameCaptured?.Invoke(frame);
     }
 
     public void Close()
@@ -1137,6 +1162,10 @@ internal sealed class FakeSink : IUiEventSink
 
     public List<ContextUsageInfo?> ContextUsages { get; } = [];
 
+    public List<(bool MicMuted, bool OpenMicActive)> MicStates { get; } = [];
+
+    public List<(bool Active, string Reason)> Conversations { get; } = [];
+
     public (CompactionState State, HandoffInfo? Handoff, int? TurnCount, int? MaxTurns, CompactionMarker? Marker) LastCompaction =>
         Compactions.Count > 0 ? Compactions[^1] : throw new InvalidOperationException("No compaction events emitted");
 
@@ -1272,6 +1301,22 @@ internal sealed class FakeSink : IUiEventSink
         lock (ContextUsages)
         {
             ContextUsages.Add(usage);
+        }
+    }
+
+    public void EmitMicState(bool micMuted, bool openMicActive)
+    {
+        lock (MicStates)
+        {
+            MicStates.Add((micMuted, openMicActive));
+        }
+    }
+
+    public void EmitConversation(bool active, string reason = "")
+    {
+        lock (Conversations)
+        {
+            Conversations.Add((active, reason ?? string.Empty));
         }
     }
 }

@@ -199,6 +199,90 @@ public sealed class StartupCoordinatorVadTests
             entry => entry.Message.Contains("Silero VAD unavailable", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task RunAsync_warms_vad_for_open_mic_vad_mode()
+    {
+        var config = new AppConfig();
+        config.Audio.RecordingMode = "open_mic";
+        config.Audio.SilenceDetector = "vad";
+        var bus = new UiEventBus();
+        var vad = new AppTestVoiceActivityDetector { EnsureReadyResult = true };
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, new InlineSynchronizationContext());
+        StartupCoordinator coordinator = CreateCoordinator(
+            config,
+            bus,
+            new AppTestLlmBackend(),
+            new AppTestOrchestrator(),
+            vad);
+
+        await coordinator.RunAsync();
+
+        Assert.Equal(1, vad.EnsureReadyCalls);
+        Assert.True(vad.IsReady);
+        Assert.Equal(UiState.Ready, bus.GetSnapshot().State);
+        Assert.Equal("F8 Talk \u00b7 Open Mic \u00b7 F9 + Screenshot", bus.GetSnapshot().Detail);
+        Assert.Contains(
+            events.OfType<UiStateEvent>(),
+            evt => evt.Detail == "Loading Silero VAD");
+    }
+
+    [Fact]
+    public async Task RunAsync_warms_vad_for_controller_tap_voice_mode_during_hold_mode()
+    {
+        var config = new AppConfig();
+        config.Audio.RecordingMode = "hold";
+        config.Audio.SilenceDetector = "vad";
+        config.ControllerHotkeys.Enabled = true;
+        config.ControllerHotkeys.VoiceTriggerMode = "tap";
+        var bus = new UiEventBus();
+        var vad = new AppTestVoiceActivityDetector { EnsureReadyResult = true };
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, new InlineSynchronizationContext());
+        StartupCoordinator coordinator = CreateCoordinator(
+            config,
+            bus,
+            new AppTestLlmBackend(),
+            new AppTestOrchestrator(),
+            vad);
+
+        await coordinator.RunAsync();
+
+        Assert.Equal(1, vad.EnsureReadyCalls);
+        Assert.True(vad.IsReady);
+        Assert.Equal(UiState.Ready, bus.GetSnapshot().State);
+        Assert.Equal("F8 Talk \u00b7 Hold F9 + Screenshot", bus.GetSnapshot().Detail);
+        Assert.Contains(
+            events.OfType<UiStateEvent>(),
+            evt => evt.Detail == "Loading Silero VAD");
+    }
+
+    [Fact]
+    public async Task RunAsync_hold_mode_with_controller_disabled_does_not_warm_vad()
+    {
+        var config = new AppConfig();
+        config.Audio.RecordingMode = "hold";
+        config.Audio.SilenceDetector = "vad";
+        var bus = new UiEventBus();
+        var vad = new AppTestVoiceActivityDetector { EnsureReadyResult = true };
+        var events = new List<UiEvent>();
+        using IDisposable subscription = bus.Subscribe(events.Add, new InlineSynchronizationContext());
+        StartupCoordinator coordinator = CreateCoordinator(
+            config,
+            bus,
+            new AppTestLlmBackend(),
+            new AppTestOrchestrator(),
+            vad);
+
+        await coordinator.RunAsync();
+
+        Assert.Equal(0, vad.EnsureReadyCalls);
+        Assert.Equal(UiState.Ready, bus.GetSnapshot().State);
+        Assert.DoesNotContain(
+            events.OfType<UiStateEvent>(),
+            evt => evt.Detail == "Loading Silero VAD");
+    }
+
     private static AppConfig TapVadConfig(string detector = "vad")
     {
         var config = new AppConfig();

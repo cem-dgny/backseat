@@ -392,4 +392,51 @@ public sealed class CopilotOrchestratorVadTests
             await h.Orch.CloseAsync();
         }
     }
+
+    [Fact]
+    public async Task Tap_vision_with_ready_vad_captures_screenshot_at_press_before_finalize()
+    {
+        var cfg = TapConfig(audio =>
+        {
+            audio.SilenceStopMs = 120;
+            audio.MinSpeechMs = 60;
+        });
+        var fake = new FakeVoiceActivityDetector
+        {
+            IsReady = true,
+            DefaultProbability = 0.9f,
+        };
+        var h = new OrchestratorHarness(cfg: cfg, vad: fake);
+        var captureStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Screen.Handler = _ =>
+        {
+            captureStarted.TrySetResult(true);
+            return TestItems.Shot([2], 0x2);
+        };
+        try
+        {
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 0.0));
+
+            await captureStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Single(h.Screen.Calls);
+            Assert.Equal(0, h.Recorder.Ends);
+            Assert.Equal(CopilotState.Recording, h.Orch.State);
+
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 1.0));
+
+            await WaitUntilAsync(
+                () => h.Orch.TurnCount == 1 && h.Orch.State == CopilotState.Idle,
+                "VAD tap vision turn did not complete");
+
+            Assert.Single(h.Screen.Calls);
+            CopilotRequest request = Assert.Single(((FakeLlm)h.Llm).Requests);
+            Assert.Equal(PttMode.Vision, request.Mode);
+            Assert.Equal(new byte[] { 2 }, Assert.Single(request.Images).Data);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
 }

@@ -101,7 +101,10 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private string _voiceOnlyKey = string.Empty;
     private string _voiceButtonKey = "Voice";
     private string _conversationKey = string.Empty;
+    private string _micMuteKey = string.Empty;
     private bool _isConversationActive;
+    private bool _isMicMuted;
+    private bool _isOpenMicActive;
     private string _snapVisionKey = "CTRL+F9";
     private string _snapClipboardKey = "CTRL+F10";
     private string _saveGearKey = "CTRL+SHIFT+G";
@@ -287,6 +290,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         AttachScreenCommand = new AsyncRelayCommand(AttachScreenAsync, () => State != UiState.Starting);
         AttachClipboardCommand = new AsyncRelayCommand(AttachClipboardAsync, () => State != UiState.Starting);
         ToggleMuteCommand = new AsyncRelayCommand(ToggleMuteAsync);
+        ToggleMicMuteCommand = new AsyncRelayCommand(ToggleMicMuteAsync);
         OpenStagedImageCommand = new RelayCommand<string>(itemId => OpenStagedImage(itemId));
         StartPlayerProfileInterviewCommand = new AsyncRelayCommand(
             StartPlayerProfileInterviewAsync,
@@ -443,6 +447,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     public ICommand AttachClipboardCommand { get; }
 
     public AsyncRelayCommand ToggleMuteCommand { get; }
+
+    public AsyncRelayCommand ToggleMicMuteCommand { get; }
 
     public RelayCommand<string> OpenStagedImageCommand { get; }
 
@@ -728,6 +734,16 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public bool IsConversationActive => _isConversationActive;
 
+    public bool IsMicMuted => _isMicMuted;
+
+    public bool IsOpenMicActive => _isOpenMicActive;
+
+    public bool IsOpenMicMode => string.Equals(_recordingMode, "open_mic", StringComparison.Ordinal);
+
+    public bool IsMicPaused => IsOpenMicMode && _isMicMuted;
+
+    public string MicMuteKey => _micMuteKey;
+
     public string ConversationKey => _conversationKey;
 
     public bool HasConversationKey => !string.IsNullOrWhiteSpace(_conversationKey);
@@ -765,17 +781,21 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public string PttPressedText => IsTapMode ? "Tap to finish" : "Release to send";
 
-    public string ReadyHint => ReadyHintFormatter.Format(PttVerb, VisionKey, ConversationKey);
+    public string ReadyHint => ReadyHintFormatter.Format(PttVerb, VisionKey, ConversationKey, _recordingMode);
 
-    public string VisionHintText => IsTapMode
-        ? "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too."
-        : "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.";
+    public string VisionHintText => IsOpenMicMode
+        ? "Hold to ask with a screenshot of what is on screen. Hands-free listening resumes after."
+        : IsTapMode
+            ? "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too."
+            : "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.";
 
     public string ClipboardHintText => "Grab live clipboard text on demand (optional)";
 
-    public string TalkHintText => IsTapMode
-        ? "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically."
-        : "Hold to talk. Ask out loud; staged clipboard items attach automatically.";
+    public string TalkHintText => IsOpenMicMode
+        ? "Press once to start or end Conversation mode. Open Mic listens automatically when you speak."
+        : IsTapMode
+            ? "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically."
+            : "Hold to talk. Ask out loud; staged clipboard items attach automatically.";
 
     public string WelcomeFooterHint => "Copy items with Ctrl+C to stage them, or just type / paste below.";
 
@@ -1097,31 +1117,75 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _recordingElapsedS, value))
             {
                 OnPropertyChanged(nameof(StatusHeadline));
+                OnPropertyChanged(nameof(DockHeadline));
                 OnPropertyChanged(nameof(StatusDetail));
             }
         }
     }
 
-    public string StatusHeadline => IsConversationActive
-        ? State switch
+    public string StatusHeadline
+    {
+        get
         {
-            UiState.Listening => "Live \u00b7 Listening",
-            UiState.Thinking => "Live \u00b7 Thinking...",
-            UiState.Speaking => "Live \u00b7 Speaking",
-            UiState.Starting => "Starting...",
-            UiState.Error => "Error",
-            _ => "Live \u00b7 Waiting",
+            if (IsConversationActive)
+            {
+                return State switch
+                {
+                    UiState.Listening => "Live \u00b7 Listening",
+                    UiState.Thinking => "Live \u00b7 Thinking...",
+                    UiState.Speaking => "Live \u00b7 Speaking",
+                    UiState.Starting => "Starting...",
+                    UiState.Error => "Error",
+                    _ => "Live \u00b7 Waiting",
+                };
+            }
+
+            if (IsOpenMicMode)
+            {
+                return State switch
+                {
+                    UiState.Listening => IsMicMuted ? "Open mic paused" : "Hands-free listening",
+                    UiState.Thinking => "Thinking...",
+                    UiState.Speaking => "Speaking",
+                    UiState.Starting => "Starting...",
+                    UiState.Error => "Error",
+                    _ => IsMicMuted ? "Open mic paused" : "Hands-free ready",
+                };
+            }
+
+            return State switch
+            {
+                UiState.Ready => "Ready",
+                UiState.Listening => $"Listening \u00b7 {RelativeTimeFormatter.FormatClock(RecordingElapsedS)}",
+                UiState.Thinking => "Thinking...",
+                UiState.Speaking => "Speaking",
+                UiState.Starting => "Starting...",
+                UiState.Error => "Error",
+                _ => "Ready",
+            };
         }
-        : State switch
+    }
+
+    public string DockHeadline
+    {
+        get
         {
-            UiState.Ready => "Ready",
-            UiState.Listening => $"Listening \u00b7 {RelativeTimeFormatter.FormatClock(RecordingElapsedS)}",
-            UiState.Thinking => "Thinking...",
-            UiState.Speaking => "Speaking",
-            UiState.Starting => "Starting...",
-            UiState.Error => "Error",
-            _ => "Ready",
-        };
+            if (!IsConversationActive && IsOpenMicMode)
+            {
+                return State switch
+                {
+                    UiState.Listening => IsMicMuted ? "Paused" : "Listening",
+                    UiState.Thinking => "Thinking...",
+                    UiState.Speaking => "Speaking",
+                    UiState.Starting => "Starting...",
+                    UiState.Error => "Error",
+                    _ => IsMicMuted ? "Paused" : "Open mic",
+                };
+            }
+
+            return StatusHeadline;
+        }
+    }
 
     public string StatusDetail
     {
@@ -1139,10 +1203,16 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
             return State switch
             {
-                UiState.Ready => string.IsNullOrWhiteSpace(_detail) ? ReadyHint : _detail,
-                UiState.Listening => IsTapMode ? "Pause to send or tap to finish" : "Release to send",
+                UiState.Ready => IsOpenMicMode
+                    ? OpenMicReadyDetail()
+                    : string.IsNullOrWhiteSpace(_detail) ? ReadyHint : _detail,
+                UiState.Listening => IsOpenMicMode
+                    ? IsMicMuted ? "Open mic paused" : "Pause to send"
+                    : IsTapMode ? "Pause to send or tap to finish" : "Release to send",
                 UiState.Thinking => string.IsNullOrWhiteSpace(Detail) ? "Working on your question" : Detail,
-                UiState.Speaking => string.IsNullOrWhiteSpace(Detail) ? "Answer playing" : Detail,
+                UiState.Speaking => IsOpenMicMode
+                    ? string.IsNullOrWhiteSpace(Detail) ? "Open mic resumes after the answer" : Detail
+                    : string.IsNullOrWhiteSpace(Detail) ? "Answer playing" : Detail,
                 UiState.Starting => string.IsNullOrWhiteSpace(Detail) ? "Loading models" : Detail,
                 UiState.Error => !string.IsNullOrWhiteSpace(ErrorCard?.Title)
                     ? ErrorCard!.Title
@@ -1150,6 +1220,24 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                 _ => string.Empty,
             };
         }
+    }
+
+    private string OpenMicReadyDetail()
+    {
+        if (_isMicMuted)
+        {
+            return string.IsNullOrWhiteSpace(_micMuteKey)
+                ? "Click the mic button to resume"
+                : $"Press {_micMuteKey} to resume";
+        }
+
+        if (string.IsNullOrWhiteSpace(_detail)
+            || string.Equals(_detail, "Microphone paused", StringComparison.Ordinal))
+        {
+            return ReadyHint;
+        }
+
+        return _detail;
     }
 
     public bool HasStagedItems => Staging.HasItems;
@@ -1219,6 +1307,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         Mode = snapshot.Mode;
         Detail = snapshot.Detail ?? string.Empty;
         _isConversationActive = snapshot.ConversationActive;
+        _isMicMuted = snapshot.IsMicMuted;
+        _isOpenMicActive = snapshot.IsOpenMicActive;
         TurnCount = snapshot.TurnCount;
         MaxTurns = snapshot.MaxTurns > 0 ? snapshot.MaxTurns : 20;
 
@@ -1262,6 +1352,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _conversationKey = string.IsNullOrWhiteSpace(keys.Conversation)
             ? string.Empty
             : keys.Conversation.Trim().ToUpperInvariant();
+        _micMuteKey = string.IsNullOrWhiteSpace(keys.ToggleMicMute)
+            ? string.Empty
+            : keys.ToggleMicMute.Trim().ToUpperInvariant();
 
         double rawMic = snapshot.MicLevel;
         MicLevel = double.IsFinite(rawMic) ? Math.Clamp(rawMic, 0, 1) : 0;
@@ -1269,9 +1362,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             ? snapshot.RecordingElapsedS
             : 0;
 
-        _recordingMode = string.Equals(snapshot.Ui?.RecordingMode, "tap_silence", StringComparison.OrdinalIgnoreCase)
-            ? "tap_silence"
-            : "hold";
+        string snapshotMode = (snapshot.Ui?.RecordingMode ?? string.Empty).Trim().ToLowerInvariant();
+        _recordingMode = snapshotMode is "tap_silence" or "open_mic" ? snapshotMode : "hold";
         _applyingUiSettings = true;
         try
         {
@@ -2394,6 +2486,18 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         catch (Exception)
         {
             _toasts.ShowError("Could not change voice mute");
+        }
+    }
+
+    public async Task ToggleMicMuteAsync()
+    {
+        try
+        {
+            await _orchestrator.ToggleMicMuteAsync();
+        }
+        catch (Exception ex)
+        {
+            _toasts.ShowError($"Could not change open mic pause: {RelativeTimeFormatter.ErrorText(ex)}");
         }
     }
 
@@ -3783,6 +3887,11 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             nameof(IsSpeaking),
             nameof(IsErrorState),
             nameof(IsConversationActive),
+            nameof(IsMicMuted),
+            nameof(IsOpenMicActive),
+            nameof(IsOpenMicMode),
+            nameof(IsMicPaused),
+            nameof(MicMuteKey),
             nameof(ConversationKey),
             nameof(HasConversationKey),
             nameof(ConversationPillText),
@@ -3853,6 +3962,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             nameof(MicLevel),
             nameof(RecordingElapsedS),
             nameof(StatusHeadline),
+            nameof(DockHeadline),
             nameof(StatusDetail),
             nameof(HasStagedItems),
             nameof(EarlierMessagesCount),

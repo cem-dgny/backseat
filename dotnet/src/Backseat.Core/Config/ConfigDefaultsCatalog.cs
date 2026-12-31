@@ -176,7 +176,7 @@ public static class ConfigDefaultsCatalog
         };
     }
 
-    /// <summary>Resets the 11 keyboard hotkeys only.</summary>
+    /// <summary>Resets the 12 keyboard hotkeys only.</summary>
     public static ConfigPatch BuildKeyboardHotkeysResetPatch()
     {
         HotkeysConfig defaults = new();
@@ -195,6 +195,7 @@ public static class ConfigDefaultsCatalog
                 ResetMemory = defaults.ResetMemory,
                 SaveGear = defaults.SaveGear,
                 CompactSession = defaults.CompactSession,
+                ToggleMicMute = defaults.ToggleMicMute,
             },
         };
     }
@@ -246,7 +247,8 @@ public static class ConfigDefaultsCatalog
             && SameText(view.Hotkeys.SwitchProfile, defaults.Hotkeys.SwitchProfile)
             && SameText(view.Hotkeys.ResetMemory, defaults.Hotkeys.ResetMemory)
             && SameText(view.Hotkeys.SaveGear, defaults.Hotkeys.SaveGear)
-            && SameText(view.Hotkeys.CompactSession, defaults.Hotkeys.CompactSession);
+            && SameText(view.Hotkeys.CompactSession, defaults.Hotkeys.CompactSession)
+            && SameText(view.Hotkeys.ToggleMicMute, defaults.Hotkeys.ToggleMicMute);
     }
 
     public static bool IsControllerHotkeysDefault(ConfigView view)

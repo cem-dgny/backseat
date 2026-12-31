@@ -500,4 +500,84 @@ public sealed class WasapiRecorderTests
         Assert.Equal(AudioTestSignal.TargetFramesPerBlock, captured.Length);
         Assert.All(captured, sample => Assert.InRange(sample, 0.49f, 0.51f));
     }
+
+    [Fact]
+    public void IdleFrameCaptured_emits_480_sample_pcm16_blocks_only_when_enabled_and_not_recording()
+    {
+        var config = new AudioConfig { PrerollMs = 0, MaxRecordS = 2 };
+        var stream = new FakeCaptureStream(NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(16000, 1));
+        var factory = new FakeCaptureStreamFactory(stream);
+        using var recorder = new WasapiRecorder(config, streams: factory);
+        var idleFrames = new List<short[]>();
+        recorder.IdleFrameCaptured += frame => idleFrames.Add(frame.ToArray());
+        recorder.StartStream();
+
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.25f));
+        Assert.Empty(idleFrames);
+
+        recorder.SetIdleFrameMonitoring(true);
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.25f));
+
+        short[] idle = Assert.Single(idleFrames);
+        Assert.Equal(AudioTestSignal.TargetFramesPerBlock, idle.Length);
+        Assert.All(idle, sample => Assert.InRange(sample, 8180, 8200));
+
+        recorder.BeginRecording();
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.5f));
+        Assert.Single(idleFrames);
+        recorder.EndRecording();
+
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.1f));
+        Assert.Equal(2, idleFrames.Count);
+        Assert.Equal(AudioTestSignal.TargetFramesPerBlock, idleFrames[1].Length);
+        Assert.All(idleFrames[1], sample => Assert.InRange(sample, 3268, 3288));
+
+        recorder.SetIdleFrameMonitoring(false);
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.2f));
+        Assert.Equal(2, idleFrames.Count);
+    }
+
+    [Fact]
+    public void IdleFrameCaptured_survives_handler_exceptions_and_continues_other_handlers()
+    {
+        var config = new AudioConfig { PrerollMs = 0, MaxRecordS = 2 };
+        var stream = new FakeCaptureStream(NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(16000, 1));
+        var factory = new FakeCaptureStreamFactory(stream);
+        var logger = new TestListLogger();
+        using var recorder = new WasapiRecorder(config, logger, streams: factory);
+        var seen = new List<short>();
+        recorder.IdleFrameCaptured += _ => throw new InvalidOperationException("idle callback failed");
+        recorder.IdleFrameCaptured += frame => seen.Add(frame.Span[0]);
+        recorder.StartStream();
+        recorder.SetIdleFrameMonitoring(true);
+
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.3f));
+
+        Assert.Single(seen);
+        Assert.InRange(seen[0], 9824, 9844);
+        Assert.True(logger.HasEntry(LogLevel.Warning, "Idle audio frame callback failed"));
+    }
+
+    [Fact]
+    public void BeginRecordingWithoutPreroll_excludes_recorder_preroll_audio()
+    {
+        var config = new AudioConfig { PrerollMs = 150, MaxRecordS = 2 };
+        var stream = new FakeCaptureStream(NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(16000, 1));
+        var factory = new FakeCaptureStreamFactory(stream);
+        using var recorder = new WasapiRecorder(config, streams: factory);
+        recorder.StartStream();
+
+        for (int i = 0; i < 5; i++)
+        {
+            stream.Emit(AudioTestSignal.MonoFloatBlock(0.1f));
+        }
+
+        recorder.BeginRecordingWithoutPreroll();
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.4f));
+        stream.Emit(AudioTestSignal.MonoFloatBlock(0.4f));
+        float[] captured = recorder.EndRecording();
+
+        Assert.Equal(2 * AudioTestSignal.TargetFramesPerBlock, captured.Length);
+        Assert.All(captured, sample => Assert.InRange(sample, 0.39f, 0.41f));
+    }
 }

@@ -1691,7 +1691,7 @@
 
                                         <settings:SettingRowControl x:Name="RecordingModeRow"
                                                                     Title="Recording mode"
-                                                                    Description="Hold a key to talk, or tap once and pause to send"
+                                                                    Description="{Binding RecordingModeDescription}"
                                                                     Error="{Binding RecordingModeError}">
                                             <ComboBox Style="{StaticResource DarkComboBoxStyle}"
                                                       Width="200"
@@ -1704,7 +1704,7 @@
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}" />
 
-                                        <TextBlock Text="Switch Recording mode to Tap to talk to tune VAD"
+                                        <TextBlock Text="Switch Recording mode to Tap to talk or Hands-free to tune voice detection"
                                                    FontFamily="{StaticResource FontUi}"
                                                    FontSize="{StaticResource FsSm}"
                                                    Foreground="{StaticResource TextMutedBrush}"
@@ -1724,7 +1724,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel x:Name="SilenceDetectorHeader" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,12,16,12">
                                                 <TextBlock Text="Voice detector" Style="{StaticResource SettingsRowTitleStyle}" />
-                                                <TextBlock Text="Silero VAD ignores keyboard noise in tap mode" Style="{StaticResource SettingsRowDescriptionStyle}" />
+                                                <TextBlock Text="Silero VAD ignores keyboard noise in Tap to talk and Hands-free" Style="{StaticResource SettingsRowDescriptionStyle}" />
                                                 <TextBlock Text="{Binding SilenceDetectorError}"
                                                            Style="{StaticResource SettingsRowErrorStyle}"
                                                            Visibility="{Binding SilenceDetectorError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
@@ -1799,12 +1799,48 @@
                                                                VerticalAlignment="Center"
                                                                Margin="6,0,0,0" />
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding VadStatusText}"
-                                                           FontFamily="{StaticResource FontUi}"
-                                                           FontSize="{StaticResource FsXs}"
-                                                           Foreground="{StaticResource TextMutedBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Margin="0,4,0,0" />
+                                                <Grid x:Name="VadStatusRow"
+                                                      Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <common:StateDot Grid.Column="0"
+                                                                     State="{Binding VadStatusDotState}"
+                                                                     Size="8"
+                                                                     VerticalAlignment="Top"
+                                                                     Margin="0,4,8,0" />
+                                                    <StackPanel Grid.Column="1"
+                                                                Margin="0,0,8,0">
+                                                        <TextBlock x:Name="VadStatusText"
+                                                                   Text="{Binding VadStatusText}"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                                   TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="VadLastErrorText"
+                                                                   Text="{Binding VadLastError}"
+                                                                   FontFamily="{StaticResource FontUi}"
+                                                                   FontSize="{StaticResource FsXs}"
+                                                                   Foreground="{StaticResource StateThinkingBrush}"
+                                                                   TextWrapping="Wrap"
+                                                                   Margin="0,2,0,0"
+                                                                   Visibility="{Binding VadLastError, Converter={StaticResource NullOrEmptyToVisibilityConverter}}" />
+                                                    </StackPanel>
+                                                    <Button x:Name="RetryVadButton"
+                                                            Grid.Column="2"
+                                                            Content="Retry"
+                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                            Command="{Binding RetryVadWarmupCommand}"
+                                                            VerticalAlignment="Top"
+                                                            MinHeight="26"
+                                                            Padding="{StaticResource PadPill}"
+                                                            FontSize="{StaticResource FsXs}"
+                                                            AutomationProperties.Name="Retry Silero VAD"
+                                                            ToolTip="Try loading Silero VAD again"
+                                                            Visibility="{Binding ShowVadRetryButton, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                </Grid>
                                             </StackPanel>
                                         </Grid>
 
@@ -1867,7 +1903,7 @@
                                                 Visibility="{Binding ShowSilenceSettings, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <settings:SettingRowControl x:Name="SilenceStopRow"
                                                                     Title="Silence before auto-send"
-                                                                    Description="Milliseconds of silence before sending in tap mode"
+                                                                    Description="Milliseconds of silence before sending in Tap to talk and Hands-free"
                                                                     Error="{Binding SilenceStopMsError}"
                                                                     Visibility="{Binding ShowSilenceSettings, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <TextBox Style="{StaticResource DarkTextBoxStyle}"
@@ -1906,7 +1942,7 @@
                                                 Visibility="{Binding ShowSilenceSettings, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <settings:SettingRowControl x:Name="NoSpeechTimeoutRow"
                                                                     Title="No speech timeout"
-                                                                    Description="Cancel tap recording if no speech starts"
+                                                                    Description="Cancel Tap to talk or Hands-free recording if no speech starts"
                                                                     Error="{Binding NoSpeechTimeoutMsError}"
                                                                     Visibility="{Binding ShowSilenceSettings, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <TextBox Style="{StaticResource DarkTextBoxStyle}"

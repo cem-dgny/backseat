@@ -225,6 +225,27 @@ public sealed class SilenceDetector
         HasSpeech = false;
     }
 
+    /// <summary>
+    /// Marks speech as already active. Open Mic uses this after its onset
+    /// detector accepts sustained speech so the following frames only need to
+    /// measure trailing silence or the maximum utterance cap.
+    /// </summary>
+    public void PrimeSpeech(double speechMs = 0.0)
+    {
+        double primed = double.IsFinite(speechMs) && speechMs > 0.0 ? speechMs : 0.0;
+        if (primed < _options.MinSpeechMs)
+        {
+            primed = _options.MinSpeechMs;
+        }
+
+        ElapsedMs = Math.Max(ElapsedMs, primed);
+        _speechMs = primed;
+        _trailingMs = 0.0;
+        State = SilenceDetectorState.SpeechActive;
+        StopReason = SilenceStopReason.None;
+        HasSpeech = true;
+    }
+
     private SilenceStopReason Advance(bool isSpeech, double frameMs)
     {
         ElapsedMs += frameMs;

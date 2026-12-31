@@ -165,7 +165,7 @@ memory_schema = "generic"
         using var fx = new AutoSkipFixture();
         string managedPath = fx.Temp.Combine("runtimes", "codex", "codex.exe");
         fx.Codex.ExecutablePath = managedPath;
-        fx.Codex.SignedIn = true;
+        fx.Codex.LoginSucceeds = true;
         fx.Codex.OnInstall = _ =>
         {
             Directory.CreateDirectory(Path.GetDirectoryName(managedPath)!);
@@ -609,6 +609,8 @@ memory_schema = "generic"
 
         public bool SignedIn { get; set; }
 
+        public bool LoginSucceeds { get; set; }
+
         public string? ExecutablePath { get; set; }
 
         public string? InstalledTag { get; set; }
@@ -643,18 +645,24 @@ memory_schema = "generic"
         public Task<CodexLoginResult> StartBrowserLoginAsync(CancellationToken ct = default)
         {
             BrowserLoginCalls++;
-            return Task.FromResult(SignedIn
-                ? new CodexLoginResult(true, CodexAuthState.SignedIn, "Signed in with ChatGPT.")
-                : new CodexLoginResult(false, CodexAuthState.SignedOut, "Not signed in yet."));
+            if (LoginSucceeds)
+            {
+                SignedIn = true;
+            }
+
+            return Task.FromResult(BuildLoginResult());
         }
 
         public Task<CodexLoginResult> StartDeviceAuthLoginAsync(
             Action<string>? onDeviceCodeLine = null,
             CancellationToken ct = default)
         {
-            return Task.FromResult(SignedIn
-                ? new CodexLoginResult(true, CodexAuthState.SignedIn, "Signed in with ChatGPT.")
-                : new CodexLoginResult(false, CodexAuthState.SignedOut, "Not signed in yet."));
+            if (LoginSucceeds)
+            {
+                SignedIn = true;
+            }
+
+            return Task.FromResult(BuildLoginResult());
         }
 
         public Task<CodexLoginResult> CheckLoginStatusAsync(CancellationToken ct = default)
@@ -694,6 +702,11 @@ memory_schema = "generic"
                     ? (SignedIn ? "Signed in with ChatGPT." : "Not signed in yet.")
                     : "The ChatGPT helper isn't installed yet.");
         }
+
+        private CodexLoginResult BuildLoginResult()
+            => SignedIn
+                ? new CodexLoginResult(true, CodexAuthState.SignedIn, "Signed in with ChatGPT.")
+                : new CodexLoginResult(false, CodexAuthState.SignedOut, "Not signed in yet.");
     }
 
     private sealed class FakeApiHttpHandler : HttpMessageHandler

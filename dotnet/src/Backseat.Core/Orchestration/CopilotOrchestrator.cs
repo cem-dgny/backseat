@@ -27,9 +27,13 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     public const string F10ClipboardSkippedWarning =
         "Clipboard skipped on F10: text didn't look like a PoE2 item. Copy an item in-game with Ctrl+C first, or turn this check off in Settings > Path of Exile 2.";
 
+    public const int OpenMicEchoCooldownMs = 300;
+
     private const double ReapTimeoutSeconds = 6.0;
     private const double SessionFlushTimeoutSeconds = 2.0;
     private const int ConversationEchoCooldownMs = 250;
+    private const int ConversationVadWarmupRetryCooldownSeconds = 30;
+    private const int EarlyVisionCaptureTimeoutMs = 1500;
     private const int ConversationIdleTimeoutSeconds = 60;
     private const int ConversationMinSilenceStopMs = 1400;
     private const int ConversationMaxConsecutiveEmptyStt = 3;
@@ -141,10 +145,25 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     private bool _loggedConversationVadUnavailable;
     private bool _conversationVadWarmupInFlight;
     private bool _conversationVadWarmupFailed;
+    private double _conversationVadWarmupRetryAfterMono;
     private CancellationTokenSource? _conversationVadWarmupCts;
     private Task? _conversationVadWarmupTask;
     private CancellationTokenSource? _conversationCooldownCts;
     private Task? _conversationCooldownTask;
+    private OpenMicOnsetDetector? _openMicDetector;
+    private float[]? _openMicPrependAudio;
+    private bool _openMicMonitoringEnabled;
+    private bool _openMicResetPending;
+    private bool _openMicGateBlocking;
+    private bool _micMuted;
+    private bool _ttsPlaybackActive;
+    private double _echoGateUntilMono;
+    private bool _micStatePublished;
+    private bool _lastPublishedMicMuted;
+    private bool _lastPublishedOpenMicActive;
+    private string? _lastError;
+    private bool _loggedOpenMicVadFallback;
+    private EarlyVisionCapture? _earlyVisionCapture;
 
     public CopilotOrchestrator(
         AppConfig cfg,
@@ -283,11 +302,17 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             if (_recorder is IAudioFrameSource frameSource)
             {
                 frameSource.FrameCaptured += OnAudioFrameCaptured;
+                frameSource.IdleFrameCaptured += OnIdleFrameCaptured;
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to subscribe to recorder audio frames");
+        }
+
+        lock (_stateGate)
+        {
+            SyncOpenMicArmingLocked();
         }
     }
 
@@ -388,6 +413,39 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         }
     }
 
+    public bool IsMicMuted
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _micMuted;
+            }
+        }
+    }
+
+    public bool IsOpenMicActive
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return IsOpenMicActiveLocked();
+            }
+        }
+    }
+
+    public string? LastError
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _lastError;
+            }
+        }
+    }
+
     public bool Closed
     {
         get
@@ -424,6 +482,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 TurnInProgress = turnInProgress,
                 CompactionRunning = _compaction.IsRunning,
                 Closed = closed,
+                IsMicMuted = IsMicMuted,
+                IsOpenMicActive = IsOpenMicActive,
             };
         }
     }
@@ -511,6 +571,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             {
                 _uiState = UiState.Ready;
             }
+
+            SyncOpenMicArmingLocked();
         }
     }
 
@@ -589,6 +651,9 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 case HotkeyActionKind.CompactSession:
                     await RequestCompactionAsync(CompactionReason.Manual, "now")
                         .ConfigureAwait(false);
+                    break;
+                case HotkeyActionKind.ToggleMicMute:
+                    await ToggleMicMuteCoreAsync().ConfigureAwait(false);
                     break;
                 default:
                     _logger.LogDebug("Ignoring action event: {Action}", evt.Action);
@@ -1840,6 +1905,156 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             .ConfigureAwait(false);
     }
 
+    public async Task ToggleMicMuteAsync(CancellationToken ct = default)
+    {
+        bool targetMuted;
+        lock (_stateGate)
+        {
+            targetMuted = !_micMuted;
+        }
+
+        await SetMicMutedAsync(targetMuted, ct).ConfigureAwait(false);
+    }
+
+    public async Task SetMicMutedAsync(bool muted, CancellationToken ct = default)
+    {
+        if (Closed)
+        {
+            return;
+        }
+
+        using DispatchLease lease = await EnterDispatchAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (Closed)
+            {
+                return;
+            }
+
+            lock (_stateGate)
+            {
+                ApplyMicMutedStateLocked(muted);
+            }
+        }
+        finally
+        {
+            lease.Dispose();
+        }
+    }
+
+    public async Task RetryVadWarmupAsync(CancellationToken ct = default)
+    {
+        IVoiceActivityDetector? vad = _vad;
+        if (vad is null || Closed)
+        {
+            return;
+        }
+
+        lock (_stateGate)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _conversationVadWarmupFailed = false;
+            _conversationVadWarmupRetryAfterMono = 0;
+            _lastError = null;
+        }
+
+        bool ok = false;
+        string? error = null;
+        try
+        {
+            ok = await vad.EnsureReadyAsync(null, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            error = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+            _logger.LogWarning(ex, "Silero VAD retry warmup failed");
+        }
+
+        lock (_stateGate)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            if (ok)
+            {
+                _conversationVadWarmupFailed = false;
+                _conversationVadWarmupRetryAfterMono = 0;
+                _lastError = null;
+                _openMicResetPending = true;
+                SyncOpenMicArmingLocked();
+            }
+            else
+            {
+                _conversationVadWarmupFailed = true;
+                _conversationVadWarmupRetryAfterMono =
+                    _clock.MonotonicSeconds + ConversationVadWarmupRetryCooldownSeconds;
+                _lastError = error ?? "Silero VAD could not be loaded; using RMS volume fallback.";
+            }
+        }
+    }
+
+    public void ReloadAudioConfiguration()
+    {
+        lock (_stateGate)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            bool configuredOpenMic = IsOpenMicConfiguredLocked();
+            if (!configuredOpenMic && _state == CopilotState.Recording && _recordingMode == "open_mic")
+            {
+                DiscardRecordingLocked();
+                _activeMode = null;
+                _state = CopilotState.Idle;
+                _openMicResetPending = true;
+                EmitStateLocked(UiState.Ready, null, "Open Mic disabled");
+                return;
+            }
+
+            _openMicResetPending = true;
+            SyncOpenMicArmingLocked(resetDetection: true);
+        }
+    }
+
+    public void ReportVadWarmupStatus(bool ready, string? error)
+    {
+        lock (_stateGate)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            if (ready)
+            {
+                _conversationVadWarmupFailed = false;
+                _conversationVadWarmupRetryAfterMono = 0;
+                _lastError = null;
+            }
+            else
+            {
+                _conversationVadWarmupFailed = true;
+                _conversationVadWarmupRetryAfterMono =
+                    _clock.MonotonicSeconds + ConversationVadWarmupRetryCooldownSeconds;
+                _lastError = string.IsNullOrWhiteSpace(error)
+                    ? "Silero VAD could not be loaded; using RMS volume fallback."
+                    : error;
+            }
+        }
+    }
+
     public Task CancelCurrentTurnAsync() => CancelCurrentTurnSerializedAsync();
 
     public async Task ReloadProfilePromptAsync(string key, string content)
@@ -1946,6 +2161,22 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             }
 
             _closed = true;
+            _openMicMonitoringEnabled = false;
+            _ttsPlaybackActive = false;
+            _openMicPrependAudio = null;
+            DiscardEarlyVisionCaptureLocked();
+            try
+            {
+                if (_recorder is IAudioFrameSource source)
+                {
+                    source.SetIdleFrameMonitoring(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogDebug(ex, "Failed to disable idle microphone monitoring during close");
+            }
+
             CancelTapWatchdogLocked();
             CancelConversationCooldownLocked();
             CancelConversationVadWarmupLocked();
@@ -2031,6 +2262,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             if (_recorder is IAudioFrameSource frameSource)
             {
                 frameSource.FrameCaptured -= OnAudioFrameCaptured;
+                frameSource.IdleFrameCaptured -= OnIdleFrameCaptured;
             }
         }
         catch (Exception ex)
@@ -2704,6 +2936,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         try
         {
             _chimes.Play(kind);
+            NoteChimePlayback(kind);
         }
         catch (Exception ex)
         {
@@ -2783,6 +3016,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     {
         _uiState = state;
         EmitToSink(sink => sink.EmitState(state, mode, detail, startedAt));
+        SyncOpenMicArmingLocked();
     }
 
     private void EmitError(UiErrorInfo? error)
@@ -3084,6 +3318,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         try
         {
             _chimes.PlaySnap(count);
+            NoteSnapChimePlayback();
         }
         catch (Exception ex)
         {
@@ -3578,13 +3813,388 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     private static string NormalizeRecordingMode(string? mode)
     {
         string normalized = (mode ?? string.Empty).Trim().ToLowerInvariant();
-        return normalized == "tap_silence" ? "tap_silence" : "hold";
+        return normalized switch
+        {
+            "tap_silence" => "tap_silence",
+            "open_mic" => "open_mic",
+            _ => "hold",
+        };
     }
 
     private static string NormalizeSilenceDetector(string? detector)
     {
         string normalized = (detector ?? string.Empty).Trim().ToLowerInvariant();
         return normalized == "vad" ? "vad" : "rms";
+    }
+
+    private bool IsOpenMicConfiguredLocked()
+    {
+        return NormalizeRecordingMode(_cfg.Audio.RecordingMode) == "open_mic";
+    }
+
+    private bool IsOpenMicActiveLocked()
+    {
+        return !_closed
+            && _ready
+            && IsOpenMicConfiguredLocked()
+            && !_micMuted
+            && !_conversationActive;
+    }
+
+    private bool IsOpenMicEchoGateActiveLocked()
+    {
+        return _ttsPlaybackActive || _clock.MonotonicSeconds < _echoGateUntilMono;
+    }
+
+    private void ApplyMicMutedStateLocked(bool muted)
+    {
+        _micMuted = muted;
+        if (muted)
+        {
+            if (_state == CopilotState.Recording && _recordingMode == "open_mic")
+            {
+                DiscardRecordingLocked();
+                _activeMode = null;
+                _state = CopilotState.Idle;
+                _openMicResetPending = true;
+                EmitStateLocked(UiState.Ready, null, "Microphone paused");
+            }
+            else
+            {
+                SyncOpenMicArmingLocked();
+            }
+        }
+        else
+        {
+            _openMicResetPending = true;
+            SyncOpenMicArmingLocked(resetDetection: true);
+        }
+    }
+
+    private Task ToggleMicMuteCoreAsync()
+    {
+        lock (_stateGate)
+        {
+            if (_closed)
+            {
+                return Task.CompletedTask;
+            }
+
+            ApplyMicMutedStateLocked(!_micMuted);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void SyncOpenMicArmingLocked(bool resetDetection = false)
+    {
+        bool openMicActive = IsOpenMicActiveLocked();
+        bool desired = openMicActive
+            && _ready
+            && _state == CopilotState.Idle
+            && !_ttsPlaybackActive
+            && !_closed;
+        if (resetDetection)
+        {
+            _openMicResetPending = true;
+        }
+
+        if (desired != _openMicMonitoringEnabled)
+        {
+            _openMicMonitoringEnabled = desired;
+            try
+            {
+                if (_recorder is IAudioFrameSource source)
+                {
+                    source.SetIdleFrameMonitoring(desired);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Failed to toggle idle microphone monitoring");
+            }
+
+            if (desired)
+            {
+                _openMicResetPending = true;
+            }
+        }
+
+        if (desired
+            && resetDetection
+            && !IsOpenMicEchoGateActiveLocked())
+        {
+            ResetOpenMicDetectionLocked();
+        }
+
+        PublishMicStateLocked();
+    }
+
+    private void PublishMicStateLocked()
+    {
+        bool openMicActive = IsOpenMicActiveLocked();
+        if (_micStatePublished
+            && _lastPublishedMicMuted == _micMuted
+            && _lastPublishedOpenMicActive == openMicActive)
+        {
+            return;
+        }
+
+        _micStatePublished = true;
+        _lastPublishedMicMuted = _micMuted;
+        _lastPublishedOpenMicActive = openMicActive;
+        EmitToSink(sink => sink.EmitMicState(_micMuted, openMicActive));
+    }
+
+    private void ResetOpenMicDetectionLocked()
+    {
+        _openMicDetector = new OpenMicOnsetDetector(_cfg.Audio, _vad);
+        _openMicResetPending = false;
+        _openMicGateBlocking = false;
+        if (_vad is not null)
+        {
+            try
+            {
+                _vad.Reset();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogWarning(ex, "Failed to reset Silero VAD for Open Mic");
+            }
+        }
+    }
+
+    private void StartOpenMicTakeLocked(OpenMicOnsetResult onset)
+    {
+        if (_closed || !_ready)
+        {
+            return;
+        }
+
+        int gen = _generation;
+        _pressTimestamp = _clock.MonotonicSeconds;
+        _activeMode = PttMode.Voice;
+        _state = CopilotState.Recording;
+        _recordingMode = "open_mic";
+        _openMicPrependAudio = onset.Audio;
+        _openMicResetPending = false;
+        try
+        {
+            string detectorMode = NormalizeSilenceDetector(_cfg.Audio.SilenceDetector);
+            bool useVad = detectorMode == "vad" && _vad is { IsReady: true };
+            if (detectorMode == "vad" && !useVad && !_loggedOpenMicVadFallback)
+            {
+                _loggedOpenMicVadFallback = true;
+                _logger.LogInformation(
+                    "Silero VAD is selected but not ready; Open Mic will use RMS fallback.");
+            }
+
+            SilenceDetectorOptions options = SilenceDetectorOptions.FromConfig(_cfg.Audio) with
+            {
+                Mode = useVad ? SilenceDetectorMode.Vad : SilenceDetectorMode.Rms,
+            };
+            if (useVad)
+            {
+                _vad!.Reset();
+            }
+
+            var detector = new SilenceDetector(options, useVad ? _vad : null);
+            detector.PrimeSpeech(options.MinSpeechMs);
+            _silenceDetector = detector;
+            _recorder.BeginRecordingWithoutPreroll();
+            StartTapWatchdogLocked(PttMode.Voice, gen, detector, options);
+            SyncOpenMicArmingLocked();
+            EmitStateLocked(
+                UiState.Listening,
+                PttMode.Voice,
+                "Listening",
+                _clock.UnixSeconds);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to start Open Mic recording");
+            CancelTapWatchdogLocked();
+            _activeMode = null;
+            _silenceDetector = null;
+            _recordingMode = "hold";
+            _state = CopilotState.Idle;
+            _openMicPrependAudio = null;
+            _openMicResetPending = true;
+            PlayChime(ChimeKind.Error);
+            EmitStateLocked(UiState.Ready, null, "Open Mic audio error");
+        }
+    }
+
+    private void OnIdleFrameCaptured(ReadOnlyMemory<short> frame)
+    {
+        try
+        {
+            lock (_stateGate)
+            {
+                if (_closed || !_ready || _state != CopilotState.Idle)
+                {
+                    return;
+                }
+
+                if (!IsOpenMicConfiguredLocked() || _micMuted || _conversationActive)
+                {
+                    SyncOpenMicArmingLocked();
+                    return;
+                }
+
+                if (_ttsPlaybackActive)
+                {
+                    return;
+                }
+
+                if (_clock.MonotonicSeconds < _echoGateUntilMono)
+                {
+                    _openMicGateBlocking = true;
+                    _openMicResetPending = true;
+                    return;
+                }
+
+                if (_openMicGateBlocking || _openMicResetPending || _openMicDetector is null)
+                {
+                    ResetOpenMicDetectionLocked();
+                }
+
+                OpenMicOnsetResult? onset = _openMicDetector!.Process(frame);
+                if (onset is null || _state != CopilotState.Idle)
+                {
+                    return;
+                }
+
+                StartOpenMicTakeLocked(onset);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to process idle Open Mic audio frame");
+        }
+    }
+
+    private void MarkTtsPlaybackStartedLocked()
+    {
+        _ttsPlaybackActive = true;
+        _echoGateUntilMono = 0.0;
+        _openMicResetPending = true;
+        _openMicGateBlocking = true;
+    }
+
+    private void EndTtsPlaybackLocked()
+    {
+        if (!_ttsPlaybackActive)
+        {
+            return;
+        }
+
+        _ttsPlaybackActive = false;
+        _echoGateUntilMono =
+            _clock.MonotonicSeconds + (OpenMicEchoCooldownMs / 1000.0);
+        _openMicResetPending = true;
+        _openMicGateBlocking = true;
+    }
+
+    private void NotePlaybackWindowLocked(double durationSeconds)
+    {
+        if (!double.IsFinite(durationSeconds) || durationSeconds < 0.0)
+        {
+            durationSeconds = 0.0;
+        }
+
+        double until = _clock.MonotonicSeconds
+            + durationSeconds
+            + (OpenMicEchoCooldownMs / 1000.0);
+        if (until > _echoGateUntilMono)
+        {
+            _echoGateUntilMono = until;
+        }
+
+        _openMicResetPending = true;
+        _openMicGateBlocking = true;
+    }
+
+    private void NoteChimePlayback(ChimeKind kind)
+    {
+        if (!_cfg.Audio.ChimesEnabled)
+        {
+            return;
+        }
+
+        double durationSeconds = _chimes?.DurationOf(kind).TotalSeconds ?? 0.0;
+        lock (_stateGate)
+        {
+            NotePlaybackWindowLocked(durationSeconds);
+        }
+    }
+
+    private void NoteSnapChimePlayback()
+    {
+        if (!_cfg.Audio.ChimesEnabled)
+        {
+            return;
+        }
+
+        double durationSeconds = _chimes?.SnapDuration.TotalSeconds ?? 0.0;
+        lock (_stateGate)
+        {
+            NotePlaybackWindowLocked(durationSeconds);
+        }
+    }
+
+    private void StartEarlyVisionCaptureLocked()
+    {
+        DiscardEarlyVisionCaptureLocked();
+        var capture = new EarlyVisionCapture(
+            () => CaptureScreenForTakeAsync());
+        _earlyVisionCapture = capture;
+    }
+
+    private Task<CapturedImage?> CaptureScreenForTakeAsync()
+    {
+        return Task.Run(() =>
+        {
+            try
+            {
+                return _screenCapture.Capture(_cfg.Screen);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogError(ex, "Capture via screen capture failed");
+                return (CapturedImage?)null;
+            }
+        });
+    }
+
+    private void DiscardEarlyVisionCaptureLocked()
+    {
+        EarlyVisionCapture? capture = _earlyVisionCapture;
+        _earlyVisionCapture = null;
+        capture?.Cancel();
+    }
+
+    private async Task<CapturedImage?> AwaitEarlyVisionCaptureAsync(EarlyVisionCapture capture)
+    {
+        try
+        {
+            return await capture.Task
+                .WaitAsync(TimeSpan.FromMilliseconds(EarlyVisionCaptureTimeoutMs))
+                .ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            capture.Cancel();
+            _logger.LogWarning(
+                "Early screenshot capture did not finish within {TimeoutMs} ms; continuing without a live screenshot",
+                EarlyVisionCaptureTimeoutMs);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning(ex, "Early screenshot capture failed");
+            return null;
+        }
     }
 
     private void OnAudioFrameCaptured(ReadOnlySpan<float> frame)
@@ -3600,10 +4210,19 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             {
                 if (_closed
                     || _state != CopilotState.Recording
-                    || _recordingMode is not ("tap_silence" or "conversation")
+                    || _recordingMode is not ("tap_silence" or "conversation" or "open_mic")
                     || _silenceDetector is null
                     || _activeMode is not PttMode active)
                 {
+                    return;
+                }
+
+                if (_recordingMode == "open_mic" && !IsOpenMicConfiguredLocked())
+                {
+                    DiscardRecordingLocked();
+                    _activeMode = null;
+                    _state = CopilotState.Idle;
+                    EmitStateLocked(UiState.Ready, null, "Open Mic disabled");
                     return;
                 }
 
@@ -3671,7 +4290,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     || _state != CopilotState.Recording
                     || _activeMode != mode
                     || _generation != generation
-                    || _recordingMode is not ("tap_silence" or "conversation"))
+                    || _recordingMode is not ("tap_silence" or "conversation" or "open_mic"))
                 {
                     skipPost = true;
                 }
@@ -3748,6 +4367,25 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                         {
                             _conversationPhase = ConversationPhase.Thinking;
                         }
+                    }
+                }
+                else if (_recordingMode == "open_mic")
+                {
+                    if (reason == SilenceStopReason.NoSpeechTimeout)
+                    {
+                        DiscardRecordingLocked();
+                        _generation++;
+                        _silenceDetector = null;
+                        _recordingMode = "hold";
+                        _activeMode = null;
+                        _state = CopilotState.Idle;
+                        PlayChime(ChimeKind.NoSpeech);
+                        EmitStateLocked(UiState.Ready, null, "No speech detected");
+                        skipPost = true;
+                    }
+                    else
+                    {
+                        take = BeginFinalizeLocked(mode, generation, _clock.MonotonicSeconds);
                     }
                 }
                 else if (reason == SilenceStopReason.NoSpeechTimeout)
@@ -3866,7 +4504,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 {
                     if (_closed
                         || _state != CopilotState.Recording
-                        || _recordingMode is not ("tap_silence" or "conversation")
+                        || _recordingMode is not ("tap_silence" or "conversation" or "open_mic")
                         || _activeMode != mode
                         || _generation != generation
                         || !ReferenceEquals(_silenceDetector, detector))
@@ -3935,6 +4573,11 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 string mode = evt.ForceTapMode
                     ? "tap_silence"
                     : NormalizeRecordingMode(_cfg.Audio.RecordingMode);
+                if (mode == "open_mic")
+                {
+                    mode = "hold";
+                }
+
                 if (_state == CopilotState.Recording
                     && _recordingMode == "tap_silence"
                     && _activeMode is PttMode active)
@@ -3960,6 +4603,11 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     _activeMode = evt.Mode;
                     _state = CopilotState.Recording;
                     _recordingMode = mode;
+                    if (evt.Mode == PttMode.Vision)
+                    {
+                        StartEarlyVisionCaptureLocked();
+                    }
+
                     try
                     {
                         SilenceDetectorOptions? tapOptions = null;
@@ -4016,6 +4664,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     {
                         _logger.LogError(ex, "Failed to start recording");
                         CancelTapWatchdogLocked();
+                        DiscardEarlyVisionCaptureLocked();
                         _activeMode = null;
                         _silenceDetector = null;
                         _recordingMode = "hold";
@@ -4068,8 +4717,17 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     return;
                 }
 
-                if (_state == CopilotState.Recording && _recordingMode == "tap_silence")
+                if (_state == CopilotState.Recording
+                    && _recordingMode is "tap_silence" or "open_mic")
                 {
+                    if (_recordingMode == "open_mic" && !IsOpenMicConfiguredLocked())
+                    {
+                        DiscardRecordingLocked();
+                        _activeMode = null;
+                        _state = CopilotState.Idle;
+                        EmitStateLocked(UiState.Ready, null, "Open Mic disabled");
+                    }
+
                     return;
                 }
 
@@ -4103,6 +4761,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         }
 
         bool conversation = _recordingMode == "conversation";
+        bool openMic = _recordingMode == "open_mic";
         double releaseAt = _clock.MonotonicSeconds;
         double durationMs = Math.Max(0.0, (finishTimestamp - _pressTimestamp) * 1000.0);
         _activeMode = null;
@@ -4135,7 +4794,23 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             return default;
         }
 
-        if (!conversation && durationMs < _cfg.Audio.MinHoldMs)
+        if (openMic && _openMicPrependAudio is { Length: > 0 } prepend)
+        {
+            long cap = (long)Math.Max(1, _cfg.Audio.MaxRecordS) * SilenceDetector.SampleRate;
+            int total = (int)Math.Min(cap, (long)prepend.Length + audio.Length);
+            var combined = new float[total];
+            int prependTake = Math.Min(prepend.Length, total);
+            Array.Copy(prepend, 0, combined, 0, prependTake);
+            int remaining = total - prependTake;
+            if (remaining > 0 && audio.Length > 0)
+            {
+                Array.Copy(audio, 0, combined, prependTake, Math.Min(audio.Length, remaining));
+            }
+
+            audio = combined;
+        }
+
+        if (!conversation && !openMic && durationMs < _cfg.Audio.MinHoldMs)
         {
             ClearRecordingMetadataLocked();
             _state = CopilotState.Idle;
@@ -4159,6 +4834,13 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             return default;
         }
 
+        EarlyVisionCapture? earlyVision = null;
+        if (expectedMode == PttMode.Vision)
+        {
+            earlyVision = _earlyVisionCapture;
+            _earlyVisionCapture = null;
+        }
+
         ClearRecordingMetadataLocked();
         _state = CopilotState.Processing;
         EmitStateLocked(UiState.Thinking, expectedMode, "Transcribing audio");
@@ -4169,14 +4851,17 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             expectedMode,
             audio,
             releaseAt,
-            conversation);
+            conversation,
+            earlyVision);
     }
 
     private void ClearRecordingMetadataLocked()
     {
         _silenceDetector = null;
         _recordingMode = "hold";
+        _openMicPrependAudio = null;
         CancelTapWatchdogLocked();
+        DiscardEarlyVisionCaptureLocked();
     }
 
     private async Task ContinueFinalizeAsync(PttTake take)
@@ -4193,7 +4878,9 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
 
         if (mode == PttMode.Vision)
         {
-            CapturedImage? liveImage = await CaptureScreenAsync().ConfigureAwait(false);
+            CapturedImage? liveImage = take.EarlyVision is not null
+                ? await AwaitEarlyVisionCaptureAsync(take.EarlyVision).ConfigureAwait(false)
+                : await CaptureScreenAsync().ConfigureAwait(false);
             lock (_stateGate)
             {
                 if (gen != _generation)
@@ -4303,7 +4990,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         PttMode Mode,
         float[]? Audio,
         double ReleaseAt,
-        bool Conversation = false);
+        bool Conversation = false,
+        EarlyVisionCapture? EarlyVision = null);
 
     private void StartTurnLocked(
         int gen,
@@ -5119,6 +5807,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             {
                 if (gen == _generation)
                 {
+                    EndTtsPlaybackLocked();
                     _activeTask = null;
                     _activeTurnCts = null;
                     _state = CopilotState.Idle;
@@ -5157,6 +5846,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                         }
                     }
                 }
+
+                SyncOpenMicArmingLocked();
             }
 
             if (scheduleConversationWait)
@@ -5294,12 +5985,15 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             {
                 if (gen == _generation && !_closed)
                 {
+                    EndTtsPlaybackLocked();
                     _activeTask = null;
                     _activeTurnCts = null;
                     _activeMode = null;
                     _state = CopilotState.Idle;
                     EmitStateLocked(UiState.Ready);
                 }
+
+                SyncOpenMicArmingLocked();
             }
 
             try
@@ -5410,6 +6104,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 return 0.0;
             }
 
+            MarkTtsPlaybackStartedLocked();
             _state = CopilotState.Speaking;
             if (_conversationActive)
             {
@@ -5479,6 +6174,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 return 0.0;
             }
 
+            MarkTtsPlaybackStartedLocked();
             _state = CopilotState.Speaking;
             if (_conversationActive)
             {
@@ -5797,6 +6493,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 _consecutiveEmptyStt = 0;
                 _activeMode = null;
                 _state = CopilotState.Idle;
+                SyncOpenMicArmingLocked();
                 starting = true;
             }
         }
@@ -5891,6 +6588,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             EmitStateLocked(UiState.Ready, null, readyDetail);
         }
 
+        SyncOpenMicArmingLocked();
         return oldTask;
     }
 
@@ -5931,7 +6629,9 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         string detail = "Listening";
         if (detectorMode == "vad" && !useVad)
         {
-            bool unavailable = _vad is null || _conversationVadWarmupFailed;
+            bool retryDue = _conversationVadWarmupFailed
+                && _clock.MonotonicSeconds >= _conversationVadWarmupRetryAfterMono;
+            bool unavailable = _vad is null || (_conversationVadWarmupFailed && !retryDue);
             if (unavailable)
             {
                 if (!_loggedConversationVadUnavailable)
@@ -6004,11 +6704,20 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     private void StartConversationVadWarmupLocked()
     {
         if (_conversationVadWarmupInFlight
-            || _conversationVadWarmupFailed
             || _vad is null
             || _vad.IsReady)
         {
             return;
+        }
+
+        if (_conversationVadWarmupFailed)
+        {
+            if (_clock.MonotonicSeconds < _conversationVadWarmupRetryAfterMono)
+            {
+                return;
+            }
+
+            _conversationVadWarmupFailed = false;
         }
 
         IVoiceActivityDetector vad = _vad;
@@ -6073,6 +6782,9 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 }
 
                 _conversationVadWarmupFailed = true;
+                _conversationVadWarmupRetryAfterMono =
+                    _clock.MonotonicSeconds + ConversationVadWarmupRetryCooldownSeconds;
+                _lastError = "Silero VAD could not be loaded; using RMS volume fallback.";
                 if (!_closed && _conversationActive && !_loggedConversationVadUnavailable)
                 {
                     _loggedConversationVadUnavailable = true;
@@ -6098,6 +6810,10 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 {
                     _conversationVadWarmupCts = null;
                 }
+
+                _conversationVadWarmupFailed = false;
+                _conversationVadWarmupRetryAfterMono = 0;
+                _lastError = null;
             }
         }
 
@@ -6369,8 +7085,10 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
 
         _silenceDetector = null;
         _recordingMode = "hold";
+        _openMicPrependAudio = null;
         CancelTapWatchdogLocked();
         CancelConversationCooldownLocked();
+        DiscardEarlyVisionCaptureLocked();
     }
 
     private Task? SupersedeLocked()
@@ -6378,8 +7096,10 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         _generation++;
         _silenceDetector = null;
         _recordingMode = "hold";
+        _openMicPrependAudio = null;
         CancelTapWatchdogLocked();
         CancelConversationCooldownLocked();
+        DiscardEarlyVisionCaptureLocked();
         CancellationTokenSource? cts = _activeTurnCts;
         _activeTurnCts = null;
         if (cts is not null)
@@ -6401,6 +7121,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         {
             _logger.LogError(ex, "Error while canceling playback");
         }
+
+        EndTtsPlaybackLocked();
 
         Task? task = _activeTask;
         _activeTask = null;
@@ -7192,6 +7914,13 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         try
         {
             _player.Enqueue(pcm);
+            double durationSeconds = pcm.SampleRate > 0
+                ? (double)pcm.Samples.Length / pcm.SampleRate
+                : 0.0;
+            lock (_stateGate)
+            {
+                NotePlaybackWindowLocked(durationSeconds);
+            }
         }
         catch (Exception ex)
         {
@@ -7529,6 +8258,51 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         IReadOnlyList<CapturedImage> Images,
         IReadOnlyList<string> Clips,
         long ByteSize);
+
+    private sealed class EarlyVisionCapture
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private int _disposed;
+
+        public EarlyVisionCapture(Func<Task<CapturedImage?>> capture)
+        {
+            Task = RunAsync(capture);
+        }
+
+        public Task<CapturedImage?> Task { get; }
+
+        public void Cancel()
+        {
+            try
+            {
+                _cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private async Task<CapturedImage?> RunAsync(Func<Task<CapturedImage?>> capture)
+        {
+            try
+            {
+                return await capture().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                {
+                    try
+                    {
+                        _cts.Dispose();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                }
+            }
+        }
+    }
 
     private sealed class DispatchLease : IDisposable
     {

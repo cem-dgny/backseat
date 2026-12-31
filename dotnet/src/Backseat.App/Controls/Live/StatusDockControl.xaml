@@ -30,6 +30,21 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <Style x:Key="MicPauseButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource IconButtonStyle}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMicMuted, ElementName=Root}" Value="False">
+                    <Setter Property="Background" Value="{StaticResource AccentTintBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
+                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsMicMuted, ElementName=Root}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource BgHoverBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+                    <Setter Property="Foreground" Value="{StaticResource StateThinkingBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
     <Border Background="{StaticResource BgSidebarBrush}"
             Padding="{StaticResource PadControl}"
@@ -42,11 +57,12 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Grid Grid.Column="0" VerticalAlignment="Center">
-                    <common:StateDot State="{Binding State, ElementName=Root}"
+                    <common:StateDot State="{Binding DotState, ElementName=Root}"
                                      Size="8"
                                      VerticalAlignment="Center" />
                 </Grid>
-                <TextBlock Grid.Column="1"
+                <TextBlock x:Name="HeadlineText"
+                           Grid.Column="1"
                            Text="{Binding EffectiveLabel, ElementName=Root}"
                            Margin="8,0,0,0"
                            FontFamily="{StaticResource FontUi}"
@@ -60,6 +76,17 @@
                             Orientation="Horizontal"
                             Margin="8,0,0,0"
                             VerticalAlignment="Center">
+                    <Button x:Name="MicPauseButton"
+                            Style="{StaticResource MicPauseButtonStyle}"
+                            Command="{Binding ToggleMicMuteCommand, ElementName=Root}"
+                            AutomationProperties.Name="{Binding MicPauseTooltip, ElementName=Root}"
+                            ToolTip="{Binding MicPauseTooltip, ElementName=Root}"
+                            Visibility="{Binding MicPauseVisibility, ElementName=Root}"
+                            Margin="0,0,4,0">
+                        <common:IconView Icon="{Binding MicPauseIcon, ElementName=Root}"
+                                        Size="14"
+                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
+                    </Button>
                     <Button Style="{StaticResource IconButtonStyle}"
                             Command="{Binding ToggleMuteCommand, ElementName=Root}"
                             AutomationProperties.Name="{Binding MuteTooltip, ElementName=Root}"

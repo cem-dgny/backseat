@@ -339,7 +339,14 @@ public sealed class StartupCoordinator
 
             string mode = (_config.Audio.RecordingMode ?? string.Empty).Trim().ToLowerInvariant();
             string detector = (_config.Audio.SilenceDetector ?? string.Empty).Trim().ToLowerInvariant();
-            if (mode == "tap_silence" && detector == "vad" && _vad is not null)
+            bool controllerTapVoice = _config.ControllerHotkeys.Enabled
+                && string.Equals(
+                    (_config.ControllerHotkeys.VoiceTriggerMode ?? string.Empty).Trim(),
+                    "tap",
+                    StringComparison.OrdinalIgnoreCase);
+            bool needsVadWarmup = detector == "vad"
+                && (mode is "tap_silence" or "open_mic" || controllerTapVoice);
+            if (needsVadWarmup && _vad is not null)
             {
                 _bus.EmitState(UiState.Starting, detail: "Loading Silero VAD");
                 using var vadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -350,15 +357,22 @@ public sealed class StartupCoordinator
                     if (vadReady)
                     {
                         _logger.LogInformation("Silero VAD ready for tap mode.");
+                        _orchestrator.ReportVadWarmupStatus(true, null);
                     }
                     else if (vadCts.IsCancellationRequested && !ct.IsCancellationRequested)
                     {
                         _logger.LogWarning(
                             "Silero VAD startup warmup timed out; tap mode will use RMS fallback.");
+                        _orchestrator.ReportVadWarmupStatus(
+                            false,
+                            "Silero VAD startup warmup timed out; using RMS volume fallback.");
                     }
                     else
                     {
                         _logger.LogWarning("Silero VAD unavailable at startup; tap mode will use RMS fallback.");
+                        _orchestrator.ReportVadWarmupStatus(
+                            false,
+                            "Silero VAD unavailable at startup; using RMS volume fallback.");
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -369,12 +383,18 @@ public sealed class StartupCoordinator
                 {
                     _logger.LogWarning(
                         "Silero VAD startup warmup timed out; tap mode will use RMS fallback.");
+                    _orchestrator.ReportVadWarmupStatus(
+                        false,
+                        "Silero VAD startup warmup timed out; using RMS volume fallback.");
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     _logger.LogWarning(
                         ex,
                         "Silero VAD unavailable at startup; tap mode will use RMS fallback.");
+                    _orchestrator.ReportVadWarmupStatus(
+                        false,
+                        "Silero VAD unavailable at startup; using RMS volume fallback.");
                 }
             }
 
@@ -518,7 +538,7 @@ public sealed class StartupCoordinator
                     : "Hold";
                 _bus.EmitState(
                     UiState.Ready,
-                    detail: ReadyHintFormatter.Format(verb, pttVision, conversation));
+                    detail: ReadyHintFormatter.Format(verb, pttVision, conversation, mode));
             }
             else
             {

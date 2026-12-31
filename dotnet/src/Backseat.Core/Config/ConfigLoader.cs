@@ -262,7 +262,7 @@ public sealed class ConfigLoader : IConfigLoader
             object? value = pair.Value;
             if ((key is "ptt_vision" or "ptt_clipboard" or "ptt_voice_only" or "stop_speaking"
                 or "snap_vision" or "snap_clipboard" or "switch_profile" or "reset_memory"
-                or "save_gear" or "compact_session" or "conversation")
+                or "save_gear" or "compact_session" or "conversation" or "toggle_mic_mute")
                 && value is string rawBinding)
             {
                 string trimmedBinding = rawBinding.Trim();
@@ -307,6 +307,9 @@ public sealed class ConfigLoader : IConfigLoader
                     break;
                 case "compact_session":
                     cfg.CompactSession = NormalizeHotkeyBinding(ConfigValidator.CoerceString("hotkeys", key, value));
+                    break;
+                case "toggle_mic_mute":
+                    cfg.ToggleMicMute = NormalizeHotkeyBinding(ConfigValidator.CoerceString("hotkeys", key, value));
                     break;
                 case "poll_hz":
                     cfg.PollHz = ConfigValidator.CoerceInt("hotkeys", key, value);

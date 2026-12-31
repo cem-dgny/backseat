@@ -40,7 +40,7 @@ public static class ConfigValidator
         }
 
         string recordingMode = (cfg.Audio.RecordingMode ?? string.Empty).Trim().ToLowerInvariant();
-        if (recordingMode is not ("hold" or "tap_silence"))
+        if (recordingMode is not ("hold" or "tap_silence" or "open_mic"))
         {
             throw Error($"audio.recording_mode must be 'hold' or 'tap_silence', got '{cfg.Audio.RecordingMode}'");
         }

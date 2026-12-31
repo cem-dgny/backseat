@@ -689,6 +689,106 @@ public sealed class SettingsServiceAdapterTests
     }
 
     [Fact]
+    public async Task Patch_to_open_mic_vad_triggers_vad_warmup_and_audio_reload()
+    {
+        using var temp = new TempDirectory();
+        string configPath = temp.WriteFile("config.toml", string.Empty);
+        AppConfig config = new ConfigLoader().Load(configPath);
+        var inner = new ConfigService(configPath, config);
+        var vad = new AppTestVoiceActivityDetector { EnsureReadyResult = true };
+        var orchestrator = new FakeReloadOrchestrator();
+        var adapter = new SettingsServiceAdapter(
+            inner,
+            vad: vad,
+            orchestrator: orchestrator);
+
+        ConfigPatchResult result = await adapter.PatchAsync(new ConfigPatch
+        {
+            Audio = new AudioConfigPatch
+            {
+                RecordingMode = "open_mic",
+                SilenceDetector = "vad",
+            },
+        });
+
+        Assert.Empty(result.RestartRequired);
+        Assert.Equal("open_mic", config.Audio.RecordingMode);
+        Assert.Equal(1, orchestrator.AudioReloadCalls);
+        Assert.True(
+            SpinWait.SpinUntil(() => vad.EnsureReadyCalls == 1, TimeSpan.FromSeconds(5)),
+            $"Expected one VAD warmup call, saw {vad.EnsureReadyCalls}.");
+        Assert.True(
+            SpinWait.SpinUntil(() => vad.IsReady, TimeSpan.FromSeconds(5)),
+            "Expected the background warmup to complete.");
+    }
+
+    [Fact]
+    public async Task Patch_controller_tap_voice_mode_triggers_vad_warmup_in_hold_mode()
+    {
+        using var temp = new TempDirectory();
+        string configPath = temp.WriteFile("config.toml", string.Empty);
+        AppConfig config = new ConfigLoader().Load(configPath);
+        var inner = new ConfigService(configPath, config);
+        var vad = new AppTestVoiceActivityDetector { EnsureReadyResult = true };
+        var adapter = new SettingsServiceAdapter(inner, vad: vad);
+
+        await adapter.PatchAsync(new ConfigPatch
+        {
+            Audio = new AudioConfigPatch
+            {
+                RecordingMode = "hold",
+                SilenceDetector = "vad",
+            },
+            ControllerHotkeys = new ControllerHotkeysConfigPatch
+            {
+                Enabled = true,
+                VoiceTriggerMode = "tap",
+            },
+        });
+
+        Assert.True(
+            SpinWait.SpinUntil(() => vad.EnsureReadyCalls == 1, TimeSpan.FromSeconds(5)),
+            $"Expected one VAD warmup call, saw {vad.EnsureReadyCalls}.");
+        Assert.True(
+            SpinWait.SpinUntil(() => vad.IsReady, TimeSpan.FromSeconds(5)),
+            "Expected the background warmup to complete.");
+    }
+
+    [Fact]
+    public async Task Patch_open_mic_vad_warmup_failure_reports_error_to_orchestrator()
+    {
+        using var temp = new TempDirectory();
+        string configPath = temp.WriteFile("config.toml", string.Empty);
+        AppConfig config = new ConfigLoader().Load(configPath);
+        var inner = new ConfigService(configPath, config);
+        var vad = new AppTestVoiceActivityDetector { EnsureReadyResult = false };
+        var orchestrator = new FakeReloadOrchestrator();
+        var adapter = new SettingsServiceAdapter(
+            inner,
+            vad: vad,
+            orchestrator: orchestrator);
+
+        await adapter.PatchAsync(new ConfigPatch
+        {
+            Audio = new AudioConfigPatch
+            {
+                RecordingMode = "open_mic",
+                SilenceDetector = "vad",
+            },
+        });
+
+        Assert.True(
+            SpinWait.SpinUntil(
+                () => orchestrator.VadWarmupReports.Count == 1,
+                TimeSpan.FromSeconds(5)),
+            "Expected the adapter to report VAD warmup status to the orchestrator.");
+        (bool Ready, string? Error) report = orchestrator.VadWarmupReports[0];
+        Assert.False(report.Ready);
+        Assert.NotNull(report.Error);
+        Assert.Contains("VAD", report.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Patch_in_tap_rms_mode_never_triggers_vad_warmup()
     {
         using var temp = new TempDirectory();
@@ -1073,6 +1173,12 @@ internal sealed class FakeReloadOrchestrator : IOrchestrator
 {
     public int ReloadCalls { get; private set; }
 
+    public int AudioReloadCalls { get; private set; }
+
+    public string? LastError { get; private set; }
+
+    public List<(bool Ready, string? Error)> VadWarmupReports { get; } = [];
+
     public List<(string? Input, string? Output)> ReloadAudioDeviceCalls { get; } = [];
 
     public int StopSpeakingCalls { get; private set; }
@@ -1137,6 +1243,17 @@ internal sealed class FakeReloadOrchestrator : IOrchestrator
     public void ReloadAudioDevices(string? inputDevice, string? outputDevice)
     {
         ReloadAudioDeviceCalls.Add((inputDevice, outputDevice));
+    }
+
+    public void ReloadAudioConfiguration()
+    {
+        AudioReloadCalls++;
+    }
+
+    public void ReportVadWarmupStatus(bool ready, string? error)
+    {
+        LastError = ready ? null : error;
+        VadWarmupReports.Add((ready, error));
     }
 
     public Task CloseAsync() => Task.CompletedTask;

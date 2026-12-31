@@ -69,6 +69,27 @@ public sealed class ChimePlayer
 
     public void Play(ChimeKind kind) => Play(kind.ToCueName());
 
+    /// <summary>Returns the synthesized playback duration of a chime cue.</summary>
+    public TimeSpan DurationOf(ChimeKind kind)
+    {
+        string cue = kind.ToCueName();
+        if (_unitCues.TryGetValue(cue, out float[]? unit) && _sampleRate > 0)
+        {
+            return TimeSpan.FromSeconds((double)unit.Length / _sampleRate);
+        }
+
+        if (_controllerCues.TryGetValue(cue, out float[]? controller) && _sampleRate > 0)
+        {
+            return TimeSpan.FromSeconds((double)controller.Length / _sampleRate);
+        }
+
+        return TimeSpan.Zero;
+    }
+
+    public TimeSpan SnapDuration => _sampleRate > 0
+        ? TimeSpan.FromSeconds((double)_unitSnapCues[0].Length / _sampleRate)
+        : TimeSpan.Zero;
+
     public void Play(string cue)
     {
         double volume = LiveVolume();

@@ -120,6 +120,7 @@ public sealed class ThemeTokenTests
     [
         "IconLive",
         "IconMic",
+        "IconMicOff",
         "IconCharacter",
         "IconUser",
         "IconGear",

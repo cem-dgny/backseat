@@ -25,6 +25,7 @@ public enum HotkeyActionKind
     CompactSession,
     ToggleConversation,
     ToggleMute,
+    ToggleMicMute,
 }
 
 public enum UiState

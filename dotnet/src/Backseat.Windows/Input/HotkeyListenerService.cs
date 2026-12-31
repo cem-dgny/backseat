@@ -633,6 +633,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         AddBinding(actions, HotkeyActionKind.SaveGear, cfg.SaveGear);
         AddBinding(actions, HotkeyActionKind.CompactSession, cfg.CompactSession);
         AddBinding(actions, HotkeyActionKind.ToggleConversation, cfg.Conversation);
+        AddBinding(actions, HotkeyActionKind.ToggleMicMute, cfg.ToggleMicMute);
 
         return (ptt, actions);
     }
@@ -662,6 +663,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         AddSummary(actions, "save_gear", cfg.SaveGear);
         AddSummary(actions, "compact_session", cfg.CompactSession);
         AddSummary(actions, "conversation", cfg.Conversation);
+        AddSummary(actions, "toggle_mic_mute", cfg.ToggleMicMute);
 
         return (FormatSummary(ptt), FormatSummary(actions));
     }
@@ -690,6 +692,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         HotkeyActionKind.SaveGear => "save_gear",
         HotkeyActionKind.CompactSession => "compact_session",
         HotkeyActionKind.ToggleConversation => "conversation",
+        HotkeyActionKind.ToggleMicMute => "toggle_mic_mute",
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown HotkeyActionKind."),
     };
 }

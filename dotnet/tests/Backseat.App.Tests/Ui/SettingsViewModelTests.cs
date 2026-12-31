@@ -164,6 +164,7 @@ internal sealed class FakeConfigService : IConfigService
             if (hotkeys.ResetMemory is not null) view.Hotkeys.ResetMemory = hotkeys.ResetMemory;
             if (hotkeys.StopSpeaking is not null) view.Hotkeys.StopSpeaking = hotkeys.StopSpeaking;
             if (hotkeys.CompactSession is not null) view.Hotkeys.CompactSession = hotkeys.CompactSession;
+            if (hotkeys.ToggleMicMute is not null) view.Hotkeys.ToggleMicMute = hotkeys.ToggleMicMute;
         }
     }
 }
@@ -501,6 +502,7 @@ internal static class SettingsHarness
                 ResetMemory = "CTRL+SHIFT+R",
                 SaveGear = "CTRL+SHIFT+G",
                 CompactSession = "",
+                ToggleMicMute = "",
             },
             Audio = new AudioConfigView
             {
@@ -650,7 +652,8 @@ internal static class SettingsHarness
         Action? restartAction = null,
         TimeSpan? autoSaveDebounceDelay = null,
         SoulStore? soulStore = null,
-        SoulMemoryViewModel? soulViewModel = null)
+        SoulMemoryViewModel? soulViewModel = null,
+        IOrchestrator? orchestrator = null)
     {
         ConfigView view = config ?? CreateConfig(configureConfig);
         var configService = new FakeConfigService(view);
@@ -671,7 +674,8 @@ internal static class SettingsHarness
             restartAction: restartAction,
             autoSaveDebounceDelay: autoSaveDebounceDelay,
             soulStore: soulStore,
-            soulViewModel: soulViewModel);
+            soulViewModel: soulViewModel,
+            orchestrator: orchestrator);
         vm.EnsureLoadedAsync().GetAwaiter().GetResult();
         return (vm, configService, deviceService, toasts);
     }
@@ -1484,7 +1488,11 @@ public sealed class SettingsViewModelTests
         Assert.Equal(0.075, vm.SilenceThresholdMarkerFraction, 9);
         Assert.Equal(0.5, vm.VadThresholdMarkerFraction, 9);
         Assert.Equal(
-            [new SettingOption("hold", "Hold to talk"), new SettingOption("tap_silence", "Tap to talk")],
+            [
+                new SettingOption("hold", "Hold to talk"),
+                new SettingOption("tap_silence", "Tap to talk"),
+                new SettingOption("open_mic", "Hands-free (open mic)"),
+            ],
             vm.RecordingModeOptions);
         Assert.Equal(
             [new SettingOption("vad", "Silero VAD (ignores keyboard noise)"), new SettingOption("rms", "RMS volume threshold")],
@@ -1616,36 +1624,105 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
-    public void Vad_status_text_reflects_detector_readiness_and_updates_on_snapshot()
+    public async Task Vad_status_text_reflects_readiness_downloading_and_redacted_last_error()
     {
         (SettingsViewModel noDetector, _, _, _) = SettingsHarness.CreateLoaded();
         Assert.False(noDetector.IsVadReady);
-        Assert.Equal(
-            "Will download ~2 MB model on first use / RMS fallback",
-            noDetector.VadStatusText);
+        Assert.True(noDetector.IsVadUnavailable);
+        Assert.False(noDetector.IsVadDownloading);
+        Assert.True(noDetector.ShowVadRetryButton);
+        Assert.False(noDetector.CanRetryVadWarmup);
+        Assert.Equal("Silero VAD unavailable (RMS fallback)", noDetector.VadStatusText);
+        Assert.Null(noDetector.VadLastError);
 
         var notReady = new FakeVoiceActivityDetector();
         (SettingsViewModel vmNotReady, _, _, _) = SettingsHarness.CreateLoaded(vad: notReady);
         Assert.False(vmNotReady.IsVadReady);
-        Assert.Equal(
-            "Will download ~2 MB model on first use / RMS fallback",
-            vmNotReady.VadStatusText);
+        Assert.True(vmNotReady.IsVadUnavailable);
+        Assert.True(vmNotReady.ShowVadRetryButton);
+        Assert.True(vmNotReady.CanRetryVadWarmup);
+        Assert.Equal("Silero VAD unavailable (RMS fallback)", vmNotReady.VadStatusText);
 
         var ready = new FakeVoiceActivityDetector { IsReady = true };
         (SettingsViewModel vmReady, _, _, _) = SettingsHarness.CreateLoaded(vad: ready);
         Assert.True(vmReady.IsVadReady);
+        Assert.False(vmReady.IsVadUnavailable);
+        Assert.False(vmReady.IsVadDownloading);
+        Assert.False(vmReady.ShowVadRetryButton);
+        Assert.False(vmReady.CanRetryVadWarmup);
         Assert.Equal("Silero VAD ready", vmReady.VadStatusText);
+        Assert.Equal(UiState.Ready, vmReady.VadStatusDotState);
+        Assert.Null(vmReady.VadLastError);
 
         var changed = new List<string?>();
         vmReady.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
         ready.IsReady = false;
         vmReady.Update(SettingsHarness.CreateSnapshot());
         Assert.False(vmReady.IsVadReady);
-        Assert.Equal(
-            "Will download ~2 MB model on first use / RMS fallback",
-            vmReady.VadStatusText);
+        Assert.True(vmReady.IsVadUnavailable);
+        Assert.Equal("Silero VAD unavailable (RMS fallback)", vmReady.VadStatusText);
+        Assert.Equal(UiState.Thinking, vmReady.VadStatusDotState);
         Assert.Contains(nameof(SettingsViewModel.IsVadReady), changed);
+        Assert.Contains(nameof(SettingsViewModel.IsVadDownloading), changed);
+        Assert.Contains(nameof(SettingsViewModel.IsVadUnavailable), changed);
+        Assert.Contains(nameof(SettingsViewModel.ShowVadRetryButton), changed);
+        Assert.Contains(nameof(SettingsViewModel.CanRetryVadWarmup), changed);
         Assert.Contains(nameof(SettingsViewModel.VadStatusText), changed);
+        Assert.Contains(nameof(SettingsViewModel.VadLastError), changed);
+        Assert.Contains(nameof(SettingsViewModel.VadStatusDotState), changed);
+
+        var pendingVad = new FakeVoiceActivityDetector();
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pendingVad.EnsureReadyHandler = () => pending.Task;
+        var orchestrator = new LiveFakeOrchestrator();
+        (SettingsViewModel vmDownloading, _, _, _) = SettingsHarness.CreateLoaded(
+            vad: pendingVad,
+            orchestrator: orchestrator);
+        var downloadingUpdated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vmDownloading.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SettingsViewModel.VadStatusText)
+                && !vmDownloading.IsVadDownloading
+                && !vmDownloading.IsVadReady)
+            {
+                downloadingUpdated.TrySetResult();
+            }
+        };
+
+        vmDownloading.RecordingMode = "tap_silence";
+        Assert.True(vmDownloading.IsVadDownloading);
+        Assert.Equal("Downloading Silero VAD...", vmDownloading.VadStatusText);
+        Assert.False(vmDownloading.ShowVadRetryButton);
+        Assert.False(vmDownloading.CanRetryVadWarmup);
+        Assert.Equal(UiState.Starting, vmDownloading.VadStatusDotState);
+
+        pending.SetResult(false);
+        await downloadingUpdated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(vmDownloading.IsVadDownloading);
+        Assert.True(vmDownloading.IsVadUnavailable);
+        Assert.True(vmDownloading.ShowVadRetryButton);
+        Assert.Equal("Silero VAD unavailable (RMS fallback)", vmDownloading.VadStatusText);
+        Assert.Equal(
+            "Silero VAD could not be loaded; using RMS fallback.",
+            vmDownloading.VadLastError);
+
+        LiveFakeOrchestrator failingOrchestrator = orchestrator;
+        failingOrchestrator.LastError =
+            $"Could not read key sk-abcdefghijklmnopqrstuvwx at C:\\Users\\{Environment.UserName}\\AppData\\silero_vad.onnx";
+        vmDownloading.Update(SettingsHarness.CreateSnapshot());
+        string? lastError = vmDownloading.VadLastError;
+        Assert.NotNull(lastError);
+        Assert.DoesNotContain(Environment.UserName, lastError, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("AppData", lastError, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-abcdefghijklmnopqrstuvwx", lastError, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", lastError, StringComparison.Ordinal);
+        Assert.Contains("a local file", lastError, StringComparison.Ordinal);
+
+        ready.IsReady = true;
+        vmReady.Update(SettingsHarness.CreateSnapshot());
+        Assert.True(vmReady.IsVadReady);
+        Assert.Equal("Silero VAD ready", vmReady.VadStatusText);
+        Assert.Null(vmReady.VadLastError);
     }
 
     [Fact]
@@ -3522,7 +3599,7 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
-    public void Hotkey_rows_split_into_three_core_and_eight_more_preserving_index_order()
+    public void Hotkey_rows_split_into_three_core_and_nine_more_preserving_index_order()
     {
         (SettingsViewModel vm, _, _, _) = SettingsHarness.CreateLoaded();
 
@@ -3532,6 +3609,7 @@ public sealed class SettingsViewModelTests
                 "ptt_vision",
                 "ptt_clipboard",
                 "stop_speaking",
+                "toggle_mic_mute",
                 "ptt_voice_only",
                 "snap_vision",
                 "snap_clipboard",
@@ -3547,6 +3625,7 @@ public sealed class SettingsViewModelTests
         Assert.Equal(
             [
                 "ptt_clipboard",
+                "toggle_mic_mute",
                 "ptt_voice_only",
                 "snap_vision",
                 "snap_clipboard",
@@ -3557,11 +3636,11 @@ public sealed class SettingsViewModelTests
             ],
             vm.MoreHotkeyRows.Select(row => row.Field));
         Assert.Equal(
-            "8 more: Voice + Clipboard, Voice only, Stage, Save gear, Profile, Clear chat, Compact",
+            "9 more: Voice + Clipboard, Pause open mic, Voice only, Stage, Save gear, Profile, Clear chat, Compact",
             vm.MoreHotkeysSummaryText);
         Assert.Contains("Clear chat", vm.MoreHotkeysSummaryText);
         Assert.DoesNotContain("Reset", vm.MoreHotkeysSummaryText);
-        Assert.Equal(11, vm.CoreHotkeyRows.Concat(vm.MoreHotkeyRows).Count());
+        Assert.Equal(12, vm.CoreHotkeyRows.Concat(vm.MoreHotkeyRows).Count());
         Assert.All(vm.CoreHotkeyRows.Concat(vm.MoreHotkeyRows), row => Assert.Contains(row, vm.HotkeyRows));
 
         KeybindFieldViewModel conversation = vm.CoreHotkeyRows.Single(row => row.Field == "conversation");

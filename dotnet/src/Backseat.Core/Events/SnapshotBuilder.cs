@@ -64,6 +64,7 @@ public static class SnapshotBuilder
             ResetMemory = config.ResetMemory,
             SaveGear = config.SaveGear,
             CompactSession = config.CompactSession,
+            ToggleMicMute = config.ToggleMicMute,
         };
     }
 
@@ -83,6 +84,7 @@ public static class SnapshotBuilder
             ResetMemory = view.ResetMemory,
             SaveGear = view.SaveGear,
             CompactSession = view.CompactSession,
+            ToggleMicMute = view.ToggleMicMute,
         };
     }
 
@@ -93,7 +95,7 @@ public static class SnapshotBuilder
         string detector = (config.Audio.SilenceDetector ?? string.Empty).Trim().ToLowerInvariant();
         return new UiSettingsView
         {
-            RecordingMode = mode is "tap_silence" ? "tap_silence" : "hold",
+            RecordingMode = mode is "tap_silence" or "open_mic" ? mode : "hold",
             SpeakTypedReplies = config.Ui.SpeakTypedReplies,
             MinimizeToTray = config.Ui.MinimizeToTray,
             CloseToTray = config.Ui.CloseToTray,
@@ -245,6 +247,8 @@ public static class SnapshotBuilder
             Engine = CloneEngine(engine ?? DefaultEngine(config)),
             Error = null,
             ConversationActive = false,
+            IsMicMuted = false,
+            IsOpenMicActive = false,
             Hotkeys = HotkeysView(config.Hotkeys),
             Memory = memory is null ? null : CloneMemory(memory),
             Handoff = handoff is null ? null : CloneHandoff(handoff),
@@ -282,6 +286,8 @@ public static class SnapshotBuilder
             Engine = CloneEngine(snapshot.Engine),
             Error = CloneError(snapshot.Error),
             ConversationActive = snapshot.ConversationActive,
+            IsMicMuted = snapshot.IsMicMuted,
+            IsOpenMicActive = snapshot.IsOpenMicActive,
             Hotkeys = CloneHotkeys(snapshot.Hotkeys),
             Memory = snapshot.Memory is null ? null : CloneMemory(snapshot.Memory),
             Handoff = snapshot.Handoff is null ? null : CloneHandoff(snapshot.Handoff),

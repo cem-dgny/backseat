@@ -1212,7 +1212,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             requestAppShutdown: requestAppShutdown,
             openExternalUri: deps.OpenExternalUri,
             clock: clock,
-            copyToClipboard: text => Clipboard.WriteText(text));
+            copyToClipboard: text => Clipboard.WriteText(text),
+            orchestrator: Orchestrator);
         settingsVmRef = settingsVm;
         shellRef = new ShellViewModel(
             Dispatcher,
@@ -3354,6 +3355,14 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             return;
         }
 
+        if (evt.Action == HotkeyActionKind.ToggleMicMute)
+        {
+            EnqueueOrchestratorEvent(
+                () => Orchestrator.ToggleMicMuteAsync(),
+                "toggle mic mute");
+            return;
+        }
+
         EnqueueOrchestratorEvent(
             () => Orchestrator.HandleActionAsync(evt),
             "hotkey action");
@@ -3371,6 +3380,14 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
         if (evt.Action == HotkeyActionKind.ToggleMute)
         {
             EnqueueOrchestratorEvent(ToggleMuteActionAsync, "controller toggle mute");
+            return;
+        }
+
+        if (evt.Action == HotkeyActionKind.ToggleMicMute)
+        {
+            EnqueueOrchestratorEvent(
+                () => Orchestrator.ToggleMicMuteAsync(),
+                "controller toggle mic mute");
             return;
         }
 

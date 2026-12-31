@@ -124,6 +124,7 @@ public sealed class OnboardingStepsViewModelTests
         Assert.True(vm.IsAiStage);
         vm.OpenApiKeyPath("gemini");
         Assert.Equal("gemini", vm.SelectedApiProvider.Key);
+        Assert.Equal(1, clearRequests);
 
         Task<bool> pending = vm.TestAndConnectApiKeyAsync("AIzaSyDelayedGeminiKey1234567890");
         (string ProviderKey, string ApiKey, CancellationToken Token) call = Assert.Single(check.Calls);
@@ -159,7 +160,9 @@ public sealed class OnboardingStepsViewModelTests
         Assert.Equal(string.Empty, vm.SelectedProviderKey);
         Assert.Null(vm.SelectedModel);
         Assert.Empty(providerSelections);
-        Assert.Equal(0, clearRequests);
+        // Entering the API key path cleared the password box once; the late
+        // Gemini success must not raise any additional clear request.
+        Assert.Equal(1, clearRequests);
         Assert.Equal(0, interviewsStarted);
         Assert.False(fullWizardCompleted);
         Assert.Equal(OnboardingStep.Choice, vm.CurrentStep);

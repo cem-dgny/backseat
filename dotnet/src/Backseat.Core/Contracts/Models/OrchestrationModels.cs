@@ -15,6 +15,10 @@ public sealed record CopilotOrchestratorSnapshot
     public bool CompactionRunning { get; init; }
 
     public bool Closed { get; init; }
+
+    public bool IsMicMuted { get; init; }
+
+    public bool IsOpenMicActive { get; init; }
 }
 
 public sealed record GearSaveResult

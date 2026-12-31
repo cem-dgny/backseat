@@ -241,6 +241,22 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         StartSubscribers(starts);
     }
 
+    public void EmitMicState(bool micMuted, bool openMicActive)
+    {
+        List<Subscriber> starts = [];
+        lock (_lock)
+        {
+            _snapshot = _snapshot with
+            {
+                IsMicMuted = micMuted,
+                IsOpenMicActive = openMicActive,
+            };
+            BroadcastLocked(new UiMicStateEvent(micMuted, openMicActive), starts);
+        }
+
+        StartSubscribers(starts);
+    }
+
     public void EmitPob2Build(Pob2BuildSummary? build)
     {
         Pob2BuildSummary? stored = SnapshotBuilder.ClonePob2Build(build);

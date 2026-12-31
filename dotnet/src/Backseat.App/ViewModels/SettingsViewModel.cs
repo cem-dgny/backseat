@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -461,6 +462,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     [
         new("hold", "Hold to talk"),
         new("tap_silence", "Tap to talk"),
+        new("open_mic", "Hands-free (open mic)"),
     ];
 
     private const double TtsSpeedSliderDefaultMinimum = 0.8;
@@ -518,6 +520,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         new("ptt_vision", "Talk + Screenshot", "Hold to talk with your screen; staged clipboard items attach too"),
         new("ptt_clipboard", "Voice + Clipboard", "Optional live clipboard grab. F8 Talk and F9 Talk + Screenshot already attach staged items."),
         new("stop_speaking", "Stop speaking", "Cancel active voice playback"),
+        new("toggle_mic_mute", "Pause open mic", "Temporarily pause hands-free listening for Discord or friends"),
         new("ptt_voice_only", "Voice only", "Optional hold-to-talk with no attachments"),
         new("snap_vision", "Stage screenshot", "Capture one for your next question"),
         new("snap_clipboard", "Stage copied item", "Attach copied text for your next question"),
@@ -527,9 +530,82 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         new("compact_session", "Compact chat", "Optional hotkey to compact chat"),
     ];
 
+    private const string VadReadyStatusText = "Silero VAD ready";
+    private const string VadDownloadingStatusText = "Downloading Silero VAD...";
+    private const string VadUnavailableStatusText = "Silero VAD unavailable (RMS fallback)";
+    private const string VadDefaultFailureText = "Silero VAD could not be loaded; using RMS fallback.";
+
     private static readonly Regex FieldPathRegex = new(
         @"(?i)\b(hotkeys|audio|screen|llm|memory|poe2|stt|tts|ui)\.([a-z0-9_]+)\b",
         RegexOptions.Compiled);
+
+    private static readonly TimeSpan VadRegexTimeout = TimeSpan.FromMilliseconds(250);
+    private const string VadSpanTail = @"[^\r\n]*";
+
+    private static readonly Regex VadFileUriRegex = new(
+        @"(?i)\bfile://" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadUrlRegex = new(
+        @"(?i)\bhttps?://" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadDrivePathRegex = new(
+        @"(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadUncPathRegex = new(
+        @"(?i)[\\/]{2}" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadPosixHomePathRegex = new(
+        @"(?i)(?<![A-Za-z0-9_])/(?:Users|home)/" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadTildeHomePathRegex = new(
+        @"(?i)(?<![A-Za-z0-9_])~[/\\]" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadAuthorizationHeaderRegex = new(
+        @"(?i)\bAuthorization\s*:\s*[^\r\n]+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadGoogleApiKeyHeaderRegex = new(
+        @"(?i)\bx-goog-api-key\s*[:=]\s*" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadBearerTokenRegex = new(
+        @"(?i)\bBearer\s+" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadSkKeyRegex = new(
+        @"\bsk-[A-Za-z0-9._-]+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadGeminiKeyRegex = new(
+        @"AIza[A-Za-z0-9_-]*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadSensitiveAssignmentRegex = new(
+        @"(?i)\b(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*" + VadSpanTail,
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
+
+    private static readonly Regex VadWhitespaceRegex = new(
+        @"\s+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        VadRegexTimeout);
 
     private readonly IUiDispatcher _dispatcher;
     private readonly ToastService _toasts;
@@ -544,6 +620,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly IZonosModelManager? _zonosModelManager;
     private readonly Action<string>? _copyToClipboard;
     private readonly IVoiceActivityDetector? _vad;
+    private readonly IOrchestrator? _orchestrator;
     private readonly ICliProviderDetector? _providerDetector;
     private readonly ILlmModelDiscoveryService? _modelDiscovery;
     private readonly IControllerHotkeyService? _controllerHotkeys;
@@ -788,8 +865,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string _lastTtsWarmupError = string.Empty;
     private bool _refreshingVoiceOptions;
     private bool _isSettingScreenMaxWidth;
-    private bool _vadWarmupInFlight;
+    private volatile bool _vadWarmupInFlight;
+    private volatile bool _vadRetryInFlight;
+    private readonly object _vadRetryGate = new();
+    private CancellationTokenSource? _vadRetryCts;
+    private string? _localVadError;
+    private long _vadStatusGeneration;
     private bool _lastVadReady;
+    private bool _lastVadDownloading;
+    private string? _lastVadError;
 
     private readonly ObservableCollection<SettingOption> _modelPresetOptions = [];
     private ConfigView? _draft;
@@ -900,7 +984,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         IZonosModelManager? zonosModelManager = null,
         Action<string>? copyToClipboard = null,
         FeedbackLinkOptions? feedbackLinks = null,
-        IInstallModeDetector? installModeDetector = null)
+        IInstallModeDetector? installModeDetector = null,
+        IOrchestrator? orchestrator = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -924,6 +1009,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _installModeDetector = installModeDetector;
         _updateService = updateService;
         _vad = vad;
+        _orchestrator = orchestrator;
         _providerDetector = providerDetector;
         _modelDiscovery = modelDiscovery;
         _controllerHotkeys = controllerHotkeys;
@@ -1085,6 +1171,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         SaveCommand = new AsyncRelayCommand(SaveInternalAsync, () => CanSave, OnCommandError);
         RetryCommand = new AsyncRelayCommand(LoadAsync, () => !IsLoading, OnCommandError);
         RetrySaveCommand = new AsyncRelayCommand(RetrySaveAsync, () => CanRetrySave, OnCommandError);
+        RetryVadWarmupCommand = new AsyncRelayCommand(
+            RetryVadWarmupAsync,
+            () => CanRetryVadWarmup,
+            OnCommandError);
         RevertCommand = new RelayCommand(RevertToPersisted, () => CanRevert);
         RestartAppCommand = new AsyncRelayCommand(RestartAppAsync, () => Draft is not null && !IsLoading);
         ToggleMicTestCommand = new RelayCommand(ToggleMicTest);
@@ -1597,6 +1687,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             }
 
             _activeSection = value;
+            if (_activeSection == SettingsSection.VoiceAndAudio)
+            {
+                NotifyVadStatusIfChanged(force: true);
+            }
+
             if (_activeSection == SettingsSection.Soul)
             {
                 Soul.RefreshActiveProfile();
@@ -1836,7 +1931,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public IReadOnlyList<KeybindFieldViewModel> MoreHotkeyRows { get; }
 
     public string MoreHotkeysSummaryText =>
-        "8 more: Voice + Clipboard, Voice only, Stage, Save gear, Profile, Clear chat, Compact";
+        $"{MoreHotkeyRows.Count} more: Voice + Clipboard, Pause open mic, Voice only, Stage, Save gear, Profile, Clear chat, Compact";
 
     public ObservableCollection<DeviceOption> InputDeviceOptions { get; } = [];
 
@@ -4169,6 +4264,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<SettingOption> ComputeDeviceOptions => ComputeDeviceOptionList;
 
+    public string RecordingModeDescription => RecordingMode switch
+    {
+        "open_mic" =>
+            "Hands-free listens while you talk and sends when you pause. Voice only by default; press F9 anytime for a screenshot. F8 Conversation remains a separate quick toggle.",
+        "tap_silence" =>
+            "Tap once to start and pause to send. Silero VAD or RMS volume detects when you stop speaking.",
+        _ => "Hold a key to talk, or tap once and pause to send",
+    };
+
     public string SilenceDetectorToolTip
     {
         get
@@ -4177,7 +4281,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             SettingOption? option = SilenceDetectorOptionList.FirstOrDefault(
                 candidate => string.Equals(candidate.Value, selected, StringComparison.Ordinal));
             string label = option?.Label ?? SilenceDetectorOptionList[0].Label;
-            return $"Choose how tap mode decides when you are speaking: {label}";
+            return $"Choose how Tap to talk and Hands-free decide when you are speaking: {label}";
         }
     }
 
@@ -4186,6 +4290,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand RetryCommand { get; }
 
     public AsyncRelayCommand RetrySaveCommand { get; }
+
+    public AsyncRelayCommand RetryVadWarmupCommand { get; }
 
     public RelayCommand RevertCommand { get; }
 
@@ -4503,7 +4609,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             }
 
             string normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
-            if (normalized is not ("hold" or "tap_silence"))
+            if (normalized is not ("hold" or "tap_silence" or "open_mic"))
             {
                 return;
             }
@@ -4518,6 +4624,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
             Draft.Audio.RecordingMode = normalized;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(RecordingModeDescription));
             OnPropertyChanged(nameof(ShowSilenceSettings));
             OnPropertyChanged(nameof(ShowRmsThresholdSettings));
             OnPropertyChanged(nameof(ShowVadThresholdSettings));
@@ -4567,15 +4674,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ShowSpeechProbabilityMeter));
             OnPropertyChanged(nameof(SilenceThresholdMarkerFraction));
             OnPropertyChanged(nameof(VadThresholdMarkerFraction));
-            OnPropertyChanged(nameof(VadStatusText));
-            OnPropertyChanged(nameof(IsVadReady));
+            NotifyVadStatusIfChanged();
             RefreshErrors();
             TriggerVadWarmup();
             RequestAutoSave(immediate: true);
         }
     }
 
-    public bool ShowSilenceSettings => Draft is not null && string.Equals(Draft.Audio.RecordingMode, "tap_silence", StringComparison.Ordinal);
+    public bool ShowSilenceSettings => Draft is not null
+        && (string.Equals(Draft.Audio.RecordingMode, "tap_silence", StringComparison.Ordinal)
+            || string.Equals(Draft.Audio.RecordingMode, "open_mic", StringComparison.Ordinal));
 
     public bool ShowRmsThresholdSettings =>
         ShowSilenceSettings && string.Equals(Draft?.Audio.SilenceDetector, "rms", StringComparison.Ordinal);
@@ -4673,9 +4781,45 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public bool IsVadReady => _vad?.IsReady == true;
 
-    public string VadStatusText => _vad?.IsReady == true
-        ? "Silero VAD ready"
-        : "Will download ~2 MB model on first use / RMS fallback";
+    public bool IsVadDownloading => !IsVadReady && (_vadWarmupInFlight || _vadRetryInFlight);
+
+    public bool IsVadUnavailable => !IsVadReady && !IsVadDownloading;
+
+    public bool ShowVadRetryButton => IsVadUnavailable;
+
+    public bool CanRetryVadWarmup =>
+        IsVadUnavailable && (_vad is not null || _orchestrator is not null);
+
+    public string VadStatusText => IsVadReady
+        ? VadReadyStatusText
+        : IsVadDownloading
+            ? VadDownloadingStatusText
+            : VadUnavailableStatusText;
+
+    public UiState VadStatusDotState => IsVadReady
+        ? UiState.Ready
+        : IsVadDownloading
+            ? UiState.Starting
+            : UiState.Thinking;
+
+    public string? VadLastError
+    {
+        get
+        {
+            if (IsVadReady)
+            {
+                return null;
+            }
+
+            string? raw = _orchestrator?.LastError;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                raw = _localVadError;
+            }
+
+            return SanitizeVadError(raw);
+        }
+    }
 
     public string SilenceStopMsText
     {
@@ -8021,6 +8165,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AreLegacyTurnLimitsVisible));
         OnPropertyChanged(nameof(AreAutoCompactThresholdsVisible));
         OnPropertyChanged(nameof(RecordingMode));
+        OnPropertyChanged(nameof(RecordingModeDescription));
         OnPropertyChanged(nameof(SilenceDetector));
         OnPropertyChanged(nameof(SilenceDetectorToolTip));
         OnPropertyChanged(nameof(SilenceDetectorOptions));
@@ -8036,8 +8181,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(VadThresholdMarkerFraction));
         OnPropertyChanged(nameof(VadThresholdError));
         OnPropertyChanged(nameof(SilenceDetectorError));
-        OnPropertyChanged(nameof(IsVadReady));
-        OnPropertyChanged(nameof(VadStatusText));
+        NotifyVadStatusIfChanged(force: true);
         OnPropertyChanged(nameof(MicTestSpeechProbabilityText));
         OnPropertyChanged(nameof(SpeechProbabilityBarFraction));
         OnPropertyChanged(nameof(HasMicTestSpeechProbability));
@@ -8319,7 +8463,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         bool detectorChanged = false;
         bool vadThresholdChanged = false;
 
-        if (ui.RecordingMode is "hold" or "tap_silence"
+        if (ui.RecordingMode is "hold" or "tap_silence" or "open_mic"
             && (!string.Equals(Draft.Audio.RecordingMode, ui.RecordingMode, StringComparison.Ordinal)
                 || !string.Equals(Baseline.Audio.RecordingMode, ui.RecordingMode, StringComparison.Ordinal)))
         {
@@ -8390,6 +8534,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         if (recordingModeChanged)
         {
             OnPropertyChanged(nameof(RecordingMode));
+            OnPropertyChanged(nameof(RecordingModeDescription));
             OnPropertyChanged(nameof(ShowSilenceSettings));
             OnPropertyChanged(nameof(ShowSilenceThresholdMarker));
             OnPropertyChanged(nameof(SilenceThresholdMarkerFraction));
@@ -8406,8 +8551,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ShowSpeechProbabilityMeter));
             OnPropertyChanged(nameof(SilenceThresholdMarkerFraction));
             OnPropertyChanged(nameof(VadThresholdMarkerFraction));
-            OnPropertyChanged(nameof(IsVadReady));
-            OnPropertyChanged(nameof(VadStatusText));
+            NotifyVadStatusIfChanged(force: true);
         }
 
         if (vadThresholdChanged)
@@ -9649,6 +9793,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
 
         Volatile.Write(ref _disposed, true);
+        Interlocked.Increment(ref _vadStatusGeneration);
         IsConfirmingClearChat = false;
         CancelDebounce();
         CancelZonosVoiceEnsure(clearDownloadingStatus: false);
@@ -9679,6 +9824,24 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
         catch (ObjectDisposedException)
         {
+        }
+
+        CancellationTokenSource? vadRetryCts;
+        lock (_vadRetryGate)
+        {
+            vadRetryCts = _vadRetryCts;
+            _vadRetryCts = null;
+        }
+
+        if (vadRetryCts is not null)
+        {
+            try
+            {
+                vadRetryCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
 
         if (_modelDiscovery is not null)
@@ -9721,8 +9884,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             || _vad is null
             || _vad.IsReady
             || _vadWarmupInFlight
+            || _vadRetryInFlight
             || Draft is null
-            || !string.Equals(Draft.Audio.RecordingMode, "tap_silence", StringComparison.Ordinal)
+            || !(string.Equals(Draft.Audio.RecordingMode, "tap_silence", StringComparison.Ordinal)
+                || string.Equals(Draft.Audio.RecordingMode, "open_mic", StringComparison.Ordinal))
             || !string.Equals(Draft.Audio.SilenceDetector, "vad", StringComparison.Ordinal))
         {
             return;
@@ -9739,46 +9904,157 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
 
         _vadWarmupInFlight = true;
-        _ = WarmVadAsync(ct);
+        _localVadError = null;
+        long generation = Interlocked.Increment(ref _vadStatusGeneration);
+        NotifyVadStatusIfChanged(force: true);
+        _ = WarmVadAsync(ct, generation);
     }
 
-    private async Task WarmVadAsync(CancellationToken ct)
+    private async Task WarmVadAsync(CancellationToken ct, long generation)
     {
+        bool ok = false;
+        bool cancelled = false;
+        string? failure = null;
         try
         {
-            await _vad!.EnsureReadyAsync(null, ct).ConfigureAwait(false);
+            ok = await _vad!.EnsureReadyAsync(null, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            cancelled = true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Trace.TraceWarning($"Silero VAD warmup failed: {ex}");
+            failure = string.IsNullOrWhiteSpace(ex.Message) ? VadDefaultFailureText : ex.Message;
         }
         finally
         {
             _vadWarmupInFlight = false;
-            if (!_disposed)
+            if (!_disposed && !cancelled && !ct.IsCancellationRequested)
             {
-                try
+                DispatchVadStatusUpdate(() =>
                 {
-                    _dispatcher.BeginInvoke(() =>
-                    {
-                        if (_disposed)
-                        {
-                            return;
-                        }
-
-                        _lastVadReady = _vad?.IsReady == true;
-                        OnPropertyChanged(nameof(IsVadReady));
-                        OnPropertyChanged(nameof(VadStatusText));
-                    });
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    Trace.TraceWarning($"Failed to dispatch VAD readiness update: {ex}");
-                }
+                    _localVadError = ok ? null : failure ?? VadDefaultFailureText;
+                    NotifyVadStatusIfChanged(force: true);
+                }, generation);
             }
+        }
+    }
+
+    public async Task RetryVadWarmupAsync()
+    {
+        if (_disposed || _vadRetryInFlight || _vadWarmupInFlight)
+        {
+            return;
+        }
+
+        if (_vad is null && _orchestrator is null)
+        {
+            return;
+        }
+
+        CancellationTokenSource cts;
+        lock (_vadRetryGate)
+        {
+            if (_disposed || _vadRetryInFlight || _vadWarmupInFlight)
+            {
+                return;
+            }
+
+            cts = new CancellationTokenSource();
+            _vadRetryCts = cts;
+            _vadRetryInFlight = true;
+        }
+
+        _localVadError = null;
+        long generation = Interlocked.Increment(ref _vadStatusGeneration);
+        NotifyVadStatusIfChanged(force: true);
+
+        CancellationToken token = cts.Token;
+        bool ok = false;
+        bool cancelled = false;
+        string? failure = null;
+        try
+        {
+            if (_orchestrator is not null)
+            {
+                await _orchestrator.RetryVadWarmupAsync(token).ConfigureAwait(false);
+            }
+            else
+            {
+                ok = await _vad!.EnsureReadyAsync(null, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            cancelled = true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Silero VAD retry failed: {ex}");
+            failure = string.IsNullOrWhiteSpace(ex.Message) ? VadDefaultFailureText : ex.Message;
+        }
+        finally
+        {
+            bool disposed;
+            lock (_vadRetryGate)
+            {
+                _vadRetryInFlight = false;
+                if (ReferenceEquals(_vadRetryCts, cts))
+                {
+                    _vadRetryCts = null;
+                }
+
+                disposed = _disposed;
+            }
+
+            cancelled = cancelled || token.IsCancellationRequested;
+            cts.Dispose();
+            if (!disposed && !cancelled)
+            {
+                DispatchVadStatusUpdate(() =>
+                {
+                    if (_orchestrator is null)
+                    {
+                        _localVadError = ok ? null : failure ?? VadDefaultFailureText;
+                    }
+                    else
+                    {
+                        string? orchestratorError = _orchestrator.LastError;
+                        _localVadError = IsVadReady || !string.IsNullOrWhiteSpace(orchestratorError)
+                            ? null
+                            : failure;
+                    }
+
+                    NotifyVadStatusIfChanged(force: true);
+                }, generation);
+            }
+        }
+    }
+
+    private void DispatchVadStatusUpdate(Action update, long generation)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed || Volatile.Read(ref _vadStatusGeneration) != generation)
+                {
+                    return;
+                }
+
+                update();
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"Failed to dispatch VAD status update: {ex}");
         }
     }
 
@@ -9862,15 +10138,156 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void NotifyVadReadyIfChanged()
     {
-        bool ready = _vad?.IsReady == true;
-        if (ready == _lastVadReady)
+        NotifyVadStatusIfChanged();
+    }
+
+    private void NotifyVadStatusIfChanged(bool force = false)
+    {
+        bool ready = IsVadReady;
+        bool downloading = IsVadDownloading;
+        string? error = VadLastError;
+        if (!force
+            && ready == _lastVadReady
+            && downloading == _lastVadDownloading
+            && string.Equals(error, _lastVadError, StringComparison.Ordinal))
         {
             return;
         }
 
         _lastVadReady = ready;
+        _lastVadDownloading = downloading;
+        _lastVadError = error;
         OnPropertyChanged(nameof(IsVadReady));
+        OnPropertyChanged(nameof(IsVadDownloading));
+        OnPropertyChanged(nameof(IsVadUnavailable));
+        OnPropertyChanged(nameof(ShowVadRetryButton));
+        OnPropertyChanged(nameof(CanRetryVadWarmup));
         OnPropertyChanged(nameof(VadStatusText));
+        OnPropertyChanged(nameof(VadStatusDotState));
+        OnPropertyChanged(nameof(VadLastError));
+        RetryVadWarmupCommand?.NotifyCanExecuteChanged();
+    }
+
+    private static string? SanitizeVadError(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string text;
+        try
+        {
+            text = ScrubVadText(SecretRedactor.Shared.Redact(raw));
+            text = VadWhitespaceRegex.Replace(text, " ").Trim();
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return "Voice detector error details could not be shown.";
+        }
+
+        if (text.Length > 180)
+        {
+            text = string.Concat(text.AsSpan(0, 177), "...");
+        }
+
+        return text.Length == 0 ? null : text;
+    }
+
+    private static string ScrubVadText(string text)
+    {
+        text = VadFileUriRegex.Replace(text, "a local file");
+        text = VadUrlRegex.Replace(text, "a web link");
+        text = VadDrivePathRegex.Replace(text, "a local file");
+        text = VadUncPathRegex.Replace(text, "a local file");
+        text = VadPosixHomePathRegex.Replace(text, "a local file");
+        text = VadTildeHomePathRegex.Replace(text, "a local file");
+        text = VadAuthorizationHeaderRegex.Replace(text, "[REDACTED]");
+        text = VadGoogleApiKeyHeaderRegex.Replace(text, "[REDACTED]");
+        text = VadBearerTokenRegex.Replace(text, "[REDACTED]");
+        text = VadSkKeyRegex.Replace(text, "[REDACTED]");
+        text = VadGeminiKeyRegex.Replace(text, "[REDACTED]");
+        text = VadSensitiveAssignmentRegex.Replace(text, "[REDACTED]");
+        return ScrubVadIdentity(text);
+    }
+
+    private static string ScrubVadIdentity(string text)
+    {
+        try
+        {
+            return ScrubVadIdentityText(text, Environment.UserName, Environment.MachineName);
+        }
+        catch (Exception ex) when (
+            ex is PlatformNotSupportedException
+                or InvalidOperationException
+                or System.Security.SecurityException)
+        {
+            return text;
+        }
+    }
+
+    internal static string ScrubVadIdentityText(string text, string? userName, string? machineName)
+    {
+        var tokens = new List<string>(2);
+        AddVadIdentityToken(tokens, machineName);
+        AddVadIdentityToken(tokens, userName);
+        if (tokens.Count == 0)
+        {
+            return text;
+        }
+
+        tokens.Sort(static (left, right) => right.Length.CompareTo(left.Length));
+        var pattern = new StringBuilder();
+        foreach (string token in tokens)
+        {
+            if (pattern.Length > 0)
+            {
+                pattern.Append('|');
+            }
+
+            string escaped = Regex.Escape(token);
+            if (token.Length >= 3)
+            {
+                pattern.Append(escaped);
+            }
+            else
+            {
+                pattern.Append(@"(?<![A-Za-z0-9])")
+                    .Append(escaped)
+                    .Append(@"(?![A-Za-z0-9])");
+            }
+        }
+
+        return Regex.Replace(
+            text,
+            pattern.ToString(),
+            "[REDACTED]",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            VadRegexTimeout);
+    }
+
+    private static void AddVadIdentityToken(List<string> tokens, string? rawToken)
+    {
+        if (string.IsNullOrWhiteSpace(rawToken))
+        {
+            return;
+        }
+
+        string token = rawToken.Trim();
+        if (token.Length == 0)
+        {
+            return;
+        }
+
+        foreach (string existing in tokens)
+        {
+            if (string.Equals(existing, token, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        tokens.Add(token);
     }
 
     // ----- Hotkey recording -----
@@ -10291,6 +10708,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string? resetMemory = DiffString(draft.ResetMemory, baseline.ResetMemory);
         string? stopSpeaking = DiffString(draft.StopSpeaking, baseline.StopSpeaking);
         string? compactSession = DiffString(draft.CompactSession, baseline.CompactSession);
+        string? toggleMicMute = DiffString(draft.ToggleMicMute, baseline.ToggleMicMute);
 
         if (pttVision is null
             && pttClipboard is null
@@ -10302,7 +10720,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             && switchProfile is null
             && resetMemory is null
             && stopSpeaking is null
-            && compactSession is null)
+            && compactSession is null
+            && toggleMicMute is null)
         {
             return null;
         }
@@ -10320,6 +10739,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             ResetMemory = resetMemory,
             StopSpeaking = stopSpeaking,
             CompactSession = compactSession,
+            ToggleMicMute = toggleMicMute,
         };
     }
 
@@ -11742,6 +12162,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             "reset_memory" => hotkeys.ResetMemory ?? string.Empty,
             "stop_speaking" => hotkeys.StopSpeaking ?? string.Empty,
             "compact_session" => hotkeys.CompactSession ?? string.Empty,
+            "toggle_mic_mute" => hotkeys.ToggleMicMute ?? string.Empty,
             _ => string.Empty,
         };
     }
@@ -11784,6 +12205,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             case "compact_session":
                 hotkeys.CompactSession = text;
                 break;
+            case "toggle_mic_mute":
+                hotkeys.ToggleMicMute = text;
+                break;
         }
     }
 
@@ -11804,6 +12228,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 ResetMemory = source.Hotkeys.ResetMemory,
                 SaveGear = source.Hotkeys.SaveGear,
                 CompactSession = source.Hotkeys.CompactSession,
+                ToggleMicMute = source.Hotkeys.ToggleMicMute,
             },
             ControllerHotkeys = new ControllerHotkeysConfigView
             {

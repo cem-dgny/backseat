@@ -52,6 +52,8 @@ public sealed class HotkeysConfig
 
     public string CompactSession { get; set; } = "";
 
+    public string ToggleMicMute { get; set; } = "";
+
     public int PollHz { get; set; } = 50;
 }
 

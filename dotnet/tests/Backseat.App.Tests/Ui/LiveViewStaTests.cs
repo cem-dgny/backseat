@@ -211,6 +211,58 @@ public sealed class LiveViewStaTests
     }
 
     [Fact]
+    public void LiveView_open_mic_welcome_copy_keeps_16_idle_and_15_active_control_counts()
+    {
+        RunWithBindingTrace(() =>
+        {
+            using var harness = new LiveHarness(providerDetector: new FakeProviderDetector());
+            LiveViewModel vm = harness.ViewModel;
+            UiSnapshot openMic = LiveTestData.Ready() with
+            {
+                Ui = new UiSettingsView { RecordingMode = "open_mic" },
+                IsMicMuted = false,
+                IsOpenMicActive = true,
+            };
+            vm.ApplySnapshot(openMic);
+            var view = new LiveView { DataContext = vm };
+
+            Layout(view, 1280, 800);
+
+            Assert.Equal(16, CountVisibleInteractiveControls(view));
+            Assert.Equal(Visibility.Collapsed, FindNamed<Button>(view, "ConversationPill").Visibility);
+            Assert.Equal("Hands-free ready", vm.StatusHeadline);
+            string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
+            Assert.Contains(
+                "Press once to start or end Conversation mode. Open Mic listens automatically when you speak.",
+                texts);
+            Assert.Contains(
+                "Hold to ask with a screenshot of what is on screen. Hands-free listening resumes after.",
+                texts);
+            Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
+            Assert.DoesNotContain(texts, text => text.Contains("Tap a key in game", StringComparison.Ordinal));
+
+            Layout(view, 560, 800);
+            Assert.Equal(16, CountVisibleInteractiveControls(view));
+            Assert.True(view.ActualWidth <= 560.5);
+
+            vm.ApplySnapshot(openMic with
+            {
+                ConversationActive = true,
+                State = UiState.Listening,
+                RecordingElapsedS = 4,
+            });
+            Layout(view, 1280, 800);
+
+            Button pill = FindNamed<Button>(view, "ConversationPill");
+            Assert.Equal(Visibility.Visible, pill.Visibility);
+            Assert.Equal("Mic live \u00b7 F8", vm.ConversationPillText);
+            Assert.Equal("Live \u00b7 Listening", vm.StatusHeadline);
+            Assert.Equal(15, CountVisibleInteractiveControls(view));
+            Assert.True(view.ActualWidth <= 1280.5);
+        });
+    }
+
+    [Fact]
     public void LiveView_defaults_companion_collapsed_below_1200_and_preserves_user_toggle()
     {
         RunWithBindingTrace(() =>

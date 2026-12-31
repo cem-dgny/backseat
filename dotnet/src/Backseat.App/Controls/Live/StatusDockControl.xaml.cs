@@ -25,6 +25,12 @@ public partial class StatusDockControl : UserControl
         typeof(StatusDockControl),
         new PropertyMetadata("Ready"));
 
+    public static readonly DependencyProperty DotStateProperty = DependencyProperty.Register(
+        nameof(DotState),
+        typeof(UiState),
+        typeof(StatusDockControl),
+        new PropertyMetadata(UiState.Ready));
+
     public static readonly DependencyProperty DetailProperty = DependencyProperty.Register(
         nameof(Detail),
         typeof(string),
@@ -91,6 +97,42 @@ public partial class StatusDockControl : UserControl
         typeof(StatusDockControl),
         new PropertyMetadata("Mute voice"));
 
+    public static readonly DependencyProperty IsOpenMicModeProperty = DependencyProperty.Register(
+        nameof(IsOpenMicMode),
+        typeof(bool),
+        typeof(StatusDockControl),
+        new PropertyMetadata(false, OnOpenMicStateChanged));
+
+    public static readonly DependencyProperty IsMicMutedProperty = DependencyProperty.Register(
+        nameof(IsMicMuted),
+        typeof(bool),
+        typeof(StatusDockControl),
+        new PropertyMetadata(false, OnOpenMicStateChanged));
+
+    public static readonly DependencyProperty ToggleMicMuteCommandProperty = DependencyProperty.Register(
+        nameof(ToggleMicMuteCommand),
+        typeof(ICommand),
+        typeof(StatusDockControl),
+        new PropertyMetadata(null));
+
+    public static readonly DependencyProperty MicPauseIconProperty = DependencyProperty.Register(
+        nameof(MicPauseIcon),
+        typeof(string),
+        typeof(StatusDockControl),
+        new PropertyMetadata("IconMic"));
+
+    public static readonly DependencyProperty MicPauseTooltipProperty = DependencyProperty.Register(
+        nameof(MicPauseTooltip),
+        typeof(string),
+        typeof(StatusDockControl),
+        new PropertyMetadata("Pause open mic"));
+
+    public static readonly DependencyProperty MicPauseVisibilityProperty = DependencyProperty.Register(
+        nameof(MicPauseVisibility),
+        typeof(Visibility),
+        typeof(StatusDockControl),
+        new PropertyMetadata(Visibility.Collapsed));
+
     private bool _updatingDerived;
 
     public StatusDockControl()
@@ -115,6 +157,12 @@ public partial class StatusDockControl : UserControl
     {
         get => (string)GetValue(EffectiveLabelProperty);
         private set => SetValue(EffectiveLabelProperty, value);
+    }
+
+    public UiState DotState
+    {
+        get => (UiState)GetValue(DotStateProperty);
+        private set => SetValue(DotStateProperty, value);
     }
 
     public string Detail
@@ -183,6 +231,42 @@ public partial class StatusDockControl : UserControl
         private set => SetValue(MuteTooltipProperty, value);
     }
 
+    public bool IsOpenMicMode
+    {
+        get => (bool)GetValue(IsOpenMicModeProperty);
+        set => SetValue(IsOpenMicModeProperty, value);
+    }
+
+    public bool IsMicMuted
+    {
+        get => (bool)GetValue(IsMicMutedProperty);
+        set => SetValue(IsMicMutedProperty, value);
+    }
+
+    public ICommand? ToggleMicMuteCommand
+    {
+        get => (ICommand?)GetValue(ToggleMicMuteCommandProperty);
+        set => SetValue(ToggleMicMuteCommandProperty, value);
+    }
+
+    public string MicPauseIcon
+    {
+        get => (string)GetValue(MicPauseIconProperty);
+        private set => SetValue(MicPauseIconProperty, value);
+    }
+
+    public string MicPauseTooltip
+    {
+        get => (string)GetValue(MicPauseTooltipProperty);
+        private set => SetValue(MicPauseTooltipProperty, value);
+    }
+
+    public Visibility MicPauseVisibility
+    {
+        get => (Visibility)GetValue(MicPauseVisibilityProperty);
+        private set => SetValue(MicPauseVisibilityProperty, value);
+    }
+
     private static void OnStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         ((StatusDockControl)d).UpdateDerived();
@@ -194,6 +278,11 @@ public partial class StatusDockControl : UserControl
     }
 
     private static void OnIsTtsMutedChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((StatusDockControl)d).UpdateDerived();
+    }
+
+    private static void OnOpenMicStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         ((StatusDockControl)d).UpdateDerived();
     }
@@ -230,9 +319,13 @@ public partial class StatusDockControl : UserControl
             };
 
             EffectiveLabel = string.IsNullOrWhiteSpace(Label) ? defaultLabel : Label;
+            DotState = IsOpenMicMode && IsMicMuted ? UiState.Thinking : State;
             IsStopSpeakingEnabled = State == UiState.Speaking || State == UiState.Thinking;
             MuteIcon = IsTtsMuted ? "IconSpeakerMuted" : "IconSpeaker";
             MuteTooltip = IsTtsMuted ? "Unmute voice" : "Mute voice";
+            MicPauseVisibility = IsOpenMicMode ? Visibility.Visible : Visibility.Collapsed;
+            MicPauseIcon = IsMicMuted ? "IconMicOff" : "IconMic";
+            MicPauseTooltip = IsMicMuted ? "Resume open mic" : "Pause open mic";
         }
         finally
         {

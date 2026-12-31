@@ -51,6 +51,16 @@ internal class LiveFakeOrchestrator : IOrchestrator
 
     public Func<Task>? OnToggleConversation { get; set; }
 
+    public int ToggleMicMuteCalls { get; private set; }
+
+    public Func<CancellationToken, Task>? OnToggleMicMute { get; set; }
+
+    public int RetryVadWarmupCalls { get; private set; }
+
+    public Func<CancellationToken, Task>? OnRetryVadWarmup { get; set; }
+
+    public string? LastError { get; set; }
+
     public Func<string, bool>? OnRemoveStaged { get; set; }
 
     public Action? OnClearStaging { get; set; }
@@ -154,6 +164,24 @@ internal class LiveFakeOrchestrator : IOrchestrator
         if (OnToggleConversation is not null)
         {
             await OnToggleConversation();
+        }
+    }
+
+    public async Task ToggleMicMuteAsync(CancellationToken ct = default)
+    {
+        ToggleMicMuteCalls++;
+        if (OnToggleMicMute is not null)
+        {
+            await OnToggleMicMute(ct);
+        }
+    }
+
+    public async Task RetryVadWarmupAsync(CancellationToken ct = default)
+    {
+        RetryVadWarmupCalls++;
+        if (OnRetryVadWarmup is not null)
+        {
+            await OnRetryVadWarmup(ct);
         }
     }
 

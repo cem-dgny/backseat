@@ -1512,14 +1512,15 @@ public sealed class SettingsViewStaTests
 
                 Assert.False(moreHotkeys.IsExpanded);
                 Assert.Equal(3, vm.CoreHotkeyRows.Count);
-                Assert.Equal(8, vm.MoreHotkeyRows.Count);
-                Assert.Equal(11, vm.HotkeyRows.Count);
+                Assert.Equal(9, vm.MoreHotkeyRows.Count);
+                Assert.Equal(12, vm.HotkeyRows.Count);
                 Assert.Equal(
                     ["conversation", "ptt_vision", "stop_speaking"],
                     vm.CoreHotkeyRows.Select(row => row.Field));
                 Assert.Equal(
                     [
                         "ptt_clipboard",
+                        "toggle_mic_mute",
                         "ptt_voice_only",
                         "snap_vision",
                         "snap_clipboard",
@@ -1529,7 +1530,7 @@ public sealed class SettingsViewStaTests
                         "compact_session",
                     ],
                     vm.MoreHotkeyRows.Select(row => row.Field));
-                Assert.Equal(11, vm.HotkeyRows.Select(row => row.Field).Distinct(StringComparer.Ordinal).Count());
+                Assert.Equal(12, vm.HotkeyRows.Select(row => row.Field).Distinct(StringComparer.Ordinal).Count());
                 Assert.Contains(FindVisualChildren<TextBlock>(view), block => block.Text == "Voice & Audio");
                 Assert.Contains(FindVisualChildren<TextBlock>(view), block => block.Text == "AI & Model");
                 Assert.Contains(FindVisualChildren<TextBlock>(view), block => block.Text == "Hotkeys");

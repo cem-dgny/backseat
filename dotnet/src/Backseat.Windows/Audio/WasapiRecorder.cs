@@ -56,6 +56,7 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
     private volatile bool _streamRunning;
     private volatile bool _disposed;
     private bool _recording;
+    private bool _idleMonitoring;
     private int _blockFill;
     private long _recordingStartedTimestamp;
 
@@ -76,6 +77,16 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
     public event Action<double, double>? LevelChanged;
 
     public event AudioFrameHandler? FrameCaptured;
+
+    public event Action<ReadOnlyMemory<short>>? IdleFrameCaptured;
+
+    public void SetIdleFrameMonitoring(bool enabled)
+    {
+        lock (_stateLock)
+        {
+            _idleMonitoring = enabled;
+        }
+    }
 
     public void StartStream()
     {
@@ -254,6 +265,16 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
 
     public void BeginRecording()
     {
+        BeginRecordingCore(includePreroll: true);
+    }
+
+    public void BeginRecordingWithoutPreroll()
+    {
+        BeginRecordingCore(includePreroll: false);
+    }
+
+    private void BeginRecordingCore(bool includePreroll)
+    {
         if (_disposed)
         {
             return;
@@ -291,7 +312,7 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
 
             _recording = true;
             _recordingStartedTimestamp = Stopwatch.GetTimestamp();
-            _buffer.BeginRecording();
+            _buffer.BeginRecording(includePreroll);
         }
     }
 
@@ -426,6 +447,7 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
     {
         List<(double Level, double ElapsedSeconds)>? levels = null;
         List<float[]>? frames = null;
+        List<short[]>? idleFrames = null;
         lock (_stateLock)
         {
             if (_disposed || _resampler is null)
@@ -453,9 +475,17 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
                 offset += take;
                 if (_blockFill == _blockBuffer.Length)
                 {
-                    PushCompleteBlockLocked(ref levels, ref frames);
+                    PushCompleteBlockLocked(ref levels, ref frames, ref idleFrames);
                     _blockFill = 0;
                 }
+            }
+        }
+
+        if (idleFrames is { Count: > 0 })
+        {
+            foreach (short[] frame in idleFrames)
+            {
+                RaiseIdleFrameCaptured(frame);
             }
         }
 
@@ -478,12 +508,28 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
 
     private void PushCompleteBlockLocked(
         ref List<(double Level, double ElapsedSeconds)>? levels,
-        ref List<float[]>? frames)
+        ref List<float[]>? frames,
+        ref List<short[]>? idleFrames)
     {
         ReadOnlySpan<float> block = _blockBuffer;
         _buffer.PushBlock(block);
         if (!_recording)
         {
+            if (_idleMonitoring)
+            {
+                short[] idle = new short[block.Length];
+                for (int i = 0; i < block.Length; i++)
+                {
+                    float sample = block[i];
+                    idle[i] = float.IsFinite(sample)
+                        ? (short)Math.Clamp((int)MathF.Round(sample * 32767f), -32768, 32767)
+                        : (short)0;
+                }
+
+                idleFrames ??= new List<short[]>(1);
+                idleFrames.Add(idle);
+            }
+
             return;
         }
 
@@ -493,6 +539,28 @@ public sealed class WasapiRecorder : IAudioRecorder, IAudioFrameSource
         levels.Add((level, elapsed));
         frames ??= new List<float[]>(1);
         frames.Add(block.ToArray());
+    }
+
+    private void RaiseIdleFrameCaptured(short[] frame)
+    {
+        Action<ReadOnlyMemory<short>>? handlers = IdleFrameCaptured;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        ReadOnlyMemory<short> block = frame;
+        foreach (Action<ReadOnlyMemory<short>> handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(block);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Idle audio frame callback failed");
+            }
+        }
     }
 
     private void RaiseFrameCaptured(float[] frame)

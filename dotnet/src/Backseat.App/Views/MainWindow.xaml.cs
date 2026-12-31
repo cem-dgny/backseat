@@ -702,6 +702,14 @@ public partial class MainWindow : Window
 
         menu.Items.Add(new MenuItem
         {
+            Header = shell.Live.IsMicMuted ? "Resume Open Mic" : "Pause Open Mic",
+            Command = shell.Live.ToggleMicMuteCommand,
+            Visibility = shell.Live.IsOpenMicMode ? Visibility.Visible : Visibility.Collapsed,
+            IsEnabled = shell.Live.IsOpenMicMode && shell.Snapshot.State != UiState.Starting,
+        });
+
+        menu.Items.Add(new MenuItem
+        {
             Header = "Stop Speaking",
             Command = shell.Live.StopSpeakingCommand,
             IsEnabled = shell.CanStopSpeaking,

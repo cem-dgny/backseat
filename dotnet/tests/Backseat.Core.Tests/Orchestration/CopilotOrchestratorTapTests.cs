@@ -611,4 +611,174 @@ public sealed class CopilotOrchestratorTapTests
             await h.Orch.CloseAsync();
         }
     }
+
+    [Fact]
+    public async Task Tap_vision_captures_screenshot_at_press_start_before_finalize()
+    {
+        var cfg = TapConfig();
+        var h = new OrchestratorHarness(cfg: cfg);
+        var captureStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Screen.Handler = _ =>
+        {
+            captureStarted.TrySetResult(true);
+            return TestItems.Shot([4], 0x4);
+        };
+        try
+        {
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 0.0));
+
+            await captureStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Single(h.Screen.Calls);
+            Assert.Equal(0, h.Recorder.Ends);
+            Assert.Equal(CopilotState.Recording, h.Orch.State);
+
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 1.0));
+            await WaitUntilAsync(
+                () => h.Orch.TurnCount == 1 && h.Orch.State == CopilotState.Idle,
+                "tap vision turn did not complete");
+
+            Assert.Single(h.Screen.Calls);
+            CopilotRequest request = Assert.Single(((FakeLlm)h.Llm).Requests);
+            Assert.Equal(PttMode.Vision, request.Mode);
+            Assert.Equal(new byte[] { 4 }, Assert.Single(request.Images).Data);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Tap_vision_discards_early_screenshot_on_no_speech_timeout()
+    {
+        var cfg = TapConfig(audio => audio.NoSpeechTimeoutMs = 1000);
+        var sink = new FakeSink();
+        var h = new OrchestratorHarness(cfg: cfg, eventSink: sink);
+        var captureStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Screen.Handler = _ =>
+        {
+            captureStarted.TrySetResult(true);
+            return TestItems.Shot([3], 0x3);
+        };
+        try
+        {
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 0.0));
+            await captureStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            float[] silence = Frame(0.0f);
+            for (int i = 0; i < 34; i++)
+            {
+                h.Recorder.RaiseFrame(silence);
+            }
+
+            await WaitUntilAsync(
+                () => h.Orch.State == CopilotState.Idle && h.Recorder.Ends == 1,
+                "no-speech timeout did not stop the recording");
+
+            Assert.Single(h.Screen.Calls);
+            Assert.Empty(h.Stt.Calls);
+            Assert.Empty(((FakeLlm)h.Llm).Requests);
+            Assert.Equal(0, h.Orch.TurnCount);
+            Assert.Equal("No speech detected", sink.States[^1].Detail);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Tap_vision_discards_early_screenshot_on_short_hold()
+    {
+        var cfg = TapConfig();
+        var h = new OrchestratorHarness(cfg: cfg);
+        var captureStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Screen.Handler = _ =>
+        {
+            captureStarted.TrySetResult(true);
+            return TestItems.Shot([6], 0x6);
+        };
+        try
+        {
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 0.0));
+            await captureStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 0.05));
+
+            Assert.Equal(CopilotState.Idle, h.Orch.State);
+            Assert.Equal(1, h.Recorder.Begins);
+            Assert.Equal(1, h.Recorder.Ends);
+            Assert.Single(h.Screen.Calls);
+            Assert.Empty(h.Stt.Calls);
+            Assert.Empty(((FakeLlm)h.Llm).Requests);
+            Assert.Equal(0, h.Orch.TurnCount);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Tap_vision_discards_early_screenshot_when_cancelled()
+    {
+        var cfg = TapConfig();
+        var sink = new FakeSink();
+        var h = new OrchestratorHarness(cfg: cfg, eventSink: sink);
+        var releaseCapture = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var captureStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Screen.Handler = _ =>
+        {
+            captureStarted.TrySetResult(true);
+            releaseCapture.Task.GetAwaiter().GetResult();
+            return TestItems.Shot([8], 0x8);
+        };
+        try
+        {
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Press, 0.0));
+            await captureStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            await h.Orch.HandleActionAsync(new ActionEvent(HotkeyActionKind.StopSpeaking, 1.0));
+
+            Assert.Equal(CopilotState.Idle, h.Orch.State);
+            Assert.Equal(1, h.Recorder.Ends);
+            Assert.Single(h.Screen.Calls);
+            Assert.Empty(h.Stt.Calls);
+            Assert.Empty(((FakeLlm)h.Llm).Requests);
+            Assert.Equal(0, h.Orch.TurnCount);
+            releaseCapture.TrySetResult(true);
+        }
+        finally
+        {
+            releaseCapture.TrySetResult(true);
+            await h.Orch.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Tap_voice_only_never_captures_screenshot()
+    {
+        var cfg = TapConfig();
+        var h = new OrchestratorHarness(cfg: cfg);
+        try
+        {
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Voice, PttAction.Press, 0.0));
+            await h.Orch.HandlePttAsync(new PttEvent(PttMode.Voice, PttAction.Press, 1.0));
+            await WaitUntilAsync(
+                () => h.Orch.TurnCount == 1 && h.Orch.State == CopilotState.Idle,
+                "tap voice turn did not complete");
+
+            Assert.Empty(h.Screen.Calls);
+            CopilotRequest request = Assert.Single(((FakeLlm)h.Llm).Requests);
+            Assert.Equal(PttMode.Voice, request.Mode);
+            Assert.Empty(request.Images);
+        }
+        finally
+        {
+            await h.Orch.CloseAsync();
+        }
+    }
 }
