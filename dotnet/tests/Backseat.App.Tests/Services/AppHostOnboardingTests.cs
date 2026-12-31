@@ -275,6 +275,7 @@ memory_schema = "generic"
                 ActiveProfile = "poe2",
                 Profiles = [new ProfileSummary { Key = "poe2", DisplayName = "Path of Exile 2" }],
             });
+            ((DrainingUiDispatcher)host.Dispatcher).Drain();
             host.Shell.ShowGuides();
 
             OnboardingViewModel onboarding = Assert.IsType<OnboardingViewModel>(host.Shell.Onboarding);

@@ -175,6 +175,10 @@ memory_schema = "generic"
                 "# Trusted Resource Links\n- https://profile-manager.example/ - Updated via settings\n";
             profileManager.EditResourceLinksContent = profileManagerLinks;
             await profileManager.SaveEditAsync();
+            await WaitUntilAsync(() => string.Equals(
+                links.Content,
+                profileManagerLinks,
+                StringComparison.Ordinal));
 
             Assert.False(profileManager.HasEditingProfile);
             Assert.Equal(

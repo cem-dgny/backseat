@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Windows.Threading;
 using Backseat.App.Infrastructure;
 using Backseat.App.Services;
 using Backseat.Core.Config;
@@ -755,79 +756,152 @@ internal sealed class AppTestProfileDocumentService : IProfileDocumentService
 /// Test dispatcher that queues <see cref="BeginInvoke"/> work for deterministic
 /// draining on the test thread, avoiding cross-thread mutation of UI collections
 /// while event-bus subscribers deliver on background workers.
+/// Never mutates the ambient <see cref="SynchronizationContext.Current"/> (xUnit's
+/// <c>AsyncTestSyncContext</c> stays intact). <see cref="CheckAccess"/> is
+/// true only for the serialized dispatch owner inside <see cref="Drain"/> /
+/// <see cref="InvokeAsync(Action)"/>, or on the owning STA thread of a WPF
+/// <see cref="Dispatcher"/>. Non-STA callers, background workers, and recycled
+/// ThreadPool threads return false so mutations serialize through the queue.
 /// </summary>
 internal sealed class DrainingUiDispatcher : IUiDispatcher
 {
     private readonly ConcurrentQueue<Action> _queue = new();
+    private readonly object _gate = new();
+    private readonly Dispatcher? _wpfDispatcher;
+    private int _activeDispatchThreadId = -1;
 
-    public bool CheckAccess() => true;
+    public DrainingUiDispatcher()
+    {
+        _wpfDispatcher = Thread.CurrentThread.GetApartmentState() == ApartmentState.STA
+            ? Dispatcher.FromThread(Thread.CurrentThread)
+            : null;
+    }
+
+    public int PendingCount => _queue.Count;
+
+    public event Action? WorkEnqueued;
+
+    public bool CheckAccess()
+    {
+        if (Volatile.Read(ref _activeDispatchThreadId) == Environment.CurrentManagedThreadId)
+        {
+            return true;
+        }
+
+        return _wpfDispatcher is not null && _wpfDispatcher.CheckAccess();
+    }
 
     public void BeginInvoke(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
         _queue.Enqueue(action);
+        WorkEnqueued?.Invoke();
     }
 
     public void Drain()
     {
-        while (_queue.TryDequeue(out Action? action))
+        lock (_gate)
         {
-            action();
+            while (_queue.TryDequeue(out Action? action))
+            {
+                RunDispatched(action);
+            }
         }
     }
 
     public Task InvokeAsync(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        try
+        lock (_gate)
         {
-            action();
-            return Task.CompletedTask;
-        }
-        catch (Exception ex)
-        {
-            return Task.FromException(ex);
+            try
+            {
+                RunDispatched(action);
+                return Task.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
         }
     }
 
     public Task InvokeAsync(Func<Task> action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        try
+        lock (_gate)
         {
-            return action() ?? Task.CompletedTask;
-        }
-        catch (Exception ex)
-        {
-            return Task.FromException(ex);
+            try
+            {
+                return RunDispatched(() => action() ?? Task.CompletedTask);
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
         }
     }
 
     public Task<T> InvokeAsync<T>(Func<T> action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        try
+        lock (_gate)
         {
-            return Task.FromResult(action());
-        }
-        catch (Exception ex)
-        {
-            return Task.FromException<T>(ex);
+            try
+            {
+                return RunDispatched(() => Task.FromResult(action()));
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<T>(ex);
+            }
         }
     }
 
     public Task<T> InvokeAsync<T>(Func<Task<T>> action)
     {
         ArgumentNullException.ThrowIfNull(action);
+        lock (_gate)
+        {
+            try
+            {
+                return RunDispatched(action);
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<T>(ex);
+            }
+        }
+    }
+
+    private void RunDispatched(Action action)
+    {
+        int previous = _activeDispatchThreadId;
+        Volatile.Write(ref _activeDispatchThreadId, Environment.CurrentManagedThreadId);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            Volatile.Write(ref _activeDispatchThreadId, previous);
+        }
+    }
+
+    private T RunDispatched<T>(Func<T> action)
+    {
+        int previous = _activeDispatchThreadId;
+        Volatile.Write(ref _activeDispatchThreadId, Environment.CurrentManagedThreadId);
         try
         {
             return action();
         }
-        catch (Exception ex)
+        finally
         {
-            return Task.FromException<T>(ex);
+            Volatile.Write(ref _activeDispatchThreadId, previous);
         }
     }
+
 }
 
 internal sealed class AppTestGuideService : IGuideService

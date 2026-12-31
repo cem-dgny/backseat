@@ -1,7 +1,10 @@
 using System.Text.Json.Nodes;
+using System.Reflection;
 using Backseat.App.Infrastructure;
+using Backseat.App.Tests.Services;
 using Backseat.App.ViewModels;
 using Backseat.Core.Contracts;
+using Backseat.Core.Events;
 using Backseat.Core.Memory;
 using Backseat.Core.Poe2;
 using Xunit;
@@ -867,6 +870,149 @@ public sealed class CharacterViewModelTests
         vm.StartInterviewCommand.Execute(null);
         Assert.Equal(1, requested);
     }
+
+    [Fact]
+    public void Character_update_marshals_when_dispatcher_reports_no_access()
+    {
+        var dispatcher = new DeferredUiDispatcher();
+        using var harness = new CharacterHarness(
+            TestData.Snapshot(memory: TestData.Poe2Memory(), gearSlots: TestData.GearSlots()),
+            dispatcher: dispatcher);
+        Assert.True(dispatcher.PendingCount > 0);
+        Assert.Empty(harness.Vm.HandoffSections);
+
+        dispatcher.Drain();
+        Assert.Equal(4, harness.Vm.HandoffSections.Count);
+        Assert.True(harness.Vm.HandoffSections[0].IsEmpty);
+
+        harness.Vm.Update(TestData.Snapshot(
+            memory: TestData.Poe2Memory(),
+            handoff: TestData.Handoff(),
+            gearSlots: TestData.GearSlots()));
+        Assert.True(dispatcher.PendingCount > 0);
+        Assert.True(harness.Vm.HandoffSections[0].IsEmpty);
+
+        dispatcher.Drain();
+        Assert.Equal(
+            ["Finish Act 3 and reach level 45."],
+            harness.Vm.HandoffSections[0].Items);
+    }
+
+    [Fact]
+    public async Task Character_event_bus_update_from_background_worker_waits_for_explicit_drain()
+    {
+        var dispatcher = new DrainingUiDispatcher();
+        UiSnapshot initial = TestData.Snapshot(
+            memory: TestData.Poe2Memory(),
+            handoff: null,
+            gearSlots: TestData.GearSlots());
+        var bus = new UiEventBus(initial);
+        using var harness = new CharacterHarness(initial, dispatcher: dispatcher, eventSource: bus);
+        dispatcher.Drain();
+        Assert.True(harness.Vm.HandoffSections[0].IsEmpty);
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dispatcher.WorkEnqueued += () => queued.TrySetResult();
+
+        bus.EmitMemoryUpdated(
+            TestData.Poe2Memory(),
+            [],
+            handoffProvided: true,
+            handoff: TestData.Handoff());
+
+        await queued.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.True(
+            dispatcher.PendingCount > 0,
+            "Background event-bus updates must be queued for UI-thread draining.");
+        Assert.True(harness.Vm.HandoffSections[0].IsEmpty);
+        dispatcher.Drain();
+        Assert.Equal(
+            ["Finish Act 3 and reach level 45."],
+            harness.Vm.HandoffSections[0].Items);
+    }
+
+    [Fact]
+    public void Queued_update_is_noop_after_dispose()
+    {
+        var dispatcher = new DeferredUiDispatcher();
+        using var harness = new CharacterHarness(
+            TestData.Snapshot(memory: TestData.Poe2Memory(), gearSlots: TestData.GearSlots()),
+            dispatcher: dispatcher);
+        dispatcher.Drain();
+        Assert.True(harness.Vm.HandoffSections[0].IsEmpty);
+        int notifications = 0;
+        harness.Vm.PropertyChanged += (_, _) => Interlocked.Increment(ref notifications);
+
+        harness.Vm.Update(TestData.Snapshot(
+            memory: TestData.Poe2Memory(),
+            handoff: TestData.Handoff(),
+            gearSlots: TestData.GearSlots()));
+        Assert.True(dispatcher.PendingCount > 0);
+
+        harness.Vm.Dispose();
+        int notificationsAfterDispose = Volatile.Read(ref notifications);
+        dispatcher.Drain();
+
+        Assert.Equal(notificationsAfterDispose, Volatile.Read(ref notifications));
+        Assert.True(harness.Vm.HandoffSections[0].IsEmpty);
+    }
+
+    [Fact]
+    public void Queued_refresh_from_memory_is_noop_after_dispose()
+    {
+        var dispatcher = new DeferredUiDispatcher();
+        using var harness = new CharacterHarness(
+            TestData.Snapshot(memory: TestData.Poe2Memory(), gearSlots: TestData.GearSlots()),
+            dispatcher: dispatcher);
+        dispatcher.Drain();
+        harness.Memory.ViewResult = TestData.Poe2Memory();
+        MethodInfo refresh = typeof(CharacterViewModel).GetMethod(
+            "RefreshFromMemoryAfterExternalMutation",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.NotNull(refresh);
+        int notifications = 0;
+        harness.Vm.PropertyChanged += (_, _) => Interlocked.Increment(ref notifications);
+
+        refresh.Invoke(harness.Vm, null);
+        Assert.True(dispatcher.PendingCount > 0);
+
+        harness.Vm.Dispose();
+        int notificationsAfterDispose = Volatile.Read(ref notifications);
+        dispatcher.Drain();
+
+        Assert.Equal(notificationsAfterDispose, Volatile.Read(ref notifications));
+        Assert.True(harness.Vm.HandoffSections[0].IsEmpty);
+    }
+
+    [Fact]
+    public void Stale_queued_update_does_not_overwrite_newer_synchronous_update()
+    {
+        var dispatcher = new DeferredUiDispatcher();
+        using var harness = new CharacterHarness(
+            TestData.Snapshot(memory: TestData.Poe2Memory(), gearSlots: TestData.GearSlots()),
+            dispatcher: dispatcher);
+        dispatcher.Drain();
+
+        HandoffInfo stale = TestData.Handoff() with { CurrentGoal = ["Stale goal"] };
+        HandoffInfo fresh = TestData.Handoff() with { CurrentGoal = ["Fresh goal"] };
+        dispatcher.AllowAccess = false;
+        harness.Vm.Update(TestData.Snapshot(
+            memory: TestData.Poe2Memory(),
+            handoff: stale,
+            gearSlots: TestData.GearSlots()));
+        Assert.True(dispatcher.PendingCount > 0);
+
+        dispatcher.AllowAccess = true;
+        harness.Vm.Update(TestData.Snapshot(
+            memory: TestData.Poe2Memory(),
+            handoff: fresh,
+            gearSlots: TestData.GearSlots()));
+        Assert.Equal(["Fresh goal"], harness.Vm.HandoffSections[0].Items);
+
+        dispatcher.AllowAccess = false;
+        dispatcher.Drain();
+        Assert.Equal(["Fresh goal"], harness.Vm.HandoffSections[0].Items);
+    }
 }
 
 internal static class TestData
@@ -1047,9 +1193,11 @@ internal sealed class CharacterHarness : IDisposable
         bool nullMemory = false,
         SoulStore? soulStore = null,
         Pob2BuildViewModel? pob2Build = null,
-        GuidesViewModel? guidesViewModel = null)
+        GuidesViewModel? guidesViewModel = null,
+        IUiDispatcher? dispatcher = null,
+        IUiEventSource? eventSource = null)
     {
-        Dispatcher = new ImmediateUiDispatcher();
+        Dispatcher = dispatcher ?? new ImmediateUiDispatcher();
         Toasts = new ToastService(Dispatcher, timerFactory: (_, _) => new NoopDisposable());
         Memory = memory ?? new FakeMemoryService();
         Orchestrator = orchestrator ?? new FakeOrchestrator();
@@ -1061,13 +1209,13 @@ internal sealed class CharacterHarness : IDisposable
             Orchestrator,
             nullMemory ? null : Memory,
             Clipboard,
-            Events,
+            eventSource ?? Events,
             pob2Build: pob2Build,
             soulStore: soulStore,
             guidesViewModel: guidesViewModel);
     }
 
-    public ImmediateUiDispatcher Dispatcher { get; }
+    public IUiDispatcher Dispatcher { get; }
 
     public ToastService Toasts { get; }
 
@@ -1089,6 +1237,66 @@ internal sealed class CharacterHarness : IDisposable
     {
         Vm.Dispose();
         Toasts.Dispose();
+    }
+}
+
+file sealed class DeferredUiDispatcher : IUiDispatcher
+{
+    private readonly Queue<Action> _pending = new();
+    private bool _draining;
+
+    public int PendingCount => _pending.Count;
+
+    public bool AllowAccess { get; set; }
+
+    public bool CheckAccess() => _draining || AllowAccess;
+
+    public void BeginInvoke(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        _pending.Enqueue(action);
+    }
+
+    public void Drain()
+    {
+        while (_pending.Count > 0)
+        {
+            Action action = _pending.Dequeue();
+            _draining = true;
+            try
+            {
+                action();
+            }
+            finally
+            {
+                _draining = false;
+            }
+        }
+    }
+
+    public Task InvokeAsync(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        action();
+        return Task.CompletedTask;
+    }
+
+    public Task InvokeAsync(Func<Task> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        return action();
+    }
+
+    public Task<T> InvokeAsync<T>(Func<T> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        return Task.FromResult(action());
+    }
+
+    public Task<T> InvokeAsync<T>(Func<Task<T>> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        return action();
     }
 }
 

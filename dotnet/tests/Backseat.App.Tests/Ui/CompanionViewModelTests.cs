@@ -710,7 +710,7 @@ public sealed class CompanionViewModelTests
             vm.ApplySnapshot(LiveTestData.Ready());
 
             vm.SelectedModel = "gemini-4-neon-high";
-            await WaitUntilAsync(() => config.Patches.Count == 1 && vm.ActiveModel == "gemini-4-neon-high");
+            await vm.ModelSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             ConfigPatch sent = Assert.Single(config.Patches);
             Assert.Equal("gemini-4-neon-high", sent.Llm!.Model);
@@ -744,7 +744,7 @@ public sealed class CompanionViewModelTests
             vm.ApplySnapshot(LiveTestData.Ready());
 
             vm.SelectedModel = "gemini-4-neon-high";
-            await WaitUntilAsync(() => vm.SelectedModel == "gemini-4-neon-low" && toasts.Toasts.Count > 0);
+            await vm.ModelSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Equal("gemini-4-neon-low", vm.SelectedModel);
             Assert.Equal("gemini-4-neon-low", vm.ActiveModel);
@@ -804,11 +804,7 @@ public sealed class CompanionViewModelTests
                 }),
                 RestartRequired = [],
             });
-            DateTime deadline = DateTime.UtcNow.AddSeconds(2);
-            while (vm.ActiveModel != "gemini-4-neon-high" && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(10);
-            }
+            await vm.ModelSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Equal("gemini-4-neon-high", vm.ActiveModel);
             Assert.Equal("gemini-4-neon-high", vm.SelectedModel);
@@ -939,11 +935,7 @@ public sealed class CompanionViewModelTests
                 Config = SettingsHarness.CreateConfig(view => view.Llm.Model = "gemini-4-neon-low"),
                 RestartRequired = [],
             });
-            DateTime deadline = DateTime.UtcNow.AddSeconds(2);
-            while (Volatile.Read(ref activeModelNotifications) == 0 && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(10);
-            }
+            await vm.ModelSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.True(Volatile.Read(ref activeModelNotifications) > 0);
             Assert.Equal("gemini-4-neon-low", vm.SelectedModel);
@@ -1154,7 +1146,7 @@ public sealed class CompanionViewModelTests
             });
 
             vm.SelectedProvider = "claude";
-            await WaitUntilAsync(() => config.Patches.Count == 1 && vm.ActiveProvider == "claude");
+            await vm.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Single(config.Patches);
             Assert.Equal("claude", vm.ActiveProvider);
@@ -1214,7 +1206,7 @@ public sealed class CompanionViewModelTests
             });
 
             vm.SelectedProvider = "claude";
-            await WaitUntilAsync(() => config.Patches.Count == 1 && vm.ActiveProvider == "claude");
+            await vm.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Single(config.Patches);
             Assert.Equal("claude", vm.ActiveProvider);
@@ -1246,8 +1238,7 @@ public sealed class CompanionViewModelTests
             vm.ApplySnapshot(LiveTestData.Ready());
 
             vm.SelectedProvider = "claude";
-            await WaitUntilAsync(
-                () => vm.SelectedProvider == "agy" && toasts.Toasts.Count > 0);
+            await vm.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Single(config.Patches);
             Assert.Equal("agy", vm.ActiveProvider);
@@ -1311,10 +1302,7 @@ public sealed class CompanionViewModelTests
             });
 
             companion.SelectedProvider = LlmProviderCatalog.Local;
-            await WaitUntilAsync(() =>
-                config.Patches.Count >= 2
-                && companion.ActiveProvider == LlmProviderCatalog.Local
-                && companion.ActiveModel == "llama3.2:latest");
+            await companion.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Equal(LlmProviderCatalog.Local, config.Patches[0].Llm!.Provider);
             Assert.Equal(LlmProviderCatalog.LocalDefaultBaseEndpoint, config.Patches[0].Llm!.ApiBaseUrl);
@@ -1379,9 +1367,7 @@ public sealed class CompanionViewModelTests
             companion.ApplySnapshot(LiveTestData.Ready());
 
             companion.SelectedProvider = LlmProviderCatalog.Local;
-            await WaitUntilAsync(() =>
-                companion.ActiveProvider == LlmProviderCatalog.Local
-                && companion.ActiveModel == "llama3.2:latest");
+            await companion.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Single(config.Patches);
             Assert.Equal("llama3.2:latest", companion.ActiveModel);
@@ -1436,9 +1422,7 @@ public sealed class CompanionViewModelTests
             });
 
             companion.SelectedProvider = LlmProviderCatalog.Local;
-            await WaitUntilAsync(() =>
-                companion.HasLocalModelHint
-                && companion.SelectedProvider == LlmProviderCatalog.OpenAi);
+            await companion.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Equal(2, config.Patches.Count);
             Assert.Equal(LlmProviderCatalog.Local, config.Patches[0].Llm!.Provider);
@@ -1455,6 +1439,80 @@ public sealed class CompanionViewModelTests
             Assert.Contains("Ollama or LM Studio", companion.LocalModelHint, StringComparison.Ordinal);
             Assert.Contains((LlmProviderCatalog.Local, true), discovery.RefreshCalls);
             Assert.Empty(toasts.Toasts);
+        }
+        finally
+        {
+            toasts.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Provider_switch_completion_includes_local_discovery_refresh_and_hint_resolution()
+    {
+        var localGate = new TaskCompletionSource<LlmModelDiscoverySnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var localDiscoveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var discovery = new FakeLlmModelDiscoveryService
+        {
+            Handler = (provider, _, _) =>
+            {
+                if (provider == LlmProviderCatalog.Local)
+                {
+                    localDiscoveryStarted.TrySetResult();
+                    return localGate.Task;
+                }
+
+                return Task.FromResult(SettingsHarness.CreateDiscoverySnapshot(
+                    provider,
+                    ("unused-model", "Unused")));
+            },
+        };
+        ConfigView initial = SettingsHarness.CreateConfig(view =>
+        {
+            view.Llm.Provider = LlmProviderCatalog.OpenAi;
+            view.Llm.Model = LlmProviderCatalog.OpenAiDefaultModel;
+        });
+        var config = new FakeConfigService(initial)
+        {
+            PatchHandler = _ => Task.FromResult(new ConfigPatchResult
+            {
+                Config = SettingsHarness.CreateConfig(view =>
+                {
+                    view.Llm.Provider = LlmProviderCatalog.Local;
+                    view.Llm.Model = "llama3.2:latest";
+                    view.Llm.ApiBaseUrl = LlmProviderCatalog.LocalDefaultBaseEndpoint;
+                }),
+                RestartRequired = [],
+            }),
+        };
+        ToastService toasts = SettingsHarness.CreateToasts();
+        try
+        {
+            var companion = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
+                new FakeProfileDocumentService(),
+                config: config,
+                toasts: toasts,
+                modelDiscovery: discovery);
+            companion.ApplySnapshot(LiveTestData.Ready());
+
+            companion.SelectedProvider = LlmProviderCatalog.Local;
+            await localDiscoveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(LlmProviderCatalog.Local, companion.ActiveProvider);
+            Assert.Equal("llama3.2:latest", companion.ActiveModel);
+            Assert.False(companion.ProviderSwitchCompletion.IsCompleted);
+            Assert.True(companion.HasLocalModelHint);
+
+            localGate.SetResult(SettingsHarness.CreateDiscoverySnapshot(
+                LlmProviderCatalog.Local,
+                ("llama3.2:latest", "Llama 3.2"),
+                ("qwen2.5vl:7b", "Qwen 2.5 VL 7B")));
+            await companion.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.False(companion.HasLocalModelHint);
+            Assert.Equal(
+                ["llama3.2:latest", "qwen2.5vl:7b"],
+                companion.ModelOptions.Select(option => option.Value));
         }
         finally
         {
@@ -1489,9 +1547,7 @@ public sealed class CompanionViewModelTests
             });
 
             companion.SelectedProvider = LlmProviderCatalog.OpenAi;
-            await WaitUntilAsync(() =>
-                config.Patches.Count == 1
-                && companion.ActiveProvider == LlmProviderCatalog.OpenAi);
+            await companion.ProviderSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             ConfigPatch patch = Assert.Single(config.Patches);
             Assert.Equal(LlmProviderCatalog.OpenAi, patch.Llm!.Provider);
@@ -1670,7 +1726,7 @@ public sealed class CompanionViewModelTests
                 Config = SettingsHarness.CreateConfig(view => view.Llm.Model = "gemini-4-neon-high"),
                 RestartRequired = [],
             });
-            await WaitUntilAsync(() => vm.ActiveModel == "gemini-4-neon-high");
+            await vm.ModelSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
             Assert.Equal("gemini-4-neon-high", vm.SelectedModel);
         }
         finally
@@ -1719,7 +1775,7 @@ public sealed class CompanionViewModelTests
             Assert.Equal("claude", vm.ActiveProvider);
 
             vm.SelectedModel = "claude-opus-5-5-high";
-            await WaitUntilAsync(() => config.Patches.Count == 1 && vm.ActiveModel == "claude-opus-5-5-high");
+            await vm.ModelSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Equal("high", vm.ActiveEffort);
         }

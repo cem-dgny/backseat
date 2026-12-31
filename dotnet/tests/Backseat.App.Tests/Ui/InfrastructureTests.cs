@@ -1,9 +1,11 @@
 using System.Globalization;
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
 using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Tests.Services;
 using Backseat.Core.Contracts;
 using Xunit;
 
@@ -189,6 +191,179 @@ public sealed class InfrastructureTests
             Assert.Equal(2, calls);
             Assert.Equal(7, value);
         });
+    }
+
+    [Fact]
+    public void DrainingUiDispatcher_queues_begin_invoke_until_drain_on_the_calling_thread()
+    {
+        var dispatcher = new DrainingUiDispatcher();
+        Assert.False(dispatcher.CheckAccess());
+        int callbackThread = 0;
+        bool callbackRan = false;
+        bool callbackAccess = false;
+
+        dispatcher.BeginInvoke(() =>
+        {
+            callbackThread = Environment.CurrentManagedThreadId;
+            callbackRan = true;
+            callbackAccess = dispatcher.CheckAccess();
+        });
+
+        Assert.False(callbackRan);
+        Assert.Equal(1, dispatcher.PendingCount);
+        int drainThread = Environment.CurrentManagedThreadId;
+        dispatcher.Drain();
+        Assert.True(callbackRan);
+        Assert.True(callbackAccess);
+        Assert.Equal(drainThread, callbackThread);
+        Assert.Equal(0, dispatcher.PendingCount);
+        Assert.False(dispatcher.CheckAccess());
+    }
+
+    [Fact]
+    public async Task DrainingUiDispatcher_CheckAccess_is_true_only_inside_serialized_dispatch()
+    {
+        var dispatcher = new DrainingUiDispatcher();
+        Assert.False(dispatcher.CheckAccess());
+
+        await Task.Delay(10);
+        Assert.False(dispatcher.CheckAccess());
+
+        bool taskRunAccess = true;
+        await Task.Run(() => taskRunAccess = dispatcher.CheckAccess());
+        Assert.False(taskRunAccess);
+
+        bool threadPoolAccess = true;
+        var threadPoolDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            threadPoolAccess = dispatcher.CheckAccess();
+            threadPoolDone.SetResult();
+        });
+        await threadPoolDone.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(threadPoolAccess);
+
+        bool newThreadAccess = true;
+        var newThreadDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            newThreadAccess = dispatcher.CheckAccess();
+            newThreadDone.SetResult();
+        });
+        thread.Start();
+        await newThreadDone.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(newThreadAccess);
+
+        bool drainedAccess = false;
+        dispatcher.BeginInvoke(() => drainedAccess = dispatcher.CheckAccess());
+        dispatcher.Drain();
+        Assert.True(drainedAccess);
+        Assert.False(dispatcher.CheckAccess());
+
+        bool sameWorkerAfterDrainAccess = true;
+        var sameWorkerDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            dispatcher.BeginInvoke(() => { });
+            dispatcher.Drain();
+            sameWorkerAfterDrainAccess = dispatcher.CheckAccess();
+            sameWorkerDone.SetResult();
+        });
+        await sameWorkerDone.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(sameWorkerAfterDrainAccess);
+
+        bool invokeActionAccess = false;
+        await dispatcher.InvokeAsync(() => invokeActionAccess = dispatcher.CheckAccess());
+        Assert.True(invokeActionAccess);
+        Assert.False(dispatcher.CheckAccess());
+
+        bool invokeFuncAccess = false;
+        await dispatcher.InvokeAsync(() =>
+        {
+            invokeFuncAccess = dispatcher.CheckAccess();
+            return Task.CompletedTask;
+        });
+        Assert.True(invokeFuncAccess);
+
+        bool[] afterDrainAccess = new bool[8];
+        Task[] backgroundWork = Enumerable.Range(0, afterDrainAccess.Length)
+            .Select(index => Task.Run(() => afterDrainAccess[index] = dispatcher.CheckAccess()))
+            .ToArray();
+        await Task.WhenAll(backgroundWork);
+        Assert.All(afterDrainAccess, access => Assert.False(access));
+    }
+
+    [Fact]
+    public void DrainingUiDispatcher_does_not_replace_ambient_synchronization_context_or_break_sibling_dispatcher()
+    {
+        SynchronizationContext? before = SynchronizationContext.Current;
+        var first = new DrainingUiDispatcher();
+        Assert.Same(before, SynchronizationContext.Current);
+
+        var second = new DrainingUiDispatcher();
+        Assert.Same(before, SynchronizationContext.Current);
+
+        bool firstCallbackAccess = false;
+        bool secondCallbackAccess = false;
+        first.BeginInvoke(() => firstCallbackAccess = first.CheckAccess());
+        first.Drain();
+        second.BeginInvoke(() => secondCallbackAccess = second.CheckAccess());
+        second.Drain();
+
+        Assert.True(firstCallbackAccess);
+        Assert.True(secondCallbackAccess);
+        Assert.False(first.CheckAccess());
+        Assert.False(second.CheckAccess());
+    }
+
+    [Fact]
+    public Task DrainingUiDispatcher_CheckAccess_stays_true_on_sta_ui_thread_after_await()
+        => StaTestApplication.RunOnSta(async () =>
+    {
+        var dispatcher = new DrainingUiDispatcher();
+        Assert.True(dispatcher.CheckAccess());
+
+        await Task.Delay(10);
+        Assert.True(dispatcher.CheckAccess());
+
+        bool taskRunAccess = true;
+        await Task.Run(() => taskRunAccess = dispatcher.CheckAccess());
+        Assert.False(taskRunAccess);
+        Assert.True(dispatcher.CheckAccess());
+
+        bool newThreadAccess = true;
+        var newThreadDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            newThreadAccess = dispatcher.CheckAccess();
+            newThreadDone.SetResult();
+        });
+        thread.Start();
+        await newThreadDone.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(newThreadAccess);
+        Assert.True(dispatcher.CheckAccess());
+    });
+
+    [Fact]
+    public async Task DrainingUiDispatcher_serializes_concurrent_invoke_async_actions()
+    {
+        var dispatcher = new DrainingUiDispatcher();
+        var items = new ObservableCollection<int>();
+
+        Task[] workers = Enumerable.Range(0, 4)
+            .Select(worker => Task.Run(async () =>
+            {
+                for (int index = 0; index < 200; index++)
+                {
+                    await dispatcher.InvokeAsync(() => items.Add((worker * 1000) + index));
+                }
+            }))
+            .ToArray();
+
+        await Task.WhenAll(workers);
+
+        Assert.Equal(800, items.Count);
+        Assert.Equal(800, items.Distinct().Count());
     }
 
     [Fact]

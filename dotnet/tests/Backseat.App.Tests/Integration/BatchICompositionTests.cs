@@ -205,6 +205,7 @@ memory_schema = "generic"
         try
         {
             await host.StartAsync();
+            await WaitUntilAsync(() => host.Shell.Character.PlayerProfileBullets.Count == 1);
             CharacterViewModel character = host.Shell.Character;
             Assert.Equal(["Prefers short answers."], character.PlayerProfileBullets.Select(item => item.Text));
 

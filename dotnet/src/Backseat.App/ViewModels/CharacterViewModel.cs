@@ -553,6 +553,9 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     private string _newPlayerProfileBulletText = "";
     private string _playerProfileError = "";
     private int? _lastPlayerProfileRev;
+    private int _disposed;
+    private long _updateSequence;
+    private long _lastAppliedUpdateSequence;
 
     private GuidesViewModel? _guides;
 
@@ -1203,13 +1206,36 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     public void UpdateGearSlots(IReadOnlyList<GearSlotInfo> slots)
     {
-        if (!_dispatcher.CheckAccess())
+        ArgumentNullException.ThrowIfNull(slots);
+        if (Volatile.Read(ref _disposed) != 0)
         {
-            _dispatcher.BeginInvoke(() => UpdateGearSlots(slots));
             return;
         }
 
-        ArgumentNullException.ThrowIfNull(slots);
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    return;
+                }
+
+                ApplyGearSlots(slots);
+            });
+            return;
+        }
+
+        ApplyGearSlots(slots);
+    }
+
+    private void ApplyGearSlots(IReadOnlyList<GearSlotInfo> slots)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
         if (slots.Count == 0)
         {
             try
@@ -1228,6 +1254,34 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     public void Update(UiSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        long sequence = Interlocked.Increment(ref _updateSequence);
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() => ApplyUpdate(snapshot, sequence));
+            return;
+        }
+
+        ApplyUpdate(snapshot, sequence);
+    }
+
+    private void ApplyUpdate(UiSnapshot snapshot, long sequence)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (sequence < Volatile.Read(ref _lastAppliedUpdateSequence))
+        {
+            return;
+        }
+
+        Volatile.Write(ref _lastAppliedUpdateSequence, sequence);
         string previousProfileKey = _profileKey;
         _snapshot = snapshot;
         _profiles = snapshot.Profiles;
@@ -1301,6 +1355,11 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         SkillForm.PropertyChanged -= OnSkillFormPropertyChanged;
         if (Pob2Build is not null)
         {
@@ -1316,6 +1375,30 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     private void RefreshFromMemoryAfterExternalMutation()
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    return;
+                }
+
+                RefreshFromMemoryAfterExternalMutation();
+            });
+            return;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
         if (_memory is not null)
         {
             try
@@ -1857,20 +1940,45 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     private void OnUiEvent(UiEvent evt)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        long sequence = Interlocked.Increment(ref _updateSequence);
         if (!_dispatcher.CheckAccess())
         {
-            _dispatcher.BeginInvoke(() => OnUiEvent(evt));
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    return;
+                }
+
+                ApplyUiEvent(evt, sequence);
+            });
+            return;
+        }
+
+        ApplyUiEvent(evt, sequence);
+    }
+
+    private void ApplyUiEvent(UiEvent evt, long sequence)
+    {
+        if (Volatile.Read(ref _disposed) != 0
+            || sequence < Volatile.Read(ref _lastAppliedUpdateSequence))
+        {
             return;
         }
 
         switch (evt)
         {
             case UiSnapshotEvent snapshotEvent:
-                Update(snapshotEvent.Snapshot);
+                ApplyUpdate(snapshotEvent.Snapshot, sequence);
                 break;
             case UiGearUpdatedEvent gearEvent:
                 _snapshot = _snapshot with { GearSlots = gearEvent.Slots };
-                Update(_snapshot);
+                ApplyUpdate(_snapshot, sequence);
                 break;
             case UiMemoryUpdatedEvent memoryEvent:
                 _snapshot = _snapshot with
@@ -1890,13 +1998,13 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
                         : null;
                 }
 
-                Update(_snapshot);
+                ApplyUpdate(_snapshot, sequence);
                 break;
             case UiCompactionEvent compactionEvent:
                 if (compactionEvent.Handoff is not null)
                 {
                     _snapshot = _snapshot with { Handoff = compactionEvent.Handoff };
-                    Update(_snapshot);
+                    ApplyUpdate(_snapshot, sequence);
                 }
 
                 break;
@@ -1908,6 +2016,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
                     Pob2Build.UpdateSummary(pob2Event.Build);
                 }
 
+                Volatile.Write(ref _lastAppliedUpdateSequence, sequence);
                 break;
             case UiProfileChangedEvent profileEvent:
                 bool profileChanged = !string.Equals(profileEvent.ActiveKey, _profileKey, StringComparison.Ordinal);
@@ -1928,7 +2037,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
                     OnPropertyChanged(nameof(ShowPlayerProfileUndo));
                 }
 
-                Update(_snapshot);
+                ApplyUpdate(_snapshot, sequence);
                 if (History.IsOpen)
                 {
                     _ = History.ReloadAsync();
@@ -2287,6 +2396,14 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     private void HandleCommandError(Exception exception)
     {
-        _dispatcher.BeginInvoke(() => _toasts.ShowError(RelativeTimeFormatter.ErrorText(exception)));
+        _dispatcher.BeginInvoke(() =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            _toasts.ShowError(RelativeTimeFormatter.ErrorText(exception));
+        });
     }
 }

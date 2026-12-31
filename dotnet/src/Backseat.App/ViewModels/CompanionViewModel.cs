@@ -139,6 +139,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private bool _providerSwitchInFlight;
     private int _providerSwitchVersion;
     private Task _providerSwitchTask = Task.CompletedTask;
+    private Task _modelSwitchTask = Task.CompletedTask;
     private ActiveBuildStageInfo? _activeBuildStage;
 
     public CompanionViewModel(
@@ -670,6 +671,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     internal Task ProviderSwitchCompletion => _providerSwitchTask;
 
+    internal Task ModelSwitchCompletion => _modelSwitchTask;
+
     public string ProviderSwitcherTooltip => _activeProvider.Length == 0
         ? "Switch Backseat provider live"
         : $"Switch Backseat provider live (active: {LlmModelCatalog.ProviderLabel(_activeProvider)})";
@@ -717,7 +720,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(SelectedModelOption));
                     int restoreVersion = ++_modelSwitchVersion;
-                    _ = SwitchModelAsync(_activeModel, restoreVersion);
+                    _modelSwitchTask = SwitchModelAsync(_activeModel, restoreVersion);
                     return;
                 }
 
@@ -744,7 +747,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             int version = ++_modelSwitchVersion;
             OnPropertyChanged();
             OnPropertyChanged(nameof(SelectedModelOption));
-            _ = SwitchModelAsync(next, version);
+            _modelSwitchTask = SwitchModelAsync(next, version);
         }
     }
 

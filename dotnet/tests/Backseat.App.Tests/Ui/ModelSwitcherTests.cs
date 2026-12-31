@@ -401,7 +401,7 @@ public sealed class ModelSwitcherTests
             });
 
             vm.SelectedModel = "gemini-4-neon-medium";
-            await WaitUntilAsync(() => config.Patches.Count == 1 && vm.ActiveModel == "gemini-4-neon-medium");
+            await vm.ModelSwitchCompletion.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.Single(config.Patches);
             Assert.Equal("gemini-4-neon-medium", vm.SelectedModel);
@@ -704,17 +704,6 @@ public sealed class ModelSwitcherTests
             DispatcherPriority.Background,
             new Action(() => frame.Continue = false));
         Dispatcher.PushFrame(frame);
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(2);
-        while (!condition() && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10);
-        }
-
-        Assert.True(condition(), "Timed out waiting for expected ViewModel state.");
     }
 
     private static void RunWithBindingTrace(Action action)

@@ -69,6 +69,7 @@ memory_schema = "generic"
                 1.0,
                 [TtsEngineCatalog.DefaultSupertonicVoice]);
             host.Shell.Settings.RefreshTtsModelStatuses();
+            _dispatcher?.Drain();
             Assert.True(host.Shell.Settings.IsSupertonicReady);
             Assert.True(supertonicRow.IsReady);
 
