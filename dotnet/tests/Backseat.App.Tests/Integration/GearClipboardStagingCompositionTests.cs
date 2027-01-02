@@ -301,6 +301,7 @@ pob2_build_path = ""
                 Dispatcher = dispatcher,
                 Clipboard = clipboard,
                 ClipboardWatcher = watcher,
+                LlmBackend = new AppTestLlmBackend(),
                 DisableChimes = true,
                 DisableClientLog = true,
                 PrepareCuda = _ => Task.CompletedTask,

@@ -8,6 +8,7 @@ using Backseat.App.Controls.Character;
 using Backseat.App.Infrastructure;
 using Backseat.App.Services;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Tests.Services;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.Core.Config;
@@ -492,6 +493,7 @@ public sealed class GearAutoCaptureTests
                 Dispatcher = dispatcher,
                 Clipboard = clipboard,
                 ClipboardWatcher = watcher,
+                LlmBackend = new AppTestLlmBackend(),
                 DisableChimes = true,
                 DisableClientLog = true,
                 PrepareCuda = _ => Task.CompletedTask,
