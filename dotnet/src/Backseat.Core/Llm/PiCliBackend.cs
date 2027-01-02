@@ -16,12 +16,12 @@ namespace Backseat.Core.Llm;
 /// </summary>
 public sealed class PiCliBackend : ILlmBackend
 {
-    private const double StaleShotAgeSeconds = 120.0;
     private const double StaleSessionAgeSeconds = 120.0;
 
     private readonly LlmConfig _cfg;
     private readonly ILogger _logger;
     private readonly string _workdir;
+    private readonly CliScreenshotFiles _screenshots;
     private readonly string _sessionDir;
     private readonly IAgySessionSetup? _sessionSetup;
     private readonly IClock _clock;
@@ -54,6 +54,7 @@ public sealed class PiCliBackend : ILlmBackend
         _cfg = cfg;
         _logger = logger ?? NullLogger.Instance;
         _workdir = Path.GetFullPath(workdir ?? DefaultWorkdir());
+        _screenshots = new CliScreenshotFiles(_workdir, _logger);
         _sessionDir = Path.Combine(_workdir, "pi-sessions");
         _sessionSetup = sessionSetup;
         _clock = clock ?? new SystemClock();
@@ -62,6 +63,8 @@ public sealed class PiCliBackend : ILlmBackend
     }
 
     public bool SupportsCompaction => true;
+
+    public bool UsesWarmConversation => true;
 
     public string Workdir => _workdir;
 
@@ -307,7 +310,7 @@ public sealed class PiCliBackend : ILlmBackend
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            SweepStaleImages();
+            _screenshots.SweepStale();
             SweepStaleSystemPromptFiles();
             await TerminateActiveProcessAsync().ConfigureAwait(false);
 
@@ -586,7 +589,7 @@ public sealed class PiCliBackend : ILlmBackend
                     _conversationId = PiCliCommand.NewSessionId();
                 }
 
-                WriteImages(request.Images, imagePaths);
+                _screenshots.Write(request.Images, imagePaths);
                 string prompt = BuildContent(request, imagePaths);
                 PiTurnOutcome outcome = await ExecuteTurnAsync(
                     prompt,
@@ -627,7 +630,7 @@ public sealed class PiCliBackend : ILlmBackend
                     LastToolCallCount = 0;
                 }
 
-                CleanupImages(imagePaths);
+                _screenshots.Cleanup(imagePaths);
             }
         }
         catch (Exception ex)
@@ -1425,82 +1428,6 @@ public sealed class PiCliBackend : ILlmBackend
 
         parts.Add($"User question: {req.Transcript}");
         return string.Join("\n", parts);
-    }
-
-    private void WriteImages(IReadOnlyList<CapturedImage> images, List<string> paths)
-    {
-        Directory.CreateDirectory(_workdir);
-        for (int idx = 0; idx < images.Count; idx++)
-        {
-            CapturedImage image = images[idx];
-            string ext = ExtensionForMime(image.Mime);
-            string path = Path.GetFullPath(
-                Path.Combine(_workdir, $"shot_{Guid.NewGuid():N}_{idx}.{ext}"));
-            paths.Add(path);
-            File.WriteAllBytes(path, image.Data);
-        }
-    }
-
-    private static string ExtensionForMime(string? mime)
-    {
-        return (mime ?? string.Empty).ToLowerInvariant() switch
-        {
-            "image/jpeg" or "image/jpg" => "jpg",
-            "image/webp" => "webp",
-            _ => "png",
-        };
-    }
-
-    private void CleanupImages(List<string> paths)
-    {
-        foreach (string path in paths)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogWarning(ex, "Failed to remove temp screenshot {Path}", path);
-            }
-        }
-    }
-
-    private void SweepStaleImages()
-    {
-        if (!Directory.Exists(_workdir))
-        {
-            return;
-        }
-
-        DateTime cutoff = DateTime.UtcNow.AddSeconds(-StaleShotAgeSeconds);
-        IEnumerable<string> candidates;
-        try
-        {
-            candidates = Directory.EnumerateFiles(_workdir, "shot_*");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return;
-        }
-
-        foreach (string path in candidates)
-        {
-            try
-            {
-                if (File.GetLastWriteTimeUtc(path) < cutoff)
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogDebug(ex, "Could not remove stale screenshot {Path}", path);
-            }
-        }
     }
 
     private void SweepStaleSessionFiles()

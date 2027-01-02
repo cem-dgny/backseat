@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Backseat.App.Infrastructure;
 using Backseat.App.Services;
 using Backseat.App.Tests.Infrastructure;
+using Backseat.App.Tests.Services;
 using Backseat.App.ViewModels;
 using Backseat.Core.Contracts;
 using Xunit;
@@ -316,8 +317,10 @@ public sealed class ZonosSettingsViewModelTests
     [Fact]
     public async Task Zonos_voice_ensure_cancels_stale_download_clears_status_and_handles_errors_and_dispose()
     {
-        var voiceAGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var voiceBGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Inline completion sources run the awaited producer continuation synchronously
+        // before the completing call returns, so assertions do not rely on sleeps.
+        var voiceAGate = new TaskCompletionSource<string>();
+        var voiceBGate = new TaskCompletionSource<string>();
         CancellationToken voiceAToken = default;
         var startedVoices = new List<string>();
 
@@ -338,13 +341,11 @@ public sealed class ZonosSettingsViewModelTests
                 if (voiceId == "cillian")
                 {
                     voiceAToken = ct;
-                    ct.Register(() => voiceAGate.TrySetCanceled(ct));
                     return voiceAGate.Task;
                 }
 
                 if (voiceId == "jett")
                 {
-                    ct.Register(() => voiceBGate.TrySetCanceled(ct));
                     return voiceBGate.Task;
                 }
 
@@ -356,8 +357,9 @@ public sealed class ZonosSettingsViewModelTests
         config.Config.Tts.Engine = TtsEngineCatalog.Zonos;
         var devices = new FakeAudioDeviceService(SettingsHarness.CreateDevices());
         using ToastService toasts = SettingsHarness.CreateToasts();
+        var dispatcher = new DrainingUiDispatcher();
         using var vm = new SettingsViewModel(
-            new ImmediateUiDispatcher(),
+            dispatcher,
             toasts,
             config,
             devices,
@@ -369,6 +371,7 @@ public sealed class ZonosSettingsViewModelTests
         await vm.EnsureLoadedAsync();
         vm.TtsEngine = TtsEngineCatalog.Zonos;
         await vm.FlushPendingSaveAsync();
+        dispatcher.Drain();
 
         // 1. Voice A in-flight -> switch to Voice B cancels Voice A and suppresses stale callback.
         vm.ZonosVoice = "cillian";
@@ -378,15 +381,14 @@ public sealed class ZonosSettingsViewModelTests
         vm.ZonosVoice = "jett";
         Assert.True(await WaitUntilAsync(() => startedVoices.Contains("jett"), TimeSpan.FromSeconds(2)));
         Assert.True(voiceAToken.IsCancellationRequested);
-        voiceAGate.TrySetResult(@"C:\temp\voices\cillian.safetensors");
-        await Task.Delay(30);
+        Assert.True(voiceAGate.TrySetResult(@"C:\temp\voices\cillian.safetensors"));
+        dispatcher.Drain();
         Assert.Equal("Downloading voice jett...", vm.VoicePreviewStatus);
 
         // 2. Active Voice B error surfaces cleanly.
-        voiceBGate.TrySetException(new InvalidOperationException("network down"));
-        Assert.True(await WaitUntilAsync(
-            () => (vm.VoicePreviewError ?? string.Empty).Contains("jett", StringComparison.Ordinal),
-            TimeSpan.FromSeconds(2)));
+        Assert.True(voiceBGate.TrySetException(new InvalidOperationException("network down")));
+        dispatcher.Drain();
+        Assert.Contains("jett", vm.VoicePreviewError ?? string.Empty, StringComparison.Ordinal);
         Assert.Equal(string.Empty, vm.VoicePreviewStatus);
 
         // 3. Voice C in-flight -> switch to already-installed voice cancels Voice C and clears downloading status.
@@ -412,7 +414,7 @@ public sealed class ZonosSettingsViewModelTests
         Assert.Equal(string.Empty, vm.VoicePreviewStatus);
 
         // 4. Stale error from cancelled download is suppressed.
-        var staleErrGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var staleErrGate = new TaskCompletionSource<string>();
         CancellationToken staleToken = default;
         manager.EnsureVoiceHandler = (_, _, ct) =>
         {
@@ -425,13 +427,13 @@ public sealed class ZonosSettingsViewModelTests
         vm.TtsEngine = TtsEngineCatalog.Kokoro; // cancels & clears status
         Assert.True(staleToken.IsCancellationRequested);
         Assert.Equal(string.Empty, vm.VoicePreviewStatus);
-        staleErrGate.TrySetException(new InvalidOperationException("stale boom"));
-        await Task.Delay(30);
+        Assert.True(staleErrGate.TrySetException(new InvalidOperationException("stale boom")));
+        dispatcher.Drain();
         Assert.Equal(priorError, vm.VoicePreviewError);
         Assert.DoesNotContain("stale boom", vm.VoicePreviewError ?? string.Empty, StringComparison.Ordinal);
 
         // 5. Dispose during in-flight EnsureVoiceAsync cancels cleanly with zero ObjectDisposedException.
-        var disposeGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposeGate = new TaskCompletionSource<string>();
         CancellationToken disposeToken = default;
         manager.EnsureVoiceHandler = (_, _, ct) =>
         {
@@ -443,8 +445,9 @@ public sealed class ZonosSettingsViewModelTests
         Assert.True(await WaitUntilAsync(() => disposeToken.CanBeCanceled, TimeSpan.FromSeconds(2)));
         vm.Dispose();
         Assert.True(disposeToken.IsCancellationRequested);
-        disposeGate.TrySetResult(@"C:\temp\voices\sakura.safetensors");
-        await Task.Delay(30);
+        Assert.True(disposeGate.TrySetResult(@"C:\temp\voices\sakura.safetensors"));
+        dispatcher.Drain();
+        Assert.True(disposeGate.Task.IsCompletedSuccessfully);
     }
 
     [Fact]

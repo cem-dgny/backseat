@@ -280,7 +280,8 @@ public static class BuildProvenance
     public static IntentOrigin ResolveIntentOrigin(
         IntentOrigin requested,
         string? reason,
-        FactConfidence confidence)
+        FactConfidence confidence,
+        bool confirmedByPlayer = false)
     {
         _ = confidence;
         if (requested != IntentOrigin.Unspecified)
@@ -293,7 +294,7 @@ public static class BuildProvenance
             return IntentOrigin.Unspecified;
         }
 
-        return IntentOrigin.Inferred;
+        return confirmedByPlayer ? IntentOrigin.ExplicitPlayer : IntentOrigin.Inferred;
     }
 
     /// <summary>

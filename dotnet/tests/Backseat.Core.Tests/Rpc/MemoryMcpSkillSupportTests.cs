@@ -1,55 +1,14 @@
-using System.Net.Http;
 using System.Text.Json.Nodes;
 using Backseat.Core.Contracts;
 using Backseat.Core.Memory;
 using Backseat.Core.Rpc;
 using Xunit;
+using static Backseat.Core.Tests.Rpc.RpcTestSupport;
 
 namespace Backseat.Core.Tests.Rpc;
 
 public sealed class MemoryMcpSkillSupportTests
 {
-    private static JsonObject ToolCall(string name, JsonObject arguments, int id = 1) => new()
-    {
-        ["jsonrpc"] = "2.0",
-        ["id"] = id,
-        ["method"] = "tools/call",
-        ["params"] = new JsonObject
-        {
-            ["name"] = name,
-            ["arguments"] = arguments,
-        },
-    };
-
-    private static async Task<JsonObject> CallToolAsync(
-        RpcTestHost host,
-        string name,
-        JsonObject arguments)
-    {
-        JsonObject response = await PostToolCallAsync(host, name, arguments);
-        JsonObject result = Assert.IsType<JsonObject>(response["result"]);
-        bool isError = result["isError"]!.GetValue<bool>();
-        string text = result["content"]!.AsArray()[0]!["text"]!.GetValue<string>();
-        JsonObject payload = Assert.IsType<JsonObject>(JsonNode.Parse(text));
-        Assert.False(isError, payload.ToJsonString());
-        return payload;
-    }
-
-    private static async Task<JsonObject> PostToolCallAsync(
-        RpcTestHost host,
-        string name,
-        JsonObject arguments)
-    {
-        (int status, JsonNode? body) = await host.SendAsync(
-            HttpMethod.Post,
-            MemoryMcpHandler.EndpointPath,
-            ToolCall(name, arguments),
-            configure: request =>
-                request.Headers.TryAddWithoutValidation(MemoryRpcApp.SessionHeader, "s1"));
-        Assert.Equal(200, status);
-        return Assert.IsType<JsonObject>(body);
-    }
-
     [Fact]
     public async Task Mutate_skill_support_tool_round_trips_ambiguity_mutation_and_undo()
     {

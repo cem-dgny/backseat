@@ -284,6 +284,12 @@ public interface ILlmBackend : IAsyncDisposable
 {
     bool SupportsCompaction { get; }
 
+    /// <summary>
+    /// True when the backend keeps an editable conversation session across turns
+    /// and only receives refreshed state through extra turn context.
+    /// </summary>
+    bool UsesWarmConversation => false;
+
     ContextUsageInfo? LastContextUsage => null;
 
     Task StartAsync(GameProfile profile, CancellationToken ct = default);
@@ -519,6 +525,14 @@ public interface IUiEventSink
         PttMode mode,
         IReadOnlyList<AttachmentSummary> attachments);
 
+    void EmitTranscript(
+        string turnId,
+        string text,
+        PttMode mode,
+        IReadOnlyList<AttachmentSummary> attachments,
+        string captureMode) =>
+        EmitTranscript(turnId, text, mode, attachments);
+
     void EmitToolStep(string turnId, string label, bool done);
 
     void EmitToken(string turnId, string text);
@@ -647,6 +661,12 @@ public interface IOrchestrator : IAsyncDisposable
     int StageClipboardText(string text);
 
     bool RemoveStagedItem(string itemId);
+
+    /// <summary>
+    /// Removes staged clipboard clips matching the given text after line-ending
+    /// normalization and trimming. Returns the number of removed clips.
+    /// </summary>
+    int RemoveStagedClipboardByText(string text) => 0;
 
     void ClearStaging();
 
@@ -813,7 +833,19 @@ public interface IStagingManager
 
     int AddClipboard(string? text, string? label, string? detail) => AddClipboard(text);
 
+    int AddClipboard(
+        string? text,
+        string? label,
+        string? detail,
+        out IReadOnlyList<string> evictedLabels)
+    {
+        evictedLabels = [];
+        return AddClipboard(text, label, detail);
+    }
+
     bool RemoveItem(string itemId);
+
+    int RemoveClipboardByText(string? text) => 0;
 
     (IReadOnlyList<StagedItemInfo> Images, IReadOnlyList<StagedItemInfo> Clips) ListItems();
 

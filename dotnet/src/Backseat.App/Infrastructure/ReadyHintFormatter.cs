@@ -1,7 +1,7 @@
 namespace Backseat.App.Infrastructure;
 
 /// <summary>
-/// Builds the compact two-key Ready hint (F8 Talk and F9 Talk + Screenshot)
+/// Builds the compact Ready hint from the configured talk and screenshot keys,
 /// shared by startup, the Live view, and the status dock.
 /// </summary>
 internal static class ReadyHintFormatter

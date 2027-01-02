@@ -93,6 +93,48 @@ public sealed class SpeechTextCleanerTests
     }
 
     [Fact]
+    public void CleanForSpeech_strips_parenthesized_bare_urls_without_leaving_stray_parens()
+    {
+        Assert.Equal("label", SpeechTextCleaner.CleanForSpeech("label (https://example.com/page)"));
+        Assert.Equal("label", SpeechTextCleaner.CleanForSpeech("[label](https://example.com/page)"));
+    }
+
+    [Theory]
+    [InlineData("Fire wall lasts longer \u2014 cast it before the pack.", "Fire wall lasts longer, cast it before the pack.")]
+    [InlineData("One\u2014two\u2013three", "One, two, three")]
+    [InlineData("Wait \u2014 \u2014 what?", "Wait, what?")]
+    [InlineData("It works, \u2014 maybe.", "It works, maybe.")]
+    [InlineData("Stop. \u2014 Shoot.", "Stop. Shoot.")]
+    [InlineData("\u2014 hello", "hello")]
+    [InlineData("Hold on\u2014", "Hold on,")]
+    public void CleanForSpeech_normalizes_em_and_en_dashes_to_spoken_pauses(
+        string input,
+        string expected)
+    {
+        string cleaned = SpeechTextCleaner.CleanForSpeech(input);
+
+        Assert.Equal(expected, cleaned);
+        Assert.DoesNotContain('\u2014', cleaned);
+        Assert.DoesNotContain('\u2013', cleaned);
+        Assert.DoesNotContain(",,", cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain(" ,", cleaned, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("5\u201310% increased damage", "5 to 10% increased damage")]
+    [InlineData("1\u20133 points", "1 to 3 points")]
+    [InlineData("Acts 2\u20134", "Acts 2 to 4")]
+    [InlineData("5 \u2013 10", "5 to 10")]
+    public void CleanForSpeech_converts_numeric_en_dash_ranges_to_to(string input, string expected)
+    {
+        string cleaned = SpeechTextCleaner.CleanForSpeech(input);
+
+        Assert.Equal(expected, cleaned);
+        Assert.DoesNotContain('\u2013', cleaned);
+        Assert.DoesNotContain('\u2014', cleaned);
+    }
+
+    [Fact]
     public void IsSpeakable_requires_letter_or_digit()
     {
         Assert.False(SpeechTextCleaner.IsSpeakable(null));

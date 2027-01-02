@@ -410,10 +410,8 @@ public sealed class OrchestratorCompactionTests
             await h.TwoTurnsAsync();
             Assert.Equal(2, h.Orch.TurnCount);
             Assert.True(h.Orch.IdleCompactionArmed);
-
-            await Task.Delay(300);
-
             Assert.Empty(h.Llm.CompactCalls);
+            Assert.Null(h.Orch.CurrentCompactionTask);
             Assert.True(h.Orch.IdleCompactionArmed);
             Assert.Equal(2, h.Orch.TurnCount);
         }
@@ -468,8 +466,8 @@ public sealed class OrchestratorCompactionTests
 
             Assert.Equal(0, h.Orch.TurnCount);
             Assert.False(h.Orch.IdleCompactionArmed);
-            await Task.Delay(1300);
             Assert.Empty(h.Llm.CompactCalls);
+            Assert.Null(h.Orch.CurrentCompactionTask);
             Assert.False(h.Orch.IdleCompactionArmed);
             Assert.Equal(0, h.Orch.TurnCount);
         }
@@ -492,12 +490,11 @@ public sealed class OrchestratorCompactionTests
             await WaitUntilAsync(() => h.Llm.CompactCalls.Count == 1, "idle compaction did not fire");
             await h.WaitCompactionIdleAsync();
             Assert.Single(h.Llm.CompactCalls);
-
-            await Task.Delay(1500);
             await h.WaitCompactionIdleAsync();
 
             Assert.Single(h.Llm.CompactCalls);
             Assert.Equal(0, h.Orch.TurnCount);
+            Assert.Null(h.Orch.CurrentCompactionTask);
             Assert.False(h.Orch.IdleCompactionArmed);
 
             await h.TwoTurnsAsync();
@@ -526,9 +523,8 @@ public sealed class OrchestratorCompactionTests
             await WaitUntilAsync(() => h.Llm.CompactCalls.Count == 1, "idle compaction did not fire");
             await h.WaitCompactionIdleAsync();
             Assert.Equal("skipped", h.Sink.LastCompaction.State.LastOutcome);
-
-            await Task.Delay(1400);
             Assert.Single(h.Llm.CompactCalls);
+            Assert.Null(h.Orch.CurrentCompactionTask);
             Assert.False(h.Orch.IdleCompactionArmed);
 
             h.Llm.Mode = "done";
@@ -558,7 +554,6 @@ public sealed class OrchestratorCompactionTests
             await h.Orch.HandlePttAsync(
                 new PttEvent(PttMode.Voice, PttAction.Press, 5.0));
             Assert.False(h.Orch.IdleCompactionArmed);
-            await Task.Delay(1200);
             Assert.Empty(h.Llm.CompactCalls);
             Assert.Null(h.Orch.CurrentCompactionTask);
         }
@@ -1003,8 +998,10 @@ public sealed class OrchestratorCompactionTests
         {
             await h.TwoTurnsAsync();
             Assert.True(h.Orch.IdleCompactionArmed);
-
-            await Task.Delay(50);
+            Assert.Equal(
+                CompactionController.MaxIdleDelay,
+                CompactionController.ClampIdleDelay(h.Cfg.Llm.CompactIdleSeconds));
+            await Task.Yield();
             for (int index = 0; index < 3; index++)
             {
                 GC.Collect();

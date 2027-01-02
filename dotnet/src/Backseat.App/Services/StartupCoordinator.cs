@@ -558,7 +558,7 @@ public sealed class StartupCoordinator
                 Code = "startup_failed",
                 Title = "Engine startup failed",
                 Message = ErrorMessage(ex),
-                Hint = "Check CUDA drivers, audio devices, and agy login.",
+                Hint = LlmRecoveryHints.ForStartupFailure(_config.Llm.Provider),
                 Recoverable = false,
             });
         }

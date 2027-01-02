@@ -128,43 +128,70 @@ public sealed class Trade2SearchUiTests
     public async Task Trade2_copy_reset_handles_rapid_clicks_delay_and_disposal_in_flight()
     {
         Trade2SearchOffer valid = CreateValidOffer();
-        var dispatcher = new ImmediateUiDispatcher();
         int copyCount = 0;
+
+        var dispatcher = new ManualUiDispatcher();
         using (var card = new Trade2SearchCardViewModel(
             valid,
             onCopyLink: _ => copyCount++,
             dispatcher: dispatcher,
-            copiedResetDelay: TimeSpan.FromMilliseconds(80)))
+            copiedResetDelay: TimeSpan.FromMilliseconds(1)))
         {
             card.CopyCommand.Execute(null);
             Assert.True(card.IsCopied);
-            await Task.Delay(40);
+            Assert.Equal(1, copyCount);
+            await dispatcher.WaitForPendingCountAsync(1);
+            Assert.True(card.IsCopied);
+            Assert.Equal("Copied", card.CopyButtonLabel);
 
-            // Rapid second click supersedes the first timer.
+            // Rapid second click supersedes the first timer before either callback runs.
             card.CopyCommand.Execute(null);
             Assert.True(card.IsCopied);
             Assert.Equal(2, copyCount);
+            await dispatcher.WaitForPendingCountAsync(2);
 
-            await Task.Delay(55);
-            // Still copied because the second timer has not elapsed yet.
+            // Firing the stale first callback must not clear the newer copied state.
+            dispatcher.RunNext();
             Assert.True(card.IsCopied);
+            Assert.Equal("Copied", card.CopyButtonLabel);
 
-            await Task.Delay(80);
+            // Firing the current callback resets copied state and label.
+            dispatcher.RunNext();
             Assert.False(card.IsCopied);
+            Assert.Equal("Copy link", card.CopyButtonLabel);
+            Assert.Equal(0, dispatcher.PendingCount);
         }
 
-        // Disposing while reset timer is in flight must not throw or leave stale state.
+        // Disposing after the reset callback is queued suppresses the stale reset on drain.
+        var inFlightDispatcher = new ManualUiDispatcher();
         var inFlightCard = new Trade2SearchCardViewModel(
             valid,
             onCopyLink: _ => copyCount++,
-            dispatcher: dispatcher,
-            copiedResetDelay: TimeSpan.FromMilliseconds(150));
+            dispatcher: inFlightDispatcher,
+            copiedResetDelay: TimeSpan.FromMilliseconds(1));
         inFlightCard.CopyCommand.Execute(null);
         Assert.True(inFlightCard.IsCopied);
+        await inFlightDispatcher.WaitForPendingCountAsync(1);
         inFlightCard.Dispose();
         inFlightCard.Dispose(); // Idempotent
-        await Task.Delay(200);
+        inFlightDispatcher.RunNext();
         Assert.True(inFlightCard.IsCopied); // Callback suppressed after dispose
+        Assert.Equal("Copied", inFlightCard.CopyButtonLabel);
+        Assert.Equal(0, inFlightDispatcher.PendingCount);
+
+        // Disposing before a long reset timer elapses cancels cleanly without queueing reset work.
+        var earlyDispatcher = new ManualUiDispatcher();
+        var earlyCard = new Trade2SearchCardViewModel(
+            valid,
+            onCopyLink: _ => copyCount++,
+            dispatcher: earlyDispatcher,
+            copiedResetDelay: TimeSpan.FromMinutes(1));
+        earlyCard.CopyCommand.Execute(null);
+        Assert.True(earlyCard.IsCopied);
+        earlyCard.Dispose();
+        earlyCard.Dispose(); // Idempotent
+        Assert.True(earlyCard.IsCopied);
+        Assert.Equal(0, earlyDispatcher.PendingCount);
     }
 
     [Fact]
@@ -730,5 +757,107 @@ public sealed class Trade2SearchUiTests
         }
 
         return null;
+    }
+
+    private sealed class ManualUiDispatcher : IUiDispatcher
+    {
+        private readonly object _gate = new();
+        private readonly Queue<Action> _pending = new();
+        private readonly List<TaskCompletionSource<bool>> _waiters = [];
+
+        public int PendingCount
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _pending.Count;
+                }
+            }
+        }
+
+        public bool CheckAccess() => false;
+
+        public void BeginInvoke(Action action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            List<TaskCompletionSource<bool>> waiters;
+            lock (_gate)
+            {
+                _pending.Enqueue(action);
+                waiters = [.. _waiters];
+                _waiters.Clear();
+            }
+
+            foreach (TaskCompletionSource<bool> waiter in waiters)
+            {
+                waiter.TrySetResult(true);
+            }
+        }
+
+        public async Task WaitForPendingCountAsync(int expected)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (true)
+            {
+                Task waitTask;
+                lock (_gate)
+                {
+                    if (_pending.Count >= expected)
+                    {
+                        return;
+                    }
+
+                    var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _waiters.Add(waiter);
+                    waitTask = waiter.Task;
+                }
+
+                TimeSpan remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    throw new TimeoutException(
+                        $"Timed out waiting for {expected} queued dispatcher callback(s); pending={PendingCount}.");
+                }
+
+                await waitTask.WaitAsync(remaining);
+            }
+        }
+
+        public void RunNext()
+        {
+            Action action;
+            lock (_gate)
+            {
+                action = _pending.Dequeue();
+            }
+
+            action();
+        }
+
+        public Task InvokeAsync(Action action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            action();
+            return Task.CompletedTask;
+        }
+
+        public Task InvokeAsync(Func<Task> action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            return action();
+        }
+
+        public Task<T> InvokeAsync<T>(Func<T> action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            return Task.FromResult(action());
+        }
+
+        public Task<T> InvokeAsync<T>(Func<Task<T>> action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            return action();
+        }
     }
 }

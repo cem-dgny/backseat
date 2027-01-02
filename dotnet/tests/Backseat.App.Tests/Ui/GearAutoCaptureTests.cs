@@ -478,6 +478,7 @@ public sealed class GearAutoCaptureTests
 
         var clipboard = new NotifyingFakeClipboard();
         var watcher = new FakeWatcher();
+        var dispatcher = new DedicatedThreadUiDispatcher();
         using var host = new AppHost(
             new StartupOptions
             {
@@ -488,7 +489,7 @@ public sealed class GearAutoCaptureTests
             },
             new AppHostDependencies
             {
-                Dispatcher = new ImmediateUiDispatcher(),
+                Dispatcher = dispatcher,
                 Clipboard = clipboard,
                 ClipboardWatcher = watcher,
                 DisableChimes = true,
@@ -499,33 +500,42 @@ public sealed class GearAutoCaptureTests
         try
         {
             await host.StartAsync();
+            await SettleUiAsync(host, dispatcher);
             Assert.False(host.Config.Poe2.AutoStageCopiedItems);
             Assert.False(watcher.IsRunning);
 
             // Toggle Gear Live Ctrl+C capture ON -> watcher starts even though auto_stage_copied_items is false.
-            host.Shell.Character.Gear.IsAutoCaptureEnabled = true;
+            await dispatcher.InvokeAsync(() => { host.Shell.Character.Gear.IsAutoCaptureEnabled = true; });
             Assert.True(watcher.IsRunning);
 
             clipboard.Text = NewWandText;
             watcher.Raise(sequenceNumber: 101);
-            await WaitUntilAsync(() => host.Shell.Character.Gear.LastAutoUpdatedSlot == "Weapon");
+            await WaitUntilAsync(dispatcher, () =>
+                host.Memory!.GearSlots("poe2").Any(slot =>
+                    slot.Slot == "Weapon" && slot.Occupied && slot.Name == "Phoenix Bane")
+                && host.Shell.Character.Gear.CanUndoAutoCapture);
+            await SettleUiAsync(host, dispatcher);
 
-            Assert.Equal("Phoenix Bane", host.Shell.Character.Gear.DetailItemName);
-            Assert.True(host.Shell.Character.Gear.CanUndoAutoCapture);
+            (string detailName, bool canUndo) = await dispatcher.InvokeAsync(() =>
+                (host.Shell.Character.Gear.DetailItemName, host.Shell.Character.Gear.CanUndoAutoCapture));
+            Assert.Equal("Phoenix Bane", detailName);
+            Assert.True(canUndo);
             // Auto-stage did NOT stage the item because auto_stage_copied_items is false.
             Assert.Empty(host.Orchestrator.GetStagingState().Clips);
 
             // Undo reverts the gear update.
-            await host.Shell.Character.Gear.UndoAutoCaptureAsync();
+            await dispatcher.InvokeAsync(() => host.Shell.Character.Gear.UndoAutoCaptureAsync());
+            await SettleUiAsync(host, dispatcher);
             Assert.False(host.Memory!.GearSlots("poe2").Single(s => s.Slot == "Weapon").Occupied);
 
             // Toggle OFF -> watcher stops because auto_stage_copied_items is false.
-            host.Shell.Character.Gear.IsAutoCaptureEnabled = false;
+            await dispatcher.InvokeAsync(() => { host.Shell.Character.Gear.IsAutoCaptureEnabled = false; });
             Assert.False(watcher.IsRunning);
         }
         finally
         {
             await host.ShutdownAsync();
+            dispatcher.Dispose();
         }
     }
 
@@ -712,6 +722,56 @@ public sealed class GearAutoCaptureTests
         }
 
         Assert.True(predicate(), $"Condition did not become true within {timeoutMs} ms.");
+    }
+
+    private static async Task WaitUntilAsync(
+        DedicatedThreadUiDispatcher dispatcher,
+        Func<bool> predicate,
+        int timeoutMs = 5000)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!await dispatcher.InvokeAsync(predicate).ConfigureAwait(false))
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                break;
+            }
+
+            await Task.Delay(15).ConfigureAwait(false);
+        }
+
+        Assert.True(
+            await dispatcher.InvokeAsync(predicate).ConfigureAwait(false),
+            $"Condition did not become true within {timeoutMs} ms.");
+    }
+
+    private static async Task SettleUiAsync(AppHost host, DedicatedThreadUiDispatcher dispatcher)
+    {
+        const string marker = "__backseat_ui_settled__";
+        IReadOnlyList<GearSlotInfo> realSlots = host.Orchestrator.GetGearSlots();
+        var markerSlots = new List<GearSlotInfo>();
+        foreach (string slot in ItemParser.SlotOrder)
+        {
+            bool flaskOrCharm = slot is "Life Flask" or "Mana Flask" or "Charm 1" or "Charm 2" or "Charm 3";
+            markerSlots.Add(new GearSlotInfo
+            {
+                Slot = slot,
+                Group = flaskOrCharm ? "flasks_charms" : "equipment",
+                Occupied = false,
+                Name = string.Equals(slot, "Charm 3", StringComparison.Ordinal) ? marker : string.Empty,
+            });
+        }
+
+        GearViewModel gear = host.Shell.Character.Gear;
+        host.Bus.EmitGearUpdated(markerSlots);
+        await WaitUntilAsync(
+            dispatcher,
+            () => gear.Slots.Any(slot => string.Equals(slot.Name, marker, StringComparison.Ordinal)));
+        host.Bus.EmitGearUpdated(realSlots);
+        await WaitUntilAsync(
+            dispatcher,
+            () => gear.Slots.Count == realSlots.Count
+                && gear.Slots.All(slot => !string.Equals(slot.Name, marker, StringComparison.Ordinal)));
     }
 
     private static void RenderAndAssertNoOverflow(FrameworkElement view, int width, int height)

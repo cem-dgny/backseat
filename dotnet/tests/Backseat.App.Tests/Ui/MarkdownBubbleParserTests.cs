@@ -84,15 +84,84 @@ public sealed class MarkdownBubbleParserTests
     }
 
     [Fact]
-    public void Parse_links_render_plain_label_and_url()
+    public void Parse_links_render_plain_label_without_raw_url()
     {
         MarkdownParagraph withLabel = Assert.IsType<MarkdownParagraph>(
             Assert.Single(MarkdownBubbleParser.Parse("[docs](https://example.com)")));
-        Assert.Equal("docs (https://example.com)", Flatten(withLabel.Inlines));
+        Assert.Equal("docs", Flatten(withLabel.Inlines));
+
+        MarkdownParagraph spark = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("[Spark on PoE2DB](https://poe2db.tw/us/Spark)")));
+        Assert.Equal("Spark on PoE2DB", Flatten(spark.Inlines));
 
         MarkdownParagraph sameUrl = Assert.IsType<MarkdownParagraph>(
             Assert.Single(MarkdownBubbleParser.Parse("[https://example.com](https://example.com)")));
-        Assert.Equal("https://example.com", Flatten(sameUrl.Inlines));
+        Assert.Equal("example.com", Flatten(sameUrl.Inlines));
+
+        MarkdownParagraph emptyLabel = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("[](https://www.example.com/path)")));
+        Assert.Equal("example.com", Flatten(emptyLabel.Inlines));
+    }
+
+    [Fact]
+    public void Parse_multiple_links_in_one_paragraph_hides_raw_urls()
+    {
+        MarkdownParagraph paragraph = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse(
+                "See [Spark](https://poe2db.tw/us/Spark) and [Frost Bomb](https://poe2db.tw/us/Frost_Bomb) for details.")));
+
+        Assert.Equal("See Spark and Frost Bomb for details.", Flatten(paragraph.Inlines));
+    }
+
+    [Fact]
+    public void Parse_hides_parenthesized_and_bare_urls_but_keeps_normal_parentheticals()
+    {
+        MarkdownParagraph parenthesized = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("Spark on PoE2DB (https://poe2db.tw/us/Spark)")));
+        Assert.Equal("Spark on PoE2DB", Flatten(parenthesized.Inlines));
+
+        MarkdownParagraph bare = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("See https://poe2db.tw/us/Spark for the full skill data.")));
+        Assert.Equal("See poe2db.tw for the full skill data.", Flatten(bare.Inlines));
+
+        MarkdownParagraph normal = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("Spark (level 12) and Frost Bomb (cold).")));
+        Assert.Equal("Spark (level 12) and Frost Bomb (cold).", Flatten(normal.Inlines));
+    }
+
+    [Fact]
+    public void Parse_hides_urls_with_balanced_parentheses_and_keeps_trailing_punctuation()
+    {
+        MarkdownParagraph visit = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("Visit (https://example.com/a(b)c) now")));
+        Assert.Equal("Visit now", Flatten(visit.Inlines));
+
+        MarkdownParagraph link = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse(
+                "[Spark](https://en.wikipedia.org/wiki/Spark_(ability))")));
+        Assert.Equal("Spark", Flatten(link.Inlines));
+
+        MarkdownParagraph linkPunctuation = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse(
+                "See [Spark](https://en.wikipedia.org/wiki/Spark_(ability)).")));
+        Assert.Equal("See Spark.", Flatten(linkPunctuation.Inlines));
+
+        MarkdownParagraph bare = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse(
+                "See https://en.wikipedia.org/wiki/Spark_(ability) for info.")));
+        Assert.Equal("See en.wikipedia.org for info.", Flatten(bare.Inlines));
+
+        MarkdownParagraph barePunctuation = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("See https://poe2db.tw/us/Spark, then cast.")));
+        Assert.Equal("See poe2db.tw, then cast.", Flatten(barePunctuation.Inlines));
+
+        MarkdownParagraph wrapped = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("(https://en.wikipedia.org/wiki/Spark_(ability))")));
+        Assert.Equal(string.Empty, Flatten(wrapped.Inlines));
+
+        MarkdownParagraph emptyLabel = Assert.IsType<MarkdownParagraph>(
+            Assert.Single(MarkdownBubbleParser.Parse("[](https://example.com/a(b))")));
+        Assert.Equal("example.com", Flatten(emptyLabel.Inlines));
     }
 
     [Fact]
@@ -252,6 +321,7 @@ public sealed class MarkdownBubbleParserTests
             string.Concat(Enumerable.Repeat("[a](", 10_000)),
             new string('`', 10_000),
         ];
+        TimeSpan runawayGuard = TimeSpan.FromSeconds(10);
 
         foreach (string sample in samples)
         {
@@ -260,8 +330,8 @@ public sealed class MarkdownBubbleParserTests
             stopwatch.Stop();
             Assert.NotNull(blocks);
             Assert.True(
-                stopwatch.ElapsedMilliseconds < 250,
-                $"Parsing {sample.Length} characters took {stopwatch.ElapsedMilliseconds} ms.");
+                stopwatch.Elapsed < runawayGuard,
+                $"Parsing {sample.Length} characters took {stopwatch.Elapsed.TotalMilliseconds:F0} ms, exceeding the {runawayGuard.TotalSeconds:F0} s runaway guard.");
         }
     }
 

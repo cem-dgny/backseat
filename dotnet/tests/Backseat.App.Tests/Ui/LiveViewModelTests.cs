@@ -435,6 +435,7 @@ internal sealed class LiveHarness : IDisposable
         bool withMemory = true,
         Func<bool>? supportsCompaction = null,
         IConfigService? configService = null,
+        ILlmModelDiscoveryService? modelDiscovery = null,
         ICliProviderDetector? providerDetector = null,
         Func<string, bool>? isPlayerProfilePromptDismissed = null,
         Action<string>? onDismissPlayerProfilePrompt = null,
@@ -451,10 +452,9 @@ internal sealed class LiveHarness : IDisposable
             Clipboard,
             () => NavigateNotesCalls++,
             slot => NavigateGearCalls.Add(slot),
-            () => NavigateGuidesCalls++,
-            Profiles,
             supportsCompaction,
             configService,
+            modelDiscovery: modelDiscovery,
             providerDetector: providerDetector,
             isPlayerProfilePromptDismissed: isPlayerProfilePromptDismissed,
             onDismissPlayerProfilePrompt: onDismissPlayerProfilePrompt,
@@ -471,15 +471,11 @@ internal sealed class LiveHarness : IDisposable
 
     public LiveFakeClipboard Clipboard { get; } = new();
 
-    public FakeProfileDocumentService Profiles { get; } = new();
-
     public LiveViewModel ViewModel { get; }
 
     public int NavigateNotesCalls { get; private set; }
 
     public List<string> NavigateGearCalls { get; } = [];
-
-    public int NavigateGuidesCalls { get; private set; }
 
     public void Dispose()
     {
@@ -1278,6 +1274,66 @@ public sealed class LiveViewModelTests
         TurnItemViewModel turn = Assert.Single(vm.Turns);
         Assert.False(turn.ShowSwitchProvider);
         Assert.True(turn.CanRetry);
+    }
+
+    [Fact]
+    public void Failed_turn_inline_error_is_hidden_only_while_the_error_banner_shows_the_same_message()
+    {
+        using var harness = new LiveHarness();
+        LiveViewModel vm = harness.ViewModel;
+        const string message =
+            "Failed to launch codex ('C:\\Tools\\codex.EXE'): The filename or extension is too long.";
+        TurnRecord failed = LiveTestData.Turn(
+            "t-codex",
+            answer: "",
+            status: "error",
+            errorMessage: message);
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [failed],
+            Error = new UiErrorInfo
+            {
+                Code = "turn_failed",
+                Title = "Backseat could not respond",
+                Message = message,
+                Hint = LlmRecoveryHints.ForTurnFailure("codex"),
+            },
+        });
+
+        Assert.NotNull(vm.ErrorCard);
+        Assert.Equal(message, vm.ErrorCard!.Message);
+        TurnItemViewModel turn = Assert.Single(vm.Turns);
+        Assert.True(turn.IsError);
+        Assert.False(turn.HasErrorMessage);
+        Assert.Equal(message, turn.ErrorMessageDisplay);
+        Assert.True(turn.HasError);
+        Assert.True(turn.CanRetry);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Error,
+            Turns = [failed],
+            Error = new UiErrorInfo
+            {
+                Code = "turn_failed",
+                Title = "Backseat could not respond",
+                Message = "Quota reached.",
+            },
+        });
+
+        Assert.NotNull(vm.ErrorCard);
+        Assert.Equal("Quota reached.", vm.ErrorCard!.Message);
+        Assert.True(turn.HasErrorMessage);
+
+        vm.ApplySnapshot(LiveTestData.Ready() with
+        {
+            State = UiState.Ready,
+            Turns = [failed],
+        });
+
+        Assert.Null(vm.ErrorCard);
+        Assert.True(turn.HasErrorMessage);
     }
 
     [Theory]
@@ -2654,8 +2710,6 @@ public sealed class LiveViewModelTests
         Assert.Single(vm.Companion.OccupiedGear);
         vm.Companion.OpenGearSlotCommand.Execute("Helmet");
         Assert.Equal(["Helmet"], harness.NavigateGearCalls);
-        vm.Companion.OpenGuidesCommand.Execute(null);
-        Assert.Equal(1, harness.NavigateGuidesCalls);
     }
 
     [Fact]

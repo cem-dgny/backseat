@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using Backseat.Speech.Whisper;
@@ -9,6 +8,8 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class WhisperModelStoreTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Theory]
     [InlineData(null, "ggml-large-v3-turbo-q5_0.bin", GgmlType.LargeV3Turbo, QuantizationType.Q5_0)]
     [InlineData("", "ggml-large-v3-turbo-q5_0.bin", GgmlType.LargeV3Turbo, QuantizationType.Q5_0)]
@@ -175,20 +176,24 @@ public sealed class WhisperModelStoreTests
     public async Task EnsureModel_cancellation_aborts_hung_download_and_removes_part_file()
     {
         using var temp = new TempDirectory();
-        var handler = new HangingDownloadHandler();
+        var handler = new CancellationProbeHandler();
         using var client = new HttpClient(handler);
         var store = new WhisperModelStore(temp.Path, client);
         using var cts = new CancellationTokenSource();
 
         Task<string> download = store.EnsureModelAsync("custom-hung", cts.Token);
-        await handler.Started.WaitAsync(TimeSpan.FromSeconds(2));
+        await handler.Started.WaitAsync(SlowCiTimeout);
         Assert.NotEmpty(Directory.GetFiles(temp.Path, "*.part"));
-        var stopwatch = Stopwatch.StartNew();
         cts.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(500));
+        OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => download.WaitAsync(SlowCiTimeout));
+        Assert.Equal(cts.Token, handler.ObservedToken);
+        Assert.True(handler.ObservedCancellation);
+        Assert.Equal(handler.ObservedToken, error.CancellationToken);
+        Assert.True(error.CancellationToken.IsCancellationRequested);
         Assert.Empty(Directory.GetFiles(temp.Path, "*.part"));
+        Assert.False(File.Exists(Path.Combine(temp.Path, "ggml-custom-hung.bin")));
     }
 
     [Fact]
@@ -490,5 +495,27 @@ public sealed class WhisperModelStoreTests
         public override void SetLength(long value) => throw new NotSupportedException();
 
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class CancellationProbeHandler : HttpMessageHandler
+    {
+        private readonly CancellationProbeStream _stream = new();
+
+        public Task Started => _stream.Started;
+
+        public CancellationToken ObservedToken => _stream.ObservedToken;
+
+        public bool ObservedCancellation => _stream.ObservedCancellation;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(_stream),
+            };
+            return Task.FromResult(response);
+        }
     }
 }

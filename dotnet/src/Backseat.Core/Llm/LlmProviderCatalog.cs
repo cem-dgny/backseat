@@ -355,6 +355,44 @@ public static class LlmProviderCatalog
         return effort;
     }
 
+    /// <summary>
+    /// Returns true when the selected provider/model accepts a separately chosen
+    /// reasoning effort. Mirrors each backend's effort handling: agy accepts
+    /// <c>--effort</c> unless the model already carries a built-in effort suffix,
+    /// Claude Code, Codex CLI, and pi map the shared effort levels, OpenAI
+    /// reasoning models accept <c>reasoning_effort</c>, and Local, Gemini API,
+    /// and OpenRouter do not send effort fields.
+    /// </summary>
+    public static bool SupportsEffortSelection(string? providerKey, string? model)
+    {
+        string provider = NormalizeKey(providerKey);
+        if (!TryGetProfile(provider, out _))
+        {
+            return false;
+        }
+
+        return provider switch
+        {
+            Agy => !AgyCommand.HasEffortSuffix(model),
+            Claude or Codex or Pi => true,
+            OpenAi => IsOpenAiReasoningEffortModel(model),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Returns true for OpenAI model IDs that accept a <c>reasoning_effort</c>
+    /// field on chat completion requests.
+    /// </summary>
+    public static bool IsOpenAiReasoningEffortModel(string? model)
+    {
+        string normalized = (model ?? string.Empty).Trim().ToLowerInvariant();
+        return normalized.StartsWith("gpt-5", StringComparison.Ordinal)
+            || normalized.StartsWith("o1", StringComparison.Ordinal)
+            || normalized.StartsWith("o3", StringComparison.Ordinal)
+            || normalized.StartsWith("o4", StringComparison.Ordinal);
+    }
+
     private static bool IsCuratedForAnyProvider(string model)
     {
         foreach (LlmProviderProfile profile in Providers)

@@ -8,7 +8,7 @@ Backseat is free & source-available under the **PolyForm Noncommercial 1.0.0** l
 
 ### Native WPF Desktop App (.NET 10)
 
-The shipped desktop app is a pure WPF application on .NET 10. You do not need Python, `uv`, Node, or WebView2.
+The shipped desktop app is a pure WPF application on .NET 10.
 
 **Prerequisites**
 
@@ -66,48 +66,12 @@ Run `powershell -ExecutionPolicy Bypass -File scripts/publish-dotnet.ps1` to pro
 
 The Starting card tracks five ordered steps: `Checking CUDA runtime & cuDNN`, `Watching Client.txt`, `Loading Whisper STT`, `Loading Kokoro TTS` (or `Loading Kyutai Pocket TTS` when `tts.engine = "pocket_tts"`, or `Loading Supertonic 3` when `tts.engine = "supertonic"`), and `Warming agy session` (or `Warming <provider> session` for `claude`, `codex`, `pi`, or `local`). While cuDNN 9, Whisper, Kokoro, Pocket TTS, or Supertonic 3 files download on first run, the row status shows a live percentage (for example `42%`); cached models show `Loading` briefly and then `Ready`. A failed step shows `Error` with a fallback note, and the checklist clears once Backseat reaches `Ready`. With both STT and TTS set to `cpu`, or with Pocket TTS or Supertonic 3 selected, startup skips CUDA discovery and cuDNN setup. If Pocket TTS or Supertonic 3 fails to load at startup (for example offline before its download), Backseat shows a recoverable error and still starts chat and hotkeys so you can download the models from Settings or switch back to Kokoro.
 
-The .NET app and the Python checkout share the same `config.toml` and `profiles/` files in place; you can switch between them without conversion.
+Backseat reads and writes `config.toml` and `profiles/` in place.
 
 **Logs**
 
 - `%LOCALAPPDATA%\game-copilot\logs\backseat.log` is the main log. It rotates at 10 MiB and keeps `backseat.1.log` through `backseat.5.log`.
 - `%LOCALAPPDATA%\game-copilot\logs\crash.log` records unhandled exceptions and crash details.
-
-### Python Checkout (Legacy / Reference)
-
-**Prerequisites**
-
-- Windows with an NVIDIA GPU (CUDA)
-- [`uv`](https://docs.astral.sh/uv/) installed
-- `agy` installed and signed in
-
-**First launch**
-
-```powershell
-uv sync
-uv run backseat-ui              # desktop companion window (recommended for 2nd monitor)
-uv run backseat                 # headless terminal mode
-```
-
-To rebuild the frontend bundle after UI edits: `npm --prefix ui run build`.
-
-On the first run, Backseat:
-
-- Copies `config.example.toml` to `config.toml` (edit this file or use the Settings tab in the desktop UI).
-- Downloads the Kokoro TTS voice models to `%LOCALAPPDATA%\game-copilot\models\kokoro`.
-
-The first startup takes a little longer while the TTS models download and Whisper warms up.
-
-**Useful first commands**
-
-```powershell
-uv run backseat-ui                  # launch the Windows desktop companion window
-uv run backseat --ui --no-window    # run only the local UI server (open in a browser)
-uv run backseat --list-devices      # print mic / speaker devices
-uv run backseat --profile general   # start on a specific profile
-```
-
-Press `Ctrl+C` in the terminal to quit.
 
 ## Hotkeys Cheat Sheet
 
@@ -150,11 +114,11 @@ Backseat saves window size, position, maximized state, Companion visibility and 
 
 **Workspace layout**
 
-The desktop app uses a compact left rail with up to three top-level destinations: **Live**, **Character** (PoE2 profiles only), and **Settings**. On generic profiles the rail hides **Character**, and switching to a generic profile from Character returns to Live.
+The desktop app uses a compact left rail with two top-level destinations: **Live** and **Settings**. The game profile selector at the top of the rail opens your active game profile, guide controls, and **Switch profile** menu.
 
 - **Live**: conversation stream, voice/typed composer, status dock, and a resizable **Companion** panel. Drag the splitter between chat and Companion to resize from `260px` to `520px` (default `320px`); double-click or press `Home` to reset, and the width persists in `.backseat-ui-state.json`. Below `880px` wide, Companion becomes a right-aligned overlay drawer with a scrim; `Escape` steps back from a sub-view to the Companion overview, then dismisses the drawer.
-- **Live Companion**: organized into two grouped sections. **Live context** holds **Session**, **Path of Exile 2** (PoE2 only), **Build Guide**, and **Equipped Gear** (PoE2 only). **Notes & continuity** holds **Saved Notes**, **Session Handoff**, and **Trusted Sites**. Each row drills into an in-panel sub-view with a `< Companion / ...` header.
-- **Character**: pure in-game structured state. PoE2 profiles show **Gear**, **Skills & gems**, **Passives**, and **Build Guide** (Tab 4); generic profiles keep legacy loadout data under **Loadout**, but **Character** is hidden from the nav rail. Soul, Saved Notes, Session Handoff, and PoB2 chrome are not part of Character.
+- **Live Companion**: organized into two grouped sections. **Live context** holds **Session**, **Path of Exile 2** (PoE2 only), and **Equipped Gear** (PoE2 only). **Notes & continuity** holds **Saved Notes**, **Session Handoff**, and **Trusted Sites**. Each row drills into an in-panel sub-view with a `< Companion / ...` header. **Equipped Gear -> Open Gear** opens the Character view.
+- **Character**: pure in-game structured state. PoE2 profiles show **Gear** and **My Build** tabs (skills, passives, goals, and notes live under **My Build**); generic profiles keep legacy loadout data under **Loadout**. Soul, Saved Notes, Session Handoff, and PoB2 chrome are not part of Character. Build guide controls live in the game profile selector at the top of the left sidebar.
 - **Settings**: grouped overview (`MaxWidth="760"`) with drill-in sub-pages: **AI & Model**, **Soul**, **Voice & Audio**, **Hotkeys**, **Games & Profiles**, and **System & Health** (which includes **Appearance**, **Window & tray**, **Local engines**, and **Setup wizard**). Settings auto-save; the header shows `Changes save automatically`, `Saving...`, `Saved`, `Reset to defaults`, `Restart needed`, or `Not saved`, and `Escape` returns from a sub-page to Settings overview (or cancels an inline confirmation or keybind capture). Every editable Settings page includes a **Reset to defaults** button to restore shipped defaults for just that section without affecting other sections (**Soul** uses **Reset Soul**, and **Trusted Sites** uses **Restore default sites**).
 
 **Tap-to-talk**
@@ -216,7 +180,7 @@ While enabled on a PoE2 profile (and with `[poe2] enabled = true`), each valid `
 
 - Only text that begins with `Item Class:` and includes a `Rarity:` line is staged. URLs, chat, passwords, code, and other non-item text are ignored and never logged. Copies written by Backseat itself, such as Copy raw item or Copy answer, are suppressed so they are not re-staged.
 - Non-equippable PoE2 items (currency, waystones, skill gems) are staged in the tray too, while the gear diff card still compares the newest equippable item.
-- The tray keeps up to `[screen] max_staged_clips` items (default 4). When full, the oldest clip is evicted first. Copying an item that is already staged is ignored.
+- The tray keeps up to `[screen] max_staged_clips` items (default 10). When full, the oldest clip is evicted first. Copying an item that is already staged is ignored.
 - When auto-staging is off, or the active profile is not PoE2, the clipboard watcher does not read clipboard contents. Auto-stage chimes stay silent when voice replies are muted or while Continuous Conversation Mode is active. Manual `Ctrl+F10`, the optional `ptt_clipboard` binding (unbound by default), and `Ctrl+Shift+G` keep working as before.
 
 **Live zone & level tracking**
@@ -233,9 +197,9 @@ client_log_path = "D:\\Games\\Path of Exile 2\\logs\\Client.txt"
 
 **Active build stage tracking**
 
-When the active prompt has stage headings such as `## Act 1`, `## Act 2`, `## Act 3`, `## Act 4 to Endgame`, `## Early Endgame`, and `## Endgame (Low Life)`, **Live Companion** maps the live `Client.txt` zone and area level to the matching stage. The **Build Guide** row and sub-view show a `Current · Act 2` pill, stage highlights, and an `Up next: Act 3` line, with **Open full guide** jumping to **Character -> Build Guide**.
+When the active prompt has stage headings such as `## Act 1`, `## Act 2`, `## Act 3`, `## Act 4 to Endgame`, `## Early Endgame`, and `## Endgame (Low Life)`, Backseat maps the live `Client.txt` zone and area level to the matching stage and sends that stage (plus the next stage and compact stage index) to the model. Completed answers show a subtle source link beneath the reply citing the guide and the stage explicitly referenced by that turn, or the guide name alone when no stage is known.
 
-Area level drives the match when present (1 to 16 Act 1, 17 to 32 Act 2, 33 to 45 Act 3, 46 to 64 Cruel, 65 and up Endgame); zone names are the fallback when area level is missing. You can add explicit level ranges such as `## Early Endgame (Lvl 65-89)` and `## Endgame (Lvl 90+)` to split endgame stages. When the log is disconnected, the profile has no stage headings, or no stage matches, Active Build Notes falls back to the existing build highlights with no badge.
+Area level drives the match when present (1 to 16 Act 1, 17 to 32 Act 2, 33 to 45 Act 3, 46 to 64 Cruel, 65 and up Endgame); zone names are the fallback when area level is missing. You can add explicit level ranges such as `## Early Endgame (Lvl 65-89)` and `## Endgame (Lvl 90+)` to split endgame stages. When the log is disconnected, the profile has no stage headings, or no stage matches, the guide is still sent without a matched stage.
 
 **Gear diff on inspected items**
 
@@ -249,7 +213,7 @@ No card and no dock layout shift appear when the clipboard is not an equippable 
 
 **Edit or swap your build guide**
 
-Manage your build guide right inside **Character -> Build Guide** (add, import, paste, or click **Edit text** / **Preview**), or edit `profiles/poe2.md` directly if you prefer a text editor. Your build guide is yours alone: Backseat never edits it. Whenever you swap or update your active build guide, Backseat keeps your visible chat history on screen and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes so future advice immediately reflects your updated guide (unlike **Clear chat history**, which archives the chat and clears the screen). See **Adding a Build Guide** and **Managing Game Profiles** below.
+Manage your build guide from the **game profile selector** at the top of the left sidebar (expand the profile header, use **Attach guide**, the **...** guide menu's **Replace guide** or **Remove guide**, or **Import or paste a guide...**), or edit `profiles/poe2.md` directly if you prefer a text editor. Your build guide is yours alone: Backseat never edits it. Whenever you swap or update your active build guide, Backseat keeps your visible chat history on screen and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes so future advice immediately reflects your updated guide (unlike **Clear chat history**, which archives the chat and clears the screen). See **Adding a Build Guide** and **Managing Game Profiles** below.
 
 ## Equipped Gear & Swap Slots
 
@@ -277,7 +241,7 @@ The **Character** view holds persistent in-game state for PoE2 profiles. Everyth
 - **Gear**: shows your equipped slots, including `Weapon Swap` and `Offhand Swap`. Use **Save from clipboard** or toggle **Auto-equip on Ctrl+C** to save copied PoE2 items, click **Ask about this item** to stage a saved item into Live chat, or remove and replace slots here; every change is undoable.
 - **Skills & gems**: active skills, spirit gems (persistent buffs that reserve Spirit), meta gems, their supports, and optional levels. When you show the full Skills panel (`G`) in an `F9` question and `memory.auto_capture` is on, Backseat can capture the panel automatically and show a confirmation chip. You can also ask "save my skills" or edit rows inline (add, edit, remove) in the Character view. Only supports that are actually socketed are recorded; nothing is inferred from the build guide.
 - **Passives**: Keystones, Notables grouped by Weapon Set 1 and Weapon Set 2, and Ascendancy nodes, with add and remove controls. You can save them from a passive tree screenshot or by voice.
-- **Build Guide**: Tab 4 embeds the full build guide workspace with saved guide pills, **Add guide** and **Replace** (upload a guide file or paste build notes), **Edit text** and **Preview**, inline two-step **Remove** confirmation, and **Save**. Swapping or updating an active guide keeps your visible Live chat history and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes. **Live Companion -> Build Guide** shows the matched campaign/endgame stage and an **Open full guide** link to this tab.
+- **Build guide controls**: manage the active guide per profile from the **game profile selector** at the top of the left sidebar. Use **Attach guide** when no guide is saved, the **...** menu for **Replace guide** or two-step **Remove guide**, and **Import or paste a guide...** to upload a file or paste guide notes. Swapping or updating an active guide keeps your visible Live chat history and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes.
 - **Generic profiles**: **Character** is hidden from the nav rail. Legacy goals, notes, and loadout rows remain stored in `profiles/<key>_character.json` and can still be edited through `backseat-mem` or voice; durable conversational notes live under **Live Companion -> Saved Notes**.
 - **Path of Building 2**: parked and hidden by default. There is no Character card, no Settings **PoB2 build XML** row, no file watcher, and no prompt injection. The parser and build service remain compiled behind an internal seam for a later batch.
 
@@ -383,7 +347,7 @@ After a successful compaction, Backseat pre-warms the fresh session with a silen
 
 Backseat can drive four subscription CLIs with no BYOK required: `agy` (default), `claude` (Claude Code), `codex` (Codex CLI), and `pi`. Set `[llm] provider` in `config.toml` or choose one in Settings. Backseat only launches the selected CLI and never edits global tool configs (`~/.claude`, `~/.codex`, `~/.omp`, `~/.pi`, `~/.gemini`, `~/.agents`); sign in to the CLI you want yourself, then let Backseat resolve it from `PATH` and common install folders. For `codex`, Backseat checks the app-managed `%LOCALAPPDATA%\game-copilot\runtimes\codex\codex.exe` first, so installing Codex from the setup wizard works immediately without restarting Backseat or changing `PATH`, and falls back to a system install when present. No API-key fields or provider-specific binary path keys are used for subscription CLIs.
 
-`agy` keeps the existing shared session workdir. `claude`, `codex`, and `pi` run in isolated per-provider session workdirs under the app session folder and share the local memory tools and workspace confinement, with per-provider CLI write guards and MCP isolation (`agy` `permissions.deny` plus workspace plugin config, `claude` `--safe-mode --strict-mcp-config --mcp-config`, `pi` `-e builtin:mcp --approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files` plus an explicit tool allowlist, `codex` `--sandbox read-only --ignore-user-config` plus `-c mcp_servers.backseat.url`). In **Settings -> AI & Model**, the **Provider** dropdown shows an availability badge (`Installed` or `Not found on PATH`) for the selected CLI. **Live Companion -> Session** has compact Provider and Model selectors for mid-session changes. Switching starts the new provider before closing the old one; if the CLI is missing or fails to start, provider, model, and effort roll back to the previous values, the old provider stays ready, and the error names the selected provider CLI to check.
+`agy` keeps the existing shared session workdir. `claude`, `codex`, and `pi` run in isolated per-provider session workdirs under the app session folder and share the local memory tools and workspace confinement, with per-provider CLI write guards and MCP isolation (`agy` `permissions.deny` plus workspace plugin config, `claude` `--safe-mode --strict-mcp-config --mcp-config`, `pi` `-e builtin:mcp --approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files` plus an explicit tool allowlist, `codex` `--sandbox read-only --ignore-user-config` plus `-c mcp_servers.backseat.url`). In **Settings -> AI & Model**, the **Provider** dropdown shows an availability badge (`Installed` or `Not found on PATH`) for the selected CLI. **Live Companion -> Session** has compact Provider, Model, and Reasoning effort selectors for mid-session changes. Switching starts the new provider before closing the old one; if the CLI is missing or fails to start, provider, model, and effort roll back to the previous values, the old provider stays ready, and the error names the selected provider CLI to check.
 
 **Local LLM (Ollama / LM Studio / custom loopback):** The **Provider** dropdown also offers **Local LLM (Ollama / LM Studio)** (`local`) as a zero-account option. Backseat talks only to a loopback OpenAI-compatible server on this PC, so prompts, screenshots, and memory stay local. **Settings -> AI & Model -> Local server** provides a **Server preset** (`Ollama` at `http://localhost:11434/v1`, `LM Studio` at `http://localhost:1234/v1`, or `Custom local`), a **Server URL** field that accepts only loopback hosts (`localhost`, `127.0.0.1`, or `[::1]`; empty uses the Ollama default), and an optional **API key (optional)** row for local servers that need a bearer token; the optional key is stored in Windows Credential Manager and is not required for Ollama or LM Studio. Click **Detect models** or **Test connection** to load `/models` with an empty key; the Model picker lists discovered IDs and also accepts a custom model ID. Use a vision-capable model for screenshots; text-only local models answer without them. Switching between a remote provider and Local LLM is safe: moving to Local LLM replaces a non-loopback `api_base_url` with the default Ollama URL in the same config patch, and moving from Local LLM to a remote provider clears a loopback `api_base_url` and resets a custom local model to the remote provider default.
 
@@ -394,7 +358,7 @@ The **Provider** dropdown also offers three optional HTTP API providers with no 
 You can change the provider, model, or reasoning effort from Settings or from **Live Companion -> Session** without restarting Backseat:
 
 - **Settings -> AI & Model**: pick the **Provider** and a curated preset from the **Model** list for that provider (or type any custom model ID), then pick **Reasoning effort** (`Model default`, `None`, `Low`, `Medium`, `High`, `XHigh`, or `Max`). For Local LLM, choose a **Server preset** or **Server URL**, click **Detect models**, and pick a discovered model (or type a custom ID); the caption reminds you that vision-capable models handle screenshots while text-only models answer without them. Saving the change shows no Restart Required banner.
-- **Live Companion -> Session**: use the compact **Provider** and **Model** selectors to switch mid-session, or click **Compact now** to summarize and refresh the chat context. Switching to Local LLM discovers `/models`, auto-selects the first available model (or keeps a confirmed current local model), and rolls back with a friendly hint pointing to **Settings -> AI & Model** if no local server or model is running.
+- **Live Companion -> Session**: use the compact **Provider**, **Model**, and **Reasoning effort** selectors to switch mid-session, or click **Compact now** to summarize and refresh the chat context. The effort selector appears only when the active provider and model accept a separate reasoning effort and collapses cleanly otherwise (for example Local LLM or a model with built-in effort). Switching to Local LLM discovers `/models`, auto-selects the first available model (or keeps a confirmed current local model), and rolls back with a friendly hint pointing to **Settings -> AI & Model** if no local server or model is running.
 
 Saving a provider, model, or effort change recycles the warm provider backend with the new CLI flags immediately. The Live header subtitle, context window meter, and Companion context meter retarget to the new provider and model's window on the next snapshot, while Character Memory, the handoff, the visible Live transcript, and staged screenshots or clipboard items are preserved. The next question starts a fresh CLI conversation (the previous CLI conversation is not resumed) seeded with your full profile memory and gear context. Unknown custom model IDs are accepted; context usage then shows token counts without a fabricated percent until the window is known.
 
@@ -414,7 +378,7 @@ Saving a provider, model, or effort change recycles the warm provider backend wi
 | --- | --- | --- |
 | `llm.provider` | `agy` | AI provider: subscription CLI (`agy`, `claude`, `codex`, `pi`), zero-account Local LLM (`local`), or optional HTTP API key provider (`gemini`, `openai`, `openrouter`); API keys live only in Windows Credential Manager, never in `config.toml`; applies live from Settings, the setup wizard, or the Companion Provider switcher |
 | `llm.model` | `gemini-4-neon-low` | Curated model ID for the active provider or custom ID; applies live from Settings or the Companion Model dropdown |
-| `llm.effort` | `""` | Optional reasoning effort (`none`, `low`, `medium`, `high`, `xhigh`, `max`, or empty for model default) mapped per provider; applies live from Settings |
+| `llm.effort` | `""` | Optional reasoning effort (`none`, `low`, `medium`, `high`, `xhigh`, `max`, or empty for model default) mapped per provider; applies live from Settings or the Companion Reasoning effort dropdown |
 | `llm.gemini_search_grounding` | `false` | Enable Google Search grounding for Gemini API keys; off by default because newer Gemini keys need a billed Google AI Studio project; applies live without restart |
 | `llm.api_base_url` | `""` | Optional custom endpoint override: for Local LLM (`local`) only loopback `http://localhost`, `http://127.0.0.1`, or `http://[::1]` URLs are accepted (empty uses the Ollama default); for HTTP API providers `https://` or loopback `http://` gateways are accepted; applies live without restart |
 | `llm.auto_compact` | `true` | Compact automatically before the hard recycle limits |
@@ -442,7 +406,7 @@ In the native WPF Settings view, when **Auto-compact chat** (`llm.auto_compact`)
 
 Power users and scripts can inspect and change memory with `backseat-mem`. Under a running Backseat it talks to the app's loopback endpoint so the app remains the single writer and the UI updates live; you can also run it offline by hand.
 
-The native .NET build produces `backseat-mem.exe` at `dotnet/src/Backseat.MemCli/bin/Debug/net10.0/backseat-mem.exe` (use `Release` for a Release build). It supports the same commands, flags, JSON output, and exit codes as the Python CLI:
+The native .NET build produces `backseat-mem.exe` at `dotnet/src/Backseat.MemCli/bin/Debug/net10.0/backseat-mem.exe` (use `Release` for a Release build). It supports these commands, flags, JSON output, and exit codes:
 
 ```powershell
 dotnet/src/Backseat.MemCli/bin/Debug/net10.0/backseat-mem.exe show
@@ -454,23 +418,6 @@ dotnet/src/Backseat.MemCli/bin/Debug/net10.0/backseat-mem.exe memory list
 dotnet/src/Backseat.MemCli/bin/Debug/net10.0/backseat-mem.exe memory read boss-notes.md
 dotnet/src/Backseat.MemCli/bin/Debug/net10.0/backseat-mem.exe memory search "spoiler"
 dotnet/src/Backseat.MemCli/bin/Debug/net10.0/backseat-mem.exe session compact
-```
-
-The Python equivalent is:
-
-```powershell
-uv run backseat-mem show
-uv run backseat-mem show --section character --format text
-uv run backseat-mem apply ops.json --dry-run
-uv run backseat-mem apply ops.json --confirm
-uv run backseat-mem validate ops.json
-uv run backseat-mem undo
-uv run backseat-mem undo --rev 12
-uv run backseat-mem history --limit 20
-uv run backseat-mem memory list
-uv run backseat-mem memory read boss-notes.md
-uv run backseat-mem memory search "spoiler"
-uv run backseat-mem session compact
 ```
 
 - `show`: prints memory for the active profile as one line of JSON by default. `--section all|gear|character|skills|passives|loadout|goals|notes|handoff`, `--raw` for raw files, `--format text` for human-readable output.
@@ -499,7 +446,7 @@ Staged screenshots (or clipboard items staged with `Ctrl+F10` or PoE2 `Ctrl+C` a
 
 ## Adding a Build Guide
 
-A build guide can be a downloaded Mobalytics PoE2 guide, a plain text or `.md` file, or notes you paste directly into Backseat. Once you add it under **Character -> Build Guide** (click **Add guide** or **Replace**), Backseat reads it so every gear check and tip matches your actual build. You can also switch between **Preview** and **Edit text** anytime to tweak your guide directly.
+A build guide can be a downloaded Mobalytics PoE2 guide, a plain text or `.md` file, or notes you paste directly into Backseat. Once you attach it from the **game profile selector** at the top of the left sidebar (click **Attach guide**, or use **Replace guide** from the **...** menu), Backseat reads it so every gear check and tip matches your actual build. Use **Replace guide** or the **...** guide menu's **Import or paste a guide...** action to update it later.
 
 Whenever you swap or update your active build guide, Backseat keeps your visible chat history on screen and inserts a `"Build guide updated · fresh model context"` divider while starting a fresh model context behind the scenes. That way your next question uses the updated guide immediately without wiping your screen (unlike **Clear chat history**, which archives the chat and clears the screen).
 
@@ -520,7 +467,7 @@ Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and
 Keep exact skill names, important stats, and short bullet points with no fluff.
 ```
 
-   - Under **Character -> Build Guide -> Add guide** (or **Replace**), paste the result straight into **Or paste your build notes**, or save it as a plain text file and click **Choose guide file**. Inside that same panel, you can also expand **How do I bring in a guide from a website?** and click **Copy prompt** in one click.
+   - From the **game profile selector** at the top of the left sidebar, choose **Attach guide** (or **Replace guide** from the **...** menu), then paste the result straight into **Or paste your build notes**, or save it as a plain text file and click **Choose guide file**. Inside that same panel, you can also expand **How do I bring in a guide from a website?** and click **Copy prompt** in one click.
 
 3. **Start from a quick template**
    - Paste these 10 lines into **Or paste your build notes** (or save them in a plain text file) and replace the details with your own:

@@ -272,7 +272,7 @@ public sealed class MemoryMcpHandler
                 })),
         Tool(
             MutateSkillSupportTool,
-            "Mutate one support gem on ONE named active skill in My Build: add, remove, or swap. Removes and swaps leave every other skill untouched and create a single undoable revision. Omit skill only to auto-resolve; if the support gem is socketed on multiple skills the tool refuses to guess and returns ambiguous_skill_matches so you can ask one short clarifying question. Optionally record the player's intentional deviation reason.",
+            "Mutate one support gem on ONE named active skill in My Build: add, remove, or swap. Removes and swaps leave every other skill untouched and create a single undoable revision. Omit skill only to auto-resolve; if the support gem is socketed on multiple skills the tool refuses to guess and returns ambiguous_skill_matches so you can ask one short clarifying question. When the player explicitly states a gem change (for example took Unleash out of Spark and put Rapid Casting I in), pass intent_origin explicit_player and fill reason with the player's stated words so provenance is saved in this same step.",
             ObjectSchema(
                 new JsonObject
                 {
@@ -302,7 +302,7 @@ public sealed class MemoryMcpHandler
                     {
                         ["type"] = "string",
                         ["maxLength"] = 280,
-                        ["description"] = "Optional player-stated reason or intentional deviation, for example dropped for survivability.",
+                        ["description"] = "Player-stated reason or intentional deviation. Include the player's words when they explicitly say why or how they changed a gem, for example took Unleash out of Spark and put Rapid Casting I in, or dropped for survivability.",
                     },
                     ["confidence"] = new JsonObject
                     {
@@ -315,7 +315,7 @@ public sealed class MemoryMcpHandler
                     {
                         ["type"] = "string",
                         ["enum"] = StringArray(IntentOriginValues),
-                        ["description"] = "Whether the recorded reason was stated by the player or inferred. Never mark an inferred reason as explicit.",
+                        ["description"] = "Set explicit_player whenever the player explicitly states they changed a gem, even if they only state the swap itself. Set inferred only when you guessed the motivation; omit only when intent is genuinely unknown. Never mark an inferred reason as explicit_player.",
                     },
                     ["source"] = new JsonObject
                     {
@@ -648,6 +648,14 @@ public sealed class MemoryMcpHandler
                 try
                 {
                     ApplyResult result = memory.Apply(profile, opsRequest, MemoryOrigin.Agent, sessionId);
+                    if (!result.DryRun && !string.IsNullOrEmpty(turnId))
+                    {
+                        foreach (JsonObject op in opsRequest.Ops)
+                        {
+                            _app.EventBus?.RecordAppliedMutation(turnId, op);
+                        }
+                    }
+
                     return MemoryJson.ApplyResultJson(result, richChanges: true);
                 }
                 finally
@@ -696,6 +704,7 @@ public sealed class MemoryMcpHandler
                 }
 
                 bool dryRun = OptionalBool(args, "dry_run", defaultValue: false);
+                string? turnId = _app.EventBus?.ActiveTurnId();
                 SkillSupportMutationResult result = memory.MutateSkillSupport(
                     profile,
                     skill,
@@ -709,6 +718,27 @@ public sealed class MemoryMcpHandler
                     MemoryOrigin.Agent,
                     sessionId,
                     dryRun);
+                if (!dryRun && result.Succeeded && !string.IsNullOrEmpty(turnId))
+                {
+                    var op = new JsonObject
+                    {
+                        ["op"] = SkillSupportMutations.OpName,
+                        ["action"] = SkillSupportMutations.KindToWire(result.Kind),
+                        ["support"] = result.SupportGem,
+                    };
+                    if (!string.IsNullOrWhiteSpace(result.SkillName))
+                    {
+                        op["skill"] = result.SkillName;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(result.ReplacementGem))
+                    {
+                        op["replacement"] = result.ReplacementGem;
+                    }
+
+                    _app.EventBus?.RecordAppliedMutation(turnId, op);
+                }
+
                 return MemoryJson.SkillSupportMutationJson(result);
             }
 

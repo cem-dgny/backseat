@@ -152,7 +152,7 @@ public sealed class SoulStyleCodecTests
             "Spoiler guard, coaching focus, and custom instructions are configured per game",
             spoilers,
             StringComparison.Ordinal);
-        Assert.Contains("- No markdown, bullet lists, tables, asterisks, URLs, or filler preamble in spoken replies.", voice, StringComparison.Ordinal);
+        Assert.Contains("- No markdown, bullet lists, tables, asterisks, URLs, em dashes, or filler preamble in spoken replies.", voice, StringComparison.Ordinal);
         Assert.Contains("- Pronounce stats cleanly for speech (say \"around 420 physical DPS\", not \"~420 pDPS\").", voice, StringComparison.Ordinal);
         Assert.Contains("- Never talk down to the player or assume rigid Beginner/Intermediate/Veteran labels.", spoilers, StringComparison.Ordinal);
         Assert.Contains("- Follow the active build guide when present; suggest upgrades without rewriting the plan unless asked.", spoilers, StringComparison.Ordinal);
@@ -197,7 +197,7 @@ public sealed class SoulStyleCodecTests
         Assert.Contains(ToneHypeBullet, ExtractSection(applied, "Voice & Pacing"), StringComparison.Ordinal);
         Assert.Contains(LengthBalancedBullet, ExtractSection(applied, "Voice & Pacing"), StringComparison.Ordinal);
         Assert.Contains("- Custom voice bullet: keep me verbatim.", ExtractSection(applied, "Voice & Pacing"), StringComparison.Ordinal);
-        Assert.Contains("- No markdown, bullet lists, tables, asterisks, URLs, or filler preamble in spoken replies.", applied, StringComparison.Ordinal);
+        Assert.Contains("- No markdown, bullet lists, tables, asterisks, URLs, em dashes, or filler preamble in spoken replies.", applied, StringComparison.Ordinal);
         Assert.Contains(SpoilerNoBullet, ExtractSection(applied, "Spoilers & Coaching Style"), StringComparison.Ordinal);
         Assert.Contains("- Custom spoiler bullet: keep me verbatim.", ExtractSection(applied, "Spoilers & Coaching Style"), StringComparison.Ordinal);
         Assert.Contains("- Follow the active build guide when present; suggest upgrades without rewriting the plan unless asked.", applied, StringComparison.Ordinal);

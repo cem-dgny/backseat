@@ -229,6 +229,114 @@ public sealed class StagingTrayStaTests
         });
     }
 
+    [Fact]
+    public void StagingTray_shows_eviction_notice_and_wraps_ten_items_without_overflow()
+    {
+        RunWithBindingTrace(() =>
+        {
+            var staging = new StagingViewModel(() => 10);
+            staging.ApplyStaging(new StagingState
+            {
+                TtlSeconds = 90,
+                MaxStagedClips = 10,
+                EvictionNotice = "10-item limit reached; dropped oldest item (Item 1).",
+                Clips = Enumerable.Range(2, 10)
+                    .Select(index => new StagedItemInfo
+                    {
+                        Id = $"clip{index}",
+                        Kind = "clipboard",
+                        Label = $"Item {index}",
+                        Detail = "Rare Wand",
+                        TtlRemainingS = 60,
+                    })
+                    .ToArray(),
+            });
+            var tray = new StagingTrayControl
+            {
+                Staging = staging,
+                RemoveCommand = new RelayCommand<string>(_ => { }),
+                ClearCommand = new RelayCommand(() => { }),
+            };
+            LayoutAutoHeight(tray, 560);
+
+            string[] texts = FindVisualChildren<TextBlock>(tray).Select(block => block.Text).ToArray();
+            TextBlock notice = Assert.Single(
+                FindVisualChildren<TextBlock>(tray),
+                block => block.Text == "10-item limit reached; dropped oldest item (Item 1).");
+            Assert.Equal(Visibility.Visible, ((UIElement)VisualTreeHelper.GetParent(notice)).Visibility);
+            Assert.All(Enumerable.Range(2, 10), index => Assert.Contains($"Item {index}", texts));
+            Assert.True(tray.ActualHeight > 44);
+            Assert.True(tray.DesiredSize.Width <= 560.5);
+
+            List<Button> removeButtons = FindVisualChildren<Button>(tray)
+                .Where(button => AutomationProperties.GetName(button).StartsWith("Remove ", StringComparison.Ordinal))
+                .ToList();
+            Assert.Equal(10, removeButtons.Count);
+            Assert.True(removeButtons.Select(button => Math.Round(button.TranslatePoint(new Point(0, 0), tray).Y))
+                .Distinct()
+                .Count() > 1);
+            Assert.All(
+                removeButtons,
+                button =>
+                {
+                    Rect bounds = button.TransformToAncestor(tray)
+                        .TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+                    Assert.True(bounds.Left >= -0.5 && bounds.Right <= tray.ActualWidth + 0.5);
+                });
+
+            staging.ClearLocal();
+            LayoutAutoHeight(tray, 560);
+            Assert.Equal(0.0, tray.DesiredSize.Height, 0.5);
+        });
+    }
+
+    [Fact]
+    public void StagingTray_long_eviction_notice_wraps_within_528px_tray()
+    {
+        const string longLabel = "Glorious Vanquisher Exquisite Lacquered Imperial Bow";
+        RunWithBindingTrace(() =>
+        {
+            var staging = new StagingViewModel(() => 10);
+            staging.ApplyStaging(new StagingState
+            {
+                TtlSeconds = 90,
+                MaxStagedClips = 10,
+                EvictionNotice = $"10-item limit reached; dropped oldest item ({longLabel}).",
+                Clips = Enumerable.Range(2, 10)
+                    .Select(index => new StagedItemInfo
+                    {
+                        Id = $"clip{index}",
+                        Kind = "clipboard",
+                        Label = $"Item {index}",
+                        Detail = "Rare Wand",
+                        TtlRemainingS = 60,
+                    })
+                    .ToArray(),
+            });
+            var tray = new StagingTrayControl
+            {
+                Staging = staging,
+                RemoveCommand = new RelayCommand<string>(_ => { }),
+                ClearCommand = new RelayCommand(() => { }),
+            };
+            LayoutAutoHeight(tray, 528);
+
+            TextBlock notice = Assert.Single(
+                FindVisualChildren<TextBlock>(tray),
+                block => block.Text == staging.EvictionNotice);
+            Rect bounds = notice.TransformToAncestor(tray)
+                .TransformBounds(new Rect(0, 0, notice.ActualWidth, notice.ActualHeight));
+            Assert.True(bounds.Left >= -0.5);
+            Assert.True(bounds.Right <= tray.ActualWidth + 0.5);
+            Assert.True(notice.ActualWidth <= tray.ActualWidth + 0.5);
+            Assert.True(notice.ActualHeight > 20, $"Notice did not wrap: height {notice.ActualHeight}.");
+
+            ScrollViewer chipScroll = Assert.Single(FindVisualChildren<ScrollViewer>(tray));
+            Assert.Equal(132, chipScroll.MaxHeight);
+            Assert.True(chipScroll.ActualHeight <= 132.5);
+        });
+    }
+
     private static void RunWithBindingTrace(Action action)
     {
         StaTestApplication.RunOnSta(() =>

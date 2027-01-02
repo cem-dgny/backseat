@@ -56,6 +56,9 @@ public sealed record UiWindowState
     [JsonPropertyName("first_run_hints_dismissed")]
     public bool FirstRunHintsDismissed { get; init; }
 
+    [JsonPropertyName("previous_recording_mode")]
+    public string? PreviousRecordingMode { get; init; }
+
     public static int ClampCompanionWidth(int width) =>
         Math.Clamp(width, CompanionWidthMin, CompanionWidthMax);
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -213,7 +214,8 @@ memory_schema = "generic"
             memoryVm.SaveTopicCommand.Execute(null);
             Assert.Equal("# Boss notes\n\nDodge the slam.", memory.ReadMemoryFile("poe2", "boss-notes.md"));
 
-            memory.AppendJournalEntry("poe2", "Started Act 2", "2026-12-19", MemoryOrigin.Ui);
+            string todayUtc = DateTimeOffset.UtcNow.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            memory.AppendJournalEntry("poe2", "Started Act 2", todayUtc, MemoryOrigin.Ui);
             await WaitUntilAsync(() => memoryVm.Files.Any(file => file.IsJournal));
             MemoryFileEntryViewModel journalFile = memoryVm.Files.First(file => file.IsJournal);
             memoryVm.SelectedFile = journalFile;
@@ -221,7 +223,7 @@ memory_schema = "generic"
             memoryVm.AddJournalEntryCommand.Execute(null);
             Assert.Contains(
                 "Beat the act boss",
-                memory.ReadMemoryFile("poe2", journalFile.RelativePath),
+                memory.ReadMemoryFile("poe2", memoryVm.SelectedFile!.RelativePath),
                 StringComparison.Ordinal);
 
             Assert.True(memoryVm.StartInterviewCommand.CanExecute(null));
@@ -296,11 +298,10 @@ memory_schema = "generic"
             await host.StartAsync();
             await WaitUntilAsync(() => host.Shell.Live.State == UiState.Ready);
             CharacterViewModel character = host.Shell.Character;
-            await WaitUntilAsync(() => character.HasTabs && character.Tabs.Any(tab => tab.Id == "guides"));
+            await WaitUntilAsync(() => character.HasTabs && character.Tabs.Any(tab => tab.Id == "mybuild"));
 
-            Assert.Same(host.Shell.Guides, character.Guides);
             Assert.Equal(
-                ["Gear", "My Build", "Build Guide"],
+                ["Gear", "My Build"],
                 character.Tabs.Select(tab => tab.Label).ToArray());
             Assert.DoesNotContain(character.Tabs, tab => tab.Id is "notes" or "soul");
             Assert.DoesNotContain(
@@ -312,9 +313,8 @@ memory_schema = "generic"
             host.Shell.ShowGuides();
             await host.Shell.Guides.EnsureLoadedAsync();
 
-            Assert.Equal(AppView.Character, host.Shell.ActiveView);
-            Assert.Equal("guides", character.ActiveTabId);
-            Assert.True(character.IsGuidesTabActive);
+            Assert.Equal(AppView.Live, host.Shell.ActiveView);
+            Assert.True(host.Shell.ProfileSelector.IsExpanded);
             Assert.True(host.Shell.Guides.IsLoaded);
             Assert.True(host.Shell.Guides.GuidesSupported, host.Shell.Guides.GuideLoadError);
             Assert.NotEmpty(host.Shell.Guides.Guides);

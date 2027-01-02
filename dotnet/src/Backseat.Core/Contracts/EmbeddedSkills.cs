@@ -3,8 +3,8 @@ using System.Text;
 namespace Backseat.Core.Contracts;
 
 /// <summary>
-/// Reads the byte-identical embedded copies of the Backseat agent skill files.
-/// The canonical copies live in src/game_copilot/agent_skills/&lt;name&gt;/SKILL.md
+/// Reads the embedded copies of the Backseat agent skill files.
+/// The canonical copies live in dotnet/src/Backseat.Core/Resources/Skills/&lt;name&gt;/SKILL.md
 /// and are embedded under Resources/Skills/&lt;name&gt;/SKILL.md.
 /// </summary>
 public static class EmbeddedSkills

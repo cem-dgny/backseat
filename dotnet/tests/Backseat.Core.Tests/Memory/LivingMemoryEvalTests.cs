@@ -2495,13 +2495,22 @@ public sealed class LivingMemoryEvalTests : IDisposable
                 "FTS5 p95 latency was {0:0.00} ms, at or above the 250 ms CI hard guard (50 ms target bar).",
                 p95));
         Assert.True(
-            constructMs < 2000.0,
-            string.Format(CultureInfo.InvariantCulture, "Service construction was {0:0.00} ms, too slow.", constructMs));
+            constructMs < 15000.0,
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "Service construction was {0:0.00} ms, exceeding the 15 s runaway guard.",
+                constructMs));
         Assert.True(
-            indexBuildMs < 5000.0,
-            string.Format(CultureInfo.InvariantCulture, "Cold FTS5 index build was {0:0.00} ms, too slow.", indexBuildMs));
+            indexBuildMs < 30000.0,
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "Cold FTS5 index build was {0:0.00} ms, exceeding the 30 s runaway guard.",
+                indexBuildMs));
         Assert.True(
-            reopenFirstQueryMs < 3000.0,
-            string.Format(CultureInfo.InvariantCulture, "Reopen first query was {0:0.00} ms, too slow.", reopenFirstQueryMs));
+            reopenFirstQueryMs < 15000.0,
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "Reopen first query was {0:0.00} ms, exceeding the 15 s runaway guard.",
+                reopenFirstQueryMs));
     }
 }

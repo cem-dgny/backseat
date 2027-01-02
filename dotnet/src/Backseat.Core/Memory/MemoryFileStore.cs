@@ -701,12 +701,6 @@ public sealed class MemoryFileStore
         WriteAtomic(TopicPath(validSlug), content);
     }
 
-    internal string? ReadIndexForHistory() => ReadIndexRaw();
-
-    internal string? ReadTopicForHistory(string slug) => ReadTopic(slug);
-
-    internal string? ReadJournalForHistory(string month) => ReadJournalRaw(month);
-
     private static bool IsValidMonth(string month) =>
         MemoryGuardrails.IsValidMonth(month);
 

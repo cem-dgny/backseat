@@ -41,6 +41,11 @@ public static class ModelContextWindows
             return 200_000;
         }
 
+        if (value.Contains("gpt-6.2-sol", StringComparison.Ordinal))
+        {
+            return 475_000;
+        }
+
         if (value.Contains("gpt-4.1", StringComparison.Ordinal))
         {
             return 1_047_576;

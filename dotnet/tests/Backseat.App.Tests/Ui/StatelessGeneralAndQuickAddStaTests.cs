@@ -108,7 +108,6 @@ public sealed class StatelessGeneralAndQuickAddStaTests
             var calls = new List<string>();
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 compactCommand: new RelayCommand(() => { }),
                 memory: new FakeMemoryService(),
                 createQuickGame: (name, _) =>

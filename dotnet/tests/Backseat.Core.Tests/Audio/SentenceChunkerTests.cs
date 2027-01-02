@@ -95,7 +95,7 @@ public sealed class SentenceChunkerTests
         string text = $"{LongClause} \u2014 then it stops.";
         var chunker = new SentenceChunker();
 
-        Assert.Equal([$"{LongClause} \u2014"], chunker.Feed(text));
+        Assert.Equal([$"{LongClause},"], chunker.Feed(text));
         Assert.Equal(["then it stops."], chunker.Flush());
     }
 

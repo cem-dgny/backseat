@@ -39,7 +39,7 @@ public sealed class SmokeTests
         Assert.Equal(85, cfg.Screen.Quality);
         Assert.True(cfg.Screen.CaptureActiveMonitor);
         Assert.Equal(4, cfg.Screen.MaxStagedImages);
-        Assert.Equal(4, cfg.Screen.MaxStagedClips);
+        Assert.Equal(10, cfg.Screen.MaxStagedClips);
         Assert.Equal(90, cfg.Screen.StagingTtlSeconds);
         Assert.True(cfg.Screen.DedupeLiveCapture);
 
@@ -215,7 +215,7 @@ public sealed class SmokeTests
     }
 
     [Fact]
-    public void Embedded_skills_are_valid_markdown_and_python_parity_holds_for_unchanged_skills()
+    public void Embedded_skills_are_valid_markdown_and_match_native_resources()
     {
         RepoRootResult repo = RepoRootLocator.Locate(
             currentDirectory: AppContext.BaseDirectory,
@@ -274,20 +274,19 @@ public sealed class SmokeTests
         Assert.Contains("\"memory_facts\":[]", sessionCompact, StringComparison.Ordinal);
         Assert.Contains("\"journal_entries\":[]", sessionCompact, StringComparison.Ordinal);
 
-        // gear-locker still tracks the legacy Python port verbatim when the Python tree is present.
-        // character-memory evolved ahead of Python in Batch I, and memory, player-profile, and session-compact are .NET-only.
-        string pythonSkillsDir = Path.Combine(repo.RepositoryRoot, "src", "game_copilot", "agent_skills");
-        if (Directory.Exists(pythonSkillsDir))
-        {
-            foreach (string name in new[] { EmbeddedSkills.GearLocker })
-            {
-                string sourcePath = Path.Combine(pythonSkillsDir, name, "SKILL.md");
-                byte[] expected = File.ReadAllBytes(sourcePath);
-                byte[] actual = EmbeddedSkills.ReadBytes(name);
+        // gear-locker is embedded verbatim from the canonical native resource.
+        string gearLockerPath = Path.Combine(
+            repo.RepositoryRoot,
+            "dotnet",
+            "src",
+            "Backseat.Core",
+            "Resources",
+            "Skills",
+            EmbeddedSkills.GearLocker,
+            "SKILL.md");
+        byte[] nativeGearLocker = File.ReadAllBytes(gearLockerPath);
 
-                Assert.True(expected.Length > 0, $"Missing source skill: {sourcePath}");
-                Assert.Equal(expected, actual);
-            }
-        }
+        Assert.NotEmpty(nativeGearLocker);
+        Assert.Equal(nativeGearLocker, EmbeddedSkills.ReadBytes(EmbeddedSkills.GearLocker));
     }
 }

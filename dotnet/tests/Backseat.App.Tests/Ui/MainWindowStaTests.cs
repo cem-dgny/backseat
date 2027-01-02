@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -15,6 +16,7 @@ using Backseat.App.Infrastructure;
 using Backseat.App.Services;
 using Backseat.App.Tests.Infrastructure;
 using Backseat.App.Tests.Services;
+using Backseat.App.Themes;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.App.Views.Diagnostics;
@@ -159,7 +161,7 @@ public sealed class MainWindowStaTests
 
                 Assert.NotNull(window.FindName("NavLive"));
                 Assert.Equal("NavLive", AutomationProperties.GetAutomationId((DependencyObject)window.FindName("NavLive")));
-                Assert.Equal("NavCharacter", AutomationProperties.GetAutomationId((DependencyObject)window.FindName("NavCharacter")));
+                Assert.Null(window.FindName("NavCharacter"));
                 Assert.Null(window.FindName("NavGuides"));
                 Assert.Equal("NavSettings", AutomationProperties.GetAutomationId((DependencyObject)window.FindName("NavSettings")));
                 Assert.Equal("ViewHost", AutomationProperties.GetAutomationId((DependencyObject)window.FindName("ViewHost")));
@@ -167,6 +169,81 @@ public sealed class MainWindowStaTests
             finally
             {
                 window.Close();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(VisualFixture.WideWidth, VisualFixture.WideHeight, ThemeCatalog.CarbonCobalt)]
+    [InlineData(VisualFixture.WideWidth, VisualFixture.WideHeight, ThemeCatalog.ObsidianAzure)]
+    [InlineData(VisualFixture.CompactWidth, VisualFixture.CompactHeight, ThemeCatalog.CarbonCobalt)]
+    [InlineData(VisualFixture.CompactWidth, VisualFixture.CompactHeight, ThemeCatalog.ObsidianAzure)]
+    public void MainSidebar_removes_wordmark_keeps_profile_nav_top_padding_and_both_dark_themes(
+        int width,
+        int height,
+        string themeKey)
+    {
+        RunWithBindingTrace(() =>
+        {
+            ResourceDictionary resources = Application.Current!.Resources;
+            ThemePaletteService.ApplyTheme(themeKey, resources);
+            try
+            {
+                using var harness = new WindowHarness();
+                ShellViewModel shell = harness.Shell;
+                var window = new MainWindow(shell);
+                try
+                {
+                    Assert.Equal("Backseat", window.Title);
+                    Assert.NotNull(window.Icon);
+
+                    byte[] png = VisualFixture.RenderPng(window, width, height);
+                    Assert.True(png.Length > 8);
+                    Assert.Equal(themeKey, ThemePaletteService.CurrentThemeKey);
+
+                    Border sidebar = FindNamed<Border>(window, "SidebarBorder");
+                    var sidebarBackground = Assert.IsType<SolidColorBrush>(sidebar.Background);
+                    Assert.Equal(
+                        ThemePaletteService.GetPaletteColors(themeKey)["BgSidebar"],
+                        sidebarBackground.Color);
+                    Assert.Null(window.FindName("BrandText"));
+                    Assert.DoesNotContain(
+                        FindVisualChildren<TextBlock>(sidebar),
+                        text => text.Visibility == Visibility.Visible
+                            && string.Equals(text.Text, "Backseat", StringComparison.Ordinal));
+                    Assert.Empty(FindVisualChildren<Image>(sidebar));
+
+                    Button profile = FindNamed<Button>(window, "ProfileButton");
+                    Button navLive = FindNamed<Button>(window, "NavLive");
+                    StatusDockControl sidebarDock = FindNamed<StatusDockControl>(window, "SidebarStatusDock");
+
+                    Rect profileBounds = profile.TransformToAncestor(sidebar)
+                        .TransformBounds(new Rect(0, 0, profile.ActualWidth, profile.ActualHeight));
+                    Rect navBounds = navLive.TransformToAncestor(sidebar)
+                        .TransformBounds(new Rect(0, 0, navLive.ActualWidth, navLive.ActualHeight));
+
+                    Assert.True(profile.ActualHeight >= 44.0 - 1.0);
+                    Assert.Equal(12.0, profileBounds.Top, 1.0);
+                    Assert.Equal(profileBounds.Bottom + 8.0, navBounds.Top, 1.0);
+                    Assert.Equal(shell.IsDockInSidebar ? Visibility.Visible : Visibility.Collapsed, sidebarDock.Visibility);
+
+                    string? outputDir = Environment.GetEnvironmentVariable("BACKSEAT_QA_PNG_DIR");
+                    if (!string.IsNullOrWhiteSpace(outputDir))
+                    {
+                        Directory.CreateDirectory(outputDir);
+                        File.WriteAllBytes(
+                            Path.Combine(outputDir, $"sidebar_profile_first_{themeKey}_{width}x{height}.png"),
+                            png);
+                    }
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            finally
+            {
+                ThemePaletteService.ApplyTheme(ThemeCatalog.CarbonCobalt, resources);
             }
         });
     }
@@ -1174,8 +1251,6 @@ public sealed class MainWindowStaTests
                 Clipboard,
                 () => shell?.ShowCharacterNotes(),
                 slot => shell?.ShowCharacterGearSlot(slot),
-                () => shell?.ShowGuides(),
-                Profiles,
                 () => true);
             Character = new CharacterViewModel(
                 _dispatcher,

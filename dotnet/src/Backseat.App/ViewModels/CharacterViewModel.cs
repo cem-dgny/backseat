@@ -557,8 +557,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     private long _updateSequence;
     private long _lastAppliedUpdateSequence;
 
-    private GuidesViewModel? _guides;
-
     public CharacterViewModel(
         IUiDispatcher dispatcher,
         ToastService toasts,
@@ -568,7 +566,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         IUiEventSource events,
         Pob2BuildViewModel? pob2Build = null,
         SoulStore? soulStore = null,
-        GuidesViewModel? guidesViewModel = null,
         IClipboardWatcher? clipboardWatcher = null,
         IClipboardWriteNotifier? clipboardWriteNotifier = null,
         Action? onGearAutoCaptureStateChanged = null,
@@ -584,7 +581,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         _orchestrator = orchestrator;
         _memory = memory;
         Pob2Build = pob2Build;
-        _guides = guidesViewModel;
         MyBuild = new MyBuildViewModel(
             dispatcher,
             toasts,
@@ -596,11 +592,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         if (pob2Build is not null)
         {
             pob2Build.MemoryChanged += RefreshFromMemoryAfterExternalMutation;
-        }
-
-        if (_guides is not null)
-        {
-            _guides.BuildComparisonInputProvider = BuildComparisonInput;
         }
 
         SkillForm = new SkillFormViewModel(SubmitSkillForm, CancelSkillForm);
@@ -664,30 +655,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
     public Pob2BuildViewModel? Pob2Build { get; }
 
-    public GuidesViewModel? Guides => _guides;
-
     public MyBuildViewModel MyBuild { get; }
-
-    public BuildGuideComparisonViewModel? BuildComparison => _guides?.BuildComparison;
-
-    public void AttachGuides(GuidesViewModel guides)
-    {
-        ArgumentNullException.ThrowIfNull(guides);
-        if (ReferenceEquals(_guides, guides))
-        {
-            return;
-        }
-
-        _guides = guides;
-        _guides.BuildComparisonInputProvider = BuildComparisonInput;
-        _guides.RefreshBuildComparison();
-        OnPropertyChanged(nameof(Guides));
-        OnPropertyChanged(nameof(BuildComparison));
-        if (IsGuidesTabActive)
-        {
-            EnsureGuidesLoaded();
-        }
-    }
 
     public SkillFormViewModel SkillForm { get; }
 
@@ -749,7 +717,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsSkillsTabActive));
                 OnPropertyChanged(nameof(IsPassivesTabActive));
                 OnPropertyChanged(nameof(IsLoadoutTabActive));
-                OnPropertyChanged(nameof(IsGuidesTabActive));
             }
         }
     }
@@ -766,8 +733,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
     public bool IsPassivesTabActive => IsMyBuildTabActive;
 
     public bool IsLoadoutTabActive => ShowContent && string.Equals(_activeTabId, "loadout", StringComparison.Ordinal);
-
-    public bool IsGuidesTabActive => ShowContent && string.Equals(_activeTabId, "guides", StringComparison.Ordinal);
 
     public bool HasMemory => _memoryView is not null;
 
@@ -1142,40 +1107,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveTabId));
         NotifyTabFlags();
         OnPropertyChanged(nameof(ShowSkillsEmpty));
-        if (string.Equals(id, "guides", StringComparison.Ordinal))
-        {
-            EnsureGuidesLoaded();
-        }
-
         return true;
-    }
-
-    private void EnsureGuidesLoaded()
-    {
-        if (_guides is null)
-        {
-            return;
-        }
-
-        Task task = _guides.EnsureLoadedAsync();
-        if (task.IsFaulted)
-        {
-            HandleCommandError(task.Exception!.GetBaseException());
-        }
-        else if (!task.IsCompleted)
-        {
-            _ = task.ContinueWith(
-                t =>
-                {
-                    if (t.Exception is not null)
-                    {
-                        HandleCommandError(t.Exception.GetBaseException());
-                    }
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted,
-                TaskScheduler.Default);
-        }
     }
 
     public bool SelectGearSlot(string slot)
@@ -1346,7 +1278,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
         SyncPob2Build(snapshot);
         MyBuild.ApplyPob2Context(snapshot.ClientLog.Level, snapshot.Pob2Build);
-        _guides?.RefreshBuildComparison();
         NotifyAll();
         _startInterviewCommand.NotifyCanExecuteChanged();
         SoulMemory.NotifyInterviewAvailabilityChanged();
@@ -1423,25 +1354,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         }
 
         OnMemoryMutated();
-        _guides?.RefreshBuildComparison();
-    }
-
-    private BuildComparisonInput? BuildComparisonInput()
-    {
-        if (_memoryView is null || !IsPoe2)
-        {
-            return null;
-        }
-
-        PassivesView passives = _memoryView.Passives ?? new PassivesView();
-        return new BuildComparisonInput
-        {
-            Skills = _memoryView.Skills,
-            Keystones = passives.Keystones,
-            Notables = passives.Notables,
-            Ascendancy = passives.Ascendancy,
-            Deviations = _memoryView.Deviations,
-        };
     }
 
     private void RequestPlayerProfileInterview()
@@ -2268,7 +2180,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
             [
                 ("gear", "Gear", 0),
                 ("mybuild", "My Build", buildCount),
-                ("guides", "Build Guide", 0),
             ];
         }
 
@@ -2299,7 +2210,7 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
 
         if (result.Count == 0)
         {
-            result.Add(("guides", "Build Guide", 0));
+            result.Add(("loadout", "Loadout", 0));
         }
 
         return result;
@@ -2313,11 +2224,10 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
             [
                 ("gear", "Gear", 0),
                 ("mybuild", "My Build", 0),
-                ("guides", "Build Guide", 0),
             ];
         }
 
-        return [("guides", "Build Guide", 0)];
+        return [("loadout", "Loadout", 0)];
     }
 
     private static string NormalizeTabId(string? tab)
@@ -2333,9 +2243,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
             "skills and gems" => "mybuild",
             "passives" => "mybuild",
             "loadout" => "loadout",
-            "guides" => "guides",
-            "build guide" => "guides",
-            "buildguide" => "guides",
             _ => "",
         };
     }
@@ -2383,7 +2290,6 @@ public sealed class CharacterViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsSkillsTabActive));
         OnPropertyChanged(nameof(IsPassivesTabActive));
         OnPropertyChanged(nameof(IsLoadoutTabActive));
-        OnPropertyChanged(nameof(IsGuidesTabActive));
         OnPropertyChanged(nameof(HasTabs));
         OnPropertyChanged(nameof(ShowContent));
         OnPropertyChanged(nameof(ShowPob2BuildCard));

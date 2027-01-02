@@ -59,16 +59,43 @@ public sealed class StagingManager : IStagingManager
 
     public int AddClipboard(string? text, string? label, string? detail)
     {
+        return AddClipboard(text, label, detail, out _);
+    }
+
+    public int AddClipboard(
+        string? text,
+        string? label,
+        string? detail,
+        out IReadOnlyList<string> evictedLabels)
+    {
         lock (_gate)
         {
             double now = PurgeAll();
             if (string.IsNullOrWhiteSpace(text))
             {
+                evictedLabels = [];
                 return _clips.Count;
             }
 
             _clips.Add(new ClipEntry(NewId("clip"), text, now, label, detail));
-            Cap(_clips, _cfg.MaxStagedClips);
+            int limit = Math.Max(1, _cfg.MaxStagedClips);
+            if (_clips.Count > limit)
+            {
+                int removeCount = _clips.Count - limit;
+                var evicted = new List<string>(removeCount);
+                for (int index = 0; index < removeCount; index++)
+                {
+                    evicted.Add(ResolveClipDisplay(_clips[index]).Label ?? string.Empty);
+                }
+
+                _clips.RemoveRange(0, removeCount);
+                evictedLabels = evicted;
+            }
+            else
+            {
+                evictedLabels = [];
+            }
+
             return _clips.Count;
         }
     }
@@ -97,6 +124,22 @@ public sealed class StagingManager : IStagingManager
             }
 
             return false;
+        }
+    }
+
+    public int RemoveClipboardByText(string? text)
+    {
+        string normalized = NormalizeClipboardText(text);
+        if (normalized.Length == 0)
+        {
+            return 0;
+        }
+
+        lock (_gate)
+        {
+            PurgeAll();
+            return _clips.RemoveAll(entry =>
+                string.Equals(NormalizeClipboardText(entry.Text), normalized, StringComparison.Ordinal));
         }
     }
 
@@ -135,40 +178,13 @@ public sealed class StagingManager : IStagingManager
             var clips = new List<StagedItemInfo>(_clips.Count);
             foreach (ClipEntry entry in _clips)
             {
-                List<string> lines = SplitNonEmptyLines(entry.Text);
-                string label = "Clipboard text";
-                string detail = "";
-                if (lines.Count > 0)
-                {
-                    // For PoE2 item blocks, pick the item name line after Rarity.
-                    if (lines[0].StartsWith("item class:", StringComparison.OrdinalIgnoreCase) && lines.Count >= 3)
-                    {
-                        label = TruncateRunes(lines[2], 60);
-                        int colon = lines[0].IndexOf(':', StringComparison.Ordinal);
-                        detail = colon >= 0 ? lines[0][(colon + 1)..].Trim() : lines[0].Trim();
-                    }
-                    else
-                    {
-                        label = TruncateRunes(lines[0], 60);
-                        detail = $"{CountRunes(entry.Text)} chars";
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(entry.Label))
-                {
-                    label = TruncateRunes(entry.Label.Trim(), 60);
-                }
-
-                if (!string.IsNullOrWhiteSpace(entry.Detail))
-                {
-                    detail = entry.Detail.Trim();
-                }
+                (string? label, string detail) = ResolveClipDisplay(entry);
 
                 clips.Add(new StagedItemInfo
                 {
                     Id = entry.Id,
                     Kind = "clipboard",
-                    Label = label,
+                    Label = label ?? "Clipboard text",
                     Detail = detail,
                     TtlRemainingS = TtlRemaining(ttl, now - entry.Timestamp),
                     CreatedAt = wallNow - Math.Max(0.0, now - entry.Timestamp),
@@ -299,6 +315,40 @@ public sealed class StagingManager : IStagingManager
         }
     }
 
+    private static (string? Label, string Detail) ResolveClipDisplay(ClipEntry entry)
+    {
+        List<string> lines = SplitNonEmptyLines(entry.Text);
+        string? label = null;
+        string detail = "";
+        if (lines.Count > 0)
+        {
+            // For PoE2 item blocks, pick the item name line after Rarity.
+            if (lines[0].StartsWith("item class:", StringComparison.OrdinalIgnoreCase) && lines.Count >= 3)
+            {
+                label = TruncateRunes(lines[2], 60);
+                int colon = lines[0].IndexOf(':', StringComparison.Ordinal);
+                detail = colon >= 0 ? lines[0][(colon + 1)..].Trim() : lines[0].Trim();
+            }
+            else
+            {
+                label = TruncateRunes(lines[0], 60);
+                detail = $"{CountRunes(entry.Text)} chars";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.Label))
+        {
+            label = TruncateRunes(entry.Label.Trim(), 60);
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.Detail))
+        {
+            detail = entry.Detail.Trim();
+        }
+
+        return (label, detail);
+    }
+
     private static double TtlRemaining(double ttl, double age)
     {
         if (ttl <= 0)
@@ -336,6 +386,13 @@ public sealed class StagingManager : IStagingManager
         {
             return "";
         }
+    }
+
+    private static string NormalizeClipboardText(string? text)
+    {
+        return string.IsNullOrEmpty(text)
+            ? string.Empty
+            : ItemParser.NormalizeLineEndings(text).Trim();
     }
 
     private static List<string> SplitNonEmptyLines(string text)

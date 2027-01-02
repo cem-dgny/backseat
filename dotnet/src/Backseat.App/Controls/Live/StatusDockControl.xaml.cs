@@ -133,6 +133,36 @@ public partial class StatusDockControl : UserControl
         typeof(StatusDockControl),
         new PropertyMetadata(Visibility.Collapsed));
 
+    public static readonly DependencyProperty ToggleHotMicCommandProperty = DependencyProperty.Register(
+        nameof(ToggleHotMicCommand),
+        typeof(ICommand),
+        typeof(StatusDockControl),
+        new PropertyMetadata(null));
+
+    public static readonly DependencyProperty HotMicPillTextProperty = DependencyProperty.Register(
+        nameof(HotMicPillText),
+        typeof(string),
+        typeof(StatusDockControl),
+        new PropertyMetadata("Hot Mic Off"));
+
+    public static readonly DependencyProperty HotMicTooltipProperty = DependencyProperty.Register(
+        nameof(HotMicTooltip),
+        typeof(string),
+        typeof(StatusDockControl),
+        new PropertyMetadata("Turn Hot Mic on (hands-free open mic)"));
+
+    public static readonly DependencyProperty HotMicIconProperty = DependencyProperty.Register(
+        nameof(HotMicIcon),
+        typeof(string),
+        typeof(StatusDockControl),
+        new PropertyMetadata("IconMicOff"));
+
+    public static readonly DependencyProperty HotMicTagProperty = DependencyProperty.Register(
+        nameof(HotMicTag),
+        typeof(string),
+        typeof(StatusDockControl),
+        new PropertyMetadata("Off"));
+
     private bool _updatingDerived;
 
     public StatusDockControl()
@@ -267,6 +297,36 @@ public partial class StatusDockControl : UserControl
         private set => SetValue(MicPauseVisibilityProperty, value);
     }
 
+    public ICommand? ToggleHotMicCommand
+    {
+        get => (ICommand?)GetValue(ToggleHotMicCommandProperty);
+        set => SetValue(ToggleHotMicCommandProperty, value);
+    }
+
+    public string HotMicPillText
+    {
+        get => (string)GetValue(HotMicPillTextProperty);
+        private set => SetValue(HotMicPillTextProperty, value);
+    }
+
+    public string HotMicTooltip
+    {
+        get => (string)GetValue(HotMicTooltipProperty);
+        private set => SetValue(HotMicTooltipProperty, value);
+    }
+
+    public string HotMicIcon
+    {
+        get => (string)GetValue(HotMicIconProperty);
+        private set => SetValue(HotMicIconProperty, value);
+    }
+
+    public string HotMicTag
+    {
+        get => (string)GetValue(HotMicTagProperty);
+        private set => SetValue(HotMicTagProperty, value);
+    }
+
     private static void OnStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         ((StatusDockControl)d).UpdateDerived();
@@ -326,6 +386,12 @@ public partial class StatusDockControl : UserControl
             MicPauseVisibility = IsOpenMicMode ? Visibility.Visible : Visibility.Collapsed;
             MicPauseIcon = IsMicMuted ? "IconMicOff" : "IconMic";
             MicPauseTooltip = IsMicMuted ? "Resume open mic" : "Pause open mic";
+            HotMicTag = IsOpenMicMode ? "On" : "Off";
+            HotMicPillText = IsOpenMicMode ? "Hot Mic On" : "Hot Mic Off";
+            HotMicTooltip = IsOpenMicMode
+                ? "Hot Mic is on. Click to turn off."
+                : "Turn Hot Mic on (hands-free open mic)";
+            HotMicIcon = IsOpenMicMode ? "IconMic" : "IconMicOff";
         }
         finally
         {

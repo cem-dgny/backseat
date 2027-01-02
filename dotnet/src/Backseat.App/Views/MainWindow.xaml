@@ -39,97 +39,27 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <Grid Grid.Row="0" Height="52">
-                        <StackPanel Orientation="Horizontal"
-                                    VerticalAlignment="Center"
-                                    Margin="12,0">
-                            <Image Width="24"
-                                   Height="24"
-                                   Source="pack://application:,,,/Backseat.App;component/Assets/BackseatMark.png"
-                                   Stretch="Uniform"
-                                   RenderOptions.BitmapScalingMode="HighQuality"
-                                   VerticalAlignment="Center" />
-                            <TextBlock x:Name="BrandText"
-                                       Text="Backseat"
-                                       Margin="9,0,0,0"
-                                       FontFamily="{StaticResource FontDisplay}"
-                                       FontSize="{StaticResource FsLg}"
-                                       FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimaryBrush}"
-                                       VerticalAlignment="Center"
-                                       Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
-                        </StackPanel>
-                    </Grid>
+                    <live:CompanionProfileSelectorControl x:Name="ProfileSelectorHost"
+                                                          Grid.Row="0"
+                                                          DataContext="{Binding Live.Companion.ProfileSelector}"
+                                                          Margin="8,12,8,8" />
 
-                    <Button x:Name="ProfileButton"
-                            Grid.Row="1"
-                            Command="{Binding ToggleProfileMenuCommand}"
-                            Padding="{Binding SidebarNavPadding}"
-                            HorizontalContentAlignment="{Binding SidebarContentAlignment}"
-                            MinHeight="44"
-                            Margin="8,0,8,8"
-                            AutomationProperties.AutomationId="ProfileSwitcher"
-                            AutomationProperties.Name="{Binding ActiveProfileDisplayName}">
-                        <Button.Style>
-                            <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SecondaryButtonStyle}">
-                                <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
-                                <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
-                                <Setter Property="ToolTip" Value="{Binding ActiveProfileDisplayName}" />
-                                <Setter Property="ToolTipService.IsEnabled" Value="True" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsProfileMenuOpen}" Value="True">
-                                        <Setter Property="ToolTip" Value="{x:Null}" />
-                                        <Setter Property="ToolTipService.IsEnabled" Value="False" />
-                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <common:IconView Grid.Column="0"
-                                             Icon="IconUser"
-                                             Size="18"
-                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                             VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1"
-                                        Margin="12,0,8,0"
-                                        VerticalAlignment="Center"
-                                        Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <TextBlock Text="{Binding ActiveProfileDisplayName}"
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsSm}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                           TextTrimming="CharacterEllipsis"
-                                           TextWrapping="NoWrap" />
-                                <TextBlock Text="{Binding ActiveProfileSubLabel}"
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsXs}"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           TextTrimming="CharacterEllipsis"
-                                           TextWrapping="NoWrap" />
-                            </StackPanel>
-                            <common:IconView Grid.Column="2"
-                                             Icon="IconChevronDown"
-                                             Size="14"
-                                             Foreground="{StaticResource TextMutedBrush}"
-                                             VerticalAlignment="Center"
-                                             Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
-                        </Grid>
-                    </Button>
+                    <Border x:Name="ProfileMenuAnchor"
+                            Grid.Row="0"
+                            Width="1"
+                            Height="1"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,12,8,0"
+                            IsHitTestVisible="False" />
 
                     <Popup x:Name="ProfilePopup"
-                           PlacementTarget="{Binding ElementName=ProfileButton}"
+                           Grid.Row="0"
+                           PlacementTarget="{Binding ElementName=ProfileMenuAnchor}"
                            Placement="Right"
                            StaysOpen="False"
                            AllowsTransparency="True"
@@ -277,7 +207,7 @@
                         </Border>
                     </Popup>
 
-                    <StackPanel Grid.Row="2" Margin="8,0,8,0">
+                    <StackPanel Grid.Row="1" Margin="8,0,8,0">
                         <Button x:Name="NavLive"
                                 Style="{StaticResource NavButtonStyle}"
                                 Tag="{Binding LiveNavTag}"
@@ -301,39 +231,6 @@
                                                  VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1"
                                            Text="Live"
-                                           Margin="12,0,0,0"
-                                           FontFamily="{StaticResource FontUi}"
-                                           FontSize="{StaticResource FsSm}"
-                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                           VerticalAlignment="Center"
-                                           Visibility="{Binding ShowSidebarLabels, Converter={StaticResource BoolToVisibilityConverter}}" />
-                            </Grid>
-                        </Button>
-
-                        <Button x:Name="NavCharacter"
-                                Style="{StaticResource NavButtonStyle}"
-                                Tag="{Binding CharacterNavTag}"
-                                Command="{Binding NavigateCommand}"
-                                CommandParameter="Character"
-                                Padding="{Binding SidebarNavPadding}"
-                                HorizontalContentAlignment="{Binding SidebarContentAlignment}"
-                                Margin="0,0,0,4"
-                                Visibility="{Binding ShowCharacterNav, Converter={StaticResource BoolToVisibilityConverter}}"
-                                ToolTip="My Build"
-                                AutomationProperties.AutomationId="NavCharacter"
-                                AutomationProperties.Name="My Build">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <common:IconView Grid.Column="0"
-                                                 Icon="IconCharacter"
-                                                 Size="18"
-                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
-                                                 VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1"
-                                           Text="My Build"
                                            Margin="12,0,0,0"
                                            FontFamily="{StaticResource FontUi}"
                                            FontSize="{StaticResource FsSm}"
@@ -390,7 +287,7 @@
                     </StackPanel>
 
                     <live:StatusDockControl x:Name="SidebarStatusDock"
-                                            Grid.Row="4"
+                                            Grid.Row="3"
                                             State="{Binding Live.State}"
                                             Label="{Binding Live.DockHeadline}"
                                             Detail="{Binding Live.StatusDetail}"

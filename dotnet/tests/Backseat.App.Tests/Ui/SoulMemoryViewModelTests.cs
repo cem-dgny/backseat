@@ -1443,8 +1443,7 @@ public sealed class SoulMemoryViewModelTests
     public void CompanionViewModel_disposes_owned_soul_memory_and_keeps_external_alive()
     {
         using var ownedCompanion = new CompanionViewModel(
-            new ImmediateUiDispatcher(),
-            new FakeProfileDocumentService());
+            new ImmediateUiDispatcher());
         SoulMemoryViewModel owned = ownedCompanion.SoulMemory;
         ownedCompanion.Dispose();
         Assert.False(owned.CleanupMemoryCommand.CanExecute(null));
@@ -1454,7 +1453,6 @@ public sealed class SoulMemoryViewModelTests
         Assert.True(external.CleanupMemoryCommand.CanExecute(null));
         using (var borrowingCompanion = new CompanionViewModel(
                    new ImmediateUiDispatcher(),
-                   new FakeProfileDocumentService(),
                    memory: memory,
                    soulMemory: external))
         {

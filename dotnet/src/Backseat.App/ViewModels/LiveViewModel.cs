@@ -44,7 +44,6 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
     private readonly IClipboard _clipboard;
     private readonly Action? _onNavigateCharacterNotes;
     private readonly Action<string>? _onNavigateCharacterGearSlot;
-    private readonly Action? _onNavigateGuides;
     private readonly Func<bool>? _supportsCompaction;
     private readonly Func<string, bool>? _isPlayerProfilePromptDismissed;
     private readonly Action<string>? _onDismissPlayerProfilePrompt;
@@ -143,12 +142,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         IClipboard clipboard,
         Action? onNavigateCharacterNotes = null,
         Action<string>? onNavigateCharacterGearSlot = null,
-        Action? onNavigateGuides = null,
-        IProfileDocumentService? profileDocuments = null,
         Func<bool>? supportsCompaction = null,
         IConfigService? configService = null,
         IChatSessionStore? chatSessions = null,
-        IBuildStageMatcher? stageMatcher = null,
         IGearDiffCalculator? gearDiffCalculator = null,
         ILlmModelDiscoveryService? modelDiscovery = null,
         ICliProviderDetector? providerDetector = null,
@@ -166,7 +162,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         GamePackRuntimeCoordinator? packRuntime = null,
         Action<Uri>? openExternalUri = null,
         Action<Uri>? openWikiExternalUri = null,
-        string? wikiIconCacheRoot = null)
+        string? wikiIconCacheRoot = null,
+        GuidesViewModel? guidesViewModel = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -188,7 +185,6 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _clipboard = clipboard;
         _onNavigateCharacterNotes = onNavigateCharacterNotes;
         _onNavigateCharacterGearSlot = onNavigateCharacterGearSlot;
-        _onNavigateGuides = onNavigateGuides;
         _supportsCompaction = supportsCompaction;
         _isPlayerProfilePromptDismissed = isPlayerProfilePromptDismissed;
         _onDismissPlayerProfilePrompt = onDismissPlayerProfilePrompt;
@@ -216,12 +212,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
         _companion = new CompanionViewModel(
             dispatcher,
-            profileDocuments ?? NullProfileDocumentService.Instance,
-            onNavigateGuides,
             onNavigateCharacterGearSlot,
             configService,
             _toasts,
-            stageMatcher,
             modelDiscovery,
             providerDetector,
             onNavigateCharacterHandoff: null,
@@ -232,7 +225,9 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             createQuickGame: resolvedQuickAdd,
             resourceLinksStore: resourceLinksStore,
             packStore: packStore,
-            soulStore: _soulStore);
+            soulStore: _soulStore,
+            guidesViewModel: guidesViewModel);
+        ProfileSelector.Guide.AnswerSourceChanged += RefreshTurnAnswerSources;
         GearDiff = new GearDiffViewModel(orchestrator, toasts, gearDiffCalculator);
 
         Staging = new StagingViewModel();
@@ -300,6 +295,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     public event Action<ImageLightboxRequest>? OpenImageRequested;
 
+    public CompanionProfileSelectorViewModel ProfileSelector => Companion.ProfileSelector;
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -331,6 +328,7 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             turn.DisposeTrade2();
         }
 
+        ProfileSelector.Guide.AnswerSourceChanged -= RefreshTurnAnswerSources;
         _companion.Dispose();
     }
 
@@ -1396,14 +1394,6 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
         _sessionRestored = snapshot.SessionRestored;
 
-        ApplyCompaction(snapshot);
-        ApplyEngine(snapshot);
-        ApplyTurns(snapshot, resetWindow: profileChanged || sessionRestoredChanged);
-        Staging.ApplyStaging(snapshot.Staging);
-        NotifyClearStagingCommand();
-
-        _markers = snapshot.CompactionMarkers is null ? [] : [.. snapshot.CompactionMarkers];
-
         bool providerLimit = ErrorCardViewModel.IsProviderLimit(
             snapshot.Error?.Message,
             snapshot.Error?.Code);
@@ -1424,6 +1414,14 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         _errorCard = nextErrorCard is not null && _errorCard is not null && SameErrorCard(_errorCard, nextErrorCard)
             ? _errorCard
             : nextErrorCard;
+
+        ApplyCompaction(snapshot);
+        ApplyEngine(snapshot);
+        ApplyTurns(snapshot, resetWindow: profileChanged || sessionRestoredChanged);
+        Staging.ApplyStaging(snapshot.Staging);
+        NotifyClearStagingCommand();
+
+        _markers = snapshot.CompactionMarkers is null ? [] : [.. snapshot.CompactionMarkers];
 
         UpdateTurnCounterProperties();
 
@@ -1712,6 +1710,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         {
             turn.MarkDone(evt.Answer, evt.Timings, evt.Model);
         }
+
+        ApplyAnswerSource(turn);
 
         SyncAllTurnRecord(evt.TurnId, record => record with
         {
@@ -3248,8 +3248,10 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                 OpenWikiUri,
                 ReportWikiError,
                 _wikiIconCacheRoot,
-                RetryTurn) { SwitchProviderCommand = SwitchProviderCommand };
+                RetryTurn,
+                onOpenAnswerSource: OpenAnswerSource) { SwitchProviderCommand = SwitchProviderCommand };
             item.Apply(record, snapshot, isLast: false, isPending: false, _pendingUndos);
+            ApplyAnswerSource(item);
             Turns.Insert(offset, item);
         }
 
@@ -3427,11 +3429,13 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
                     OpenWikiUri,
                     ReportWikiError,
                     _wikiIconCacheRoot,
-                    RetryTurn) { SwitchProviderCommand = SwitchProviderCommand };
+                    RetryTurn,
+                    onOpenAnswerSource: OpenAnswerSource) { SwitchProviderCommand = SwitchProviderCommand };
                 Turns.Insert(index, item);
             }
 
             item.Apply(record, snapshot, index == records.Count - 1, isPending: false, _pendingUndos);
+            ApplyAnswerSource(item);
         }
 
         if (!hadTurns && Turns.Count > 0)
@@ -3442,6 +3446,12 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
 
     private void RebuildStream(UiSnapshot snapshot)
     {
+        string? errorCardMessage = _errorCard?.Message;
+        foreach (TurnItemViewModel turn in Turns)
+        {
+            turn.SyncInlineErrorSuppression(errorCardMessage);
+        }
+
         if (ShowStarting)
         {
             if (StreamItems.Count > 0)
@@ -3656,7 +3666,8 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             OpenWikiUri,
             ReportWikiError,
             _wikiIconCacheRoot,
-            RetryTurn) { SwitchProviderCommand = SwitchProviderCommand };
+            RetryTurn,
+            onOpenAnswerSource: OpenAnswerSource) { SwitchProviderCommand = SwitchProviderCommand };
         var record = new TurnRecord
         {
             TurnId = string.Empty,
@@ -3666,7 +3677,31 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
             Status = status,
         };
         item.Apply(record, snapshot, isLast, isPending: true, _pendingUndos);
+        ApplyAnswerSource(item);
         return item;
+    }
+
+    private void OpenAnswerSource()
+    {
+        ProfileSelector.Reveal();
+    }
+
+    private void RefreshTurnAnswerSources()
+    {
+        foreach (TurnItemViewModel turn in Turns)
+        {
+            ApplyAnswerSource(turn);
+        }
+    }
+
+    private void ApplyAnswerSource(TurnItemViewModel turn)
+    {
+        string guide = ProfileSelector.Guide.AnswerSourceGuideName;
+        string stage = CompanionProfileSelectorViewModel.ResolveConsultedStage(
+            ProfileSelector.Guide.GuideMarkdown,
+            turn.Question,
+            turn.Answer);
+        turn.ApplyAnswerSource(guide, stage);
     }
 
     private void BumpStreamRevision()
@@ -4194,22 +4229,4 @@ public sealed class LiveViewModel : ObservableObject, IDisposable
         return "IconSpark";
     }
 
-    private sealed class NullProfileDocumentService : IProfileDocumentService
-    {
-        public static NullProfileDocumentService Instance { get; } = new();
-
-        public Task<ProfileDocument> GetAsync(string profileKey)
-        {
-            return Task.FromResult(new ProfileDocument
-            {
-                Key = profileKey,
-                DisplayName = profileKey,
-                Content = string.Empty,
-            });
-        }
-
-        public Task SaveAsync(string profileKey, string content) => Task.CompletedTask;
-
-        public Task ActivateProfileAsync(string profileKey) => Task.CompletedTask;
-    }
 }

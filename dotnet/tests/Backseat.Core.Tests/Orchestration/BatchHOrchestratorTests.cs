@@ -66,7 +66,7 @@ public sealed class BatchHOrchestratorTests
     }
 
     [Fact]
-    public async Task AutoStage_cap_evicts_oldest_clip_fifo_and_logs_one_debug_line_per_capped_add()
+    public async Task AutoStage_cap_evicts_oldest_clip_fifo_and_logs_one_debug_line_on_eviction()
     {
         var cfg = new AppConfig();
         cfg.Screen.MaxStagedClips = 2;
@@ -83,9 +83,11 @@ public sealed class BatchHOrchestratorTests
             Assert.Equal(2, state.Clips.Count);
             Assert.Equal("Item B", state.Clips[0].Label);
             Assert.Equal("Item C", state.Clips[1].Label);
+            Assert.Equal("2-item limit reached; dropped oldest item (Item A).", state.EvictionNotice);
             Assert.Equal(3, sink.Stagings.Count);
+            Assert.Equal(state.EvictionNotice, sink.Stagings[^1].EvictionNotice);
             Assert.Equal(
-                2,
+                1,
                 logger.Messages.Count(message =>
                     message.Contains("Auto-staged PoE2 item at cap (2); oldest clip evicted", StringComparison.Ordinal)));
         }

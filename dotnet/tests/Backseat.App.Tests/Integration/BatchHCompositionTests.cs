@@ -11,6 +11,7 @@ using Backseat.Core.Llm;
 using Backseat.Core.Orchestration;
 using Backseat.Core.Poe2;
 using Backseat.Core.Profiles;
+using Backseat.Core.Storage;
 using Xunit;
 
 namespace Backseat.App.Tests.Integration;
@@ -163,7 +164,7 @@ Item Level: 68
 
             clipboard.Text = CandidateHelmText;
             watcher.Raise(sequenceNumber: 1);
-            await Task.Delay(80);
+            // The auto-stage gate is closed, so the watcher handler rejects synchronously.
             Assert.Equal(0, clipboard.ReadTextCalls);
             Assert.Empty(host.Orchestrator.GetStagingState().Clips);
             Assert.Empty(host.Bus.Snapshot.Staging.Clips);
@@ -175,6 +176,7 @@ Item Level: 68
             Assert.Empty(enable.RestartRequired);
             Assert.True(host.Config.Poe2.AutoStageCopiedItems);
             Assert.True(watcher.IsRunning);
+            Assert.Equal(1, watcher.StartCalls);
 
             clipboard.Text = CandidateHelmText;
             watcher.Raise(sequenceNumber: 2);
@@ -218,7 +220,7 @@ Item Level: 68
             clipboard.NextSelfWriteSequence = 5;
             clipboard.WriteText(SelfCopyHelmText);
             watcher.Raise(sequenceNumber: 5);
-            await Task.Delay(80);
+            // Self-write sequence suppression rejects before any clipboard read.
             Assert.Equal(readsBeforeSelfCopy, clipboard.ReadTextCalls);
             Assert.Equal(2, host.Orchestrator.GetStagingState().Clips.Count);
             Assert.DoesNotContain(
@@ -253,6 +255,7 @@ Item Level: 68
         var clipboard = new NotifyingTestClipboard();
         var watcher = new FakeClipboardWatcher();
         var llm = new RecordingLlmBackend();
+        var pob2 = CreateRecordingPob2Service(temp, logger);
         (AppHost host, _) = CreateHost(
             temp,
             configPath,
@@ -260,7 +263,8 @@ Item Level: 68
             clipboard,
             watcher,
             llm,
-            useDefaultOrchestrator: true);
+            useDefaultOrchestrator: true,
+            pob2Service: pob2);
         string poe2Snapshot = temp.Combine("profiles", "poe2_pob2.json");
         string generalSnapshot = temp.Combine("profiles", "general_pob2.json");
         try
@@ -274,13 +278,15 @@ Item Level: 68
             Assert.Null(host.Bus.Snapshot.Pob2Build);
             Assert.False(File.Exists(poe2Snapshot));
             Assert.False(File.Exists(generalSnapshot));
+            AssertPob2ServiceParked(pob2);
 
             await host.Profiles.ActivateProfileAsync("general");
             Assert.Equal("general", host.Config.ActiveProfileKey);
             await WaitUntilAsync(() => !watcher.IsRunning);
+            AssertPob2ServiceParked(pob2);
 
             File.WriteAllText(xmlPath, BuildXml.Replace("level=\"88\"", "level=\"91\"", StringComparison.Ordinal));
-            await Task.Delay(900);
+            AssertPob2ServiceParked(pob2);
             Assert.False(File.Exists(generalSnapshot));
             Assert.False(File.Exists(poe2Snapshot));
             Assert.Null(host.Pob2BuildService.GetSnapshot("poe2"));
@@ -289,9 +295,10 @@ Item Level: 68
             await host.Profiles.ActivateProfileAsync("poe2");
             Assert.Equal("poe2", host.Config.ActiveProfileKey);
             await WaitUntilAsync(() => watcher.IsRunning);
+            AssertPob2ServiceParked(pob2);
 
             File.WriteAllText(xmlPath, BuildXml.Replace("level=\"88\"", "level=\"92\"", StringComparison.Ordinal));
-            await Task.Delay(900);
+            AssertPob2ServiceParked(pob2);
             Assert.False(File.Exists(poe2Snapshot));
             Assert.Null(host.Pob2BuildService.GetSnapshot("poe2"));
             Assert.Null(host.Bus.Snapshot.Pob2Build);
@@ -305,9 +312,10 @@ Item Level: 68
             Assert.Contains("poe2.enabled", disable.RestartRequired);
             Assert.False(host.Config.Poe2.Enabled);
             await WaitUntilAsync(() => !watcher.IsRunning);
+            AssertPob2ServiceParked(pob2);
 
             File.WriteAllText(xmlPath, BuildXml.Replace("level=\"88\"", "level=\"95\"", StringComparison.Ordinal));
-            await Task.Delay(900);
+            AssertPob2ServiceParked(pob2);
             Assert.Null(host.Pob2BuildService.GetSnapshot("poe2"));
             Assert.Null(host.Bus.Snapshot.Pob2Build);
             Assert.False(File.Exists(generalSnapshot));
@@ -337,6 +345,7 @@ Item Level: 68
         var clipboard = new NotifyingTestClipboard();
         var watcher = new FakeClipboardWatcher();
         var llm = new RecordingLlmBackend();
+        var pob2 = CreateRecordingPob2Service(temp, logger);
         (AppHost host, _) = CreateHost(
             temp,
             configPath,
@@ -344,10 +353,12 @@ Item Level: 68
             clipboard,
             watcher,
             llm,
-            useDefaultOrchestrator: true);
+            useDefaultOrchestrator: true,
+            pob2Service: pob2);
         try
         {
             await host.StartAsync();
+            AssertPob2ServiceParked(pob2);
             Pob2BuildViewModel? pob2ViewModel = host.Shell.Character.Pob2Build;
             Assert.NotNull(pob2ViewModel);
             Assert.True(pob2ViewModel!.IsEmpty);
@@ -371,11 +382,12 @@ Item Level: 68
             Assert.Equal(88, host.Pob2BuildService.GetSnapshot("poe2")?.Build.Level);
             Assert.Equal(gearSentinel, File.ReadAllText(temp.Combine("profiles", "poe2_gear.md")));
             Assert.Equal(characterSentinel, File.ReadAllText(temp.Combine("profiles", "poe2_character.json")));
+            AssertPob2ServiceParked(pob2);
 
-            await Task.Delay(80);
             Assert.True(pob2ViewModel.IsEmpty);
             Assert.Null(host.Bus.Snapshot.Pob2Build);
             Assert.False(host.Shell.Character.ShowPob2BuildCard);
+            AssertPob2ServiceParked(pob2);
 
             var orchestrator = Assert.IsType<CopilotOrchestrator>(host.Orchestrator);
             Assert.True(await orchestrator.SubmitTextTurnAsync("What should I upgrade?", false));
@@ -385,12 +397,14 @@ Item Level: 68
             Assert.DoesNotContain("deadeye.xml", snapshotTurn.ExtraContext, StringComparison.Ordinal);
             Assert.DoesNotContain("Storm Song", snapshotTurn.ExtraContext, StringComparison.Ordinal);
             Assert.DoesNotContain("Lightning Arrow", snapshotTurn.ExtraContext, StringComparison.Ordinal);
+            AssertPob2ServiceParked(pob2);
 
             await host.Pob2BuildService.ClearAsync("poe2");
             Assert.False(File.Exists(snapshotPath));
             Assert.Null(host.Pob2BuildService.GetSnapshot("poe2"));
             Assert.Equal(gearSentinel, File.ReadAllText(temp.Combine("profiles", "poe2_gear.md")));
             Assert.Equal(characterSentinel, File.ReadAllText(temp.Combine("profiles", "poe2_character.json")));
+            AssertPob2ServiceParked(pob2);
 
             Assert.True(await orchestrator.SubmitTextTurnAsync("Did you clear it?", false));
             await orchestrator.WaitForTurnIdleAsync();
@@ -399,13 +413,14 @@ Item Level: 68
                 "[POB2 BUILD SNAPSHOT CLEARED]",
                 llm.Requests[1].ExtraContext,
                 StringComparison.Ordinal);
+            AssertPob2ServiceParked(pob2);
 
             ConfigPatchResult pathPatch = await host.Settings.PatchAsync(new ConfigPatch
             {
                 Poe2 = new Poe2ConfigPatch { Pob2BuildPath = xmlPath },
             });
             Assert.Empty(pathPatch.RestartRequired);
-            await Task.Delay(900);
+            AssertPob2ServiceParked(pob2);
             Assert.False(File.Exists(snapshotPath));
             Assert.Null(host.Pob2BuildService.GetSnapshot("poe2"));
             Assert.Null(host.Bus.Snapshot.Pob2Build);
@@ -413,6 +428,7 @@ Item Level: 68
             Assert.False(host.Shell.Character.ShowPob2BuildCard);
             Assert.Equal(gearSentinel, File.ReadAllText(temp.Combine("profiles", "poe2_gear.md")));
             Assert.Equal(characterSentinel, File.ReadAllText(temp.Combine("profiles", "poe2_character.json")));
+            AssertPob2ServiceParked(pob2);
         }
         finally
         {
@@ -429,6 +445,7 @@ Item Level: 68
         temp.WriteFile("profiles/general.md", "# General");
         string xmlPath = temp.WriteFile("Builds/deadeye.xml", BuildXml);
         using var logger = new RotatingFileLogger(temp.Combine("logs"));
+        var pob2 = CreateRecordingPob2Service(temp, logger);
         (AppHost host, _) = CreateHost(
             temp,
             configPath,
@@ -436,48 +453,22 @@ Item Level: 68
             new NotifyingTestClipboard(),
             new FakeClipboardWatcher(),
             llm: null,
-            useDefaultOrchestrator: false);
+            useDefaultOrchestrator: false,
+            pob2Service: pob2);
         var created = new List<ILlmBackend>();
         try
         {
             Pob2SyncResult result = await host.Pob2BuildService.ImportXmlFileAsync("poe2", xmlPath);
             Assert.True(result.Succeeded);
+            AssertPob2ServiceParked(pob2);
 
-            SwitchableLlmBackend switchable = Assert.IsType<SwitchableLlmBackend>(host.LlmBackend);
-            Func<string, ILlmBackend> factory = GetBackendFactory(switchable);
-            GameProfile poe2Profile = host.Config.Profiles["poe2"];
-            GameProfile generalProfile = host.Config.Profiles["general"];
-
-            foreach (string provider in new[] { "agy", "claude", "codex", "pi" })
-            {
-                ILlmBackend backend = factory(provider);
-                created.Add(backend);
-                object? setup = ReadPrivateField(backend, "_sessionSetup");
-                Assert.NotNull(setup);
-
-                IReadOnlyList<string> poe2Parts = setup switch
-                {
-                    BackseatAgySetup agy => agy.SystemPromptParts(poe2Profile),
-                    CliSessionSetup cli => cli.SystemPromptParts(poe2Profile),
-                    _ => throw new InvalidOperationException($"Unexpected session setup for {provider}."),
-                };
-                IReadOnlyList<string> generalParts = setup switch
-                {
-                    BackseatAgySetup agy => agy.SystemPromptParts(generalProfile),
-                    CliSessionSetup cli => cli.SystemPromptParts(generalProfile),
-                    _ => throw new InvalidOperationException($"Unexpected session setup for {provider}."),
-                };
-
-                Assert.DoesNotContain(
-                    poe2Parts,
-                    part => part.Contains("[POB2 BUILD SNAPSHOT]", StringComparison.Ordinal));
-                Assert.DoesNotContain(
-                    poe2Parts,
-                    part => part.Contains("deadeye.xml", StringComparison.Ordinal));
-                Assert.DoesNotContain(
-                    generalParts,
-                    part => part.Contains("[POB2 BUILD SNAPSHOT]", StringComparison.Ordinal));
-            }
+            AssertCliSessionPromptPartsExclude(
+                host,
+                created,
+                ["poe2", "general"],
+                "[POB2 BUILD SNAPSHOT]",
+                "deadeye.xml");
+            AssertPob2ServiceParked(pob2);
         }
         finally
         {
@@ -524,36 +515,17 @@ Item Level: 68
             {
                 Poe2 = new Poe2ConfigPatch { Pob2BuildPath = xmlPath },
             });
-            await Task.Delay(80);
 
-            Assert.Empty(pob2Service.WatchCalls);
-            Assert.Equal(0, pob2Service.SyncCalls);
-            Assert.Equal(0, pob2Service.RenderPromptCalls);
-            Assert.Equal(0, pob2Service.SnapshotSubscriberCount);
+            AssertPob2ServiceParked(pob2Service);
             Assert.Null(host.Bus.Snapshot.Pob2Build);
             Assert.False(host.Shell.Character.ShowPob2BuildCard);
 
-            SwitchableLlmBackend switchable = Assert.IsType<SwitchableLlmBackend>(host.LlmBackend);
-            Func<string, ILlmBackend> factory = GetBackendFactory(switchable);
-            GameProfile poe2Profile = host.Config.Profiles["poe2"];
-            foreach (string provider in new[] { "agy", "claude", "codex", "pi" })
-            {
-                ILlmBackend backend = factory(provider);
-                created.Add(backend);
-                object? setup = ReadPrivateField(backend, "_sessionSetup");
-                Assert.NotNull(setup);
-                IReadOnlyList<string> parts = setup switch
-                {
-                    BackseatAgySetup agy => agy.SystemPromptParts(poe2Profile),
-                    CliSessionSetup cli => cli.SystemPromptParts(poe2Profile),
-                    _ => throw new InvalidOperationException($"Unexpected session setup for {provider}."),
-                };
-                Assert.DoesNotContain(
-                    parts,
-                    part => part.Contains("[POB2 BUILD SNAPSHOT]", StringComparison.Ordinal));
-            }
-
-            Assert.Equal(0, pob2Service.RenderPromptCalls);
+            AssertCliSessionPromptPartsExclude(
+                host,
+                created,
+                ["poe2"],
+                "[POB2 BUILD SNAPSHOT]");
+            AssertPob2ServiceParked(pob2Service);
         }
         finally
         {
@@ -610,6 +582,58 @@ Item Level: 68
         return (host, orchestrator);
     }
 
+    private static RecordingPob2BuildService CreateRecordingPob2Service(
+        TempDirectory temp,
+        RotatingFileLogger logger)
+    {
+        var inner = new Pob2BuildService(
+            temp.Combine("profiles"),
+            new AtomicFileStore(),
+            logger);
+        return new RecordingPob2BuildService(inner);
+    }
+
+    private static void AssertPob2ServiceParked(RecordingPob2BuildService service)
+    {
+        Assert.Empty(service.WatchCalls);
+        Assert.Equal(0, service.SyncCalls);
+        Assert.Equal(0, service.RenderPromptCalls);
+        Assert.Equal(0, service.SnapshotSubscriberCount);
+    }
+
+    private static void AssertCliSessionPromptPartsExclude(
+        AppHost host,
+        List<ILlmBackend> created,
+        string[] profileKeys,
+        params string[] forbiddenParts)
+    {
+        SwitchableLlmBackend switchable = Assert.IsType<SwitchableLlmBackend>(host.LlmBackend);
+        Func<string, ILlmBackend> factory = GetBackendFactory(switchable);
+        foreach (string provider in new[] { "agy", "claude", "codex", "pi" })
+        {
+            ILlmBackend backend = factory(provider);
+            created.Add(backend);
+            object? setup = ReadPrivateField(backend, "_sessionSetup");
+            Assert.NotNull(setup);
+            foreach (string profileKey in profileKeys)
+            {
+                GameProfile profile = host.Config.Profiles[profileKey];
+                IReadOnlyList<string> parts = setup switch
+                {
+                    BackseatAgySetup agy => agy.SystemPromptParts(profile),
+                    CliSessionSetup cli => cli.SystemPromptParts(profile),
+                    _ => throw new InvalidOperationException($"Unexpected session setup for {provider}."),
+                };
+                foreach (string forbidden in forbiddenParts)
+                {
+                    Assert.DoesNotContain(
+                        parts,
+                        part => part.Contains(forbidden, StringComparison.Ordinal));
+                }
+            }
+        }
+    }
+
     private static Func<string, ILlmBackend> GetBackendFactory(SwitchableLlmBackend backend)
     {
         FieldInfo? field = typeof(SwitchableLlmBackend).GetField(
@@ -639,7 +663,13 @@ Item Level: 68
 
     private sealed class RecordingPob2BuildService : IPob2BuildService
     {
+        private readonly IPob2BuildService? _inner;
         private int _snapshotSubscriberCount;
+
+        public RecordingPob2BuildService(IPob2BuildService? inner = null)
+        {
+            _inner = inner;
+        }
 
         public List<(string ProfileKey, string? FilePath)> WatchCalls { get; } = [];
 
@@ -651,49 +681,74 @@ Item Level: 68
 
         public event Action<string, Pob2BuildSnapshot?>? SnapshotChanged
         {
-            add => Interlocked.Increment(ref _snapshotSubscriberCount);
-            remove => Interlocked.Decrement(ref _snapshotSubscriberCount);
+            add
+            {
+                Interlocked.Increment(ref _snapshotSubscriberCount);
+                if (_inner is not null)
+                {
+                    _inner.SnapshotChanged += value;
+                }
+            }
+            remove
+            {
+                Interlocked.Decrement(ref _snapshotSubscriberCount);
+                if (_inner is not null)
+                {
+                    _inner.SnapshotChanged -= value;
+                }
+            }
         }
 
-        public Pob2BuildSnapshot? GetSnapshot(string profileKey) => null;
+        public Pob2BuildSnapshot? GetSnapshot(string profileKey) => _inner?.GetSnapshot(profileKey);
 
-        public Pob2BuildSummary? GetSummary(string profileKey) => null;
+        public Pob2BuildSummary? GetSummary(string profileKey) => _inner?.GetSummary(profileKey);
 
         public Task<Pob2SyncResult> ImportXmlFileAsync(
             string profileKey,
             string filePath,
             CancellationToken ct = default) =>
-            Task.FromResult(new Pob2SyncResult());
+            _inner is not null
+                ? _inner.ImportXmlFileAsync(profileKey, filePath, ct)
+                : Task.FromResult(new Pob2SyncResult());
 
         public Task<Pob2SyncResult> ImportShareCodeAsync(
             string profileKey,
             string shareCode,
             CancellationToken ct = default) =>
-            Task.FromResult(new Pob2SyncResult());
+            _inner is not null
+                ? _inner.ImportShareCodeAsync(profileKey, shareCode, ct)
+                : Task.FromResult(new Pob2SyncResult());
 
         public Task<Pob2SyncResult> SyncFromConfiguredPathAsync(
             string profileKey,
             CancellationToken ct = default)
         {
             SyncCalls++;
-            return Task.FromResult(new Pob2SyncResult());
+            return _inner is not null
+                ? _inner.SyncFromConfiguredPathAsync(profileKey, ct)
+                : Task.FromResult(new Pob2SyncResult());
         }
 
-        public Task ClearAsync(string profileKey, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ClearAsync(string profileKey, CancellationToken ct = default) =>
+            _inner is not null
+                ? _inner.ClearAsync(profileKey, ct)
+                : Task.CompletedTask;
 
         public string RenderPromptBlock(string profileKey, DateTimeOffset? nowUtc = null)
         {
             RenderPromptCalls++;
-            return "[POB2 BUILD SNAPSHOT]";
+            return _inner?.RenderPromptBlock(profileKey, nowUtc) ?? "[POB2 BUILD SNAPSHOT]";
         }
 
         public void WatchConfiguredPath(string profileKey, string? filePath)
         {
             WatchCalls.Add((profileKey, filePath));
+            _inner?.WatchConfiguredPath(profileKey, filePath);
         }
 
         public void Dispose()
         {
+            _inner?.Dispose();
         }
     }
 

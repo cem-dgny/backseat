@@ -5,13 +5,18 @@
     Runs dotnet build with warnings as errors, dotnet test (excluding live
     integration traits by default), and a U+2014 em dash scan across dotnet/,
     this script, and docs/specs/dotnet-port*.md.
+    -FastGate keeps the default trait exclusions and additionally defers the
+    four slow App STA test classes (80 cases).
+    -ResultsDirectory writes one uniquely named TRX log per test assembly.
 #>
 [CmdletBinding()]
 param(
     [switch]$SkipBuild,
     [switch]$SkipTests,
     [switch]$SkipEmDash,
+    [switch]$FastGate,
     [string]$TestFilter = "",
+    [string]$ResultsDirectory = "",
     [string]$Configuration = "Debug"
 )
 
@@ -21,6 +26,14 @@ $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 $env:DOTNET_NOLOGO = "1"
+
+$DefaultTestFilter = "Category!=Integration&Category!=Cuda&Category!=LiveUi"
+$FastGateTestExclusions = @(
+    "FullyQualifiedName!~Backseat.App.Tests.Ui.SettingsViewStaTests."
+    "FullyQualifiedName!~Backseat.App.Tests.Ui.LiveChatHistoryWindowingTests."
+    "FullyQualifiedName!~Backseat.App.Tests.Ui.ProfileManagerPanelStaTests."
+    "FullyQualifiedName!~Backseat.App.Tests.Ui.MainWindowWindowStateStaTests."
+)
 
 function Invoke-GateStep {
     param(
@@ -118,6 +131,7 @@ function Get-EmDashScanFiles {
 Write-Host "=== Backseat .NET Verify Gate ===" -ForegroundColor Cyan
 Write-Host "Repo:          $RepoRoot"
 Write-Host "Configuration: $Configuration"
+Write-Host "Mode:          $(if ($FastGate) { 'FastGate' } else { 'Full' })"
 Write-Host ""
 
 Push-Location $RepoRoot
@@ -129,13 +143,114 @@ try {
     }
 
     if (-not $SkipTests) {
-        $effectiveFilter = if ($TestFilter -and $TestFilter.Trim().Length -gt 0) {
-            $TestFilter
+        if ($FastGate) {
+            $effectiveFilter = (@($DefaultTestFilter) + $FastGateTestExclusions) -join "&"
+            if ($TestFilter -and $TestFilter.Trim().Length -gt 0) {
+                $effectiveFilter = $effectiveFilter + "&" + $TestFilter.Trim()
+            }
+        } elseif ($TestFilter -and $TestFilter.Trim().Length -gt 0) {
+            $effectiveFilter = $TestFilter
         } else {
-            "Category!=Integration&Category!=Cuda&Category!=LiveUi"
+            $effectiveFilter = $DefaultTestFilter
         }
-        Invoke-GateStep -Label "dotnet test dotnet/Backseat.sln -c $Configuration (filter: $effectiveFilter)" -Action {
-            & dotnet test "dotnet/Backseat.sln" -c $Configuration --no-build --nologo --logger "console;verbosity=minimal" --filter $effectiveFilter
+
+        $testProjects = @(
+            Get-ChildItem -LiteralPath (Join-Path $RepoRoot "dotnet\tests") -Filter "*.csproj" -File -Recurse |
+                Sort-Object -Property FullName
+        )
+        if ($testProjects.Count -eq 0) {
+            Write-Host "[FAIL] No test projects found under dotnet/tests." -ForegroundColor Red
+            exit 1
+        }
+
+        $resolvedResultsDir = ""
+        if ($ResultsDirectory -and $ResultsDirectory.Trim().Length -gt 0) {
+            $trimmedResultsDir = $ResultsDirectory.Trim()
+            $resolvedResultsDir = if ([System.IO.Path]::IsPathRooted($trimmedResultsDir)) {
+                $trimmedResultsDir
+            } else {
+                Join-Path $RepoRoot $trimmedResultsDir
+            }
+            New-Item -ItemType Directory -Path $resolvedResultsDir -Force | Out-Null
+        }
+
+        $testLabel = "dotnet test dotnet/tests (c=$Configuration, filter: $effectiveFilter)"
+        if ($resolvedResultsDir) {
+            $testLabel = "$testLabel (TRX: $resolvedResultsDir)"
+        }
+        Invoke-GateStep -Label $testLabel -Action {
+            $failureCode = 0
+            $testRuns = New-Object System.Collections.Generic.List[object]
+            foreach ($project in $testProjects) {
+                $assemblyName = $project.BaseName
+                $testArgs = @(
+                    "test",
+                    $project.FullName,
+                    "-c", $Configuration,
+                    "--no-build",
+                    "--nologo",
+                    "--filter", $effectiveFilter,
+                    "--logger", "console;verbosity=minimal"
+                )
+                if ($resolvedResultsDir) {
+                    $testArgs += @(
+                        "--results-directory", $resolvedResultsDir,
+                        "--logger", ("trx;LogFileName=" + $assemblyName + ".trx")
+                    )
+                }
+                $quotedArgs = @()
+                foreach ($testArg in $testArgs) {
+                    if ($testArg -match '[\s;&|<>^()"]') {
+                        $quotedArgs += ('"' + ($testArg -replace '"', '\"') + '"')
+                    } else {
+                        $quotedArgs += $testArg
+                    }
+                }
+                $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+                $startInfo.FileName = "dotnet"
+                $startInfo.Arguments = ($quotedArgs -join " ")
+                $startInfo.WorkingDirectory = $RepoRoot
+                $startInfo.UseShellExecute = $false
+                $startInfo.CreateNoWindow = $true
+                $startInfo.RedirectStandardOutput = $true
+                $startInfo.RedirectStandardError = $true
+                $process = New-Object System.Diagnostics.Process
+                $process.StartInfo = $startInfo
+                try {
+                    if (-not $process.Start()) {
+                        throw "Process.Start returned false."
+                    }
+                } catch {
+                    Write-Host "[FAIL] Could not start dotnet test for $assemblyName`: $($_.Exception.Message)" -ForegroundColor Red
+                    $failureCode = 1
+                    $process.Dispose()
+                    continue
+                }
+                $testRuns.Add([pscustomobject]@{
+                    Name = $assemblyName
+                    Process = $process
+                    StdoutTask = $process.StandardOutput.ReadToEndAsync()
+                    StderrTask = $process.StandardError.ReadToEndAsync()
+                })
+            }
+
+            foreach ($run in $testRuns) {
+                $run.Process.WaitForExit()
+                $exitCode = $run.Process.ExitCode
+                $stdoutText = $run.StdoutTask.GetAwaiter().GetResult()
+                $stderrText = $run.StderrTask.GetAwaiter().GetResult()
+                if (-not [string]::IsNullOrWhiteSpace($stdoutText)) {
+                    Write-Host $stdoutText.TrimEnd()
+                }
+                if (-not [string]::IsNullOrWhiteSpace($stderrText)) {
+                    Write-Host $stderrText.TrimEnd()
+                }
+                if ($exitCode -ne 0 -and $failureCode -eq 0) {
+                    $failureCode = $exitCode
+                }
+                $run.Process.Dispose()
+            }
+            $global:LASTEXITCODE = $failureCode
         }
     }
 

@@ -554,9 +554,8 @@ public sealed class ZonosServerProcessManagerTests
 
         await firstDelayEntered.Task.WaitAsync(SlowCiTimeout);
         releaseFirstDelay.TrySetResult(true);
-        Assert.True(
-            SpinWait.SpinUntil(() => !manager.IsRunning, SlowCiTimeout),
-            "Idle monitor did not unload the sidecar.");
+        await firstHandle.DisposedTask.WaitAsync(SlowCiTimeout);
+        Assert.False(manager.IsRunning);
         Assert.True(firstHandle.HasExited);
         Assert.True(firstHandle.GracefulStopCalls >= 1);
         Assert.True(firstHandle.IsDisposed);
@@ -638,11 +637,59 @@ public sealed class ZonosServerProcessManagerTests
         }
 
         await secondDelayEntered.Task.WaitAsync(SlowCiTimeout);
-        Assert.True(
-            SpinWait.SpinUntil(() => !manager.IsRunning, SlowCiTimeout),
-            "Idle monitor did not unload after the request lease was released.");
+        await handle.DisposedTask.WaitAsync(SlowCiTimeout);
+        Assert.False(manager.IsRunning);
         Assert.True(handle.IsDisposed);
         Assert.Equal(2, Volatile.Read(ref delayCalls));
+    }
+
+    [Fact]
+    public async Task Idle_auto_unload_detaches_before_disposal_and_completes_disposal_gate()
+    {
+        using var temp = new TempDirectory();
+        ZonosServerOptions options = ZonosTestFactory.CreateOptions(
+            temp,
+            idleUnloadTimeout: TimeSpan.FromMinutes(5));
+        ZonosTestFactory.WriteServerBinary(options);
+        var handle = new ZonosFakeProcessHandle
+        {
+            ExitOnGracefulStop = false,
+        };
+        var launcher = new ZonosFakeProcessLauncher(_ => handle);
+        var healthHandler = new ZonosAsyncHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var clock = new ZonosFakeClock();
+        using var manager = new ZonosServerProcessManager(
+            options,
+            launcher,
+            clock: clock,
+            healthHandler: healthHandler,
+            portAllocator: () => 19812,
+            delayAsync: ZonosFakeDelay.AdvancingClock(clock),
+            stopGracePeriod: SlowCiTimeout);
+
+        try
+        {
+            await manager.EnsureStartedAsync();
+            await handle.GracefulStopEntered.WaitAsync(SlowCiTimeout);
+
+            // The monitor detaches _process before the gated graceful stop finishes.
+            Assert.False(manager.IsRunning);
+            Assert.Null(manager.BaseAddress);
+            Assert.False(handle.HasExited);
+            Assert.False(handle.IsDisposed);
+            Assert.False(handle.DisposedTask.IsCompleted);
+        }
+        finally
+        {
+            handle.TriggerExit();
+        }
+
+        await handle.DisposedTask.WaitAsync(SlowCiTimeout);
+        Assert.True(handle.HasExited);
+        Assert.True(handle.IsDisposed);
+        Assert.False(manager.IsRunning);
+        Assert.Null(manager.BaseAddress);
     }
 
     [Fact]

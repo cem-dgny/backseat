@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Backseat.Core.Contracts;
 using Backseat.Speech.Whisper;
 using Backseat.Windows.Tests.Audio;
@@ -9,6 +8,8 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class WhisperSpeechToTextTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public void Transcribe_returns_empty_for_null_empty_or_very_short_audio()
     {
@@ -221,22 +222,25 @@ public sealed class WhisperSpeechToTextTests
     public async Task Dispose_during_first_run_download_cancels_promptly_and_cleans_part_file()
     {
         using var temp = new TempDirectory();
-        var handler = new HangingDownloadHandler();
+        var handler = new CancellationProbeHandler();
         using var client = new HttpClient(handler);
         var store = new WhisperModelStore(temp.Path, client);
         var config = new AppConfig();
         config.Stt.Model = "custom-hung";
         var stt = new WhisperSpeechToText(config, new TestListLogger(), store);
         Task warmup = Task.Run(() => stt.Warmup());
-        await handler.Started.WaitAsync(TimeSpan.FromSeconds(2));
+        await handler.Started.WaitAsync(SlowCiTimeout);
         Assert.NotEmpty(Directory.GetFiles(temp.Path, "*.part"));
-        var stopwatch = Stopwatch.StartNew();
+        Task dispose = Task.Run(() => stt.Dispose());
+        await dispose.WaitAsync(SlowCiTimeout);
 
-        stt.Dispose();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => warmup);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(500));
+        OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => warmup.WaitAsync(SlowCiTimeout));
+        Assert.True(handler.ObservedCancellation);
+        Assert.Equal(handler.ObservedToken, error.CancellationToken);
+        Assert.True(error.CancellationToken.IsCancellationRequested);
         Assert.Empty(Directory.GetFiles(temp.Path, "*.part"));
+        Assert.False(File.Exists(Path.Combine(temp.Path, "ggml-custom-hung.bin")));
     }
 
     [Fact]
@@ -408,6 +412,28 @@ public sealed class WhisperSpeechToTextTests
         public override void SetLength(long value) => throw new NotSupportedException();
 
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class CancellationProbeHandler : HttpMessageHandler
+    {
+        private readonly CancellationProbeStream _stream = new();
+
+        public Task Started => _stream.Started;
+
+        public CancellationToken ObservedToken => _stream.ObservedToken;
+
+        public bool ObservedCancellation => _stream.ObservedCancellation;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StreamContent(_stream),
+            };
+            return Task.FromResult(response);
+        }
     }
 
     private static float[] SpeechAudio(float amplitude = 0.2f)

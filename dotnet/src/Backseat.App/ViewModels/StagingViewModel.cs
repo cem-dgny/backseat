@@ -18,6 +18,8 @@ public sealed class StagingViewModel : ObservableObject
     private readonly Dictionary<string, double> _expiresAt = new(StringComparer.Ordinal);
     private bool _hasItems;
     private double _ttlSeconds = 90.0;
+    private int _maxStagedClips;
+    private string _evictionNotice = string.Empty;
 
     public StagingViewModel(
         Func<double>? monotonicSeconds = null,
@@ -51,6 +53,20 @@ public sealed class StagingViewModel : ObservableObject
 
     public string EmptyHintText => "Stage screenshots or clipboard items for your next question";
 
+    public string EvictionNotice
+    {
+        get => _evictionNotice;
+        private set
+        {
+            if (SetProperty(ref _evictionNotice, value))
+            {
+                OnPropertyChanged(nameof(HasEvictionNotice));
+            }
+        }
+    }
+
+    public bool HasEvictionNotice => _evictionNotice.Length > 0;
+
     public void ApplyStaging(StagingState? staging)
     {
         if (staging is null)
@@ -60,6 +76,7 @@ public sealed class StagingViewModel : ObservableObject
         }
 
         TtlSeconds = staging.TtlSeconds;
+        _maxStagedClips = Math.Max(1, staging.MaxStagedClips);
         double now = _monotonicSeconds();
         DateTimeOffset wallNow = _utcNow();
 
@@ -177,6 +194,10 @@ public sealed class StagingViewModel : ObservableObject
         }
 
         HasItems = Items.Count > 0;
+        string incomingNotice = (staging.EvictionNotice ?? string.Empty).Trim();
+        EvictionNotice = incomingNotice.Length > 0 && ClipCount() >= _maxStagedClips
+            ? incomingNotice
+            : string.Empty;
     }
 
     public void Tick()
@@ -188,6 +209,7 @@ public sealed class StagingViewModel : ObservableObject
                 HasItems = false;
             }
 
+            EvictionNotice = string.Empty;
             return;
         }
 
@@ -217,6 +239,7 @@ public sealed class StagingViewModel : ObservableObject
         }
 
         HasItems = Items.Count > 0;
+        ClearEvictionNoticeWhenBelowCap();
     }
 
     public void ClearLocal()
@@ -224,6 +247,7 @@ public sealed class StagingViewModel : ObservableObject
         _expiresAt.Clear();
         Items.Clear();
         HasItems = false;
+        EvictionNotice = string.Empty;
     }
 
     public bool RemoveLocal(string? id)
@@ -243,6 +267,7 @@ public sealed class StagingViewModel : ObservableObject
 
         Items.Remove(match);
         HasItems = Items.Count > 0;
+        ClearEvictionNoticeWhenBelowCap();
         return true;
     }
 
@@ -259,6 +284,20 @@ public sealed class StagingViewModel : ObservableObject
     private static double DefaultMonotonicSeconds()
     {
         return (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+    }
+
+    private int ClipCount()
+    {
+        return Items.Count(item =>
+            string.Equals(item.Kind, "clipboard", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void ClearEvictionNoticeWhenBelowCap()
+    {
+        if (_maxStagedClips > 0 && ClipCount() < _maxStagedClips)
+        {
+            EvictionNotice = string.Empty;
+        }
     }
 }
 

@@ -117,7 +117,11 @@ public static class SkillSupportMutations
         return matches;
     }
 
-    public static List<OpChange> ApplyToState(JsonObject state, JsonObject op, string now)
+    public static List<OpChange> ApplyToState(
+        JsonObject state,
+        JsonObject op,
+        string now,
+        bool confirmedByPlayer = false)
     {
         string action = GetString(op, "action");
         if (!TryParseKind(action, out SkillSupportMutationKind kind))
@@ -147,7 +151,11 @@ public static class SkillSupportMutations
             : IntentOrigin.Unspecified;
         IntentOrigin intent = explicitIntent
             ? requestedIntent
-            : BuildProvenance.ResolveIntentOrigin(IntentOrigin.Unspecified, reason, confidence);
+            : BuildProvenance.ResolveIntentOrigin(
+                IntentOrigin.Unspecified,
+                reason,
+                confidence,
+                confirmedByPlayer);
 
         if (state["skills"] is not JsonArray skillsArray)
         {
@@ -354,9 +362,14 @@ public static class SkillSupportMutations
                 BuildProvenance.ToWire(IntentOrigin.Unspecified));
         }
 
-        if (kind == SkillSupportMutationKind.Add && string.IsNullOrWhiteSpace(reason))
+        if (string.IsNullOrWhiteSpace(reason))
         {
             BuildProvenance.RemoveDeviationMetadata(skill);
+            if (explicitIntent && requestedIntent != IntentOrigin.Unspecified)
+            {
+                skill[BuildProvenance.IntentOriginKey] = JsonValue.Create(
+                    BuildProvenance.ToWire(requestedIntent));
+            }
         }
 
         return changes ?? [];

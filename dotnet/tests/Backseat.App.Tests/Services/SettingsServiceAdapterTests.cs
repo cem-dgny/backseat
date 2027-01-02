@@ -255,7 +255,7 @@ public sealed class SettingsServiceAdapterTests
         Assert.Equal("model rejected", error.Message);
         Assert.True(error.Recoverable);
         Assert.Equal(
-            "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
+            "Check agy sign-in, then retry or reset the session.",
             error.Hint);
         Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Exception is InvalidOperationException);
         Assert.Equal("gemini-4-neon-low", bus.Snapshot.Engine.LlmModel);
@@ -392,7 +392,7 @@ public sealed class SettingsServiceAdapterTests
         Assert.Equal("", inner.GetView().Llm.Effort);
         UiErrorInfo error = Assert.IsType<UiErrorInfo>(bus.Snapshot.Error);
         Assert.Equal("llm_reload_failed", error.Code);
-        Assert.Contains("selected provider CLI", error.Hint, StringComparison.Ordinal);
+        Assert.Equal("Check Claude sign-in, then retry or reset the session.", error.Hint);
         Assert.True(error.Recoverable);
         Assert.Equal("agy", bus.Snapshot.Engine.LlmProvider);
         Assert.Equal("gemini-4-neon-low", bus.Snapshot.Engine.LlmModel);

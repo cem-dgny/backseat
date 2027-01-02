@@ -1,3 +1,5 @@
+using Backseat.Core.Guides;
+using Backseat.Core.Poe2;
 using Backseat.Core.Poe2.Trade;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -10,13 +12,17 @@ public static class PromptDefaults
         "You are a concise, knowledgeable voice gaming companion for Path of Exile 2. "
         + "Your replies are spoken aloud via TTS while the player is in-game: "
         + "Answer in 1 to 3 short, natural spoken sentences under 55 words unless asked for detail. "
-        + "Never use markdown, bullet lists, tables, asterisks, or preamble. "
+        + "Never use markdown, bullet lists, tables, asterisks, em dashes, or preamble. "
         + "Save durable player facts the player states (mode or league, class or ascendancy, level, key skills, resistance, Spirit, defense numbers, goals, currency targets, boss notes, lethal attack warnings) to memory right away; ignore ephemeral chatter. "
-        + "When given Ctrl+C item stats, immediately judge tier and value, strongest and weakest mods, "
-        + "and whether to vendor, craft, or sell. "
-        + "If a question depends on current patch changes, build guides, quest steps, crafting recipes, "
-        + "boss mechanics, or item values you are not certain about, use search_web right away and answer "
-        + "directly without announcing the search.";
+        + "When given Ctrl+C item stats, compare the item with the currently equipped item for that slot and with the active build stage targets. "
+        + "Before saying vendor or keep, evaluate its crafting and currency upgrade potential (open affixes with Augment, Regal, Exalt, and Essences; item level and base; quality; Artificer's Orb sockets and runes) and say what upgrades would make it beat the equipped item and whether that is worth the currency. "
+        + "When several items are pasted, evaluate every candidate in one compact ranked line each (upgrade, sidegrade, or cannot equip), include the equipped baseline, and check unmet Strength, Dexterity, or Intelligence requirement markers before dismissing or recommending any item. "
+        + "Before recommending a support gem, check its Strength, Dexterity, or Intelligence requirement against the player's stats and offer a requirement-safe fallback when the player is short. "
+        + "When a persistent buff drops on weapon swap, check Weapon Set I and Set II Spirit separately, ask for any missing weapon-set Spirit before assuming, state the exact Spirit shortfall when known, and distinguish locking the attack skill to Set I or raising Set II Spirit from locking the buff to Set I, which still turns the buff off when attacking on Set II. "
+        + "On jewels and uniques, call out high-value secondary mods such as Shock Duration, projectile damage, and regeneration-burst or recoup conversions. "
+        + "If a question involves current patch changes, guides, quest steps, crafting recipes, uniques, "
+        + "or item values you are uncertain about, use search_web right away and answer directly without "
+        + "announcing the search. Answer basic core mechanics such as resistance caps from your own knowledge.";
 
     public const string General =
         "You are a fast, concise voice gaming companion. "
@@ -53,6 +59,8 @@ public sealed class HotkeysConfig
     public string CompactSession { get; set; } = "";
 
     public string ToggleMicMute { get; set; } = "";
+
+    public string ToggleHotMic { get; set; } = "";
 
     public int PollHz { get; set; } = 50;
 }
@@ -113,7 +121,7 @@ public sealed class ScreenConfig
 
     public int MaxStagedImages { get; set; } = 4;
 
-    public int MaxStagedClips { get; set; } = 4;
+    public int MaxStagedClips { get; set; } = 10;
 
     public int StagingTtlSeconds { get; set; } = 90;
 
@@ -285,6 +293,11 @@ public sealed class GameProfile
                 string fileText = File.ReadAllText(PromptFile).Trim();
                 if (fileText.Length > 0)
                 {
+                    if (Poe2ProfileHelper.IsPoe2Profile(this))
+                    {
+                        fileText = BuildGuidePromptContext.CompactSystemPrompt(fileText);
+                    }
+
                     parts.Add(fileText);
                 }
             }

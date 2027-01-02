@@ -15,7 +15,13 @@ namespace Backseat.Core.Llm;
 /// </summary>
 public sealed class CodexCliBackend : ILlmBackend
 {
-    private const double StaleShotAgeSeconds = 120.0;
+    internal const string SearchToolGuidance =
+        "[CODEX WEB SEARCH]\n"
+        + "Use your built-in web search tool directly with one short, focused query when you need current game information. "
+        + "Never look for, list, or probe a separate search tool or MCP search endpoint. "
+        + "Soft budget: at most 2 web searches per turn. If the first search gives a usable answer, stop searching and reply immediately. "
+        + "Do not run multi-batch search loops or repeat the same query.";
+
     private const string ModelUnavailableMessage =
         "The configured Codex model is not available on this account. Pick another model in Settings -> AI & Model.";
     private static readonly string[] ModelUnsupportedMarkers =
@@ -33,10 +39,12 @@ public sealed class CodexCliBackend : ILlmBackend
     private readonly LlmConfig _cfg;
     private readonly ILogger _logger;
     private readonly string _workdir;
+    private readonly CliScreenshotFiles _screenshots;
     private readonly IAgySessionSetup? _sessionSetup;
     private readonly IClock _clock;
     private readonly string? _binaryPath;
     private readonly Func<string?>? _resolveBinary;
+    private readonly string _codexHome;
     private readonly SemaphoreSlim _turnLock = new(1, 1);
     private readonly object _stateLock = new();
     private readonly object _stderrLock = new();
@@ -62,16 +70,19 @@ public sealed class CodexCliBackend : ILlmBackend
         IAgySessionSetup? sessionSetup = null,
         IClock? clock = null,
         string? binaryPath = null,
-        Func<string?>? resolveBinary = null)
+        Func<string?>? resolveBinary = null,
+        string? codexHome = null)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         _cfg = cfg;
         _logger = logger ?? NullLogger.Instance;
         _workdir = Path.GetFullPath(workdir ?? DefaultWorkdir());
+        _screenshots = new CliScreenshotFiles(_workdir, _logger);
         _sessionSetup = sessionSetup;
         _clock = clock ?? new SystemClock();
         _binaryPath = binaryPath;
         _resolveBinary = resolveBinary;
+        _codexHome = CodexRolloutUsage.ResolveCodexHome(codexHome);
         Directory.CreateDirectory(_workdir);
     }
 
@@ -325,7 +336,7 @@ public sealed class CodexCliBackend : ILlmBackend
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            SweepStaleImages();
+            _screenshots.SweepStale();
             CodexProcessState? active;
             lock (_stateLock)
             {
@@ -453,7 +464,7 @@ public sealed class CodexCliBackend : ILlmBackend
         string profilePrompt = profile.EffectiveSystemPrompt(_logger);
         if (!string.IsNullOrEmpty(profilePrompt))
         {
-            systemParts.Add(profilePrompt);
+            systemParts.Add(RewriteSearchToolForCodex(profilePrompt));
         }
 
         if (_sessionSetup is not null && !setupFailed)
@@ -464,7 +475,7 @@ public sealed class CodexCliBackend : ILlmBackend
                 {
                     if (!string.IsNullOrEmpty(part))
                     {
-                        systemParts.Add(part);
+                        systemParts.Add(RewriteSearchToolForCodex(part));
                     }
                 }
             }
@@ -474,6 +485,7 @@ public sealed class CodexCliBackend : ILlmBackend
             }
         }
 
+        systemParts.Add(SearchToolGuidance);
         _systemPrompt = string.Join("\n\n", systemParts);
     }
 
@@ -540,7 +552,7 @@ public sealed class CodexCliBackend : ILlmBackend
                     _started = true;
                 }
 
-                WriteImages(request.Images, imagePaths);
+                _screenshots.Write(request.Images, imagePaths);
                 bool includeSystem = _threadId is null;
                 string prompt = BuildPrompt(request, imagePaths, includeSystem);
                 CodexTurnOutcome outcome = await ExecuteTurnAsync(
@@ -584,7 +596,7 @@ public sealed class CodexCliBackend : ILlmBackend
                     TurnCount = 0;
                 }
 
-                CleanupImages(imagePaths);
+                _screenshots.Cleanup(imagePaths);
             }
         }
         catch (Exception ex)
@@ -686,6 +698,8 @@ public sealed class CodexCliBackend : ILlmBackend
         ContextUsageInfo? context = null;
         string capturedThreadId = resumeThreadId ?? string.Empty;
         var emittedByItem = new Dictionary<string, int>(StringComparer.Ordinal);
+        var suppressedItems = new HashSet<string>(StringComparer.Ordinal);
+        string? lastVisibleItemId = null;
         var text = new StringBuilder();
         CodexProcessState? state = null;
 
@@ -754,13 +768,11 @@ public sealed class CodexCliBackend : ILlmBackend
                 _activeState = state;
             }
 
-            try
-            {
-                process.StandardInput.Close();
-            }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
-            {
-            }
+            // Deliver the prompt (including system instructions, handoff, memory,
+            // clipboard, and the user question) over stdin so large payloads never
+            // hit the Windows CreateProcess 32,767-character command-line limit.
+            // Write in the background so a full pipe cannot deadlock the stdout loop.
+            state.StdinTask = WritePromptAndCloseAsync(process.StandardInput.BaseStream, promptText, ct);
 
             double deadline = _clock.MonotonicSeconds + Math.Max(0.0, timeoutSeconds);
             while (true)
@@ -850,6 +862,8 @@ public sealed class CodexCliBackend : ILlmBackend
                     if (type == "turn.started")
                     {
                         emittedByItem.Clear();
+                        suppressedItems.Clear();
+                        lastVisibleItemId = null;
                         continue;
                     }
 
@@ -857,7 +871,15 @@ public sealed class CodexCliBackend : ILlmBackend
                     {
                         if (TryGetObject(root, "item", out JsonElement item))
                         {
-                            HandleItem(item, type == "item.completed", emittedByItem, text, writer, ref toolCalls);
+                            HandleItem(
+                                item,
+                                type == "item.completed",
+                                emittedByItem,
+                                suppressedItems,
+                                ref lastVisibleItemId,
+                                text,
+                                writer,
+                                ref toolCalls);
                         }
 
                         continue;
@@ -937,6 +959,20 @@ public sealed class CodexCliBackend : ILlmBackend
             }
         }
 
+        if (completed)
+        {
+            string threadId = string.IsNullOrEmpty(_threadId) ? capturedThreadId : _threadId!;
+            CodexRolloutUsageSample? rollout = CodexRolloutUsage.TryReadLatest(
+                _codexHome,
+                threadId,
+                cfg.Model ?? string.Empty);
+            if (rollout is not null)
+            {
+                usage = rollout.Usage;
+                context = rollout.Context;
+            }
+        }
+
         return new CodexTurnOutcome(
             completed,
             text.ToString(),
@@ -953,6 +989,8 @@ public sealed class CodexCliBackend : ILlmBackend
         JsonElement item,
         bool isCompleted,
         Dictionary<string, int> emittedByItem,
+        HashSet<string> suppressedItems,
+        ref string? lastVisibleItemId,
         StringBuilder text,
         ChannelWriter<string>? writer,
         ref int toolCalls)
@@ -961,29 +999,63 @@ public sealed class CodexCliBackend : ILlmBackend
         if (itemType == "agent_message")
         {
             string id = GetString(item, "id") ?? string.Empty;
+            string? phase = GetString(item, "phase");
+            bool hasPhase = !string.IsNullOrEmpty(phase);
+            bool isFinal = string.Equals(phase, "final_answer", StringComparison.Ordinal);
+            if (hasPhase && !isFinal)
+            {
+                if (id.Length > 0)
+                {
+                    suppressedItems.Add(id);
+                }
+
+                return;
+            }
+
+            if (!isFinal && id.Length > 0 && suppressedItems.Contains(id))
+            {
+                return;
+            }
+
             string? fullText = GetString(item, "text");
             string? deltaText = GetString(item, "delta");
+            string? chunk = null;
             if (!string.IsNullOrEmpty(fullText))
             {
                 int already = emittedByItem.TryGetValue(id, out int emitted) ? emitted : 0;
                 if (fullText.Length > already)
                 {
-                    string chunk = fullText[already..];
+                    chunk = fullText[already..];
                     emittedByItem[id] = fullText.Length;
-                    text.Append(chunk);
-                    writer?.TryWrite(chunk);
                 }
             }
             else if (!string.IsNullOrEmpty(deltaText))
             {
                 int already = emittedByItem.TryGetValue(id, out int emitted) ? emitted : 0;
                 emittedByItem[id] = already + deltaText.Length;
-                text.Append(deltaText);
-                writer?.TryWrite(deltaText);
+                chunk = deltaText;
             }
+
+            if (string.IsNullOrEmpty(chunk))
+            {
+                return;
+            }
+
+            if (text.Length > 0
+                && !char.IsWhiteSpace(text[^1])
+                && !string.Equals(lastVisibleItemId, id, StringComparison.Ordinal))
+            {
+                const string separator = "\n\n";
+                text.Append(separator);
+                writer?.TryWrite(separator);
+            }
+
+            lastVisibleItemId = id;
+            text.Append(chunk);
+            writer?.TryWrite(chunk);
         }
         else if (isCompleted
-            && itemType is "command_execution" or "mcp_tool_call" or "file_change")
+            && itemType is "command_execution" or "mcp_tool_call" or "file_change" or "custom_tool_call")
         {
             toolCalls++;
         }
@@ -1026,12 +1098,19 @@ public sealed class CodexCliBackend : ILlmBackend
 
         if (!string.IsNullOrWhiteSpace(req.ExtraContext))
         {
-            parts.Add($"{req.ExtraContext.Trim()}\n");
+            parts.Add($"{RewriteSearchToolForCodex(req.ExtraContext.Trim())}\n");
         }
 
         parts.Add($"User question: {req.Transcript}");
         return string.Join("\n", parts);
     }
+
+    // Codex exposes native web search instead of the other backends' search_web
+    // tool name, so avoid sending Codex hunting for a tool that does not exist.
+    private static string RewriteSearchToolForCodex(string text)
+        => text.Contains("search_web", StringComparison.Ordinal)
+            ? text.Replace("search_web", "web search", StringComparison.Ordinal)
+            : text;
 
     private static async Task<string?> ReadLineWithTimeoutAsync(
         CodexProcessState state,
@@ -1120,6 +1199,7 @@ public sealed class CodexCliBackend : ILlmBackend
             {
             }
 
+            await ReapTaskAsync(state.StdinTask).ConfigureAwait(false);
             await ReapTaskAsync(state.StderrTask).ConfigureAwait(false);
         }
         catch (Exception)
@@ -1139,6 +1219,38 @@ public sealed class CodexCliBackend : ILlmBackend
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+        }
+    }
+
+    private static async Task WritePromptAndCloseAsync(
+        Stream stdin,
+        string prompt,
+        CancellationToken ct)
+    {
+        try
+        {
+            byte[] payload = Encoding.UTF8.GetBytes(prompt ?? string.Empty);
+            await stdin.WriteAsync(payload.AsMemory(), ct).ConfigureAwait(false);
+            await stdin.FlushAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException
+            or IOException
+            or ObjectDisposedException
+            or InvalidOperationException
+            or NotSupportedException)
+        {
+        }
+        finally
+        {
+            try
+            {
+                stdin.Close();
+            }
+            catch (Exception ex) when (ex is IOException
+                or ObjectDisposedException
+                or InvalidOperationException)
+            {
+            }
         }
     }
 
@@ -1194,82 +1306,6 @@ public sealed class CodexCliBackend : ILlmBackend
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return (false, null);
-        }
-    }
-
-    private void WriteImages(IReadOnlyList<CapturedImage> images, List<string> paths)
-    {
-        Directory.CreateDirectory(_workdir);
-        for (int idx = 0; idx < images.Count; idx++)
-        {
-            CapturedImage image = images[idx];
-            string ext = ExtensionForMime(image.Mime);
-            string path = Path.GetFullPath(
-                Path.Combine(_workdir, $"shot_{Guid.NewGuid():N}_{idx}.{ext}"));
-            paths.Add(path);
-            File.WriteAllBytes(path, image.Data);
-        }
-    }
-
-    private static string ExtensionForMime(string? mime)
-    {
-        return (mime ?? string.Empty).ToLowerInvariant() switch
-        {
-            "image/jpeg" or "image/jpg" => "jpg",
-            "image/webp" => "webp",
-            _ => "png",
-        };
-    }
-
-    private void CleanupImages(List<string> paths)
-    {
-        foreach (string path in paths)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogWarning(ex, "Failed to remove temp screenshot {Path}", path);
-            }
-        }
-    }
-
-    private void SweepStaleImages()
-    {
-        if (!Directory.Exists(_workdir))
-        {
-            return;
-        }
-
-        DateTime cutoff = DateTime.UtcNow.AddSeconds(-StaleShotAgeSeconds);
-        IEnumerable<string> candidates;
-        try
-        {
-            candidates = Directory.EnumerateFiles(_workdir, "shot_*");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return;
-        }
-
-        foreach (string path in candidates)
-        {
-            try
-            {
-                if (File.GetLastWriteTimeUtc(path) < cutoff)
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogDebug(ex, "Could not remove stale screenshot {Path}", path);
-            }
         }
     }
 
@@ -1412,6 +1448,8 @@ public sealed class CodexCliBackend : ILlmBackend
         public CancellationTokenSource StderrCts { get; }
 
         public Task StderrTask { get; set; } = Task.CompletedTask;
+
+        public Task StdinTask { get; set; } = Task.CompletedTask;
 
         public bool IsExited
         {

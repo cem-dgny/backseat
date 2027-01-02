@@ -25,6 +25,8 @@ public sealed class CodexCliCommandTests
                 "exec",
                 "--json",
                 "--skip-git-repo-check",
+                "--web-search",
+                "live",
                 "--sandbox",
                 "read-only",
                 "--ignore-user-config",
@@ -36,12 +38,11 @@ public sealed class CodexCliCommandTests
                 @"C:\work\shot_1.png",
                 "-i",
                 @"C:\work\shot_2.webp",
-                "--",
-                "User question: hi",
             ],
             command);
         Assert.DoesNotContain("resume", command);
         Assert.DoesNotContain("--ephemeral", command);
+        Assert.DoesNotContain("--", command);
     }
 
     [Fact]
@@ -68,8 +69,8 @@ public sealed class CodexCliCommandTests
         Assert.Contains("--ignore-user-config", command);
         Assert.DoesNotContain("-i", command);
         Assert.DoesNotContain("--ephemeral", command);
-        Assert.Equal("--", command[^2]);
-        Assert.Equal("User question: next", command[^1]);
+        Assert.DoesNotContain("--", command);
+        Assert.DoesNotContain("User question: next", command);
     }
 
     [Fact]
@@ -138,12 +139,6 @@ public sealed class CodexCliCommandTests
         for (int index = 4; index < command.Count; index++)
         {
             string token = command[index];
-            if (token == "--")
-            {
-                Assert.Equal("User question: next", command[index + 1]);
-                break;
-            }
-
             if (supportedValueFlags.Contains(token))
             {
                 index++;
@@ -190,7 +185,7 @@ public sealed class CodexCliCommandTests
     }
 
     [Fact]
-    public void Build_omits_model_when_empty_and_prefixes_dash_prompt()
+    public void Build_omits_model_when_empty_and_delivers_prompt_via_stdin_marker()
     {
         var cfg = new LlmConfig { Model = "   ", Effort = "none" };
 
@@ -204,6 +199,104 @@ public sealed class CodexCliCommandTests
         Assert.DoesNotContain("-m", command);
         Assert.DoesNotContain("-c", command);
         Assert.DoesNotContain("resume", command);
-        Assert.Equal(" -leading dash", command[^1]);
+        Assert.DoesNotContain("--", command);
+        Assert.DoesNotContain("-leading dash", command);
+    }
+
+    [Fact]
+    public void Build_enables_native_live_web_search_for_new_and_resumed_sessions()
+    {
+        var cfg = new LlmConfig { Model = "gpt-6.2-sol" };
+
+        List<string> fresh = CodexCliCommand.Build(cfg, "q", [], threadId: null, includeSystemInstructions: true);
+        List<string> resumed = CodexCliCommand.Build(cfg, "q", [], threadId: "thread-1", includeSystemInstructions: false);
+
+        foreach (List<string> command in new[] { fresh, resumed })
+        {
+            int index = command.IndexOf("--web-search");
+            Assert.True(index >= 0, "Expected --web-search flag.");
+            Assert.Equal("live", command[index + 1]);
+        }
+    }
+
+    [Fact]
+    public void Build_mcp_config_auto_approves_only_read_only_backseat_tools_and_prompts_by_default()
+    {
+        var cfg = new LlmConfig { Model = "gpt-6.2-sol" };
+
+        List<string> command = CodexCliCommand.Build(
+            cfg,
+            "q",
+            [],
+            threadId: null,
+            includeSystemInstructions: true,
+            mcpEndpointUrl: "http://127.0.0.1:9999/mcp",
+            mcpBearerToken: "token",
+            mcpSessionId: "session-1");
+
+        var configs = new List<string>();
+        for (int index = 0; index < command.Count - 1; index++)
+        {
+            if (command[index] == "-c")
+            {
+                configs.Add(command[index + 1]);
+            }
+        }
+
+        Assert.Contains("mcp_servers.backseat.default_tools_approval_mode=\"prompt\"", configs);
+        foreach (string tool in new[]
+        {
+            "backseat_memory_list",
+            "backseat_memory_read",
+            "backseat_memory_search",
+            "backseat_memory_history",
+            "backseat_character_show",
+        })
+        {
+            Assert.Contains(
+                $"mcp_servers.backseat.tools.{tool}.approval_mode=\"approve\"",
+                configs);
+        }
+
+        foreach (string mutatingTool in new[]
+        {
+            "backseat_memory_apply",
+            "backseat_memory_undo",
+            "backseat_session_compact",
+            "backseat_soul_update",
+            "backseat_soul_undo",
+            "backseat_mutate_skill_support",
+        })
+        {
+            Assert.DoesNotContain(configs, item => item.Contains(mutatingTool, StringComparison.Ordinal));
+        }
+
+        List<string> withoutMcp = CodexCliCommand.Build(
+            cfg,
+            "q",
+            [],
+            threadId: null,
+            includeSystemInstructions: true);
+        Assert.DoesNotContain(withoutMcp, item => item.Contains("mcp_servers.backseat", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Build_keeps_huge_prompt_and_system_instructions_off_the_command_line()
+    {
+        var cfg = new LlmConfig { Model = "gpt-6.2-sol", Effort = "high" };
+        string hugePrompt = new string('P', 45_000);
+
+        List<string> command = CodexCliCommand.Build(
+            cfg,
+            hugePrompt,
+            [],
+            threadId: "thread-large",
+            includeSystemInstructions: true);
+
+        string joined = string.Join(" ", command);
+        Assert.True(joined.Length < 4096, $"Command line was {joined.Length} chars.");
+        Assert.DoesNotContain("-", command);
+        Assert.DoesNotContain(hugePrompt, joined);
+        Assert.DoesNotContain("PPPPP", joined);
     }
 }

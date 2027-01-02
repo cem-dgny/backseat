@@ -123,6 +123,21 @@
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
+        <Style x:Key="SettingsUnitInputTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource DarkTextBoxStyle}">
+            <Setter Property="Padding" Value="12,8,36,8" />
+        </Style>
+
+        <Style x:Key="SettingsUnitSuffixStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
+            <Setter Property="FontSize" Value="{StaticResource FsSm}" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,12,0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+
         <Style x:Key="DarkPasswordBoxStyle" TargetType="{x:Type PasswordBox}">
             <Setter Property="FontFamily" Value="{StaticResource FontUi}" />
             <Setter Property="FontSize" Value="{StaticResource FsBase}" />
@@ -1906,10 +1921,13 @@
                                                                     Description="Milliseconds of silence before sending in Tap to talk and Hands-free"
                                                                     Error="{Binding SilenceStopMsError}"
                                                                     Visibility="{Binding ShowSilenceSettings, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <TextBox Style="{StaticResource DarkTextBoxStyle}"
-                                                     Width="180"
-                                                     Text="{Binding SilenceStopMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     AutomationProperties.Name="Silence before auto-send" />
+                                            <Grid Width="180">
+                                                <TextBox Style="{StaticResource SettingsUnitInputTextBoxStyle}"
+                                                         Text="{Binding SilenceStopMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.Name="Silence before auto-send" />
+                                                <TextBlock Text="ms"
+                                                           Style="{StaticResource SettingsUnitSuffixStyle}" />
+                                            </Grid>
                                         </settings:SettingRowControl>
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}"
@@ -1919,10 +1937,14 @@
                                                                     Description="Microphone RMS below this counts as silence"
                                                                     Error="{Binding SilenceThresholdRmsError}"
                                                                     Visibility="{Binding ShowRmsThresholdSettings, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <TextBox Style="{StaticResource DarkTextBoxStyle}"
-                                                     Width="180"
-                                                     Text="{Binding SilenceThresholdRmsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     AutomationProperties.Name="Silence threshold" />
+                                            <Grid Width="180">
+                                                <TextBox Style="{StaticResource DarkTextBoxStyle}"
+                                                         Padding="12,8,48,8"
+                                                         Text="{Binding SilenceThresholdRmsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.Name="Silence threshold" />
+                                                <TextBlock Text="RMS"
+                                                           Style="{StaticResource SettingsUnitSuffixStyle}" />
+                                            </Grid>
                                         </settings:SettingRowControl>
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}"
@@ -1932,10 +1954,13 @@
                                                                     Description="Sustained speech needed before auto-stop arms"
                                                                     Error="{Binding MinSpeechMsError}"
                                                                     Visibility="{Binding ShowSilenceSettings, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <TextBox Style="{StaticResource DarkTextBoxStyle}"
-                                                     Width="180"
-                                                     Text="{Binding MinSpeechMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     AutomationProperties.Name="Minimum speech" />
+                                            <Grid Width="180">
+                                                <TextBox Style="{StaticResource SettingsUnitInputTextBoxStyle}"
+                                                         Text="{Binding MinSpeechMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.Name="Minimum speech" />
+                                                <TextBlock Text="ms"
+                                                           Style="{StaticResource SettingsUnitSuffixStyle}" />
+                                            </Grid>
                                         </settings:SettingRowControl>
 
                                         <Border Style="{StaticResource SettingsRowDividerStyle}"
@@ -1945,10 +1970,13 @@
                                                                     Description="Cancel Tap to talk or Hands-free recording if no speech starts"
                                                                     Error="{Binding NoSpeechTimeoutMsError}"
                                                                     Visibility="{Binding ShowSilenceSettings, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <TextBox Style="{StaticResource DarkTextBoxStyle}"
-                                                     Width="180"
-                                                     Text="{Binding NoSpeechTimeoutMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     AutomationProperties.Name="No speech timeout" />
+                                            <Grid Width="180">
+                                                <TextBox Style="{StaticResource SettingsUnitInputTextBoxStyle}"
+                                                         Text="{Binding NoSpeechTimeoutMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.Name="No speech timeout" />
+                                                <TextBlock Text="ms"
+                                                           Style="{StaticResource SettingsUnitSuffixStyle}" />
+                                            </Grid>
                                         </settings:SettingRowControl>
                                     </StackPanel>
                                 </Border>

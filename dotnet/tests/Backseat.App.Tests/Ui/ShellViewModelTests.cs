@@ -20,22 +20,18 @@ public sealed class ShellViewModelTests
         Assert.Equal(AppView.Live, harness.Shell.ActiveView);
         Assert.True(harness.Shell.IsLiveView);
         Assert.Equal("Active", harness.Shell.LiveNavTag);
-        Assert.Equal(string.Empty, harness.Shell.CharacterNavTag);
 
         harness.Shell.NavigateCommand.Execute("Character");
         Assert.Equal(AppView.Character, harness.Shell.ActiveView);
         Assert.True(harness.Shell.IsCharacterView);
-        Assert.Equal("Active", harness.Shell.CharacterNavTag);
 
         harness.Shell.NavigateCommand.Execute(AppView.Guides);
-        Assert.Equal(AppView.Character, harness.Shell.ActiveView);
-        Assert.True(harness.Shell.IsCharacterView);
-        Assert.Equal("guides", harness.Character.ActiveTabId);
-        Assert.True(harness.Character.IsGuidesTabActive);
+        Assert.Equal(AppView.Live, harness.Shell.ActiveView);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
 
         harness.Shell.NavigateCommand.Execute("Build Guide");
-        Assert.Equal(AppView.Character, harness.Shell.ActiveView);
-        Assert.Equal("guides", harness.Character.ActiveTabId);
+        Assert.Equal(AppView.Live, harness.Shell.ActiveView);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
 
         harness.Shell.NavigateCommand.Execute("Settings");
         Assert.Equal(AppView.Settings, harness.Shell.ActiveView);
@@ -194,8 +190,9 @@ public sealed class ShellViewModelTests
         int profilesRequested = 0;
         harness.Settings.ProfilesSectionRequested += (_, _) => profilesRequested++;
         harness.Shell.ShowGuides();
-        Assert.Equal(AppView.Settings, harness.Shell.ActiveView);
-        Assert.Equal(1, profilesRequested);
+        Assert.Equal(AppView.Live, harness.Shell.ActiveView);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
+        Assert.Equal(0, profilesRequested);
     }
 
     [Fact]
@@ -225,22 +222,17 @@ public sealed class ShellViewModelTests
     }
 
     [Fact]
-    public async Task Companion_build_guide_and_character_live_links_navigate()
+    public async Task Companion_character_live_and_notes_links_navigate()
     {
         using var harness = new ShellHarness();
-
-        harness.Live.Companion.OpenGuidesCommand.Execute(null);
-        Assert.Equal(AppView.Character, harness.Shell.ActiveView);
-        Assert.Equal("guides", harness.Character.ActiveTabId);
-        Assert.True(harness.Character.IsGuidesTabActive);
 
         harness.Character.Gear.SelectSlot("Weapon");
         await harness.Character.Gear.AskAboutItemAsync();
         Assert.Equal(AppView.Live, harness.Shell.ActiveView);
 
         harness.Shell.ShowGuides();
-        Assert.Equal(AppView.Character, harness.Shell.ActiveView);
-        Assert.Equal("guides", harness.Character.ActiveTabId);
+        Assert.Equal(AppView.Live, harness.Shell.ActiveView);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
 
         harness.Shell.ShowCharacterNotes();
         Assert.Equal(AppView.Live, harness.Shell.ActiveView);
@@ -305,6 +297,71 @@ public sealed class ShellViewModelTests
         Assert.False(harness.Shell.IsProfileMenuOpen);
 
         Assert.False(harness.Shell.HandleEscape());
+    }
+
+    [Fact]
+    public async Task Escape_closes_selector_submenus_before_companion_subview_then_selector()
+    {
+        using var harness = new ShellHarness();
+        harness.Guides.Guides =
+        [
+            new GuideSummary
+            {
+                Id = "g1",
+                Name = "Spark Comet Stormweaver",
+                Source = "profiles/poe2.md",
+                IsActive = true,
+            },
+        ];
+        await harness.GuidesVm.ReloadAsync();
+        harness.Shell.ShowGuides();
+        harness.Live.Companion.NavigateTo(CompanionSubView.Handoff);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
+        Assert.True(harness.Shell.ProfileSelector.Guide.HasGuide);
+
+        harness.Shell.ProfileSelector.Guide.ToggleMenuCommand.Execute(null);
+        Assert.True(harness.Shell.ProfileSelector.Guide.IsMenuOpen);
+
+        Assert.True(harness.Shell.HandleEscape());
+        Assert.False(harness.Shell.ProfileSelector.Guide.IsMenuOpen);
+        Assert.Equal(CompanionSubView.Handoff, harness.Live.Companion.ActiveSubView);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
+
+        harness.Shell.IsProfileMenuOpen = true;
+        Assert.True(harness.Shell.HandleEscape());
+        Assert.False(harness.Shell.IsProfileMenuOpen);
+        Assert.Equal(CompanionSubView.Handoff, harness.Live.Companion.ActiveSubView);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
+
+        Assert.True(harness.Shell.HandleEscape());
+        Assert.Equal(CompanionSubView.Overview, harness.Live.Companion.ActiveSubView);
+        Assert.True(harness.Shell.ProfileSelector.IsExpanded);
+
+        Assert.True(harness.Shell.HandleEscape());
+        Assert.False(harness.Shell.ProfileSelector.IsExpanded);
+    }
+
+    [Fact]
+    public void ShowGuides_clears_stale_pending_character_tab()
+    {
+        using var harness = new ShellHarness();
+        harness.Shell.ApplySnapshot(ShellHarness.Snapshot(
+            activeProfile: "general",
+            memory: new MemoryView
+            {
+                Profile = "general",
+                SchemaKey = "generic",
+                Sections = ["loadout"],
+            }));
+        harness.Shell.ShowCharacterTab("mybuild");
+        Assert.Equal("loadout", harness.Character.ActiveTabId);
+        Assert.Equal("mybuild", harness.Shell.CharacterRequestedTab);
+
+        harness.Shell.ShowGuides();
+        Assert.Null(harness.Shell.CharacterRequestedTab);
+
+        harness.Shell.ApplySnapshot(ShellHarness.Snapshot(activeProfile: "poe2", memory: ShellHarness.Poe2Memory()));
+        Assert.Equal("gear", harness.Character.ActiveTabId);
     }
 
     [Fact]
@@ -914,6 +971,12 @@ public sealed class ShellViewModelTests
             Events = new FakeEventSource { Snapshot = Snapshot() };
 
             ShellViewModel? shell = null;
+            GuidesVm = new GuidesViewModel(
+                _dispatcher,
+                Toasts,
+                Profiles,
+                Guides,
+                () => []);
             Live = new LiveViewModel(
                 _dispatcher,
                 Toasts,
@@ -922,11 +985,10 @@ public sealed class ShellViewModelTests
                 Clipboard,
                 () => shell?.ShowCharacterNotes(),
                 slot => shell?.ShowCharacterGearSlot(slot),
-                () => shell?.ShowGuides(),
-                Profiles,
                 () => true,
                 chatSessions: chatSessionStore,
-                soulStore: soulStore);
+                soulStore: soulStore,
+                guidesViewModel: GuidesVm);
             Character = new CharacterViewModel(
                 _dispatcher,
                 Toasts,
@@ -935,12 +997,6 @@ public sealed class ShellViewModelTests
                 Clipboard,
                 Events,
                 soulStore: soulStore);
-            GuidesVm = new GuidesViewModel(
-                _dispatcher,
-                Toasts,
-                Profiles,
-                Guides,
-                () => []);
             Settings = new SettingsViewModel(
                 _dispatcher,
                 Toasts,

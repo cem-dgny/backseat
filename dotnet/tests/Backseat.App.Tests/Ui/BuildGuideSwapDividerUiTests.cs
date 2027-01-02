@@ -183,7 +183,7 @@ public sealed class BuildGuideSwapDividerUiTests
         var guides = new AppTestGuideService();
         var audioDevices = new AppTestAudioDeviceService();
         var clipboard = new AppTestClipboard();
-        var live = new LiveViewModel(dispatcher, toasts, orchestrator, null, clipboard, profileDocuments: profiles);
+        var live = new LiveViewModel(dispatcher, toasts, orchestrator, null, clipboard);
         var character = new CharacterViewModel(dispatcher, toasts, orchestrator, null, clipboard, bus);
         var guidesVm = new GuidesViewModel(dispatcher, toasts, profiles, guides, () => []);
         var settings = new SettingsViewModel(dispatcher, toasts, config, audioDevices);

@@ -479,11 +479,15 @@ internal class FakeLlm : ILlmBackend
 
     public bool SupportsCompactionFlag { get; set; } = true;
 
+    public bool UsesWarmConversationFlag { get; set; }
+
     public bool Closed { get; private set; }
 
     public Func<GameProfile, Task>? ResetHandler { get; set; }
 
     public bool SupportsCompaction => SupportsCompactionFlag;
+
+    public bool UsesWarmConversation => UsesWarmConversationFlag;
 
     public ContextUsageInfo? LastContextUsage { get; set; }
 

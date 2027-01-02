@@ -72,6 +72,8 @@ public sealed record TurnRecord
 
     public PttMode Mode { get; init; } = PttMode.Vision;
 
+    public string CaptureMode { get; init; } = "";
+
     public IReadOnlyList<AttachmentSummary> Attachments { get; init; } = [];
 
     public IReadOnlyList<ToolStep> ToolSteps { get; init; } = [];
@@ -128,6 +130,10 @@ public sealed record StagingState
     public IReadOnlyList<StagedItemInfo> Clips { get; init; } = [];
 
     public double TtlSeconds { get; init; } = 90.0;
+
+    public int MaxStagedClips { get; init; } = 10;
+
+    public string EvictionNotice { get; init; } = "";
 }
 
 public sealed record ClientLogState

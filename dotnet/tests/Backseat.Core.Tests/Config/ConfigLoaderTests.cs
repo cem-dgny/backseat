@@ -23,6 +23,7 @@ public sealed class ConfigLoaderTests
         Assert.Equal(1600, cfg.Screen.MaxWidth);
         Assert.Equal("jpeg", cfg.Screen.Format);
         Assert.Equal(85, cfg.Screen.Quality);
+        Assert.Equal(10, cfg.Screen.MaxStagedClips);
         Assert.Equal("cuda", cfg.Stt.Device);
         Assert.Equal("af_heart", cfg.Tts.Voice);
         Assert.Equal(1.08, cfg.Tts.Speed);

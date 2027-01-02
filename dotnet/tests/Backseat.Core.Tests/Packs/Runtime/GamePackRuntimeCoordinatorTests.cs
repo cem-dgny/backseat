@@ -171,23 +171,31 @@ public sealed class GamePackRuntimeCoordinatorTests : IDisposable
 
         await coordinator.ActivateProfileAsync("alpha-game", "alpha-game");
         Assert.Equal("alpha-game", coordinator.ActivePack!.PackId);
+        GenericLogPoller previousPoller = Assert.IsType<GenericLogPoller>(coordinator.ActiveLogPoller);
+        GenericLogTracker previousTracker = Assert.IsType<GenericLogTracker>(coordinator.ActiveLogTracker);
         Assert.True(sink.WaitUntil(states => states.Any(state =>
             state is not null && state.PackId == "alpha-game" && state.GetValue("version") == "1.0.0")));
 
         await coordinator.ActivateProfileAsync("beta-game", "beta-game");
         Assert.Equal("beta-game", coordinator.ActivePack!.PackId);
+        Assert.NotNull(coordinator.ActiveLogPoller);
+        Assert.NotSame(previousPoller, coordinator.ActiveLogPoller);
+        Assert.NotSame(previousTracker, coordinator.ActiveLogTracker);
         Assert.True(sink.WaitUntil(states => states.Any(state =>
             state is not null && state.PackId == "beta-game" && state.GetValue("version") == "1.0.0")));
 
         int betaEvents = sink.States.Count;
         File.AppendAllText(alphaLog, "Version 9.9.9\n");
-        await Task.Delay(900);
-        Assert.DoesNotContain(sink.States.Skip(betaEvents), state =>
-            state is not null && state.GetValue("version") == "9.9.9");
-
         File.AppendAllText(betaLog, "Version 2.0.0\n");
         Assert.True(sink.WaitUntil(states => states.Any(state =>
             state is not null && state.PackId == "beta-game" && state.GetValue("version") == "2.0.0")));
+        // No poller-stop seam exists, so a bounded settle window covering the
+        // 500 ms poll interval catches a stale poller whose tick fires late.
+        await Task.Delay(TimeSpan.FromMilliseconds(900));
+        Assert.Equal("1.0.0", previousPoller.LastState!.GetValue("version"));
+        Assert.DoesNotContain(sink.States.Skip(betaEvents), state =>
+            state is not null && state.GetValue("version") == "9.9.9");
+        Assert.Equal("beta-game", coordinator.ActivePack!.PackId);
     }
 
     [Fact]

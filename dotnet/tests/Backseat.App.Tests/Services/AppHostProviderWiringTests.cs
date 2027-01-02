@@ -77,18 +77,29 @@ memory_schema = "generic"
         using var temp = new TempDirectory();
         string configPath = temp.WriteFile("config.toml", ConfigText);
         using var logger = new RotatingFileLogger(temp.Combine("logs"));
+        var detector = new CliProviderDetector(
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PATH"] = string.Empty,
+                ["PATHEXT"] = ".EXE;.CMD",
+            },
+            isWindows: true);
         var orchestrator = new AppTestOrchestrator();
-        AppHost host = CreateHost(temp, configPath, logger, llm: null, orchestrator: orchestrator);
+        AppHost host = CreateHost(
+            temp,
+            configPath,
+            logger,
+            llm: null,
+            orchestrator: orchestrator,
+            providerDetector: detector);
         try
         {
             SwitchableLlmBackend switchable = Assert.IsType<SwitchableLlmBackend>(host.LlmBackend);
             Assert.Equal(string.Empty, switchable.ActiveProvider);
+            Assert.Same(detector, host.ProviderDetector);
             Assert.True(host.Shell.Settings.HasSelectedProviderStatus);
-            string status = host.Shell.Settings.SelectedProviderStatusText;
-            Assert.True(
-                status is "Installed" or "Not found on PATH",
-                $"Unexpected provider availability status '{status}'.");
-            Assert.Equal(status == "Installed", host.Shell.Settings.SelectedProviderInstalled);
+            Assert.Equal("Not found on PATH", host.Shell.Settings.SelectedProviderStatusText);
+            Assert.False(host.Shell.Settings.SelectedProviderInstalled);
 
             ConfigPatchResult patch = await host.Settings.PatchAsync(new ConfigPatch
             {
@@ -101,6 +112,42 @@ memory_schema = "generic"
             Assert.Equal("claude", host.Config.Llm.Provider);
             Assert.Equal("sonnet", host.Config.Llm.Model);
             Assert.Equal("claude", new ConfigLoader().Load(configPath).Llm.Provider);
+        }
+        finally
+        {
+            await host.ShutdownAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Default_config_reports_installed_provider_when_path_contains_fixture_binary()
+    {
+        using var temp = new TempDirectory();
+        string configPath = temp.WriteFile("config.toml", ConfigText);
+        using var logger = new RotatingFileLogger(temp.Combine("logs"));
+        string fixtureBinary = temp.WriteFile("bin/agy.exe", "stub");
+        var detector = new CliProviderDetector(
+            new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PATH"] = Path.GetDirectoryName(fixtureBinary)!,
+                ["PATHEXT"] = ".EXE;.CMD",
+            },
+            isWindows: true);
+        AppHost host = CreateHost(
+            temp,
+            configPath,
+            logger,
+            llm: null,
+            orchestrator: new AppTestOrchestrator(),
+            providerDetector: detector);
+        try
+        {
+            SwitchableLlmBackend switchable = Assert.IsType<SwitchableLlmBackend>(host.LlmBackend);
+            Assert.Equal(string.Empty, switchable.ActiveProvider);
+            Assert.Same(detector, host.ProviderDetector);
+            Assert.True(host.Shell.Settings.HasSelectedProviderStatus);
+            Assert.Equal("Installed", host.Shell.Settings.SelectedProviderStatusText);
+            Assert.True(host.Shell.Settings.SelectedProviderInstalled);
         }
         finally
         {
@@ -259,7 +306,8 @@ memory_schema = "generic"
         RotatingFileLogger logger,
         ILlmBackend? llm,
         IOrchestrator? orchestrator,
-        ILlmModelDiscoveryService? modelDiscovery = null)
+        ILlmModelDiscoveryService? modelDiscovery = null,
+        ICliProviderDetector? providerDetector = null)
     {
         return CompositionRoot.Create(
             new StartupOptions
@@ -288,6 +336,7 @@ memory_schema = "generic"
                 DisableClientLog = true,
                 PrepareCuda = _ => Task.CompletedTask,
                 LlmModelDiscoveryService = modelDiscovery,
+                CliProviderDetector = providerDetector,
             });
     }
 

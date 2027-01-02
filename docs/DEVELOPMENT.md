@@ -8,7 +8,7 @@ For everyday usage, hotkeys, voice setup, and troubleshooting, see the [User Man
 
 ## Solution Layout
 
-The native Windows desktop app lives in `dotnet/Backseat.sln` (.NET 10 + Pure WPF, no Python, Node, or WebView2 runtime required):
+The native Windows desktop app lives in `dotnet/Backseat.sln` (.NET 10 + Pure WPF):
 
 - `dotnet/src/Backseat.Core`: configuration (`config.toml`), profile management, LLM providers, memory/Soul/handoff services, PoE2 parsers, and session storage.
 - `dotnet/src/Backseat.Windows`: Win32 hotkeys, passive XInput controller polling, audio capture/playback, screen capture, clipboard helpers, and Windows Credential Manager integration.
@@ -149,23 +149,8 @@ whisper_prompt = "Path of Exile 2, PoE2, Exalted Orb, Divine Orb, ..."
 ### Staging & Screen Limits (`[screen]`)
 
 - `max_staged_images`: max staged screenshots (default `4`)
-- `max_staged_clips`: max staged clipboard items (default `4`)
+- `max_staged_clips`: max staged clipboard items (default `10`)
 - `staging_ttl_seconds`: expiry window for staged items (default `90`)
 - `dedupe_live_capture`: skip duplicate live capture when it matches the last staged item
 
 For the full table of `[llm]`, `[audio]`, `[hotkeys]`, `[controller_hotkeys]`, `[tts]`, `[stt]`, `[memory]`, `[ui]`, and `[poe2]` settings, see [Common Settings in `config.toml`](../USER_MANUAL.md#common-settings-in-configtoml).
-
-## Legacy Python Reference
-
-The .NET app operates in place on the same `config.toml` and `profiles/` directory as the legacy Python prototype (if present in a development checkout):
-
-```powershell
-uv sync
-uv run backseat --list-devices
-uv run backseat-ui              # desktop companion window
-uv run backseat                 # headless terminal mode
-uv run backseat --profile general
-uv run pytest -v
-```
-
-Supported legacy flags: `--ui`, `--no-window`, `--ui-port <port>`, `--config <path>`, `--profile <name>`, `--list-devices`.

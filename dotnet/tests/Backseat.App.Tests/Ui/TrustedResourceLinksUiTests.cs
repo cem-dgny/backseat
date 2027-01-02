@@ -587,7 +587,6 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
             var store = new TrustedResourceLinksStore(_tempRoot);
             using var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 resourceLinksStore: store);
 
             companion.ApplySnapshot(LiveTestData.Ready());
@@ -666,8 +665,7 @@ public sealed class TrustedResourceLinksUiTests : IDisposable
     public void Companion_without_store_shows_None_row_summary_and_keeps_backward_compatibility()
     {
         using var companion = new CompanionViewModel(
-            new ImmediateUiDispatcher(),
-            new FakeProfileDocumentService());
+            new ImmediateUiDispatcher());
         companion.ApplySnapshot(LiveTestData.Ready());
 
         Assert.Equal("No sites", companion.TrustedLinksRowValueText);

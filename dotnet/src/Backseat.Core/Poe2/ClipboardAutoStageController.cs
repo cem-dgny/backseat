@@ -32,6 +32,7 @@ public sealed class ClipboardAutoStageController : IDisposable
     private readonly Func<bool>? _extraWatcherDemand;
     private readonly Func<string?, PackClipboardMatch?>? _packClipboardMatcher;
     private readonly Func<bool>? _packClipboardGate;
+    private readonly Func<bool>? _suppressPoe2AutoStage;
     private readonly GamePackRuntimeCoordinator? _packRuntime;
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _processGate = new(1, 1);
@@ -58,7 +59,8 @@ public sealed class ClipboardAutoStageController : IDisposable
         Func<bool>? extraWatcherDemand = null,
         Func<string?, PackClipboardMatch?>? packClipboardMatcher = null,
         Func<bool>? packClipboardGate = null,
-        GamePackRuntimeCoordinator? packRuntime = null)
+        GamePackRuntimeCoordinator? packRuntime = null,
+        Func<bool>? suppressPoe2AutoStage = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
@@ -73,6 +75,7 @@ public sealed class ClipboardAutoStageController : IDisposable
         _packClipboardMatcher = packClipboardMatcher;
         _packClipboardGate = packClipboardGate;
         _packRuntime = packRuntime;
+        _suppressPoe2AutoStage = suppressPoe2AutoStage;
 
         if (_watcher is not null)
         {
@@ -285,6 +288,13 @@ public sealed class ClipboardAutoStageController : IDisposable
                 }
             }
 
+            // Re-check synchronously right before staging so a gear auto-capture
+            // toggle cannot race with the clipboard read and add a duplicate chip.
+            if (!IsAnyGateOpen())
+            {
+                return false;
+            }
+
             var preIds = SnapshotStagedHashes(digest, out bool alreadyStaged);
             if (alreadyStaged)
             {
@@ -425,12 +435,35 @@ public sealed class ClipboardAutoStageController : IDisposable
             return false;
         }
 
+        if (IsPoe2AutoStageSuppressed())
+        {
+            return false;
+        }
+
         try
         {
             return Poe2ProfileHelper.IsPoe2Profile(_config.ActiveProfile());
         }
         catch (InvalidOperationException)
         {
+            return false;
+        }
+    }
+
+    private bool IsPoe2AutoStageSuppressed()
+    {
+        if (_suppressPoe2AutoStage is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return _suppressPoe2AutoStage();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "PoE2 auto-stage suppression check failed");
             return false;
         }
     }

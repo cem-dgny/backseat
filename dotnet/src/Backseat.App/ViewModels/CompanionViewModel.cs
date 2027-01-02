@@ -1,12 +1,10 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text.RegularExpressions;
 using System.Windows.Input;
 using Backseat.App.Infrastructure;
 using Backseat.App.Services;
 using Backseat.Core.Contracts;
-using Backseat.Core.Guides;
 using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Packs;
@@ -19,19 +17,11 @@ public enum CompanionSubView
     Overview,
     Session,
     GameStatus,
-    BuildGuide,
     EquippedGear,
     Memory,
     Handoff,
     TrustedLinks,
     PackStatus,
-}
-
-public sealed class BuildHighlightViewModel
-{
-    public string Heading { get; init; } = string.Empty;
-
-    public IReadOnlyList<string> Bullets { get; init; } = [];
 }
 
 public sealed class GearRowViewModel
@@ -52,32 +42,21 @@ public sealed class GearRowViewModel
 }
 
 /// <summary>
-/// Right companion panel for the Live view: PoE2 client status, active build highlights,
-/// equipped gear, and a quick session handoff summary.
+/// Right companion panel for the Live view: PoE2 client status, equipped gear,
+/// and a quick session handoff summary.
 /// </summary>
 public sealed class CompanionViewModel : ObservableObject, IDisposable
 {
-    public const int MaxFallbackBullets = 4;
-
     private const string LocalModelUnavailableHint =
         "No local model is available. Start Ollama or LM Studio, then open Settings -> AI & Model to choose a local model.";
 
     private const int FallbackGearTotal = 17;
-    private static readonly Regex UrlRegex = new(
-        @"https?://[^\s\)\]>""']+",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex MultiSpaceRegex = new(
-        @"\s{2,}",
-        RegexOptions.Compiled);
 
     private readonly IUiDispatcher _dispatcher;
-    private readonly IProfileDocumentService _profiles;
-    private readonly Action? _onNavigateGuides;
     private readonly Action<string>? _onNavigateCharacterGearSlot;
     private readonly Action? _onNavigateCharacterHandoff;
     private readonly IConfigService? _config;
     private readonly ToastService? _toasts;
-    private readonly IBuildStageMatcher? _stageMatcher;
     private readonly ILlmModelDiscoveryService? _modelDiscovery;
     private readonly IMemoryService? _memory;
     private readonly Action? _onMemoryMutated;
@@ -96,23 +75,16 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private LlmModelDiscoverySnapshot? _modelDiscoverySnapshot;
     private bool _disposed;
 
-    private int _loadSequence;
     private UiSnapshot? _lastSnapshot;
-    private string? _requestedKey;
-    private string? _loadedContent;
     private bool _hasSnapshot;
-    private bool _isBuildLoading;
-    private string? _buildError;
     private string _activeProfileKey = "poe2";
     private string _activeProfileDisplayName = "Profile";
-    private string _buildNotesSubtitle = string.Empty;
     private string _gearSummaryText = $"0 of {FallbackGearTotal} saved";
     private string[] _clientSummaryParts = [];
     private string _clientPath = string.Empty;
     private bool _isClientConnected;
     private bool _showClientLog;
     private bool _hasHandoff;
-    private bool _isPoe2Profile = true;
     private string _handoffMetaText = string.Empty;
     private string _handoffGoalText = string.Empty;
     private bool _handoffStale;
@@ -134,22 +106,22 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     private string _localModelHint = string.Empty;
     private string _selectedProvider = LlmProviderCatalog.Agy;
     private string _selectedModel = string.Empty;
+    private string _selectedEffort = string.Empty;
     private bool _modelSwitchInFlight;
     private int _modelSwitchVersion;
     private bool _providerSwitchInFlight;
     private int _providerSwitchVersion;
+    private bool _effortSwitchInFlight;
+    private int _effortSwitchVersion;
     private Task _providerSwitchTask = Task.CompletedTask;
     private Task _modelSwitchTask = Task.CompletedTask;
-    private ActiveBuildStageInfo? _activeBuildStage;
+    private Task _effortSwitchTask = Task.CompletedTask;
 
     public CompanionViewModel(
         IUiDispatcher dispatcher,
-        IProfileDocumentService profiles,
-        Action? onNavigateGuides = null,
         Action<string>? onNavigateCharacterGearSlot = null,
         IConfigService? config = null,
         ToastService? toasts = null,
-        IBuildStageMatcher? stageMatcher = null,
         ILlmModelDiscoveryService? modelDiscovery = null,
         ICliProviderDetector? providerDetector = null,
         Action? onNavigateCharacterHandoff = null,
@@ -163,18 +135,15 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         TrustedResourceLinksStore? resourceLinksStore = null,
         Func<string, string, Task>? onResourceLinksSaved = null,
         IGamePackStore? packStore = null,
-        SoulStore? soulStore = null)
+        SoulStore? soulStore = null,
+        GuidesViewModel? guidesViewModel = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
-        ArgumentNullException.ThrowIfNull(profiles);
         _dispatcher = dispatcher;
-        _profiles = profiles;
-        _onNavigateGuides = onNavigateGuides;
         _onNavigateCharacterGearSlot = onNavigateCharacterGearSlot;
         _onNavigateCharacterHandoff = onNavigateCharacterHandoff;
         _config = config;
         _toasts = toasts;
-        _stageMatcher = stageMatcher;
         _modelDiscovery = modelDiscovery;
         _memory = memory;
         _onMemoryMutated = onMemoryMutated;
@@ -182,6 +151,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         _resourceLinksStore = resourceLinksStore;
         _packStore = packStore;
         _packCompanion.PropertyChanged += OnPackCompanionPropertyChanged;
+        ProfileSelector = new CompanionProfileSelectorViewModel(dispatcher, guidesViewModel);
         _trustedLinks = new TrustedResourceLinksViewModel(
             resourceLinksStore,
             onResourceLinksSaved,
@@ -223,8 +193,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             CancelClearHandoff,
             () => _isConfirmingClearHandoff);
 
-        RetryBuildNotesCommand = new RelayCommand(RetryBuildNotes);
-        OpenGuidesCommand = new RelayCommand(() => _onNavigateGuides?.Invoke());
         OpenGearSlotCommand = new RelayCommand<string>(OpenGearSlot);
         OpenCharacterGearCommand = new RelayCommand(() => _onNavigateCharacterGearSlot?.Invoke(string.Empty));
         OpenCharacterHandoffCommand = new RelayCommand(() => _onNavigateCharacterHandoff?.Invoke());
@@ -232,7 +200,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         NavigateBackCommand = new RelayCommand(
             () => NavigateTo(CompanionSubView.Overview),
             () => _activeSubView != CompanionSubView.Overview);
-        BuildNotesLoadTask = Task.CompletedTask;
         foreach (SettingOption option in LlmModelCatalog.ProviderOptions)
         {
             ProviderOptions.Add(option);
@@ -252,6 +219,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        ProfileSelector.Dispose();
         if (_modelDiscovery is not null)
         {
             _modelDiscovery.ModelsChanged -= OnModelsChanged;
@@ -323,9 +291,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SessionRowValueText));
     }
 
-    public ObservableCollection<BuildHighlightViewModel> BuildHighlights { get; } = [];
-
-    public ObservableCollection<string> ActiveStageHighlights { get; } = [];
+    public CompanionProfileSelectorViewModel ProfileSelector { get; }
 
     public ObservableCollection<GearRowViewModel> OccupiedGear { get; } = [];
 
@@ -344,10 +310,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> HandoffOpenQuestions { get; } = [];
 
     public ObservableCollection<string> HandoffActiveWarnings { get; } = [];
-
-    public ICommand RetryBuildNotesCommand { get; }
-
-    public ICommand OpenGuidesCommand { get; }
 
     public ICommand OpenGearSlotCommand { get; }
 
@@ -462,7 +424,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsOverview));
             OnPropertyChanged(nameof(IsSessionSubView));
             OnPropertyChanged(nameof(IsGameStatusSubView));
-            OnPropertyChanged(nameof(IsBuildGuideSubView));
             OnPropertyChanged(nameof(IsEquippedGearSubView));
             OnPropertyChanged(nameof(IsMemorySubView));
             OnPropertyChanged(nameof(ShowMemoryPersonalizeButton));
@@ -485,8 +446,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     public bool IsGameStatusSubView => _activeSubView == CompanionSubView.GameStatus;
 
-    public bool IsBuildGuideSubView => _activeSubView == CompanionSubView.BuildGuide;
-
     public bool IsEquippedGearSubView => _activeSubView == CompanionSubView.EquippedGear;
 
     public bool IsMemorySubView => _activeSubView == CompanionSubView.Memory;
@@ -507,7 +466,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     {
         CompanionSubView.Session => "Session",
         CompanionSubView.GameStatus => "Path of Exile 2",
-        CompanionSubView.BuildGuide => "Build Guide",
         CompanionSubView.EquippedGear => "Equipped Gear",
         CompanionSubView.Memory => "Memory",
         CompanionSubView.Handoff => "Session Handoff",
@@ -622,8 +580,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     public bool ShowStaleHandoffLink => _hasHandoff && _handoffStale;
 
-    public Task BuildNotesLoadTask { get; private set; }
-
     public bool HasSnapshot => _hasSnapshot;
 
     public string ActiveProvider => _activeProvider;
@@ -631,6 +587,58 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     public string ActiveModel => _activeModel;
 
     public string ActiveEffort => _activeEffort;
+
+    public IReadOnlyList<SettingOption> EffortOptions => LlmModelCatalog.EffortOptions;
+
+    public bool ShowEffortSelector => LlmModelCatalog.SupportsEffort(_activeProvider, _activeModel);
+
+    public string EffortSwitcherTooltip =>
+        "Choose how much thinking the model does before replying. Model default leaves it to the provider.";
+
+    public string SelectedEffort
+    {
+        get => _selectedEffort;
+        set
+        {
+            string? option = NormalizeEffortOption(value);
+            if (option is null || !ShowEffortSelector || string.Equals(option, _selectedEffort, StringComparison.Ordinal))
+            {
+                if (!string.Equals(_selectedEffort, _activeEffort, StringComparison.Ordinal))
+                {
+                    _selectedEffort = _activeEffort;
+                    OnPropertyChanged();
+                }
+
+                return;
+            }
+
+            if (string.Equals(option, _activeEffort, StringComparison.Ordinal))
+            {
+                _selectedEffort = _activeEffort;
+                OnPropertyChanged();
+                if (_effortSwitchInFlight && _config is not null)
+                {
+                    int restoreVersion = ++_effortSwitchVersion;
+                    _effortSwitchTask = SwitchEffortAsync(_activeEffort, restoreVersion);
+                }
+
+                return;
+            }
+
+            if (_config is null)
+            {
+                _selectedEffort = _activeEffort;
+                OnPropertyChanged();
+                return;
+            }
+
+            _selectedEffort = option;
+            _effortSwitchInFlight = true;
+            int version = ++_effortSwitchVersion;
+            OnPropertyChanged();
+            _effortSwitchTask = SwitchEffortAsync(option, version);
+        }
+    }
 
     public string? SelectedProvider
     {
@@ -672,6 +680,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
     internal Task ProviderSwitchCompletion => _providerSwitchTask;
 
     internal Task ModelSwitchCompletion => _modelSwitchTask;
+
+    internal Task EffortSwitchCompletion => _effortSwitchTask;
 
     public string ProviderSwitcherTooltip => _activeProvider.Length == 0
         ? "Switch Backseat provider live"
@@ -795,89 +805,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _activeProfileDisplayName, value);
     }
 
-    public string BuildNotesSubtitle
-    {
-        get => _buildNotesSubtitle;
-        private set => SetProperty(ref _buildNotesSubtitle, value);
-    }
-
-    public bool IsBuildLoading
-    {
-        get => _isBuildLoading;
-        private set
-        {
-            if (SetProperty(ref _isBuildLoading, value))
-            {
-                NotifyBuildState();
-            }
-        }
-    }
-
-    public bool HasBuildError => !string.IsNullOrEmpty(_buildError);
-
-    public string BuildErrorText => _buildError is null
-        ? string.Empty
-        : $"Could not load build notes. {_buildError}";
-
-    public bool HasBuildHighlights => BuildHighlights.Count > 0;
-
-    public ActiveBuildStageInfo? ActiveBuildStage => _activeBuildStage;
-
-    public bool HasActiveBuildStage => _activeBuildStage is not null;
-
-    public string ActiveStageBadgeText => _activeBuildStage is null
-        ? string.Empty
-        : $"Current \u00b7 {_activeBuildStage.StageTitle}";
-
-    public string ActiveStageMatchReason => _activeBuildStage?.MatchReason ?? string.Empty;
-
-    public bool HasActiveStageMatchReason => ActiveStageMatchReason.Length > 0;
-
-    public bool HasActiveStageHighlights => ActiveStageHighlights.Count > 0;
-
-    public string NextStageText => _activeBuildStage is null || _activeBuildStage.NextMilestone.Length == 0
-        ? string.Empty
-        : $"Up next: {_activeBuildStage.NextMilestone}";
-
-    public bool HasNextStage => NextStageText.Length > 0;
-
-    public bool ShowFallbackHighlights => !HasActiveBuildStage && HasBuildHighlights;
-
-    public bool ShowNoSnapshotText => !_hasSnapshot && !_isBuildLoading && !HasBuildError;
-
-    public bool ShowNoBuildHighlights => _hasSnapshot
-        && !_isBuildLoading
-        && !HasBuildError
-        && _loadedContent is not null
-        && BuildHighlights.Count == 0
-        && !HasActiveBuildStage;
-
-    public bool IsPoe2Profile => _isPoe2Profile;
-
-    public string BuildGuideIntroText => _isPoe2Profile
-        ? "Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions."
-        : "Strategy notes for this profile. Backseat checks these before answering questions about your plan or setup.";
-
-    public string BuildGuideRowTooltip => _isPoe2Profile
-        ? "Your active leveling or endgame guide that Backseat checks before giving build advice."
-        : "Strategy notes that Backseat checks before answering questions about your plan.";
-
-    public string BuildGuideActionLabel => _isPoe2Profile
-        ? "Open full guide"
-        : "Open profile notes";
-
-    public string BuildGuideActionToolTip => _isPoe2Profile
-        ? "Open Build Guide"
-        : "Open profile notes";
-
-    public string BuildEmptyText => _isPoe2Profile
-        ? "No build notes in this profile. Open Build Guide to add notes."
-        : "Strategy notes are not saved in this profile yet. Open profile notes to add notes.";
-
-    public string BuildLoadingText => "Loading build notes...";
-
-    public string BuildNoSnapshotText => "No build notes loaded yet.";
-
     public string GearSummaryText
     {
         get => _gearSummaryText;
@@ -907,34 +834,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 ? LlmModelCatalog.LabelFor(_activeProvider, _activeModel, _modelDiscoverySnapshot)
                 : LlmModelCatalog.ProviderLabel(_activeProvider);
             return model.Length > 0 ? $"{turns} \u00b7 {model}" : turns;
-        }
-    }
-
-    public string BuildGuideRowValueText
-    {
-        get
-        {
-            if (IsBuildLoading)
-            {
-                return "Loading...";
-            }
-
-            if (HasBuildError)
-            {
-                return "Error";
-            }
-
-            if (_activeBuildStage is not null)
-            {
-                return _activeBuildStage.StageTitle;
-            }
-
-            if (BuildHighlights.Count > 0)
-            {
-                return BuildHighlights[0].Heading;
-            }
-
-            return "No guide";
         }
     }
 
@@ -1148,11 +1047,9 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 : "Profile";
         bool profileChanged = !string.Equals(_activeProfileKey, key, StringComparison.Ordinal);
         bool isPoe2Profile = GameCoachingFocusCatalog.IsPoe2(key, displayName, snapshot.Memory?.SchemaKey);
-        bool guideCopyChanged = _isPoe2Profile != isPoe2Profile;
-        _isPoe2Profile = isPoe2Profile;
         ActiveProfileKey = key;
         ActiveProfileDisplayName = displayName;
-        BuildNotesSubtitle = displayName;
+        ProfileSelector.ApplyProfile(key, displayName, isPoe2Profile, snapshot.Memory);
         if (profileChanged)
         {
             QuickAddGame.Clear();
@@ -1165,16 +1062,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(TrustedLinksRowValueText));
         }
 
-        if (profileChanged || guideCopyChanged)
-        {
-            OnPropertyChanged(nameof(IsPoe2Profile));
-            OnPropertyChanged(nameof(BuildGuideIntroText));
-            OnPropertyChanged(nameof(BuildGuideRowTooltip));
-            OnPropertyChanged(nameof(BuildGuideActionLabel));
-            OnPropertyChanged(nameof(BuildGuideActionToolTip));
-            OnPropertyChanged(nameof(BuildEmptyText));
-        }
-
         OnPropertyChanged(nameof(IsStateless));
         OnPropertyChanged(nameof(SupportsMemory));
         OnPropertyChanged(nameof(MemoryRowValueText));
@@ -1183,11 +1070,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowStatelessMemoryCard));
         OnPropertyChanged(nameof(CanUndoLastMemory));
         _undoLastMemoryCommand.NotifyCanExecuteChanged();
-
-        if (!string.Equals(_requestedKey, key, StringComparison.Ordinal))
-        {
-            StartBuildNotesLoad(key);
-        }
 
         ApplyGear(snapshot);
         ApplyClientLog(snapshot, key);
@@ -1205,7 +1087,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         ApplySession(snapshot);
         ApplyModel(snapshot);
         OnPropertyChanged(nameof(HasSnapshot));
-        NotifyBuildState();
     }
 
     private void ApplyModel(UiSnapshot snapshot)
@@ -1232,12 +1113,20 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             _selectedProvider = _activeProvider;
         }
 
+        if (!_effortSwitchInFlight)
+        {
+            _selectedEffort = _activeEffort;
+        }
+
         OnPropertyChanged(nameof(ActiveProvider));
         OnPropertyChanged(nameof(SelectedProvider));
         OnPropertyChanged(nameof(ShowProviderSwitcher));
         OnPropertyChanged(nameof(ProviderSwitcherTooltip));
         OnPropertyChanged(nameof(ActiveModel));
         OnPropertyChanged(nameof(ActiveEffort));
+        OnPropertyChanged(nameof(SelectedEffort));
+        OnPropertyChanged(nameof(ShowEffortSelector));
+        OnPropertyChanged(nameof(EffortSwitcherTooltip));
         OnPropertyChanged(nameof(SelectedModel));
         OnPropertyChanged(nameof(SelectedModelOption));
         OnPropertyChanged(nameof(ModelSwitcherTooltip));
@@ -1336,7 +1225,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         await Task.Yield();
         string previousProvider = _activeProvider;
         string previousModel = _activeModel;
-        string previousEffort = _activeEffort;
+        string previousEffort = _selectedEffort;
+        InvalidateEffortSwitch();
         string previousBaseUrl = string.Empty;
         bool baseUrlPatched = false;
         try
@@ -1414,6 +1304,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             }
 
             _selectedProvider = _activeProvider;
+            _selectedEffort = _activeEffort;
             OnPropertyChanged(nameof(SelectedProvider));
             OnPropertyChanged(nameof(ShowProviderSwitcher));
             _toasts?.ShowError($"Could not switch provider: {RelativeTimeFormatter.ErrorText(ex)}");
@@ -1425,6 +1316,10 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 _providerSwitchInFlight = false;
                 OnPropertyChanged(nameof(SelectedProvider));
                 OnPropertyChanged(nameof(ActiveProvider));
+                OnPropertyChanged(nameof(ActiveEffort));
+                OnPropertyChanged(nameof(SelectedEffort));
+                OnPropertyChanged(nameof(ShowEffortSelector));
+                OnPropertyChanged(nameof(EffortSwitcherTooltip));
                 OnPropertyChanged(nameof(ShowProviderSwitcher));
                 OnPropertyChanged(nameof(ProviderSwitcherTooltip));
             }
@@ -1616,12 +1511,16 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         UpdateLocalModelHint();
         _selectedProvider = _activeProvider;
         _selectedModel = _activeModel;
+        _selectedEffort = _activeEffort;
         OnPropertyChanged(nameof(ActiveProvider));
         OnPropertyChanged(nameof(SelectedProvider));
         OnPropertyChanged(nameof(ShowProviderSwitcher));
         OnPropertyChanged(nameof(ProviderSwitcherTooltip));
         OnPropertyChanged(nameof(ActiveModel));
         OnPropertyChanged(nameof(ActiveEffort));
+        OnPropertyChanged(nameof(SelectedEffort));
+        OnPropertyChanged(nameof(ShowEffortSelector));
+        OnPropertyChanged(nameof(EffortSwitcherTooltip));
         OnPropertyChanged(nameof(SelectedModel));
         OnPropertyChanged(nameof(SelectedModelOption));
         OnPropertyChanged(nameof(ModelOptions));
@@ -1663,6 +1562,8 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         // Defer out of the TwoWay binding setter so a synchronous PatchAsync failure
         // can roll back the ComboBox target after the binding update completes.
         await Task.Yield();
+        InvalidateEffortSwitch();
+        string currentEffort = _selectedEffort;
         try
         {
             bool agySuffix = string.Equals(
@@ -1670,7 +1571,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                     LlmProviderCatalog.Agy,
                     StringComparison.Ordinal)
                 && LlmModelCatalog.HasEffortSuffix(model);
-            string? effort = agySuffix && _activeEffort.Length > 0
+            string? effort = agySuffix && currentEffort.Length > 0
                 ? string.Empty
                 : null;
             ConfigPatchResult result = await _config!.PatchAsync(new ConfigPatch
@@ -1684,6 +1585,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
             _activeModel = (result.Config.Llm.Model ?? string.Empty).Trim();
             _activeEffort = (result.Config.Llm.Effort ?? string.Empty).Trim().ToLowerInvariant();
+            _selectedEffort = _activeEffort;
             _modelDiscoverySnapshot = ResolveModelDiscoverySnapshot(_activeProvider);
             SyncModelOptions();
             _selectedModel = _activeModel;
@@ -1696,6 +1598,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
             }
 
             _selectedModel = _activeModel;
+            _selectedEffort = _activeEffort;
             _toasts?.ShowError($"Could not switch model: {RelativeTimeFormatter.ErrorText(ex)}");
         }
         finally
@@ -1705,12 +1608,89 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
                 _modelSwitchInFlight = false;
                 OnPropertyChanged(nameof(ActiveModel));
                 OnPropertyChanged(nameof(ActiveEffort));
+                OnPropertyChanged(nameof(SelectedEffort));
+                OnPropertyChanged(nameof(ShowEffortSelector));
+                OnPropertyChanged(nameof(EffortSwitcherTooltip));
                 OnPropertyChanged(nameof(SelectedModel));
                 OnPropertyChanged(nameof(SelectedModelOption));
                 OnPropertyChanged(nameof(ModelSwitcherTooltip));
                 OnPropertyChanged(nameof(SessionRowValueText));
             }
         }
+    }
+
+    private async Task SwitchEffortAsync(string effort, int version)
+    {
+        // Defer out of the TwoWay binding setter so a synchronous PatchAsync failure
+        // can roll back the ComboBox target after the binding update completes.
+        await Task.Yield();
+        try
+        {
+            if (_disposed || version != _effortSwitchVersion || _config is null)
+            {
+                return;
+            }
+
+            ConfigPatchResult result = await _config.PatchAsync(new ConfigPatch
+            {
+                Llm = new LlmConfigPatch { Effort = effort },
+            }).ConfigureAwait(true);
+            if (_disposed || version != _effortSwitchVersion)
+            {
+                return;
+            }
+
+            _activeEffort = (result.Config.Llm.Effort ?? string.Empty).Trim().ToLowerInvariant();
+            _selectedEffort = _activeEffort;
+        }
+        catch (Exception ex)
+        {
+            if (_disposed || version != _effortSwitchVersion)
+            {
+                return;
+            }
+
+            _selectedEffort = _activeEffort;
+            _toasts?.ShowError($"Could not change effort: {RelativeTimeFormatter.ErrorText(ex)}");
+        }
+        finally
+        {
+            if (!_disposed && version == _effortSwitchVersion)
+            {
+                _effortSwitchInFlight = false;
+                OnPropertyChanged(nameof(ActiveEffort));
+                OnPropertyChanged(nameof(SelectedEffort));
+                OnPropertyChanged(nameof(ShowEffortSelector));
+                OnPropertyChanged(nameof(EffortSwitcherTooltip));
+                OnPropertyChanged(nameof(ModelSwitcherTooltip));
+                OnPropertyChanged(nameof(SessionRowValueText));
+            }
+        }
+    }
+
+    private void InvalidateEffortSwitch()
+    {
+        if (!_effortSwitchInFlight)
+        {
+            return;
+        }
+
+        _effortSwitchVersion++;
+        _effortSwitchInFlight = false;
+    }
+
+    private static string? NormalizeEffortOption(string? value)
+    {
+        string normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
+        foreach (SettingOption option in LlmModelCatalog.EffortOptions)
+        {
+            if (string.Equals(option.Value, normalized, StringComparison.Ordinal))
+            {
+                return option.Value;
+            }
+        }
+
+        return null;
     }
 
     public int TurnCount
@@ -1826,78 +1806,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         }
 
         _onNavigateCharacterGearSlot?.Invoke(slot);
-    }
-
-    public void RetryBuildNotes()
-    {
-        string? key = _requestedKey ?? _lastSnapshot?.ActiveProfile;
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            return;
-        }
-
-        StartBuildNotesLoad(key);
-    }
-
-    private void StartBuildNotesLoad(string key)
-    {
-        _requestedKey = key;
-        int sequence = ++_loadSequence;
-        _loadedContent = null;
-        _buildError = null;
-        BuildHighlights.Clear();
-        ClearActiveBuildStage();
-        IsBuildLoading = true;
-        OnPropertyChanged(nameof(HasBuildHighlights));
-        NotifyBuildState();
-        BuildNotesLoadTask = LoadBuildNotesAsync(key, sequence);
-    }
-
-    private async Task LoadBuildNotesAsync(string key, int sequence)
-    {
-        try
-        {
-            ProfileDocument document = await _profiles.GetAsync(key).ConfigureAwait(false);
-            await _dispatcher.InvokeAsync(() =>
-            {
-                if (sequence != _loadSequence || !string.Equals(_requestedKey, key, StringComparison.Ordinal))
-                {
-                    return;
-                }
-
-                _loadedContent = document.Content ?? string.Empty;
-                _buildError = null;
-                BuildHighlights.Clear();
-                foreach (BuildHighlightViewModel highlight in ParseFallbackHighlights(_loadedContent))
-                {
-                    BuildHighlights.Add(highlight);
-                }
-
-                RefreshActiveBuildStage();
-                IsBuildLoading = false;
-                OnPropertyChanged(nameof(HasBuildHighlights));
-                NotifyBuildState();
-            }).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            string message = RelativeTimeFormatter.ErrorText(ex);
-            await _dispatcher.InvokeAsync(() =>
-            {
-                if (sequence != _loadSequence || !string.Equals(_requestedKey, key, StringComparison.Ordinal))
-                {
-                    return;
-                }
-
-                _loadedContent = null;
-                _buildError = message;
-                BuildHighlights.Clear();
-                ClearActiveBuildStage();
-                IsBuildLoading = false;
-                OnPropertyChanged(nameof(HasBuildHighlights));
-                NotifyBuildState();
-            }).ConfigureAwait(false);
-        }
     }
 
     public void UpdateClientLog(ClientLogState state)
@@ -2090,7 +1998,7 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Character));
         OnPropertyChanged(nameof(CharacterDisplayText));
         OnPropertyChanged(nameof(Level));
-        RefreshActiveBuildStage();
+        ProfileSelector.ApplyClientLog(log);
     }
 
     private void ApplyMemory(UiSnapshot snapshot)
@@ -2429,104 +2337,6 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
 
     public int? Level => _lastSnapshot?.ClientLog?.Level;
 
-    private void NotifyBuildState()
-    {
-        OnPropertyChanged(nameof(HasBuildError));
-        OnPropertyChanged(nameof(BuildErrorText));
-        OnPropertyChanged(nameof(HasBuildHighlights));
-        OnPropertyChanged(nameof(ShowNoSnapshotText));
-        OnPropertyChanged(nameof(ShowNoBuildHighlights));
-        OnPropertyChanged(nameof(ShowFallbackHighlights));
-        OnPropertyChanged(nameof(BuildGuideRowValueText));
-    }
-
-    private void RefreshActiveBuildStage()
-    {
-        ActiveBuildStageInfo? next = _loadedContent is null
-            ? null
-            : _stageMatcher?.Match(_loadedContent, _lastSnapshot?.ClientLog);
-        if (SameActiveStage(next, _activeBuildStage))
-        {
-            return;
-        }
-
-        _activeBuildStage = next;
-        ActiveStageHighlights.Clear();
-        if (next is not null)
-        {
-            foreach (string highlight in next.Highlights)
-            {
-                ActiveStageHighlights.Add(highlight);
-            }
-        }
-
-        NotifyActiveStageChanged();
-        NotifyBuildState();
-    }
-
-    private void ClearActiveBuildStage()
-    {
-        if (_activeBuildStage is null && ActiveStageHighlights.Count == 0)
-        {
-            return;
-        }
-
-        _activeBuildStage = null;
-        ActiveStageHighlights.Clear();
-        NotifyActiveStageChanged();
-    }
-
-    private void NotifyActiveStageChanged()
-    {
-        OnPropertyChanged(nameof(ActiveBuildStage));
-        OnPropertyChanged(nameof(HasActiveBuildStage));
-        OnPropertyChanged(nameof(ActiveStageBadgeText));
-        OnPropertyChanged(nameof(ActiveStageMatchReason));
-        OnPropertyChanged(nameof(HasActiveStageMatchReason));
-        OnPropertyChanged(nameof(ActiveStageHighlights));
-        OnPropertyChanged(nameof(HasActiveStageHighlights));
-        OnPropertyChanged(nameof(NextStageText));
-        OnPropertyChanged(nameof(HasNextStage));
-    }
-
-    private static bool SameActiveStage(ActiveBuildStageInfo? left, ActiveBuildStageInfo? right)
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-
-        if (left is null || right is null)
-        {
-            return false;
-        }
-
-        if (!string.Equals(left.StageId, right.StageId, StringComparison.Ordinal)
-            || !string.Equals(left.StageTitle, right.StageTitle, StringComparison.Ordinal)
-            || !string.Equals(left.MatchReason, right.MatchReason, StringComparison.Ordinal)
-            || !string.Equals(left.NextMilestone, right.NextMilestone, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        IReadOnlyList<string> leftHighlights = left.Highlights;
-        IReadOnlyList<string> rightHighlights = right.Highlights;
-        if (leftHighlights.Count != rightHighlights.Count)
-        {
-            return false;
-        }
-
-        for (int index = 0; index < leftHighlights.Count; index++)
-        {
-            if (!string.Equals(leftHighlights[index], rightHighlights[index], StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static string ReasonLabel(CompactionReason reason) => reason switch
     {
         CompactionReason.Manual => "from the Compact button",
@@ -2552,70 +2362,4 @@ public sealed class CompanionViewModel : ObservableObject, IDisposable
         return installed;
     }
 
-    private static List<BuildHighlightViewModel> ParseFallbackHighlights(string content)
-    {
-        var highlights = new List<BuildHighlightViewModel>();
-        int remaining = MaxFallbackBullets;
-        foreach (BuildHighlightSection section in BuildStageParser.ParseHighlights(content))
-        {
-            if (remaining <= 0)
-            {
-                break;
-            }
-
-            IReadOnlyList<string> bullets = section.Bullets;
-            int take = Math.Min(remaining, bullets.Count);
-            if (take <= 0)
-            {
-                continue;
-            }
-
-            var capped = new List<string>(take);
-            for (int index = 0; index < take; index++)
-            {
-                string cleaned = CleanHighlightText(bullets[index]);
-                if (cleaned.Length > 0)
-                {
-                    capped.Add(cleaned);
-                }
-            }
-
-            if (capped.Count == 0)
-            {
-                continue;
-            }
-
-            highlights.Add(new BuildHighlightViewModel
-            {
-                Heading = section.Heading,
-                Bullets = capped,
-            });
-            remaining -= capped.Count;
-        }
-
-        return highlights;
-    }
-
-    private static string CleanHighlightText(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return string.Empty;
-        }
-
-        string withoutUrls = UrlRegex.Replace(text, match =>
-        {
-            if (Uri.TryCreate(match.Value, UriKind.Absolute, out Uri? uri) && !string.IsNullOrWhiteSpace(uri.Host))
-            {
-                return uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
-                    ? uri.Host[4..]
-                    : uri.Host;
-            }
-
-            return string.Empty;
-        });
-
-        withoutUrls = withoutUrls.Replace("()", string.Empty, StringComparison.Ordinal);
-        return MultiSpaceRegex.Replace(withoutUrls, " ").Trim();
-    }
 }

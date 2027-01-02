@@ -1137,6 +1137,18 @@ public sealed class CopilotOrchestratorSessionTests
     [Fact]
     public async Task SwitchProfileToAsync_flushes_pending_session_write_before_restoring_sessions()
     {
+        await AssertPendingSessionWriteFlushedAsync(queueReturnSwitchWhileAwayPending: false);
+    }
+
+    [Fact]
+    public async Task SwitchProfileToAsync_queued_switch_waits_for_pending_session_write_before_restoring_sessions()
+    {
+        await AssertPendingSessionWriteFlushedAsync(queueReturnSwitchWhileAwayPending: true);
+    }
+
+    private static async Task AssertPendingSessionWriteFlushedAsync(
+        bool queueReturnSwitchWhileAwayPending)
+    {
         using var temp = new TempDirectory();
         var clock = new FixedClock();
         var fileStore = new FileChatSessionStore(temp.Combine(".backseat-sessions"), clock);
@@ -1150,20 +1162,36 @@ public sealed class CopilotOrchestratorSessionTests
             await h.Orch.WaitForTurnIdleAsync();
             await store.AppendStarted.Task.WaitAsync(SlowCiTimeout);
 
+            // The first switch runs synchronously up to the blocked flush; a
+            // queued return switch waits behind its dispatch lease.
             Task<GameProfile> away = h.Orch.SwitchProfileToAsync("general");
-            Task firstCompleted = await Task.WhenAny(away, Task.Delay(250));
-            if (ReferenceEquals(firstCompleted, away))
+            Task<GameProfile>? back = null;
+            try
             {
-                Task<GameProfile> back = h.Orch.SwitchProfileToAsync("poe2");
-                await Task.WhenAny(back, Task.Delay(250));
+                Assert.False(away.IsCompleted);
+                if (queueReturnSwitchWhileAwayPending)
+                {
+                    back = h.Orch.SwitchProfileToAsync("poe2");
+                    Assert.False(back.IsCompleted);
+                }
+            }
+            finally
+            {
                 store.Release();
-                await Task.WhenAll(away, back);
+            }
+
+            if (back is not null)
+            {
+                await Task.WhenAll(away, back).WaitAsync(SlowCiTimeout);
+                Assert.Equal("general", (await away).Key);
+                Assert.Equal("poe2", (await back).Key);
             }
             else
             {
-                store.Release();
-                await away;
-                await h.Orch.SwitchProfileToAsync("poe2");
+                Assert.Equal("general", (await away.WaitAsync(SlowCiTimeout)).Key);
+                Assert.Equal(
+                    "poe2",
+                    (await h.Orch.SwitchProfileToAsync("poe2").WaitAsync(SlowCiTimeout)).Key);
             }
 
             h.Orch.MarkReady();

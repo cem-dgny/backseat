@@ -76,6 +76,24 @@ public sealed class ClaudeCliCommandTests
     }
 
     [Fact]
+    public void Build_can_reference_a_staged_system_prompt_file()
+    {
+        var cfg = new LlmConfig { Model = "sonnet", Effort = "" };
+        string staged = @"C:\work\.backseat\claude-system-prompt.md";
+
+        List<string> command = ClaudeCliCommand.Build(
+            cfg,
+            staged,
+            strictMcpConfig: true,
+            systemPromptIsFile: true);
+
+        int index = command.IndexOf("--system-prompt-file");
+        Assert.True(index >= 0);
+        Assert.Equal(staged, command[index + 1]);
+        Assert.DoesNotContain("--system-prompt", command);
+    }
+
+    [Fact]
     public void BuildUserPayload_matches_exact_stream_json_shape()
     {
         string payload = ClaudeCliCommand.BuildUserPayload("hello");

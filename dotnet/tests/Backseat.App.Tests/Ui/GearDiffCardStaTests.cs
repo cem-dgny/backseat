@@ -113,7 +113,6 @@ public sealed class GearDiffCardStaTests
             orchestrator,
             null,
             new LiveFakeClipboard(),
-            profileDocuments: new FakeProfileDocumentService(),
             gearDiffCalculator: calculator);
         return (vm, orchestrator, toasts);
     }

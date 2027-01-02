@@ -44,6 +44,22 @@ public sealed class CliProcessHostTests
             [command, workingDirectory, timeout, ct, maxOutputBytes, maxErrorBytes])!;
     }
 
+    private static async Task WaitForFileAsync(string path, TimeSpan timeout)
+    {
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(path))
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.True(File.Exists(path), $"Expected marker file was not created: {path}");
+    }
+
     [Fact]
     public void CreateStartInfo_launches_exe_with_hidden_redirected_stdio_and_env()
     {
@@ -408,12 +424,20 @@ public sealed class CliProcessHostTests
         Assert.True(timed.Elapsed < TimeSpan.FromSeconds(5), $"Timeout took {timed.Elapsed}");
 
         using var caller = new CancellationTokenSource();
-        caller.CancelAfter(TimeSpan.FromMilliseconds(200));
-        CliProcessCaptureResult canceled = await RunCaptureAsync(
-            [script],
+        string readyPath = temp.Combine("cancel-ready.marker");
+        string cancelScript = temp.WriteFile(
+            "cancel-sleep.cmd",
+            "@echo off\r\n"
+            + $"echo ready> \"{readyPath}\"\r\n"
+            + "ping -n 30 127.0.0.1 > nul\r\n");
+        Task<CliProcessCaptureResult> canceledRun = RunCaptureAsync(
+            [cancelScript],
             temp.Root,
             TimeSpan.FromSeconds(10),
             caller.Token);
+        await WaitForFileAsync(readyPath, TimeSpan.FromSeconds(10));
+        caller.Cancel();
+        CliProcessCaptureResult canceled = await canceledRun.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.True(canceled.Canceled);
         Assert.False(canceled.TimedOut);

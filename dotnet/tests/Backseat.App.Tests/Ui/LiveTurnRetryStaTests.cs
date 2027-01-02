@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Backseat.App.Controls.Common;
 using Backseat.App.Controls.Live;
@@ -14,6 +16,7 @@ using Backseat.App.Themes;
 using Backseat.App.ViewModels;
 using Backseat.App.Views;
 using Backseat.Core.Contracts;
+using Backseat.Core.Llm;
 using Xunit;
 
 namespace Backseat.App.Tests.Ui;
@@ -700,6 +703,121 @@ public sealed class LiveTurnRetryStaTests
 
                     FlushDispatcher();
                 }
+            }
+        });
+    }
+
+    [Fact]
+    public void LiveView_failed_turn_shows_error_once_with_handsfree_badge_and_codex_hint_across_themes()
+    {
+        RunWithBindingTrace(() =>
+        {
+            string previousTheme = ThemePaletteService.CurrentThemeKey;
+            string? captureDir = Environment.GetEnvironmentVariable("BACKSEAT_BACK65_CAPTURE_DIR");
+            try
+            {
+                const string message =
+                    "Failed to launch codex ('C:\\Tools\\codex.EXE'): The filename or extension is too long.";
+                using var harness = new LiveHarness();
+                LiveViewModel vm = harness.ViewModel;
+                UiSnapshot initial = LiveTestData.Ready() with
+                {
+                    State = UiState.Error,
+                    TurnCount = 1,
+                    Hotkeys = LiveTestData.Hotkeys() with { Conversation = "F6" },
+                    Ui = new UiSettingsView { RecordingMode = "open_mic" },
+                    Engine = LiveTestData.ReadyEngine("gpt-6.2-sol", "") with { LlmProvider = "codex" },
+                    Turns =
+                    [
+                        new TurnRecord
+                        {
+                            TurnId = "t-fail",
+                            Question = "Yo",
+                            Answer = string.Empty,
+                            Mode = PttMode.Voice,
+                            CaptureMode = TurnCaptureModes.OpenMic,
+                            Status = "error",
+                            ErrorMessage = message,
+                        },
+                    ],
+                    Error = new UiErrorInfo
+                    {
+                        Code = "turn_failed",
+                        Title = "Backseat could not respond",
+                        Message = message,
+                        Hint = LlmRecoveryHints.ForTurnFailure("codex"),
+                        Recoverable = true,
+                    },
+                };
+
+                vm.ApplySnapshot(initial);
+                var view = new LiveView { DataContext = vm };
+                foreach (string theme in new[] { ThemeCatalog.CarbonCobalt, ThemeCatalog.ObsidianAzure })
+                {
+                    ThemePaletteService.ApplyTheme(theme);
+                    Layout(view, 1280, 820);
+                    FlushDispatcher();
+                    string[] visibleTexts = FindVisualChildren<TextBlock>(view)
+                        .Where(block => IsEffectivelyVisible(block, view))
+                        .Select(block => block.Text)
+                        .ToArray();
+                    Assert.Equal(1, visibleTexts.Count(text => text == message));
+                    Assert.Contains("Hands-free voice", visibleTexts);
+                    Assert.Contains("Backseat could not respond", visibleTexts);
+                    Assert.Contains("Check Codex sign-in or retry your question.", visibleTexts);
+                    Assert.DoesNotContain(visibleTexts, text => text.Contains("Held F", StringComparison.Ordinal));
+                    Button reset = FindVisualChildren<Button>(view)
+                        .Single(button => IsEffectivelyVisible(button, view)
+                            && Equals(button.Content, "Reset session"));
+                    Assert.True(reset.IsEnabled);
+
+                    if (!string.IsNullOrWhiteSpace(captureDir))
+                    {
+                        Directory.CreateDirectory(captureDir);
+                        string fileName = theme == ThemeCatalog.CarbonCobalt
+                            ? "live_failed_turn_handsfree_carbon_cobalt.png"
+                            : "live_failed_turn_handsfree_obsidian_azure.png";
+                        var bitmap = new RenderTargetBitmap(1280, 820, 96, 96, PixelFormats.Pbgra32);
+                        bitmap.Render(view);
+                        var encoder = new PngBitmapEncoder();
+                        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                        using FileStream stream = File.Create(Path.Combine(captureDir, fileName));
+                        encoder.Save(stream);
+                    }
+                }
+
+                // Retried failure state: both the original and retried failed turns
+                // must still leave exactly one visible copy of the error message.
+                vm.ApplySnapshot(initial with
+                {
+                    TurnCount = 2,
+                    Turns =
+                    [
+                        initial.Turns[0],
+                        new TurnRecord
+                        {
+                            TurnId = "t-retry-fail",
+                            Question = "Yo",
+                            Answer = string.Empty,
+                            Mode = PttMode.Voice,
+                            CaptureMode = TurnCaptureModes.OpenMic,
+                            Status = "error",
+                            ErrorMessage = message,
+                        },
+                    ],
+                });
+                Layout(view, 1280, 820);
+                FlushDispatcher();
+                string[] retriedTexts = FindVisualChildren<TextBlock>(view)
+                    .Where(block => IsEffectivelyVisible(block, view))
+                    .Select(block => block.Text)
+                    .ToArray();
+                Assert.Equal(1, retriedTexts.Count(text => text == message));
+                Assert.Contains("Check Codex sign-in or retry your question.", retriedTexts);
+            }
+            finally
+            {
+                ThemePaletteService.ApplyTheme(previousTheme);
             }
         });
     }

@@ -746,6 +746,7 @@ public sealed class FileChatSessionStore : IChatSessionStore
                     Question = ReadString(obj, "question"),
                     Answer = ReadString(obj, "answer"),
                     Mode = NormalizeMode(ReadString(obj, "mode")),
+                    CaptureMode = TurnCaptureModes.Normalize(ReadString(obj, "capture_mode")),
                     Status = NormalizeStatus(ReadString(obj, "status")),
                     Model = ReadString(obj, "model"),
                     CreatedAt = ReadString(obj, "created_at"),
@@ -1056,6 +1057,12 @@ public sealed class FileChatSessionStore : IChatSessionStore
             ["model"] = turn.Model,
             ["created_at"] = turn.CreatedAt,
         };
+        string captureMode = TurnCaptureModes.Normalize(turn.CaptureMode);
+        if (captureMode.Length > 0)
+        {
+            obj["capture_mode"] = captureMode;
+        }
+
         if (turn.TtftMs is int ttft)
         {
             obj["ttft_ms"] = ttft;

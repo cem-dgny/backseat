@@ -3,7 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:common="clr-namespace:Backseat.App.Controls.Common"
              xmlns:character="clr-namespace:Backseat.App.Controls.Character"
-             xmlns:views="clr-namespace:Backseat.App.Views"
              x:Name="Root"
              Background="{StaticResource BgCanvasBrush}"
              Focusable="False"
@@ -229,11 +228,6 @@
                         </Grid>
                         <Grid Visibility="{Binding IsLoadoutTabActive, Converter={StaticResource BoolToVisibilityConverter}}">
                             <character:LoadoutTabControl />
-                        </Grid>
-                        <Grid Visibility="{Binding IsGuidesTabActive, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <views:GuidesView x:Name="EmbeddedGuidesView"
-                                              DataContext="{Binding Guides}"
-                                              ShowHeader="False" />
                         </Grid>
                     </Grid>
                 </Grid>

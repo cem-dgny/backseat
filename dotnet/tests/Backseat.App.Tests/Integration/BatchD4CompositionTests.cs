@@ -3,7 +3,6 @@ using Backseat.App.Services;
 using Backseat.App.Tests.Services;
 using Backseat.App.ViewModels;
 using Backseat.Core.Contracts;
-using Backseat.Core.Guides;
 using Backseat.Core.Poe2;
 using Backseat.Core.Storage;
 using Xunit;
@@ -30,17 +29,6 @@ prompt_file = "profiles/general.md"
 character_file = "profiles/general_character.json"
 handoff_file = "profiles/general_handoff.md"
 memory_schema = "generic"
-""";
-
-    private const string GuideMarkdown = """
-## Act 1
-- Spell: Fireball
-
-## Act 2
-- Gear: Cap
-
-## Act 3
-- Maps: Waystone
 """;
 
     private const string EquippedHelmText = """
@@ -142,39 +130,6 @@ Vaal Mask
             Assert.Equal(["activated", "poe2"], orchestrator.SwitchProfileCalls);
             Assert.False(File.Exists(Path.Combine(temp.Root, "profiles", "activated.md")));
             Assert.DoesNotContain(host.Bus.Snapshot.Profiles, profile => profile.Key == "activated");
-        }
-        finally
-        {
-            await host.ShutdownAsync();
-        }
-    }
-
-    [Fact]
-    public async Task AppHost_wires_real_build_stage_matcher_into_live_companion()
-    {
-        using var temp = new TempDirectory();
-        string configPath = temp.WriteFile("config.toml", ConfigText);
-        temp.WriteFile("profiles/poe2.md", GuideMarkdown);
-        using var logger = new RotatingFileLogger(temp.Combine("logs"));
-        (AppHost host, _) = CreateHost(temp, configPath, logger);
-        try
-        {
-            await host.StartAsync();
-            await host.Shell.Live.Companion.BuildNotesLoadTask;
-
-            host.Shell.Live.Companion.UpdateClientLog(new ClientLogState
-            {
-                Connected = true,
-                Zone = "Traitor's Passage",
-                AreaLevel = 21,
-            });
-
-            ActiveBuildStageInfo? stage = host.Shell.Live.Companion.ActiveBuildStage;
-            Assert.NotNull(stage);
-            Assert.Equal("Act 2", stage!.StageTitle);
-            Assert.Equal("Act 2 \u00b7 Area 21", stage.MatchReason);
-            Assert.Equal("Act 3", stage.NextMilestone);
-            Assert.True(host.Shell.Live.Companion.HasActiveBuildStage);
         }
         finally
         {

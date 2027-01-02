@@ -208,10 +208,12 @@ internal static class ZonosFakeDelay
 internal sealed class ZonosFakeProcessHandle : IZonosProcessHandle
 {
     private readonly TaskCompletionSource<bool> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _disposedCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _gracefulStopEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _exitedFlag;
     private int _killCalls;
     private int _gracefulStopCalls;
-    private int _disposed;
+    private int _disposedFlag;
 
     public int Id { get; init; } = 4242;
 
@@ -223,13 +225,17 @@ internal sealed class ZonosFakeProcessHandle : IZonosProcessHandle
 
     public bool HasExited => Volatile.Read(ref _exitedFlag) != 0;
 
-    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    public bool IsDisposed => Volatile.Read(ref _disposedFlag) != 0;
 
     public int KillCalls => Volatile.Read(ref _killCalls);
 
     public int GracefulStopCalls => Volatile.Read(ref _gracefulStopCalls);
 
     public Task Exited => _exited.Task;
+
+    public Task DisposedTask => _disposedCompletion.Task;
+
+    public Task GracefulStopEntered => _gracefulStopEntered.Task;
 
     public void TriggerExit()
     {
@@ -242,6 +248,7 @@ internal sealed class ZonosFakeProcessHandle : IZonosProcessHandle
     public bool TryGracefulStop()
     {
         Interlocked.Increment(ref _gracefulStopCalls);
+        _gracefulStopEntered.TrySetResult(true);
         if (ExitOnGracefulStop)
         {
             TriggerExit();
@@ -271,7 +278,8 @@ internal sealed class ZonosFakeProcessHandle : IZonosProcessHandle
 
     public void Dispose()
     {
-        Interlocked.Exchange(ref _disposed, 1);
+        Interlocked.Exchange(ref _disposedFlag, 1);
+        _disposedCompletion.TrySetResult(true);
     }
 }
 

@@ -621,18 +621,26 @@ public sealed class CodexRuntimeManagerTests
             release);
 
         Task<CodexRuntimeStatus> first = manager.InstallOrUpdateAsync();
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Task<CodexRuntimeStatus> second = manager.InstallOrUpdateAsync();
-        await Task.Delay(75);
-        Assert.Equal(1, handler.RequestCount);
-        Assert.False(second.IsCompleted);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task<CodexRuntimeStatus> second = manager.InstallOrUpdateAsync();
+            // The second install queues on the held single-flight gate before
+            // this synchronous assertion, so no download or runner call can start.
+            Assert.Equal(1, handler.RequestCount);
+            Assert.False(second.IsCompleted);
 
-        gate.TrySetResult();
-        CodexRuntimeStatus[] results = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            gate.TrySetResult();
+            CodexRuntimeStatus[] results = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.All(results, item => Assert.Equal(CodexRuntimeInstallState.Installed, item.InstallState));
-        Assert.Equal(1, handler.RequestCount);
-        Assert.Single(runner.Calls);
+            Assert.All(results, item => Assert.Equal(CodexRuntimeInstallState.Installed, item.InstallState));
+            Assert.Equal(1, handler.RequestCount);
+            Assert.Single(runner.Calls);
+        }
+        finally
+        {
+            gate.TrySetResult();
+        }
     }
 
     [Fact]

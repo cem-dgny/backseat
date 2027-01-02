@@ -25,13 +25,13 @@ public partial class MainWindow : Window
     private ShellViewModel? _shell;
     private LiveView? _liveView;
     private CharacterView? _characterView;
-    private GuidesView? _guidesView;
     private SettingsView? _settingsView;
     private HwndSource? _hwndSource;
     private TrayIconService? _tray;
     private DrawingIcon? _trayIcon;
     private ContextMenu? _trayMenu;
     private MenuItem? _trayConversationItem;
+    private MenuItem? _trayHotMicItem;
     private WindowState _lastNonMinimizedState = WindowState.Normal;
     private bool _suppressStateTracking;
     private readonly UiWindowStateStore? _windowStateStore;
@@ -442,8 +442,15 @@ public partial class MainWindow : Window
             _shell.UpdateWidth(ActualWidth > 0 ? ActualWidth : Width);
         }
 
+        WireStatusDockHotMic(_shell);
         UpdateActiveView();
         UpdateTrayState();
+    }
+
+    private void WireStatusDockHotMic(ShellViewModel? shell)
+    {
+        SidebarStatusDock.ToggleHotMicCommand = shell?.ToggleHotMicCommand;
+        BottomStatusDock.ToggleHotMicCommand = shell?.ToggleHotMicCommand;
     }
 
     private void OnLivePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -474,6 +481,7 @@ public partial class MainWindow : Window
             if (sender is ShellViewModel shell)
             {
                 UpdateTrayConversationItem(shell);
+                UpdateTrayHotMicItem(shell);
             }
         }
 
@@ -627,6 +635,7 @@ public partial class MainWindow : Window
             {
                 _trayMenu = null;
                 _trayConversationItem = null;
+                _trayHotMicItem = null;
             }
 
             if (hwnd != IntPtr.Zero)
@@ -649,6 +658,7 @@ public partial class MainWindow : Window
         ContextMenu? menu = _trayMenu;
         _trayMenu = null;
         _trayConversationItem = null;
+        _trayHotMicItem = null;
         if (menu is not null)
         {
             menu.IsOpen = false;
@@ -660,6 +670,7 @@ public partial class MainWindow : Window
     {
         menu.Items.Clear();
         _trayConversationItem = null;
+        _trayHotMicItem = null;
 
         var visibilityItem = new MenuItem
         {
@@ -699,6 +710,14 @@ public partial class MainWindow : Window
         _trayConversationItem = conversationItem;
         UpdateTrayConversationItem(shell);
         menu.Items.Add(conversationItem);
+
+        var hotMicItem = new MenuItem
+        {
+            Command = shell.ToggleHotMicCommand,
+        };
+        _trayHotMicItem = hotMicItem;
+        UpdateTrayHotMicItem(shell);
+        menu.Items.Add(hotMicItem);
 
         menu.Items.Add(new MenuItem
         {
@@ -751,6 +770,18 @@ public partial class MainWindow : Window
         item.IsEnabled = shell.Snapshot.State != UiState.Starting;
     }
 
+    private void UpdateTrayHotMicItem(ShellViewModel shell)
+    {
+        MenuItem? item = _trayHotMicItem;
+        if (item is null)
+        {
+            return;
+        }
+
+        item.Header = shell.IsHotMicOn ? "Hot Mic: On" : "Hot Mic: Off";
+        item.Command = shell.ToggleHotMicCommand;
+    }
+
     private void UpdateActiveView()
     {
         if (ViewHost is null)
@@ -773,13 +804,6 @@ public partial class MainWindow : Window
                 AutomationProperties.SetAutomationId(_characterView, "CharacterView");
                 AutomationProperties.SetName(_characterView, "My Build view");
                 view = _characterView;
-                break;
-            case AppView.Guides:
-                _guidesView ??= new GuidesView();
-                _guidesView.DataContext = _shell.Guides;
-                AutomationProperties.SetAutomationId(_guidesView, "GuidesView");
-                AutomationProperties.SetName(_guidesView, "Build Guide view");
-                view = _guidesView;
                 break;
             case AppView.Settings:
                 _settingsView ??= new SettingsView();

@@ -37,6 +37,31 @@ public sealed class CopilotOrchestratorConversationTests
         Assert.True(condition(), message);
     }
 
+    private sealed class FrameSentinel
+    {
+        private readonly TaskCompletionSource<bool> _processed =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Processed => _processed.Task;
+
+        public void OnFrame(ReadOnlySpan<float> frame) => _processed.TrySetResult(true);
+    }
+
+    private static async Task RaiseFrameAndWaitAsync(FakeRecorder recorder, float[] frame)
+    {
+        var sentinel = new FrameSentinel();
+        recorder.FrameCaptured += sentinel.OnFrame;
+        try
+        {
+            recorder.RaiseFrame(frame);
+            await sentinel.Processed.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally
+        {
+            recorder.FrameCaptured -= sentinel.OnFrame;
+        }
+    }
+
     private static AppConfig ConversationConfig(
         string detector = "rms",
         Action<AudioConfig>? configure = null)
@@ -507,23 +532,80 @@ public sealed class CopilotOrchestratorConversationTests
 
             Assert.Equal(CopilotState.Speaking, h.Orch.State);
             Assert.Equal(1, h.Recorder.Begins);
-            await Task.Delay(150);
+            await RaiseFrameAndWaitAsync(h.Recorder, Frame(0.0f));
+            Assert.Equal(CopilotState.Speaking, h.Orch.State);
             Assert.Equal(1, h.Recorder.Begins);
 
-            h.Player.Cancel();
-            await h.Orch.WaitForTurnIdleAsync();
-            Stopwatch cooldown = Stopwatch.StartNew();
+            var rearmed = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var eventGate = new object();
+            long readyAt = -1;
+            long listeningAt = -1;
+            int beginsAtReady = -1;
+            Action<(UiState State, PttMode? Mode, string Detail, double? StartedAt)> onState = emitted =>
+            {
+                if (emitted.State == UiState.Ready)
+                {
+                    lock (eventGate)
+                    {
+                        if (readyAt < 0)
+                        {
+                            readyAt = Stopwatch.GetTimestamp();
+                            beginsAtReady = h.Recorder.Begins;
+                        }
+                    }
+                }
+                else if (emitted.State == UiState.Listening
+                    && emitted.Mode == PttMode.Voice
+                    && h.Recorder.Begins == 2)
+                {
+                    lock (eventGate)
+                    {
+                        if (listeningAt < 0)
+                        {
+                            listeningAt = Stopwatch.GetTimestamp();
+                        }
+                    }
 
-            Assert.Equal(1, h.Recorder.Begins);
-            await Task.Delay(100);
-            Assert.Equal(1, h.Recorder.Begins);
+                    rearmed.TrySetResult(true);
+                }
+            };
+            int statesBeforeCancel = sink.States.Count;
+            sink.StateEmitted += onState;
+            try
+            {
+                h.Player.Cancel();
+                await h.Orch.WaitForTurnIdleAsync();
+                await rearmed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                sink.StateEmitted -= onState;
+            }
 
-            await WaitForListeningAsync(h, 2, "conversation did not re-arm after cooldown");
-            cooldown.Stop();
+            long readyTimestamp;
+            long listeningTimestamp;
+            int beginsAtReadyObserved;
+            lock (eventGate)
+            {
+                readyTimestamp = readyAt;
+                listeningTimestamp = listeningAt;
+                beginsAtReadyObserved = beginsAtReady;
+            }
 
+            var afterCancel = sink.States.Skip(statesBeforeCancel).ToList();
+            int readyIndex = afterCancel.FindIndex(state => state.State == UiState.Ready);
+            int listeningIndex = afterCancel.FindLastIndex(state => state.State == UiState.Listening);
+            Assert.True(readyTimestamp >= 0, "turn completion did not emit Ready before cooldown");
+            Assert.True(listeningTimestamp >= 0, "cooldown did not emit the Listening rearm");
+            Assert.Equal(1, beginsAtReadyObserved);
+            Assert.True(readyIndex >= 0, "turn completion did not emit Ready before cooldown");
+            Assert.True(listeningIndex > readyIndex, "cooldown did not re-arm after turn completion");
+            double cooldownMs = (listeningTimestamp - readyTimestamp) * 1000.0 / Stopwatch.Frequency;
             Assert.True(
-                cooldown.ElapsedMilliseconds >= 180,
-                $"Echo cooldown was too short: {cooldown.ElapsedMilliseconds} ms");
+                cooldownMs >= 180.0,
+                $"Echo cooldown was too short: {cooldownMs:0.0} ms");
+            Assert.Equal(2, h.Recorder.Begins);
             Assert.True(h.Orch.ConversationActive);
             Assert.Equal(1, h.Chimes.Cues.Count(cue => cue == "ptt_voice_start"));
             Assert.Equal(1, h.Chimes.Cues.Count(cue => cue == "ptt_stop"));
@@ -1402,6 +1484,8 @@ internal sealed class ConversationTestSink : IUiEventSink
     private readonly List<(int TurnCount, int MaxTurns)> _sessionResets = [];
     private readonly List<(string ActiveKey, IReadOnlyList<ProfileSummary> Profiles, int TurnCount, int MaxTurns)> _profileChanges = [];
 
+    public event Action<(UiState State, PttMode? Mode, string Detail, double? StartedAt)>? StateEmitted;
+
     public IReadOnlyList<(UiState State, PttMode? Mode, string Detail, double? StartedAt)> States
     {
         get
@@ -1474,6 +1558,8 @@ internal sealed class ConversationTestSink : IUiEventSink
         {
             _states.Add((state, mode, detail, startedAt));
         }
+
+        StateEmitted?.Invoke((state, mode, detail, startedAt));
     }
 
     public void EmitMicLevel(double level, double elapsedSeconds)

@@ -345,6 +345,7 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
         {
             if (_orchestrator is not null)
             {
+                string attemptedProvider = LlmProviderCatalog.NormalizeKey(config.Llm.Provider);
                 try
                 {
                     await _orchestrator.ReloadLlmConfigurationAsync().ConfigureAwait(false);
@@ -368,7 +369,6 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
                         rollbackGeminiSearchGrounding,
                         rollbackApiBaseUrl).ConfigureAwait(false);
                     _logger.LogError(ex, "Failed to reload LLM configuration after config patch");
-                    string failedProvider = LlmProviderCatalog.NormalizeKey(config.Llm.Provider);
                     string safeMessage = SecretRedactor.Shared.Redact(ex.Message);
                     _bus?.EmitError(new UiErrorInfo
                     {
@@ -377,11 +377,7 @@ public sealed class SettingsServiceAdapter : IConfigService, IDisposable
                         Message = string.IsNullOrWhiteSpace(safeMessage)
                             ? ex.GetType().Name
                             : safeMessage,
-                        Hint = LlmProviderCatalog.IsLocalProvider(failedProvider)
-                            ? "Start Ollama or LM Studio and check your Local server URL in Settings -> AI & Model, then retry."
-                            : LlmProviderCatalog.IsHttpApiProvider(failedProvider)
-                                ? $"Check the {failedProvider} API key in Settings -> AI & Model, test the connection, then retry."
-                                : "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
+                        Hint = LlmRecoveryHints.ForReloadFailure(attemptedProvider),
                         Recoverable = true,
                     });
                     throw;

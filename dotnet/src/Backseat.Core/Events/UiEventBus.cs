@@ -68,6 +68,8 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
             Images = ProjectStagedItems(staging.Images, now),
             Clips = ProjectStagedItems(staging.Clips, now),
             TtlSeconds = staging.TtlSeconds,
+            MaxStagedClips = staging.MaxStagedClips,
+            EvictionNotice = staging.EvictionNotice,
         };
     }
 
@@ -401,30 +403,6 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         }
     }
 
-    private void Broadcast(UiEvent evt)
-    {
-        List<Subscriber> starts = [];
-        lock (_lock)
-        {
-            BroadcastLocked(evt, starts);
-        }
-
-        StartSubscribers(starts);
-    }
-
-    private static TurnRecord? FindTurn(UiSnapshot snapshot, string turnId)
-    {
-        for (int i = snapshot.Turns.Count - 1; i >= 0; i--)
-        {
-            if (string.Equals(snapshot.Turns[i].TurnId, turnId, StringComparison.Ordinal))
-            {
-                return snapshot.Turns[i];
-            }
-        }
-
-        return null;
-    }
-
     private static int FindTurnIndex(UiSnapshot snapshot, string turnId)
     {
         for (int i = snapshot.Turns.Count - 1; i >= 0; i--)
@@ -557,9 +535,18 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
         string text,
         PttMode mode,
         IReadOnlyList<AttachmentSummary> attachments)
+        => EmitTranscript(turnId, text, mode, attachments, string.Empty);
+
+    public void EmitTranscript(
+        string turnId,
+        string text,
+        PttMode mode,
+        IReadOnlyList<AttachmentSummary> attachments,
+        string captureMode)
     {
         IReadOnlyList<AttachmentSummary> attachmentsCopy =
             SnapshotBuilder.CloneAttachments(attachments);
+        string normalizedCaptureMode = TurnCaptureModes.Normalize(captureMode);
         List<Subscriber> starts = [];
         lock (_lock)
         {
@@ -572,6 +559,9 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
                 {
                     Question = text,
                     Mode = mode,
+                    CaptureMode = normalizedCaptureMode.Length > 0
+                        ? normalizedCaptureMode
+                        : existing.CaptureMode,
                     Attachments = SnapshotBuilder.CloneAttachments(attachmentsCopy),
                 };
                 turns = ReplaceTurn(_snapshot, index, updated);
@@ -584,6 +574,7 @@ public sealed class UiEventBus : IUiEventSink, IUiEventSource
                     TurnId = turnId,
                     Question = text,
                     Mode = mode,
+                    CaptureMode = normalizedCaptureMode,
                     Attachments = SnapshotBuilder.CloneAttachments(attachmentsCopy),
                     Model = _snapshot.Engine.LlmModel,
                     CreatedAt = _clock.UnixSeconds,

@@ -11,9 +11,7 @@ using Backseat.App.Controls.Live;
 using Backseat.App.Infrastructure;
 using Backseat.App.Tests.Infrastructure;
 using Backseat.App.ViewModels;
-using Backseat.App.Views;
 using Backseat.Core.Contracts;
-using Backseat.Core.Guides;
 using Backseat.Core.Llm;
 using Xunit;
 
@@ -195,175 +193,6 @@ internal static class CompanionStaUi
 
 public sealed class CompanionStagePanelStaTests
 {
-    private const string GuideMarkdown = """
-        ## Act 1
-        - **Act 1 Spell**: Fireball
-
-        ## Act 2
-        - **Spell**: Fireball
-        - **Gear**: Cap
-        """;
-
-    private static CompanionViewModel CreateViewModel(
-        IBuildStageMatcher matcher,
-        ClientLogState clientLog,
-        ICliProviderDetector? providerDetector = null,
-        Action? onNavigateCharacterHandoff = null)
-    {
-        var profiles = new FakeProfileDocumentService
-        {
-            OnGet = _ => Task.FromResult(new ProfileDocument
-            {
-                Key = "poe2",
-                DisplayName = "Path of Exile 2",
-                PromptFile = "C:/repo/profiles/poe2.md",
-                Content = GuideMarkdown,
-            }),
-        };
-        var vm = new CompanionViewModel(
-            new ImmediateUiDispatcher(),
-            profiles,
-            stageMatcher: matcher,
-            providerDetector: providerDetector,
-            onNavigateCharacterHandoff: onNavigateCharacterHandoff);
-        vm.ApplySnapshot(LiveTestData.Ready() with { ClientLog = clientLog });
-        CompanionStaUi.WaitFor(vm.BuildNotesLoadTask);
-        return vm;
-    }
-
-    [Fact]
-    public void Matched_stage_renders_accent_pill_highlights_and_next_line_without_fallback()
-    {
-        CompanionStaUi.RunWithBindingTrace(() =>
-        {
-            var matcher = new StaticStageMatcher
-            {
-                Result = new ActiveBuildStageInfo
-                {
-                    StageId = "act2",
-                    StageTitle = "Act 2",
-                    Bucket = "act2",
-                    MatchReason = "Act 2 · Area 21",
-                    Highlights = ["Essence Drain (lvl 6+): Swift Affliction, Chain", "Gear: Cap"],
-                    NextMilestone = "Act 3",
-                },
-            };
-            CompanionViewModel vm = CreateViewModel(matcher, new ClientLogState
-            {
-                Connected = true,
-                Zone = "Traitor's Passage",
-                AreaLevel = 21,
-            });
-            vm.NavigateTo(CompanionSubView.BuildGuide);
-            var panel = new CompanionPanelControl { DataContext = vm };
-            CompanionStaUi.Layout(panel, 320, 800);
-
-            List<TextBlock> allBlocks = CompanionStaUi.FindVisualChildren<TextBlock>(panel).ToList();
-            string[] visibleTexts = allBlocks
-                .Where(CompanionStaUi.IsEffectivelyVisible)
-                .Select(block => block.Text)
-                .ToArray();
-
-            Assert.Contains("Build Guide", visibleTexts);
-            Assert.Contains("Current · Act 2", visibleTexts);
-            Assert.Contains("Act 2 · Area 21", visibleTexts);
-            Assert.Contains("Essence Drain (lvl 6+): Swift Affliction, Chain", visibleTexts);
-            Assert.Contains("Gear: Cap", visibleTexts);
-            Assert.Contains("Up next: Act 3", visibleTexts);
-            Assert.DoesNotContain("Act 1", visibleTexts);
-            Assert.DoesNotContain("Act 1 Spell: Fireball", visibleTexts);
-            Assert.DoesNotContain(visibleTexts, text => text.Contains('\u2014'));
-
-            Button openGuide = CompanionStaUi.FindButton(panel, "Open full guide");
-            Assert.Equal("Open full guide", openGuide.Content);
-            Assert.True(CompanionStaUi.IsEffectivelyVisible(openGuide));
-
-            Application app = Application.Current
-                ?? throw new InvalidOperationException("Application not initialised.");
-            TextBlock badge = allBlocks.First(block => block.Text == "Current · Act 2");
-            Assert.Same(app.FindResource("AccentInkBrush"), badge.Foreground);
-            Assert.Equal((double)app.FindResource("FsXs"), badge.FontSize);
-            Assert.Equal(FontWeights.SemiBold, badge.FontWeight);
-
-            Border? pill = null;
-            DependencyObject? parent = VisualTreeHelper.GetParent(badge);
-            while (parent is not null)
-            {
-                if (parent is Border border)
-                {
-                    pill = border;
-                    break;
-                }
-
-                parent = VisualTreeHelper.GetParent(parent);
-            }
-
-            Assert.NotNull(pill);
-            Assert.Same(app.FindResource("AccentTintBrush"), pill!.Background);
-            Assert.Equal((CornerRadius)app.FindResource("RXl"), pill.CornerRadius);
-            Assert.Equal((Thickness)app.FindResource("PadPill"), pill.Padding);
-
-            TextBlock next = allBlocks.First(block => block.Text == "Up next: Act 3");
-            // MutedTextStyle clones the unfrozen theme-bound brush while keeping its live Color binding.
-            Assert.Equal(
-                Assert.IsType<SolidColorBrush>(app.FindResource("TextMutedBrush")).Color,
-                Assert.IsType<SolidColorBrush>(next.Foreground).Color);
-            Assert.Equal((double)app.FindResource("FsXs"), next.FontSize);
-
-            int firstHighlight = visibleTexts.ToList().IndexOf("Essence Drain (lvl 6+): Swift Affliction, Chain");
-            int secondHighlight = visibleTexts.ToList().IndexOf("Gear: Cap");
-            Assert.True(firstHighlight >= 0 && secondHighlight > firstHighlight);
-            Assert.False(vm.ShowFallbackHighlights);
-        });
-    }
-
-    [Fact]
-    public void Stage_match_reason_wraps_and_keeps_full_tooltip_in_narrow_panel()
-    {
-        CompanionStaUi.RunWithBindingTrace(() =>
-        {
-            const string matchReason = "Endgame \u00b7 Area 70";
-            var matcher = new StaticStageMatcher
-            {
-                Result = new ActiveBuildStageInfo
-                {
-                    StageId = "endgame",
-                    StageTitle = "Endgame",
-                    Bucket = "endgame",
-                    MatchReason = matchReason,
-                    Highlights = ["Gear: Cap"],
-                    NextMilestone = "Tier 16",
-                },
-            };
-            CompanionViewModel vm = CreateViewModel(matcher, new ClientLogState
-            {
-                Connected = true,
-                Zone = "The Savant's Stand",
-                AreaLevel = 70,
-            });
-            vm.NavigateTo(CompanionSubView.BuildGuide);
-            var panel = new CompanionPanelControl { DataContext = vm };
-            CompanionStaUi.Layout(panel, 320, 800);
-
-            TextBlock reason = CompanionStaUi.FindVisualChildren<TextBlock>(panel)
-                .First(block => block.Text == matchReason);
-            Assert.Equal(TextWrapping.Wrap, reason.TextWrapping);
-            Assert.Equal(TextTrimming.None, reason.TextTrimming);
-            Assert.Equal(matchReason, reason.ToolTip);
-            Assert.Equal(Visibility.Visible, reason.Visibility);
-
-            StackPanel stageLayout = Assert.IsType<StackPanel>(VisualTreeHelper.GetParent(reason));
-            Assert.True(stageLayout.ActualHeight > reason.ActualHeight);
-
-            Rect bounds = reason.TransformToAncestor(panel).TransformBounds(
-                new Rect(0, 0, reason.ActualWidth, reason.ActualHeight));
-            Assert.True(
-                bounds.Right <= panel.ActualWidth + 1.0,
-                $"Stage match reason right {bounds.Right} exceeded panel width {panel.ActualWidth}.");
-            Assert.True(reason.ActualHeight > 0);
-        });
-    }
-
     [Fact]
     public void Provider_combo_hides_when_one_provider_installed_while_model_stays_visible()
     {
@@ -376,11 +205,13 @@ public sealed class CompanionStagePanelStaTests
                 true,
                 "agy.exe",
                 "Installed");
-            var matcher = new StaticStageMatcher { Result = null };
-            CompanionViewModel vm = CreateViewModel(
-                matcher,
-                new ClientLogState { Connected = false },
+            var vm = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
                 providerDetector: detector);
+            vm.ApplySnapshot(LiveTestData.Ready() with
+            {
+                ClientLog = new ClientLogState { Connected = false },
+            });
 
             vm.NavigateTo(CompanionSubView.Session);
             var panel = new CompanionPanelControl { DataContext = vm };
@@ -420,14 +251,13 @@ public sealed class CompanionStagePanelStaTests
                 "claude.exe",
                 "Installed");
             int handoffCalls = 0;
-            var matcher = new StaticStageMatcher { Result = null };
-            CompanionViewModel vm = CreateViewModel(
-                matcher,
-                new ClientLogState { Connected = false },
+            var vm = new CompanionViewModel(
+                new ImmediateUiDispatcher(),
                 providerDetector: detector,
                 onNavigateCharacterHandoff: () => handoffCalls++);
             vm.ApplySnapshot(LiveTestData.Ready() with
             {
+                ClientLog = new ClientLogState { Connected = false },
                 Handoff = new HandoffInfo
                 {
                     Profile = "poe2",
@@ -464,6 +294,7 @@ public sealed class CompanionStagePanelStaTests
 
             vm.ApplySnapshot(LiveTestData.Ready() with
             {
+                ClientLog = new ClientLogState { Connected = false },
                 Handoff = new HandoffInfo
                 {
                     Profile = "poe2",
@@ -491,22 +322,10 @@ public sealed class CompanionStagePanelStaTests
         CompanionStaUi.RunWithBindingTrace(() =>
         {
             var gearCalls = new List<string>();
-            var profiles = new FakeProfileDocumentService
-            {
-                OnGet = _ => Task.FromResult(new ProfileDocument
-                {
-                    Key = "poe2",
-                    DisplayName = "Path of Exile 2",
-                    PromptFile = "C:/repo/profiles/poe2.md",
-                    Content = GuideMarkdown,
-                }),
-            };
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 onNavigateCharacterGearSlot: slot => gearCalls.Add(slot));
             vm.ApplySnapshot(LiveTestData.Ready());
-            CompanionStaUi.WaitFor(vm.BuildNotesLoadTask);
 
             vm.NavigateTo(CompanionSubView.EquippedGear);
             var panel = new CompanionPanelControl { DataContext = vm };
@@ -526,129 +345,5 @@ public sealed class CompanionStagePanelStaTests
             link.Command!.Execute(null);
             Assert.Equal([string.Empty], gearCalls);
         });
-    }
-
-    [Fact]
-    public void LiveView_with_matched_stage_has_no_overflow_at_1280_and_560()
-    {
-        CompanionStaUi.RunWithBindingTrace(() =>
-        {
-            var matcher = new StaticStageMatcher
-            {
-                Result = new ActiveBuildStageInfo
-                {
-                    StageId = "act2",
-                    StageTitle = "Act 2",
-                    Bucket = "act2",
-                    MatchReason = "Act 2 · Area 21",
-                    Highlights = ["Essence Drain (lvl 6+): Swift Affliction, Chain", "Gear: Cap"],
-                    NextMilestone = "Act 3",
-                },
-            };
-            var dispatcher = new ImmediateUiDispatcher();
-            using var toasts = new ToastService(dispatcher, timerFactory: (_, _) => new NoopDisposable());
-            var profiles = new FakeProfileDocumentService
-            {
-                OnGet = _ => Task.FromResult(new ProfileDocument
-                {
-                    Key = "poe2",
-                    DisplayName = "Path of Exile 2",
-                    PromptFile = "C:/repo/profiles/poe2.md",
-                    Content = GuideMarkdown,
-                }),
-            };
-            var vm = new LiveViewModel(
-                dispatcher,
-                toasts,
-                new LiveFakeOrchestrator(),
-                null,
-                new LiveFakeClipboard(),
-                profileDocuments: profiles,
-                stageMatcher: matcher);
-            vm.ApplySnapshot(LiveTestData.Ready() with
-            {
-                ClientLog = new ClientLogState { Connected = true, Zone = "Traitor's Passage", AreaLevel = 21 },
-            });
-            CompanionStaUi.WaitFor(vm.Companion.BuildNotesLoadTask);
-            var view = new LiveView { DataContext = vm };
-
-            foreach ((int width, int height, bool companionVisible) in new[]
-                     {
-                         (1280, 800, true),
-                         (560, 800, false),
-                     })
-            {
-                CompanionStaUi.Layout(view, width, height);
-                Assert.True(view.ActualWidth <= width + 0.5, $"View overflowed at {width}.");
-                Assert.True(view.DesiredSize.Width <= width + 0.5, $"Desired width overflowed at {width}.");
-                Assert.Equal(
-                    Visibility.Collapsed,
-                    CompanionStaUi.FindNamed<ScrollViewer>(view, "StreamScroll")
-                        .ComputedHorizontalScrollBarVisibility);
-                Border host = CompanionStaUi.FindNamed<Border>(view, "CompanionHost");
-                Assert.Equal(companionVisible ? Visibility.Visible : Visibility.Collapsed, host.Visibility);
-            }
-
-            vm.Companion.NavigateTo(CompanionSubView.BuildGuide);
-            CompanionStaUi.Layout(view, 1280, 800);
-            string[] visibleTexts = CompanionStaUi.FindVisualChildren<TextBlock>(view)
-                .Where(CompanionStaUi.IsEffectivelyVisible)
-                .Select(block => block.Text)
-                .ToArray();
-            Assert.Contains("Current · Act 2", visibleTexts);
-            Assert.Contains("Up next: Act 3", visibleTexts);
-            Assert.Contains("Essence Drain (lvl 6+): Swift Affliction, Chain", visibleTexts);
-        });
-    }
-
-    private sealed class NoopDisposable : IDisposable
-    {
-        public void Dispose()
-        {
-        }
-    }
-
-    [Fact]
-    public void Fallback_without_match_renders_existing_highlights_and_no_stage_badge()
-    {
-        CompanionStaUi.RunWithBindingTrace(() =>
-        {
-            var matcher = new StaticStageMatcher { Result = null };
-            CompanionViewModel vm = CreateViewModel(matcher, new ClientLogState
-            {
-                Connected = false,
-                Zone = "Clearfell",
-                AreaLevel = 4,
-            });
-            vm.NavigateTo(CompanionSubView.BuildGuide);
-            var panel = new CompanionPanelControl { DataContext = vm };
-            CompanionStaUi.Layout(panel, 320, 800);
-
-            string[] visibleTexts = CompanionStaUi.FindVisualChildren<TextBlock>(panel)
-                .Where(CompanionStaUi.IsEffectivelyVisible)
-                .Select(block => block.Text)
-                .ToArray();
-
-            Assert.Contains("Build Guide", visibleTexts);
-            Assert.Contains("Act 1", visibleTexts);
-            Assert.Contains("Act 1 Spell: Fireball", visibleTexts);
-            Assert.DoesNotContain(visibleTexts, text => text.StartsWith("Current ·", StringComparison.Ordinal));
-            Assert.DoesNotContain(visibleTexts, text => text.StartsWith("Up next:", StringComparison.Ordinal));
-            Assert.DoesNotContain(visibleTexts, text => text.Contains('\u2014'));
-
-            Button openGuide = CompanionStaUi.FindButton(panel, "Open full guide");
-            Assert.Equal("Open full guide", openGuide.Content);
-            Assert.True(vm.ShowFallbackHighlights);
-        });
-    }
-
-    private sealed class StaticStageMatcher : IBuildStageMatcher
-    {
-        public ActiveBuildStageInfo? Result { get; set; }
-
-        public ActiveBuildStageInfo? Match(string? markdown, ClientLogState? live)
-        {
-            return markdown is null || live is not { Connected: true } ? null : Result;
-        }
     }
 }

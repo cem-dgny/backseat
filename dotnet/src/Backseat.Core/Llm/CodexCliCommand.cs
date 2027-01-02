@@ -1,14 +1,28 @@
 using System.Text;
 using Backseat.Core.Contracts;
+using Backseat.Core.Rpc;
 
 namespace Backseat.Core.Llm;
 
 /// <summary>
 /// Builds Codex CLI non-interactive exec commands. Subscription auth only;
 /// never redirects <c>CODEX_HOME</c> and never edits user config.
+/// Prompts (system instructions, handoff, memory, clipboard, and the user
+/// question) are delivered on stdin by omitting the prompt argument (or using
+/// the <c>-</c> marker) because Windows caps the entire CreateProcess command
+/// line at 32,767 characters.
 /// </summary>
 public static class CodexCliCommand
 {
+    internal static readonly string[] ReadOnlyBackseatMcpTools =
+    [
+        MemoryMcpHandler.ListTool,
+        MemoryMcpHandler.ReadTool,
+        MemoryMcpHandler.SearchTool,
+        MemoryMcpHandler.HistoryTool,
+        MemoryMcpHandler.CharacterShowTool,
+    ];
+
     public static List<string> Build(
         LlmConfig cfg,
         string prompt,
@@ -22,8 +36,8 @@ public static class CodexCliCommand
         ArgumentNullException.ThrowIfNull(cfg);
         ArgumentNullException.ThrowIfNull(imagePaths);
         _ = includeSystemInstructions;
+        _ = prompt;
 
-        string finalPrompt = prompt ?? string.Empty;
         string model = (cfg.Model ?? string.Empty).Trim();
         string? effort = MapEffort(cfg.Effort);
         string? trimmedThread = string.IsNullOrWhiteSpace(threadId) ? null : threadId.Trim();
@@ -38,6 +52,8 @@ public static class CodexCliCommand
 
         command.Add("--json");
         command.Add("--skip-git-repo-check");
+        command.Add("--web-search");
+        command.Add("live");
         if (resume)
         {
             // Codex CLI 0.180.0 rejects --sandbox on `codex exec resume`; pass the
@@ -82,6 +98,17 @@ public static class CodexCliCommand
                 command.Add(
                     "mcp_servers.backseat.env_http_headers={\"X-Backseat-Session-Id\"=\"BACKSEAT_SESSION_ID\"}");
             }
+
+            command.Add("-c");
+            command.Add("mcp_servers.backseat.default_tools_approval_mode=\"prompt\"");
+            foreach (string tool in ReadOnlyBackseatMcpTools)
+            {
+                command.Add("-c");
+                command.Add(string.Concat(
+                    "mcp_servers.backseat.tools.",
+                    tool,
+                    ".approval_mode=\"approve\""));
+            }
         }
 
         foreach (string path in imagePaths)
@@ -90,8 +117,9 @@ public static class CodexCliCommand
             command.Add(path);
         }
 
-        command.Add("--");
-        command.Add(finalPrompt.Length > 0 && finalPrompt[0] == '-' ? " " + finalPrompt : finalPrompt);
+        // Verified against codex-cli 0.180.0 `codex exec --help` and
+        // `codex exec resume --help`: an omitted prompt (or `-`) reads the
+        // full instructions from stdin instead of argv.
         return command;
     }
 

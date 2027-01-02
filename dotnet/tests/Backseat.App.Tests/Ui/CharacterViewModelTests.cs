@@ -29,15 +29,14 @@ public sealed class CharacterViewModelTests
         using var harness = new CharacterHarness(TestData.Snapshot(memory: memory, gearSlots: TestData.GearSlots()));
 
         string[] ids = harness.Vm.Tabs.Select(tab => tab.Id).ToArray();
-        Assert.Equal(["gear", "mybuild", "guides"], ids);
+        Assert.Equal(["gear", "mybuild"], ids);
         Assert.Equal(
-            ["Gear", "My Build", "Build Guide"],
+            ["Gear", "My Build"],
             harness.Vm.Tabs.Select(tab => tab.Label).ToArray());
         Assert.Equal(0, harness.Vm.Tabs[0].Count);
         Assert.Equal(3, harness.Vm.Tabs[1].Count);
         Assert.Equal("3", harness.Vm.Tabs[1].CountText);
         Assert.True(harness.Vm.Tabs[1].HasCount);
-        Assert.Equal(0, harness.Vm.Tabs[2].Count);
         Assert.True(harness.Vm.Tabs[0].IsSelected);
         Assert.Equal("gear", harness.Vm.ActiveTabId);
         Assert.True(harness.Vm.IsGearTabActive);
@@ -51,8 +50,8 @@ public sealed class CharacterViewModelTests
     {
         using var harness = new CharacterHarness(
             TestData.Snapshot(memory: TestData.Poe2Memory(), gearSlots: TestData.GearSlots()));
-        Assert.True(harness.Vm.SelectTab("guides"));
-        Assert.Equal("guides", harness.Vm.ActiveTabId);
+        Assert.True(harness.Vm.SelectTab("mybuild"));
+        Assert.Equal("mybuild", harness.Vm.ActiveTabId);
         Assert.False(harness.Vm.SelectTab("notes"));
 
         MemoryView general = TestData.GenericMemory();
@@ -76,7 +75,7 @@ public sealed class CharacterViewModelTests
             Assert.Equal(["Loadout"], fresh.Vm.Tabs.Select(tab => tab.Label).ToArray());
             Assert.Equal("loadout", fresh.Vm.ActiveTabId);
             Assert.True(fresh.Vm.IsLoadoutTabActive);
-            Assert.False(fresh.Vm.IsGuidesTabActive);
+            Assert.DoesNotContain(fresh.Vm.Tabs, tab => tab.Id == "guides");
             Assert.False(fresh.Vm.SelectTab("gear"));
             Assert.False(fresh.Vm.SelectTab("notes"));
         }
@@ -105,7 +104,7 @@ public sealed class CharacterViewModelTests
         Assert.False(ready.Vm.HasMemory);
         Assert.Contains(ready.Vm.Tabs, tab => tab.Id == "gear");
         Assert.Contains(ready.Vm.Tabs, tab => tab.Id == "mybuild" && tab.Label == "My Build");
-        Assert.Contains(ready.Vm.Tabs, tab => tab.Id == "guides" && tab.Label == "Build Guide");
+        Assert.DoesNotContain(ready.Vm.Tabs, tab => tab.Id == "guides");
         Assert.Equal(17, ready.Vm.Gear.TotalCount);
         Assert.True(ready.Vm.Gear.SelectSlot("Weapon Swap"));
         Assert.Equal("Brimstone Weaver", ready.Vm.Gear.DetailItemName);
@@ -166,20 +165,20 @@ public sealed class CharacterViewModelTests
         Assert.Equal("mybuild", harness.Vm.ActiveTabId);
         Assert.True(harness.Vm.IsMyBuildTabActive);
 
-        Assert.True(harness.Vm.SelectTab("guides"));
-        Assert.True(harness.Vm.IsGuidesTabActive);
+        Assert.True(harness.Vm.SelectTab("mybuild"));
+        Assert.True(harness.Vm.IsMyBuildTabActive);
 
         Assert.True(harness.Vm.SelectGearSlot("Weapon Swap"));
         Assert.Equal("gear", harness.Vm.ActiveTabId);
         Assert.Equal("Weapon Swap", harness.Vm.Gear.SelectedSlot);
         Assert.Equal("Brimstone Weaver", harness.Vm.Gear.DetailItemName);
 
-        Assert.True(harness.Vm.SelectTab("Build Guide"));
+        Assert.True(harness.Vm.SelectTab("mybuild"));
         Assert.False(harness.Vm.SelectGearSlot("Missing Slot"));
-        Assert.Equal("guides", harness.Vm.ActiveTabId);
+        Assert.Equal("mybuild", harness.Vm.ActiveTabId);
         Assert.Equal("Weapon Swap", harness.Vm.Gear.SelectedSlot);
         Assert.False(harness.Vm.SelectTab("not-a-tab"));
-        Assert.Equal("guides", harness.Vm.ActiveTabId);
+        Assert.Equal("mybuild", harness.Vm.ActiveTabId);
     }
 
     [Fact]
@@ -668,7 +667,7 @@ public sealed class CharacterViewModelTests
         MemoryView memory = TestData.Poe2Memory();
         harness.Events.Emit(new UiMemoryUpdatedEvent(memory, [], null, HandoffProvided: true, Handoff: handoff));
         Assert.True(vm.HasMemory);
-        Assert.Equal(["gear", "mybuild", "guides"], vm.Tabs.Select(tab => tab.Id).ToArray());
+        Assert.Equal(["gear", "mybuild"], vm.Tabs.Select(tab => tab.Id).ToArray());
         Assert.True(vm.HasHandoff);
         Assert.Equal("poe2", vm.ProfileKey);
 
@@ -676,7 +675,7 @@ public sealed class CharacterViewModelTests
         Assert.Equal("general", vm.ProfileKey);
         Assert.False(vm.HasMemory);
         Assert.False(vm.HasHandoff);
-        Assert.Equal(["guides"], vm.Tabs.Select(tab => tab.Id).ToArray());
+        Assert.Equal(["loadout"], vm.Tabs.Select(tab => tab.Id).ToArray());
 
         harness.Events.Emit(new UiCompactionEvent(new CompactionState(), handoff, null, null, null));
         Assert.True(vm.HasHandoff);
@@ -1193,7 +1192,6 @@ internal sealed class CharacterHarness : IDisposable
         bool nullMemory = false,
         SoulStore? soulStore = null,
         Pob2BuildViewModel? pob2Build = null,
-        GuidesViewModel? guidesViewModel = null,
         IUiDispatcher? dispatcher = null,
         IUiEventSource? eventSource = null)
     {
@@ -1211,8 +1209,7 @@ internal sealed class CharacterHarness : IDisposable
             Clipboard,
             eventSource ?? Events,
             pob2Build: pob2Build,
-            soulStore: soulStore,
-            guidesViewModel: guidesViewModel);
+            soulStore: soulStore);
     }
 
     public IUiDispatcher Dispatcher { get; }

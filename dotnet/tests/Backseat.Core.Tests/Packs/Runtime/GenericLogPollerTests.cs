@@ -259,8 +259,13 @@ public sealed class GenericLogPollerTests : IDisposable
         await poller.StopAsync();
         int countAfterStop = sink.States.Count;
         File.AppendAllText(logPath, "Version 3.0.0\n");
-        await Task.Delay(700);
+
+        // StopAsync joins the background loop; an explicit tracker poll proves
+        // the new log content is readable but is no longer emitted.
+        Assert.True(tracker.PollOnce());
+        Assert.Equal("3.0.0", tracker.Snapshot().GetValue("version"));
         Assert.Equal(countAfterStop, sink.States.Count);
+        Assert.Equal("2.0.0", poller.LastState?.GetValue("version"));
         await poller.DisposeAsync();
     }
 
@@ -310,9 +315,11 @@ public sealed class GenericLogPollerTests : IDisposable
 
         poller.Start();
         Assert.True(sink.WaitUntil(states => states.Count >= 1));
-        await Task.Delay(700);
-        PackLiveState state = Assert.IsType<PackLiveState>(sink.States[^1]);
+
+        PackLiveState state = poller.PollOnce();
         Assert.False(state.IsLogConnected);
+        Assert.False(Assert.IsType<PackLiveState>(sink.States[^1]).IsLogConnected);
+        await poller.StopAsync();
         await poller.DisposeAsync();
     }
 }

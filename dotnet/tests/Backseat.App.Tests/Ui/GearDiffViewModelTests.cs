@@ -569,7 +569,6 @@ public sealed class GearDiffViewModelTests
             new GearDiffTestOrchestrator(),
             null,
             new LiveFakeClipboard(),
-            profileDocuments: new FakeProfileDocumentService(),
             gearDiffCalculator: calculator);
 
         vm.ApplySnapshot(LiveTestData.Ready() with
@@ -608,7 +607,6 @@ public sealed class GearDiffViewModelTests
             new GearDiffTestOrchestrator(),
             null,
             new LiveFakeClipboard(),
-            profileDocuments: new FakeProfileDocumentService(),
             gearDiffCalculator: calculator);
 
         vm.ApplySnapshot(LiveTestData.Ready());

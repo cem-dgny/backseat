@@ -399,15 +399,15 @@ public sealed class OrchestratorRetryTurnTests
                 Attachments = [.. failed.Attachments],
                 SpeakReply = false,
             });
-            await Task.Delay(50);
             Assert.False(retrying.IsCompleted);
 
             releaseSwitch.TrySetResult(true);
-            GameProfile switched = await switching.WaitAsync(TimeSpan.FromSeconds(3));
+            await Task.WhenAll(switching, retrying).WaitAsync(TimeSpan.FromSeconds(3));
+            GameProfile switched = await switching;
             Assert.Equal("general", switched.Key);
             Assert.Equal("general", cfg.ActiveProfileKey);
 
-            bool accepted = await retrying.WaitAsync(TimeSpan.FromSeconds(3));
+            bool accepted = await retrying;
             Assert.False(accepted);
             Assert.Single(llm.Requests);
             Assert.False(h.Orch.TurnInProgress);

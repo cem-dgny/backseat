@@ -148,7 +148,7 @@ public abstract class HttpConversationBackendBase : IHttpLlmBackend
         + "- An active goal, currency or upgrade target, next boss target, or a boss target change.\n"
         + "- A boss defeated, quest/act milestone reached, ascendancy or level updated, concrete goal stated or completed, boss note, or lethal attack warning (for example a lightning storm attack).\n"
         + "- Skills or supports changed, upgraded, unlocked, or removed (spoken, typed, or visible on a Skills screenshot).\n"
-        + "- Equipped gear swapped or removed (use {\"op\":\"gear.set\",\"from_clipboard\":1} if the item is in this turn's clipboard; never retype clipboard text).\n"
+        + "- Equipped, swapped, or replaced gear, including equipping a recommended clipboard item or replacing an item called old (emit gear.set for the new item; use from_clipboard:1 if it is in this turn's clipboard; never retype clipboard text).\n"
         + "- A lasting player preference, spoiler rule, experience gap, or long-term build choice shared.";
 
     private const string AutoCaptureOffBlock =
@@ -163,6 +163,7 @@ public abstract class HttpConversationBackendBase : IHttpLlmBackend
         + "Backseat strips the tag before speaking; never read the tag aloud.\n"
         + "Save durable player facts the player states (mode or league, class or ascendancy, level, main skill, resistance, Spirit, or defense numbers, active goals, currency targets, boss notes, lethal attack warnings) to MEMORY.md with memory.add as soon as they are shared, even when Character Memory also tracks live state.\n"
         + "When a fact changes (boss target, build, main skill, resistance, level, or goal), update the old line with memory.replace instead of adding a stale second line.\n"
+        + "When the player equips a recommended item or says they replaced the old item in a slot, emit gear.set for the new item with that slot so the old item is overwritten and never left stale in Character Memory.\n"
         + "Whenever the player states a boss kill, act clear, objective, class or ascendancy, level, resistance, Spirit, or a goal or boss target change, include the matching memory.* op in that same turn even if you only acknowledge them aloud.\n"
         + "Always include a matching memory.* op for every durable fact or preference you say you saved, even when you also call character.set, goals.add, soul.update, or another structured op; never claim you saved something unless the tag contains that op.\n"
         + "For memory.replace, use the current durable fact text without the date prefix as match, and make sure it matches exactly one line.\n"
@@ -184,7 +185,7 @@ public abstract class HttpConversationBackendBase : IHttpLlmBackend
         + "\n"
         + "Op reference:\n"
         + "- {\"op\":\"skills.upsert\",\"skills\":[{\"name\":\"Spark\",\"level\":4,\"supports\":[\"Unleash\"]}]} | {\"op\":\"skills.remove\",\"names\":[\"Contagion\"]}\n"
-        + "- {\"op\":\"skills.support_mutate\",\"action\":\"remove\",\"skill\":\"Spark\",\"support\":\"Arcane Tempo\",\"reason\":\"dropped for survivability\"} | action swap uses {\"replacement\":\"Inspiration\"}\n"
+        + "- {\"op\":\"skills.support_mutate\",\"action\":\"swap\",\"skill\":\"Spark\",\"support\":\"Unleash\",\"replacement\":\"Rapid Casting I\",\"reason\":\"player swapped supports\",\"intent_origin\":\"explicit_player\"} | action remove uses {\"support\":\"Rapid Casting I\"} | set intent_origin explicit_player only when the player stated the reason\n"
         + "- {\"op\":\"character.set\",\"class\":\"Witch\",\"ascendancy\":\"Stormweaver\",\"level\":14} | {\"op\":\"passives.add\",\"notables\":[\"Pure Power\"]}\n"
         + "- {\"op\":\"goals.add\",\"text\":\"Reach the next checkpoint\"} | {\"op\":\"goals.done\",\"id\":\"g-abc123\"} | {\"op\":\"notes.add\",\"text\":\"...\"}\n"
         + "- {\"op\":\"gear.set\",\"from_clipboard\":1} | {\"op\":\"gear.remove\",\"slot\":\"Ring 2\"}\n"

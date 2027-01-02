@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using Backseat.Core.Audio;
 using Backseat.Core.Contracts;
 using Backseat.Speech;
@@ -11,6 +12,8 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class ZonosWave2RoutingTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public void TtsEngineCatalog_zonos_voices_match_ZonosVoiceCatalog_one_to_one()
     {
@@ -144,18 +147,25 @@ public sealed class ZonosWave2RoutingTests
             Task synthesisTask = Task.Run(() =>
                 switcher.SynthesizeStream("Hello world", "savannah", 1.0, chunks.Add, CancellationToken.None));
 
-            await streamEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await streamEntered.Task.WaitAsync(SlowCiTimeout);
             Assert.True(processManager.IsRunning);
 
             // ReconfigureZonosAsync must wait for _gate until active synthesis finishes.
-            Task reconfTask = switcher.ReconfigureZonosAsync(useGpu: true, idleUnloadMinutes: 15);
-            await Task.Delay(60);
-            Assert.False(reconfTask.IsCompleted);
-            Assert.True(processManager.IsRunning);
+            Task reconfTask = Task.CompletedTask;
+            try
+            {
+                // The call parks synchronously at the gate held by active synthesis.
+                reconfTask = switcher.ReconfigureZonosAsync(useGpu: true, idleUnloadMinutes: 15);
+                Assert.False(reconfTask.IsCompleted);
+                Assert.True(processManager.IsRunning);
+            }
+            finally
+            {
+                releaseStream.TrySetResult();
+            }
 
-            releaseStream.SetResult();
-            await synthesisTask.WaitAsync(TimeSpan.FromSeconds(5));
-            await reconfTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await synthesisTask.WaitAsync(SlowCiTimeout);
+            await reconfTask.WaitAsync(SlowCiTimeout);
 
             Assert.False(processManager.IsRunning);
             Assert.Equal("cuda", processManager.ConfiguredDevice);
@@ -265,7 +275,7 @@ public sealed class ZonosWave2RoutingTests
         _ = switcher.Synthesize("First");
         config.Tts.Engine = TtsEngineCatalog.Kokoro;
         await switcher.SwitchEngineAsync(TtsEngineCatalog.Kokoro);
-        await Task.Delay(30);
+        await PendingZonosStopTask(switcher).WaitAsync(SlowCiTimeout);
         Assert.False(fakeZonos.Disposed);
 
         config.Tts.Engine = TtsEngineCatalog.Zonos;
@@ -407,6 +417,14 @@ public sealed class ZonosWave2RoutingTests
         }
 
         return condition();
+    }
+
+    private static Task PendingZonosStopTask(SwitchableTextToSpeech switcher)
+    {
+        FieldInfo field = typeof(SwitchableTextToSpeech).GetField(
+            "_pendingZonosStopTask",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        return (Task?)field.GetValue(switcher) ?? Task.CompletedTask;
     }
 
     private sealed class FakeStreamingTts(string voice, string configured, string active, int sampleRate)

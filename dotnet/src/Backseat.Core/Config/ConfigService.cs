@@ -94,6 +94,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
         "hotkeys.save_gear",
         "hotkeys.compact_session",
         "hotkeys.toggle_mic_mute",
+        "hotkeys.toggle_hot_mic",
         "controller_hotkeys.enabled",
         "controller_hotkeys.device_mode",
         "controller_hotkeys.device_slot",
@@ -170,6 +171,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 SaveGear = cfg.Hotkeys.SaveGear,
                 CompactSession = cfg.Hotkeys.CompactSession,
                 ToggleMicMute = cfg.Hotkeys.ToggleMicMute,
+                ToggleHotMic = cfg.Hotkeys.ToggleHotMic,
             },
             ControllerHotkeys = new ControllerHotkeysConfigView
             {
@@ -642,6 +644,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             AddIfNotNull(section, "save_gear", p.SaveGear, static (key, value) => ValidateHotkeyPatchValue(key, value));
             AddIfNotNull(section, "compact_session", p.CompactSession, static (key, value) => ValidateHotkeyPatchValue(key, value));
             AddIfNotNull(section, "toggle_mic_mute", p.ToggleMicMute, static (key, value) => ValidateHotkeyPatchValue(key, value));
+            AddIfNotNull(section, "toggle_hot_mic", p.ToggleHotMic, static (key, value) => ValidateHotkeyPatchValue(key, value));
             AddSectionIfNotEmpty(sections, section);
         }
 
@@ -1213,6 +1216,7 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
             SaveGear = hk.SaveGear,
             CompactSession = hk.CompactSession,
             ToggleMicMute = hk.ToggleMicMute,
+            ToggleHotMic = hk.ToggleHotMic,
             PollHz = hk.PollHz,
         };
     }
@@ -1280,6 +1284,9 @@ public sealed class ConfigService : IConfigService, IProfileConfigStore
                 break;
             case "toggle_mic_mute":
                 hk.ToggleMicMute = text;
+                break;
+            case "toggle_hot_mic":
+                hk.ToggleHotMic = text;
                 break;
             default:
                 throw new ConfigValidationException($"Unsupported config key: hotkeys.{key}");

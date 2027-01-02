@@ -33,7 +33,7 @@ public sealed class ConfigServiceTests
         Assert.Equal(85, view.Screen.Quality);
         Assert.True(view.Screen.CaptureActiveMonitor);
         Assert.Equal(4, view.Screen.MaxStagedImages);
-        Assert.Equal(4, view.Screen.MaxStagedClips);
+        Assert.Equal(10, view.Screen.MaxStagedClips);
         Assert.Equal(90, view.Screen.StagingTtlSeconds);
         Assert.True(view.Screen.DedupeLiveCapture);
         Assert.Equal("large-v3-turbo", view.Stt.Model);

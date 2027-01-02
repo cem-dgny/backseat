@@ -24,9 +24,8 @@ public sealed class ControllerHotkeyServiceTests
         service.Start();
         Assert.False(service.IsRunning);
 
-        Thread.Sleep(150);
-
         Assert.Equal(0, provider.PollCount);
+        Assert.Null(provider.PollerThread);
         Assert.Empty(statuses);
         Assert.False(service.CurrentStatus.Enabled);
         Assert.Equal(ControllerHotkeyEngine.NoControllerLabel, service.CurrentStatus.ActiveDeviceLabel);
@@ -123,7 +122,10 @@ public sealed class ControllerHotkeyServiceTests
 
         provider.Buttons = chord;
         Assert.True(rawSawChord.Wait(WaitTimeout), "raw input sample did not surface held chord");
-        Thread.Sleep(120);
+        int pollAtChord = provider.PollCount;
+        Assert.True(
+            WaitUntil(() => provider.PollCount > pollAtChord),
+            "polling did not continue after the suppressed chord");
 
         Assert.Empty(ptts);
         Assert.Empty(actions);
@@ -158,8 +160,9 @@ public sealed class ControllerHotkeyServiceTests
 
         service.Reload(new ControllerHotkeysConfig { Enabled = false, PollHz = 60 });
         Assert.False(service.IsRunning);
+        Assert.NotNull(provider.PollerThread);
+        Assert.False(provider.PollerThread!.IsAlive);
         int afterStop = provider.PollCount;
-        Thread.Sleep(100);
         Assert.Equal(afterStop, provider.PollCount);
         Assert.False(service.CurrentStatus.Enabled);
 
@@ -240,9 +243,15 @@ public sealed class ControllerHotkeyServiceTests
         // The still-held chord is reseeded after reload, so holding it must not
         // re-fire and releasing it must not emit a second synthetic release.
         int beforeRelease = provider.PollCount;
-        Thread.Sleep(120);
+        Assert.True(
+            WaitUntil(() => provider.PollCount >= beforeRelease + 3),
+            "service stopped polling while the reseeded chord stayed held");
+        Assert.Equal(2, ptts.Count);
         provider.Buttons = ControllerButtons.None;
-        Assert.True(WaitUntil(() => provider.PollCount > beforeRelease + 2), "service stopped polling after reload");
+        int atRelease = provider.PollCount;
+        Assert.True(
+            WaitUntil(() => provider.PollCount > atRelease + 1),
+            "service stopped polling after the release poll");
         Assert.Equal(2, ptts.Count);
     }
 
@@ -272,19 +281,16 @@ public sealed class ControllerHotkeyServiceTests
         Assert.True(WaitUntil(() => provider.SuccessPollCount >= 1), "service never polled");
         Assert.True(service.IsRunning);
 
-        var stopwatch = Stopwatch.StartNew();
         service.Dispose();
-        stopwatch.Stop();
 
         Assert.False(service.IsRunning);
-        Assert.True(
-            stopwatch.Elapsed < TimeSpan.FromMilliseconds(900),
-            $"Dispose took {stopwatch.Elapsed.TotalMilliseconds:0} ms");
+        Assert.NotNull(provider.PollerThread);
+        Assert.False(provider.PollerThread!.IsAlive);
+        int afterDispose = provider.PollCount;
 
-        var second = Stopwatch.StartNew();
         service.Dispose();
-        second.Stop();
-        Assert.True(second.Elapsed < TimeSpan.FromMilliseconds(500));
+        Assert.Equal(afterDispose, provider.PollCount);
+        Assert.False(provider.PollerThread.IsAlive);
         service.Stop();
         Assert.Throws<ObjectDisposedException>(() => service.Start());
     }
@@ -299,8 +305,9 @@ public sealed class ControllerHotkeyServiceTests
 
         service.Stop();
         Assert.False(service.IsRunning);
+        Assert.NotNull(provider.PollerThread);
+        Assert.False(provider.PollerThread!.IsAlive);
         int afterStop = provider.PollCount;
-        Thread.Sleep(80);
         Assert.Equal(afterStop, provider.PollCount);
 
         service.Stop();
@@ -321,7 +328,6 @@ public sealed class ControllerHotkeyServiceTests
 
         service.Start();
         Assert.True(WaitUntil(() => provider.SuccessPollCount >= 2 && !statuses.IsEmpty), "status was never published");
-        Thread.Sleep(80);
         int polls = provider.SuccessPollCount;
 
         Assert.True(WaitUntil(() => provider.SuccessPollCount >= polls + 4), "polling stalled");
@@ -369,8 +375,11 @@ public sealed class ControllerHotkeyServiceTests
         private int _successPollCount;
         private int _pollCount;
         private int _disposed;
+        private Thread? _pollerThread;
 
         public int PollCount => Volatile.Read(ref _pollCount);
+
+        public Thread? PollerThread => Volatile.Read(ref _pollerThread);
 
         public int SuccessPollCount => Volatile.Read(ref _successPollCount);
 
@@ -434,6 +443,7 @@ public sealed class ControllerHotkeyServiceTests
 
         public IReadOnlyList<GamepadSlotSnapshot> Poll(double monotonicSeconds)
         {
+            Volatile.Write(ref _pollerThread, Thread.CurrentThread);
             Interlocked.Increment(ref _pollCount);
             lock (_gate)
             {

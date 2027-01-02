@@ -252,6 +252,7 @@ public sealed class TurnItemViewModel : ObservableObject
     private readonly Action<Uri>? _onOpenWikiUri;
     private readonly Action<string>? _onWikiError;
     private readonly Action<string>? _onRetry;
+    private readonly Action? _onOpenAnswerSource;
     private readonly string? _wikiIconCacheRoot;
     private readonly IUiDispatcher? _dispatcher;
     private readonly List<AttachmentSummary> _attachmentSummaries = [];
@@ -275,9 +276,14 @@ public sealed class TurnItemViewModel : ObservableObject
     private bool _isStreaming;
     private bool _isReplaying;
     private bool _isChipsExpanded;
-    private bool _isTapMode;
     private bool _turnInProgress;
     private bool _retryDisabled;
+    private string _captureMode = TurnCaptureModes.Hold;
+    private bool _hasImageAttachment;
+    private bool _hasClipboardAttachment;
+    private bool _suppressInlineError;
+    private string _answerSourceGuide = string.Empty;
+    private string _answerSourceStage = string.Empty;
 
     public TurnItemViewModel() : this(string.Empty, null, null, null)
     {
@@ -299,7 +305,8 @@ public sealed class TurnItemViewModel : ObservableObject
         Action<Uri>? onOpenWikiUri = null,
         Action<string>? onWikiError = null,
         string? wikiIconCacheRoot = null,
-        Action<string>? onRetry = null)
+        Action<string>? onRetry = null,
+        Action? onOpenAnswerSource = null)
     {
         TurnId = turnId ?? string.Empty;
         _onUndo = onUndo;
@@ -315,6 +322,7 @@ public sealed class TurnItemViewModel : ObservableObject
         _onOpenWikiUri = onOpenWikiUri;
         _onWikiError = onWikiError;
         _onRetry = onRetry;
+        _onOpenAnswerSource = onOpenAnswerSource;
         _wikiIconCacheRoot = string.IsNullOrWhiteSpace(wikiIconCacheRoot) ? null : wikiIconCacheRoot;
         _dispatcher = dispatcher;
         CopyAnswerCommand = new RelayCommand(() => _onCopy?.Invoke(TurnId), () => CanCopy);
@@ -323,6 +331,9 @@ public sealed class TurnItemViewModel : ObservableObject
         RetryCommand = new RelayCommand(ExecuteRetry, () => CanRetry);
         StopSpeakingCommand = new RelayCommand(() => _onStopSpeaking?.Invoke());
         ToggleChipsCommand = new RelayCommand(ToggleChips, () => HasMoreChips);
+        OpenAnswerSourceCommand = new RelayCommand(
+            () => _onOpenAnswerSource?.Invoke(),
+            () => HasAnswerSource && _onOpenAnswerSource is not null);
     }
 
     public string TurnId { get; }
@@ -375,6 +386,48 @@ public sealed class TurnItemViewModel : ObservableObject
 
     public bool IsStreaming => _isStreaming;
 
+    public bool HasAnswerSource => _answerSourceGuide.Length > 0;
+
+    public bool ShowAnswerSource => IsDone && HasAnswerSource;
+
+    public string AnswerSourceLabel => _answerSourceGuide;
+
+    public string AnswerSourceStage => _answerSourceStage;
+
+    public bool HasAnswerSourceStage => _answerSourceStage.Length > 0;
+
+    public string AnswerSourceAutomationName => HasAnswerSourceStage
+        ? $"Show source: {_answerSourceGuide} · {_answerSourceStage}"
+        : $"Show source: {_answerSourceGuide}";
+
+    public string AnswerSourceTooltip => "Shows where this answer came from. Opens your game profile.";
+
+    public ICommand OpenAnswerSourceCommand { get; }
+
+    internal void ApplyAnswerSource(string? guideName, string? stageTitle)
+    {
+        string guide = (guideName ?? string.Empty).Trim();
+        string stage = (stageTitle ?? string.Empty).Trim();
+        if (string.Equals(_answerSourceGuide, guide, StringComparison.Ordinal)
+            && string.Equals(_answerSourceStage, stage, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _answerSourceGuide = guide;
+        _answerSourceStage = stage;
+        OnPropertyChanged(nameof(HasAnswerSource));
+        OnPropertyChanged(nameof(ShowAnswerSource));
+        OnPropertyChanged(nameof(AnswerSourceLabel));
+        OnPropertyChanged(nameof(AnswerSourceStage));
+        OnPropertyChanged(nameof(HasAnswerSourceStage));
+        OnPropertyChanged(nameof(AnswerSourceAutomationName));
+        if (OpenAnswerSourceCommand is RelayCommand command)
+        {
+            command.NotifyCanExecuteChanged();
+        }
+    }
+
     public bool IsReplaying => _isReplaying;
 
     public bool StopSpeakingVisible => _isStreaming || _isReplaying;
@@ -417,7 +470,8 @@ public sealed class TurnItemViewModel : ObservableObject
 
     public ICommand ToggleChipsCommand { get; }
 
-    public bool HasErrorMessage => IsError && !string.IsNullOrWhiteSpace(_errorMessage);
+    public bool HasErrorMessage =>
+        IsError && !string.IsNullOrWhiteSpace(_errorMessage) && !_suppressInlineError;
 
     public bool IsFailed => IsError;
 
@@ -546,18 +600,60 @@ public sealed class TurnItemViewModel : ObservableObject
                 return "Typed";
             }
 
-            if (_isPending)
+            if (_captureMode is TurnCaptureModes.OpenMic or TurnCaptureModes.Conversation)
             {
-                return _isTapMode ? "Listening" : "Holding";
+                return _isPending ? "Listening" : "Hands-free";
             }
 
-            return _isTapMode ? "Tapped" : "Held";
+            if (_isPending)
+            {
+                return _captureMode == TurnCaptureModes.Tap ? "Listening" : "Holding";
+            }
+
+            return _captureMode == TurnCaptureModes.Tap ? "Tapped" : "Held";
         }
     }
 
-    public string ModeMetaText => _mode == PttMode.Typed
-        ? "Typed question"
-        : $"{ModeActionText} {_modeInfo.Key} with {_modeInfo.Word}";
+    public string ModeMetaText
+    {
+        get
+        {
+            if (_mode == PttMode.Typed)
+            {
+                return "Typed question";
+            }
+
+            if (_captureMode is TurnCaptureModes.OpenMic or TurnCaptureModes.Conversation)
+            {
+                string baseLabel = _captureMode == TurnCaptureModes.OpenMic
+                    ? "Hands-free voice"
+                    : "Hands-free conversation";
+                if (_isPending)
+                {
+                    return _captureMode == TurnCaptureModes.OpenMic
+                        ? "Listening hands-free"
+                        : "Listening hands-free conversation";
+                }
+
+                if (_hasImageAttachment || _mode == PttMode.Vision)
+                {
+                    return baseLabel + " + screenshot";
+                }
+
+                if (_hasClipboardAttachment)
+                {
+                    return baseLabel + " + item";
+                }
+
+                return baseLabel;
+            }
+
+            string key = _modeInfo.Key;
+            return string.IsNullOrWhiteSpace(key)
+                ? $"{ModeActionText} with {_modeInfo.Word}"
+                : $"{ModeActionText} {key} with {_modeInfo.Word}";
+        }
+    }
 
     public bool ShowQuestionBlock => !_isPending || IsListening;
 
@@ -621,7 +717,16 @@ public sealed class TurnItemViewModel : ObservableObject
         _isPending = isPending;
         _turnInProgress = snapshot.State is UiState.Listening or UiState.Thinking or UiState.Speaking;
         _mode = turn.Mode;
-        _isTapMode = string.Equals(snapshot.Ui?.RecordingMode, "tap_silence", StringComparison.OrdinalIgnoreCase);
+        string captureMode = TurnCaptureModes.Normalize(turn.CaptureMode);
+        if (captureMode.Length == 0)
+        {
+            captureMode = turn.Mode == PttMode.Typed
+                ? TurnCaptureModes.Typed
+                : TurnCaptureModes.Normalize(snapshot.Ui?.RecordingMode);
+        }
+
+        _captureMode = captureMode.Length > 0 ? captureMode : TurnCaptureModes.Hold;
+        _suppressInlineError = false;
         _modeInfo = BuildModeInfo(snapshot, turn.Mode);
         _question = turn.Question ?? string.Empty;
         _answer = turn.Answer ?? string.Empty;
@@ -654,12 +759,22 @@ public sealed class TurnItemViewModel : ObservableObject
 
         Attachments.Clear();
         _attachmentSummaries.Clear();
+        _hasImageAttachment = false;
+        _hasClipboardAttachment = false;
         if (turn.Attachments is not null)
         {
             foreach (AttachmentSummary attachment in turn.Attachments)
             {
                 _attachmentSummaries.Add(attachment);
                 Attachments.Add(new AttachmentViewModel(attachment, _onOpenImage));
+                if (string.Equals(attachment.Kind, "image", StringComparison.OrdinalIgnoreCase))
+                {
+                    _hasImageAttachment = true;
+                }
+                else if (string.Equals(attachment.Kind, "clipboard", StringComparison.OrdinalIgnoreCase))
+                {
+                    _hasClipboardAttachment = true;
+                }
             }
         }
 
@@ -759,6 +874,21 @@ public sealed class TurnItemViewModel : ObservableObject
         _status = "done";
         _isStreaming = false;
         NotifyAll();
+    }
+
+    internal void SyncInlineErrorSuppression(string? errorCardMessage)
+    {
+        bool suppress = !string.IsNullOrEmpty(errorCardMessage)
+            && IsError
+            && !string.IsNullOrWhiteSpace(_errorMessage)
+            && string.Equals(_errorMessage, errorCardMessage, StringComparison.Ordinal);
+        if (_suppressInlineError == suppress)
+        {
+            return;
+        }
+
+        _suppressInlineError = suppress;
+        OnPropertyChanged(nameof(HasErrorMessage));
     }
 
     public void SetReplaying(bool isReplaying)
@@ -937,7 +1067,7 @@ public sealed class TurnItemViewModel : ObservableObject
                     ? keys.PttVoiceOnly
                     : !string.IsNullOrWhiteSpace(keys.Conversation)
                         ? keys.Conversation
-                        : "Voice",
+                        : string.Empty,
                 "IconMic",
                 "voice"),
             _ => new TurnModeInfo(
@@ -1170,6 +1300,7 @@ public sealed class TurnItemViewModel : ObservableObject
             nameof(ThinkingBadgeVisible),
             nameof(SpeakingBadgeVisible),
             nameof(AnswerVisible),
+            nameof(ShowAnswerSource),
             nameof(ShowStreamingCaret),
             nameof(ShowPlaceholder),
             nameof(PlaceholderText),

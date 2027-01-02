@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net.Http;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Threading;
@@ -556,6 +557,13 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 {
                     Bus.EmitToolStep(turnId, label, done);
                 }
+            },
+            (turnId, op) =>
+            {
+                if (orchestratorRef is CopilotOrchestrator copilot)
+                {
+                    copilot.RecordMcpMutationApplied(turnId, op);
+                }
             });
 
         if (Memory is not null && !string.IsNullOrEmpty(MemoryToken))
@@ -886,7 +894,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             Clipboard as IClipboardWriteNotifier,
             clock,
             Logger,
-            extraWatcherDemand: IsGearAutoCaptureWatcherDemandOpen,
+            extraWatcherDemand: IsGearAutoCaptureActive,
+            suppressPoe2AutoStage: IsGearAutoCaptureActive,
             packRuntime: GamePackRuntime);
 
         Hotkeys = deps.Hotkeys ?? new HotkeyListenerService(Config.Hotkeys, logger: Logger);
@@ -1116,6 +1125,11 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             }
             : OpenWikiExternalUri;
 
+        var guidesVm = new GuidesViewModel(
+            Dispatcher,
+            _toasts,
+            Profiles,
+            guideStore);
         var liveVm = new LiveViewModel(
             Dispatcher,
             _toasts,
@@ -1124,12 +1138,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             Clipboard,
             onNavigateCharacterNotes: () => shellRef?.ShowCharacterNotes(),
             onNavigateCharacterGearSlot: slot => shellRef?.ShowCharacterGearSlot(slot),
-            onNavigateGuides: () => shellRef?.ShowGuides(),
-            profileDocuments: Profiles,
             supportsCompaction: () => LlmBackend.SupportsCompaction,
             configService: Settings,
             chatSessions: SessionStore,
-            stageMatcher: new BuildStageMatcher(),
             gearDiffCalculator: new GearDiffCalculator(),
             modelDiscovery: LlmModelDiscovery,
             isPlayerProfilePromptDismissed: IsPlayerProfilePromptDismissed,
@@ -1145,12 +1156,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             packRuntime: GamePackRuntime,
             openExternalUri: openTrade2Uri,
             openWikiExternalUri: openWikiUri,
-            wikiIconCacheRoot: wikiIconCacheRoot);
-        var guidesVm = new GuidesViewModel(
-            Dispatcher,
-            _toasts,
-            Profiles,
-            guideStore);
+            wikiIconCacheRoot: wikiIconCacheRoot,
+            guidesViewModel: guidesVm);
         var pob2BuildVm = new Pob2BuildViewModel(
             _pob2BuildService,
             profileKey: Config.ActiveProfileKey,
@@ -1166,7 +1173,6 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             Bus,
             pob2Build: pob2BuildVm,
             soulStore: SoulStore,
-            guidesViewModel: guidesVm,
             clipboardWatcher: _clipboardWatcher,
             clipboardWriteNotifier: Clipboard as IClipboardWriteNotifier,
             onGearAutoCaptureStateChanged: () => _clipboardAutoStage.NotifyConfigChanged(),
@@ -1232,7 +1238,8 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             events: Bus,
             onDismissPlayerProfilePrompt: DismissPlayerProfilePrompt,
             createQuickGame: QuickAddGameAsync,
-            onboarding: onboardingVm);
+            onboarding: onboardingVm,
+            hotMicToggle: new HotMicToggle(Settings, WindowStateStore, Logger));
         Shell = shellRef;
         WireOnboarding(onboardingVm);
         if (ShouldShowOnboarding())
@@ -1795,11 +1802,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 Code = "llm_reload_failed",
                 Title = "Could not switch AI provider",
                 Message = string.IsNullOrWhiteSpace(safeMessage) ? ex.GetType().Name : safeMessage,
-                Hint = LlmProviderCatalog.IsLocalProvider(normalized)
-                    ? "Start Ollama or LM Studio and check your Local server URL in Settings -> AI & Model, then retry."
-                    : LlmProviderCatalog.IsHttpApiProvider(normalized)
-                        ? $"Open Settings -> AI & Model to check your {normalized} API key, then test the connection."
-                        : "Check the selected provider installation and login, then retry from Settings.",
+                Hint = LlmRecoveryHints.ForReloadFailure(normalized),
                 Recoverable = true,
             });
         }
@@ -2513,7 +2516,7 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
                 Message = string.IsNullOrWhiteSpace(_initError.Message)
                     ? _initError.GetType().Name
                     : _initError.Message,
-                Hint = "Check CUDA drivers, audio devices, and agy login.",
+                Hint = LlmRecoveryHints.ForStartupFailure(Config.Llm.Provider),
                 Recoverable = false,
             });
             return;
@@ -3143,9 +3146,9 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             manifest);
     }
 
-    private bool IsGearAutoCaptureWatcherDemandOpen()
+    private bool IsGearAutoCaptureActive()
     {
-        if (_character is null || !_character.Gear.IsAutoCaptureEnabled || !Config.Poe2.Enabled)
+        if (!_character.Gear.IsAutoCaptureListening || !Config.Poe2.Enabled)
         {
             return false;
         }
@@ -3360,6 +3363,12 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
             EnqueueOrchestratorEvent(
                 () => Orchestrator.ToggleMicMuteAsync(),
                 "toggle mic mute");
+            return;
+        }
+
+        if (evt.Action == HotkeyActionKind.ToggleHotMic)
+        {
+            EnqueueOrchestratorEvent(() => Shell.ToggleHotMicAsync(), "toggle hot mic");
             return;
         }
 
@@ -3746,18 +3755,23 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
     {
         private readonly Func<string?> _activeTurnId;
         private readonly Action<string, string, bool> _emitToolStep;
+        private readonly Action<string, JsonObject> _recordAppliedMutation;
 
         public OrchestratorRpcEventBus(
             Func<string?> activeTurnId,
-            Action<string, string, bool> emitToolStep)
+            Action<string, string, bool> emitToolStep,
+            Action<string, JsonObject> recordAppliedMutation)
         {
             _activeTurnId = activeTurnId;
             _emitToolStep = emitToolStep;
+            _recordAppliedMutation = recordAppliedMutation;
         }
 
         public string? ActiveTurnId() => _activeTurnId();
 
         public void EmitToolStep(string turnId, string label, bool done) => _emitToolStep(turnId, label, done);
+
+        public void RecordAppliedMutation(string turnId, JsonObject op) => _recordAppliedMutation(turnId, op);
     }
 
     private sealed class SecretRegisteringStore : ISecretStore
@@ -3970,221 +3984,6 @@ public sealed class AppHost : IAsyncDisposable, IDisposable
 
                 _cancellation.Dispose();
                 throw new ObjectDisposedException(nameof(LazySpeechToText));
-            }
-
-            return created;
-        }
-    }
-
-    internal sealed class LazyTextToSpeech : ITextToSpeech, IDisposable
-    {
-        private readonly object _gate = new();
-        private readonly Func<CancellationToken, ITextToSpeech> _factory;
-        private readonly CancellationTokenSource _cancellation;
-        private readonly string _voice;
-        private readonly Func<string>? _voiceProvider;
-        private readonly string _configuredDevice;
-        private ITextToSpeech? _inner;
-        private bool _creating;
-        private bool _disposed;
-
-        public LazyTextToSpeech(
-            Func<CancellationToken, ITextToSpeech> factory,
-            string voice,
-            string configuredDevice,
-            CancellationToken startupToken = default,
-            Func<string>? voiceProvider = null)
-        {
-            ArgumentNullException.ThrowIfNull(factory);
-            _factory = factory;
-            _voice = voice;
-            _voiceProvider = voiceProvider;
-            _configuredDevice = configuredDevice;
-            _cancellation = startupToken.CanBeCanceled
-                ? CancellationTokenSource.CreateLinkedTokenSource(startupToken)
-                : new CancellationTokenSource();
-        }
-
-        public string Voice
-        {
-            get
-            {
-                lock (_gate)
-                {
-                    return _inner?.Voice ?? _voiceProvider?.Invoke() ?? _voice;
-                }
-            }
-        }
-
-        public bool IsReady
-        {
-            get
-            {
-                ITextToSpeech? inner;
-                lock (_gate)
-                {
-                    inner = _inner;
-                }
-
-                return inner?.IsReady ?? false;
-            }
-        }
-
-        public string ConfiguredDevice
-        {
-            get
-            {
-                lock (_gate)
-                {
-                    return _inner?.ConfiguredDevice ?? _configuredDevice;
-                }
-            }
-        }
-
-        public string ActiveDevice
-        {
-            get
-            {
-                lock (_gate)
-                {
-                    return _inner?.ActiveDevice ?? _configuredDevice;
-                }
-            }
-        }
-
-        public void Warmup() => EnsureInner().Warmup();
-
-        public void Warmup(IProgress<double>? progress) => EnsureInner().Warmup(progress);
-
-        public SpeechPcm Synthesize(string text) => EnsureInner().Synthesize(text);
-
-        public IReadOnlyList<VoiceOption> ListVoices()
-        {
-            ITextToSpeech? inner;
-            lock (_gate)
-            {
-                inner = _inner;
-            }
-
-            return inner?.ListVoices() ?? [];
-        }
-
-        public SpeechPcm SynthesizeWith(string text, string voice, double speed) =>
-            EnsureInner().SynthesizeWith(text, voice, speed);
-
-        public void Dispose()
-        {
-            ITextToSpeech? inner = null;
-            bool disposeCancellation = false;
-            lock (_gate)
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                _disposed = true;
-                inner = _inner;
-                _inner = null;
-                disposeCancellation = !_creating;
-                Monitor.PulseAll(_gate);
-            }
-
-            try
-            {
-                _cancellation.Cancel();
-            }
-            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException)
-            {
-            }
-
-            if (disposeCancellation)
-            {
-                _cancellation.Dispose();
-            }
-
-            if (inner is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
-        }
-
-        private ITextToSpeech EnsureInner()
-        {
-            lock (_gate)
-            {
-                while (true)
-                {
-                    if (_disposed)
-                    {
-                        throw new ObjectDisposedException(nameof(LazyTextToSpeech));
-                    }
-
-                    if (_inner is not null)
-                    {
-                        return _inner;
-                    }
-
-                    if (!_creating)
-                    {
-                        _creating = true;
-                        break;
-                    }
-
-                    Monitor.Wait(_gate);
-                }
-            }
-
-            ITextToSpeech created;
-            try
-            {
-                created = _factory(_cancellation.Token);
-            }
-            catch
-            {
-                bool cancelled = false;
-                lock (_gate)
-                {
-                    _creating = false;
-                    cancelled = _disposed;
-                    Monitor.PulseAll(_gate);
-                }
-
-                if (cancelled)
-                {
-                    _cancellation.Dispose();
-                }
-
-                throw;
-            }
-
-            ITextToSpeech? discard = null;
-            bool disposed;
-            lock (_gate)
-            {
-                _creating = false;
-                disposed = _disposed;
-                if (disposed)
-                {
-                    discard = created;
-                }
-                else
-                {
-                    _inner = created;
-                }
-
-                Monitor.PulseAll(_gate);
-            }
-
-            if (disposed)
-            {
-                if (discard is IDisposable disposable)
-                {
-                    disposable.Dispose();
-                }
-
-                _cancellation.Dispose();
-                throw new ObjectDisposedException(nameof(LazyTextToSpeech));
             }
 
             return created;

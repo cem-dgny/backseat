@@ -56,7 +56,9 @@ public sealed class WarmupProgressTrackerTests
         Assert.Equal("Warming agy session", agy.Current.Steps[4].Label);
         Assert.Equal("Warming claude session", claude.Current.Steps[4].Label);
         Assert.Equal("Warming codex session", codex.Current.Steps[4].Label);
-        Assert.Equal("agy subscription session", claude.Current.Steps[4].Detail);
+        Assert.Equal("agy subscription session", agy.Current.Steps[4].Detail);
+        Assert.Equal("Claude subscription session", claude.Current.Steps[4].Detail);
+        Assert.Equal("Codex subscription session", codex.Current.Steps[4].Detail);
     }
 
     [Fact]

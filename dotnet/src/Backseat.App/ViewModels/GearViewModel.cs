@@ -963,7 +963,9 @@ public sealed class GearViewModel : ObservableObject, IDisposable
         {
             lock (_autoCaptureGate)
             {
-                return _isAutoCaptureEnabled && _isPoe2Profile;
+                return _isAutoCaptureEnabled
+                    && _isPoe2Profile
+                    && Volatile.Read(ref _disposed) == 0;
             }
         }
     }
@@ -1299,9 +1301,20 @@ public sealed class GearViewModel : ObservableObject, IDisposable
     {
         if (_memory is null)
         {
+            string? stagedMatchText = null;
             try
             {
-                GearSaveResult result = await _orchestrator.SaveGearFromClipboardAsync().ConfigureAwait(true);
+                stagedMatchText = await Task.Run(() => _clipboard.ReadText()).ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                GearSaveResult result = !string.IsNullOrWhiteSpace(stagedMatchText)
+                    ? await _orchestrator.SaveGearFromTextAsync(stagedMatchText).ConfigureAwait(true)
+                    : await _orchestrator.SaveGearFromClipboardAsync().ConfigureAwait(true);
                 await _dispatcher.InvokeAsync(() =>
                 {
                     if (result.Saved)
@@ -1313,6 +1326,7 @@ public sealed class GearViewModel : ObservableObject, IDisposable
                         _toasts.ShowSuccess(message);
                         IsConfirmingClearAll = false;
                         _onMutation?.Invoke();
+                        RemoveMatchingStagedClipboard(stagedMatchText);
                     }
                     else
                     {
@@ -1350,6 +1364,7 @@ public sealed class GearViewModel : ObservableObject, IDisposable
             return;
         }
 
+        string clipText = clipboardText;
         string? selectedSlot = _selectedSlotItem?.Slot;
         await _dispatcher.InvokeAsync(() =>
         {
@@ -1358,7 +1373,7 @@ public sealed class GearViewModel : ObservableObject, IDisposable
                 var op = new JsonObject
                 {
                     ["op"] = "gear.set",
-                    ["item_text"] = clipboardText,
+                    ["item_text"] = clipText,
                 };
                 if (!string.IsNullOrWhiteSpace(selectedSlot))
                 {
@@ -1375,12 +1390,30 @@ public sealed class GearViewModel : ObservableObject, IDisposable
                 _toasts.ShowSuccess(string.IsNullOrWhiteSpace(result.Summary) ? fallback : result.Summary);
                 IsConfirmingClearAll = false;
                 _onMutation?.Invoke();
+                RemoveMatchingStagedClipboard(clipText);
             }
             catch (Exception ex)
             {
                 _toasts.ShowError($"Could not save this item: {RelativeTimeFormatter.ErrorText(ex)}");
             }
         }).ConfigureAwait(true);
+    }
+
+    private void RemoveMatchingStagedClipboard(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        try
+        {
+            _orchestrator.RemoveStagedClipboardByText(text);
+        }
+        catch (Exception)
+        {
+            // Staging cleanup is best-effort after a successful gear save.
+        }
     }
 
     public Task ConfirmClearAllAsync()
@@ -1640,6 +1673,13 @@ public sealed class GearViewModel : ObservableObject, IDisposable
             return;
         }
 
+        bool wasAutoCaptureEnabled;
+        lock (_autoCaptureGate)
+        {
+            wasAutoCaptureEnabled = _isAutoCaptureEnabled;
+            _isAutoCaptureEnabled = false;
+        }
+
         if (_clipboardWatcher is not null)
         {
             _clipboardWatcher.ClipboardUpdated -= OnClipboardWatcherUpdated;
@@ -1658,6 +1698,17 @@ public sealed class GearViewModel : ObservableObject, IDisposable
         if (_writeNotifier is not null)
         {
             _writeNotifier.TextWritten -= OnClipboardTextWritten;
+        }
+
+        if (wasAutoCaptureEnabled && _onAutoCaptureStateChanged is not null)
+        {
+            try
+            {
+                _onAutoCaptureStateChanged();
+            }
+            catch (Exception)
+            {
+            }
         }
 
         CancelHighlightTimer();
@@ -1700,7 +1751,7 @@ public sealed class GearViewModel : ObservableObject, IDisposable
         bool changed;
         lock (_autoCaptureGate)
         {
-            next = enabled && _isPoe2Profile;
+            next = enabled && _isPoe2Profile && Volatile.Read(ref _disposed) == 0;
             changed = _isAutoCaptureEnabled != next;
             _isAutoCaptureEnabled = next;
         }

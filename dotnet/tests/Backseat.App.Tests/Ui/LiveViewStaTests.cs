@@ -28,13 +28,6 @@ public sealed class LiveViewStaTests
         RunWithBindingTrace(() =>
         {
             using var harness = new LiveHarness();
-            harness.Profiles.OnGet = key => Task.FromResult(new ProfileDocument
-            {
-                Key = key,
-                DisplayName = "Path of Exile 2",
-                PromptFile = "C:/repo/profiles/poe2.md",
-                Content = "## Act 1\n- **Spell**: Fireball\n- **Gear**: Rare wand",
-            });
             LiveViewModel vm = harness.ViewModel;
             var view = new LiveView { DataContext = vm };
 
@@ -164,7 +157,7 @@ public sealed class LiveViewStaTests
             Assert.Equal("End conversation mode", AutomationProperties.GetName(pill));
             // Includes the Trusted links row under Memory & continuity.
             // Starter prompt chips stay hidden until Personalize is skipped or completed.
-            Assert.Equal(16, CountVisibleInteractiveControls(view));
+            Assert.Equal(15, CountVisibleInteractiveControls(view));
 
             vm.ApplySnapshot(ready with
             {
@@ -184,7 +177,7 @@ public sealed class LiveViewStaTests
             Assert.Contains(
                 FindVisualChildren<TextBlock>(pill),
                 block => block.Text == "Mic live \u00b7 F8");
-            Assert.Equal(15, CountVisibleInteractiveControls(view));
+            Assert.Equal(14, CountVisibleInteractiveControls(view));
 
             Assert.IsType<AsyncRelayCommand>(pill.Command).ExecuteAsync().GetAwaiter().GetResult();
             Assert.Equal(1, harness.Orchestrator.ToggleConversationCalls);
@@ -217,6 +210,7 @@ public sealed class LiveViewStaTests
         {
             using var harness = new LiveHarness(providerDetector: new FakeProviderDetector());
             LiveViewModel vm = harness.ViewModel;
+            string theme = Backseat.App.Themes.ThemePaletteService.CurrentThemeKey;
             UiSnapshot openMic = LiveTestData.Ready() with
             {
                 Ui = new UiSettingsView { RecordingMode = "open_mic" },
@@ -228,7 +222,8 @@ public sealed class LiveViewStaTests
 
             Layout(view, 1280, 800);
 
-            Assert.Equal(16, CountVisibleInteractiveControls(view));
+            AssertVisibleInteractiveControlCount("open_mic", "idle", 1280, theme, () =>
+            Assert.Equal(15, CountVisibleInteractiveControls(view)));
             Assert.Equal(Visibility.Collapsed, FindNamed<Button>(view, "ConversationPill").Visibility);
             Assert.Equal("Hands-free ready", vm.StatusHeadline);
             string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
@@ -242,7 +237,8 @@ public sealed class LiveViewStaTests
             Assert.DoesNotContain(texts, text => text.Contains("Tap a key in game", StringComparison.Ordinal));
 
             Layout(view, 560, 800);
-            Assert.Equal(16, CountVisibleInteractiveControls(view));
+            AssertVisibleInteractiveControlCount("open_mic", "idle", 560, theme, () =>
+            Assert.Equal(15, CountVisibleInteractiveControls(view)));
             Assert.True(view.ActualWidth <= 560.5);
 
             vm.ApplySnapshot(openMic with
@@ -257,7 +253,8 @@ public sealed class LiveViewStaTests
             Assert.Equal(Visibility.Visible, pill.Visibility);
             Assert.Equal("Mic live \u00b7 F8", vm.ConversationPillText);
             Assert.Equal("Live \u00b7 Listening", vm.StatusHeadline);
-            Assert.Equal(15, CountVisibleInteractiveControls(view));
+            AssertVisibleInteractiveControlCount("open_mic", "conversation-active", 1280, theme, () =>
+            Assert.Equal(14, CountVisibleInteractiveControls(view)));
             Assert.True(view.ActualWidth <= 1280.5);
         });
     }
@@ -295,53 +292,6 @@ public sealed class LiveViewStaTests
             Assert.Equal(
                 Visibility.Visible,
                 FindNamed<Border>(openView, "CompanionHost").Visibility);
-        });
-    }
-
-    [Fact]
-    public void LiveView_welcome_shows_two_core_keys_and_no_header_chat_buttons()
-    {
-        RunWithBindingTrace(() =>
-        {
-            using var harness = new LiveHarness();
-            LiveViewModel vm = harness.ViewModel;
-            vm.ApplySnapshot(LiveTestData.Ready());
-            var view = new LiveView { DataContext = vm };
-            Layout(view, 1280, 800);
-
-            string[] keycaps = FindVisualChildren<KeycapBadge>(view)
-                .Select(badge => badge.Text)
-                .ToArray();
-            Assert.Equal(["F8", "F9"], keycaps);
-            Assert.DoesNotContain("F10", keycaps);
-            Assert.DoesNotContain("CTRL+F9", keycaps);
-            Assert.DoesNotContain("CTRL+F10", keycaps);
-            Assert.DoesNotContain("CTRL+SHIFT+G", keycaps);
-            Assert.Equal(
-                Visibility.Collapsed,
-                FindNamed<StackPanel>(view, "ClipboardShortcut").Visibility);
-
-            string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
-            Assert.Contains("Ask Backseat while you play", texts);
-            Assert.Contains("Talk", texts);
-            Assert.Contains("Talk + Screenshot", texts);
-            Assert.Contains(vm.TalkHintText, texts);
-            Assert.Contains(vm.VisionHintText, texts);
-            Assert.Contains(vm.WelcomeFooterHint, texts);
-            Assert.DoesNotContain("F10", texts);
-            Assert.DoesNotContain("Ask about copied text or images", texts);
-            Assert.DoesNotContain("Or just type / paste below.", texts);
-            Assert.DoesNotContain("Voice + Screen", texts);
-            Assert.DoesNotContain("Voice only", texts);
-            Assert.DoesNotContain("Stage multiple items", texts);
-            Assert.DoesNotContain("Save gear", texts);
-
-            Assert.DoesNotContain(
-                FindVisualChildren<Button>(view),
-                button => AutomationProperties.GetName(button) == "Compact chat");
-            Assert.DoesNotContain(
-                FindVisualChildren<Button>(view),
-                button => AutomationProperties.GetName(button) is "New chat" or "Past sessions");
         });
     }
 
@@ -443,39 +393,25 @@ public sealed class LiveViewStaTests
         {
             using var harness = new LiveHarness(providerDetector: new FakeProviderDetector());
             LiveViewModel vm = harness.ViewModel;
+            string theme = Backseat.App.Themes.ThemePaletteService.CurrentThemeKey;
             UiSnapshot hold = LiveTestData.Ready();
             vm.ApplySnapshot(hold);
             var view = new LiveView { DataContext = vm };
 
             Layout(view, 1280, 800);
-            int controlCount = CountVisibleInteractiveControls(view);
-            Assert.Equal(16, controlCount);
-            Assert.Equal(
-                ["F8", "F9"],
-                FindVisualChildren<KeycapBadge>(view).Select(badge => badge.Text).ToArray());
-            string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
-            Assert.Contains(
-                "Hold to talk. Ask out loud; staged clipboard items attach automatically.",
-                texts);
-            Assert.Contains(
-                "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.",
-                texts);
-            Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
+            AssertVisibleInteractiveControlCount("hold", "idle", 1280, theme, () =>
+            Assert.Equal(15, CountVisibleInteractiveControls(view)));
 
             // Tap-to-toggle refreshes the visible instructions without rebuilding the view.
             vm.ApplySnapshot(hold with { Ui = new UiSettingsView { RecordingMode = "tap_silence" } });
             Layout(view, 1280, 800);
-            texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
-            Assert.Contains(
-                "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically.",
-                texts);
-            Assert.Contains(
-                "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too.",
-                texts);
+            string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
+            Assert.Contains(vm.TalkHintText, texts);
+            Assert.Contains(vm.VisionHintText, texts);
             Assert.DoesNotContain(texts, text => text.Contains("Hold a key in game", StringComparison.Ordinal));
             Assert.DoesNotContain(texts, text => text.Contains("Tap a key in game", StringComparison.Ordinal));
-            controlCount = CountVisibleInteractiveControls(view);
-            Assert.Equal(16, controlCount);
+            AssertVisibleInteractiveControlCount("tap_silence", "idle", 1280, theme, () =>
+            Assert.Equal(15, CountVisibleInteractiveControls(view)));
 
             // Hot reload: rebound keys replace default keycaps and keep explicit instructions.
             vm.ApplySnapshot(hold with
@@ -489,28 +425,10 @@ public sealed class LiveViewStaTests
             Assert.Equal("F6", vm.ConversationKey);
             Assert.Equal("Insert", vm.VisionKey);
             texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
-            Assert.Contains(
-                "Hold to talk. Ask out loud; staged clipboard items attach automatically.",
-                texts);
-            Assert.Contains(
-                "Hold to talk with a screenshot of what is on screen. Staged clipboard items attach too.",
-                texts);
-            controlCount = CountVisibleInteractiveControls(view);
-            Assert.Equal(16, controlCount);
-
-            vm.ApplySnapshot(hold with
-            {
-                Hotkeys = LiveTestData.Hotkeys() with { Conversation = "F6", PttVision = "Insert" },
-                Ui = new UiSettingsView { RecordingMode = "tap_silence" },
-            });
-            Layout(view, 1280, 800);
-            texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
-            Assert.Contains(
-                "Press once to start, again to stop. Ask out loud; staged clipboard items attach automatically.",
-                texts);
-            Assert.Contains(
-                "Press once to start, again to stop, with a screenshot of what is on screen. Staged clipboard items attach too.",
-                texts);
+            Assert.Contains(vm.TalkHintText, texts);
+            Assert.Contains(vm.VisionHintText, texts);
+            AssertVisibleInteractiveControlCount("hold", "idle custom keys", 1280, theme, () =>
+            Assert.Equal(15, CountVisibleInteractiveControls(view)));
 
             // The conversation-active interactive control invariant remains unchanged.
             vm.ApplySnapshot(hold with
@@ -520,8 +438,8 @@ public sealed class LiveViewStaTests
                 RecordingElapsedS = 4,
             });
             Layout(view, 1280, 800);
-            controlCount = CountVisibleInteractiveControls(view);
-            Assert.Equal(15, controlCount);
+            AssertVisibleInteractiveControlCount("hold", "conversation-active", 1280, theme, () =>
+            Assert.Equal(14, CountVisibleInteractiveControls(view)));
         });
     }
 
@@ -640,13 +558,44 @@ public sealed class LiveViewStaTests
             var view = new LiveView { DataContext = vm };
 
             Layout(view, 1280, 800);
+            // Default-state welcome and header checks folded from the former standalone render.
+            string[] keycaps = FindVisualChildren<KeycapBadge>(view)
+                .Select(badge => badge.Text)
+                .ToArray();
+            Assert.Equal(["F8", "F9"], keycaps);
+            Assert.DoesNotContain("F10", keycaps);
+            Assert.DoesNotContain("CTRL+F9", keycaps);
+            Assert.DoesNotContain("CTRL+F10", keycaps);
+            Assert.DoesNotContain("CTRL+SHIFT+G", keycaps);
+            Assert.Equal(
+                Visibility.Collapsed,
+                FindNamed<StackPanel>(view, "ClipboardShortcut").Visibility);
+
+            string[] texts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
+            Assert.Contains("Ask Backseat while you play", texts);
+            Assert.Contains("Talk", texts);
+            Assert.Contains("Talk + Screenshot", texts);
+            Assert.Contains(vm.TalkHintText, texts);
+            Assert.Contains(vm.VisionHintText, texts);
+            Assert.Contains(vm.WelcomeFooterHint, texts);
+            Assert.DoesNotContain("F10", texts);
+            Assert.DoesNotContain("Ask about copied text or images", texts);
+            Assert.DoesNotContain("Or just type / paste below.", texts);
+            Assert.DoesNotContain("Voice + Screen", texts);
+            Assert.DoesNotContain("Voice only", texts);
+            Assert.DoesNotContain("Stage multiple items", texts);
+            Assert.DoesNotContain("Save gear", texts);
+            Assert.DoesNotContain(
+                FindVisualChildren<Button>(view),
+                button => AutomationProperties.GetName(button) == "Compact chat");
+            Assert.DoesNotContain(
+                FindVisualChildren<Button>(view),
+                button => AutomationProperties.GetName(button) is "New chat" or "Past sessions");
+
             Border header = FindNamed<Border>(view, "HeaderBorder");
             Assert.Equal(52, header.ActualHeight);
             Button companion = Assert.Single(VisibleHeaderButtons(header));
             Assert.Equal("Toggle companion panel", AutomationProperties.GetName(companion));
-            Assert.DoesNotContain(
-                FindVisualChildren<Button>(header),
-                button => AutomationProperties.GetName(button) is "New chat" or "Past sessions");
 
             Layout(view, 560, 800);
             Button compactToggle = Assert.Single(VisibleHeaderButtons(header));
@@ -822,13 +771,6 @@ public sealed class LiveViewStaTests
         RunWithBindingTrace(() =>
         {
             using var harness = new LiveHarness();
-            harness.Profiles.OnGet = key => Task.FromResult(new ProfileDocument
-            {
-                Key = key,
-                DisplayName = "Path of Exile 2",
-                PromptFile = "C:/repo/profiles/poe2.md",
-                Content = "## Act 1\n- **Spell**: Fireball\n- **Gear**: Rare wand",
-            });
             LiveViewModel vm = harness.ViewModel;
             vm.ApplySnapshot(LiveTestData.Ready() with
             {
@@ -864,8 +806,7 @@ public sealed class LiveViewStaTests
             Assert.Contains("Session", overviewTexts);
             Assert.Contains("Path of Exile 2", overviewTexts);
             Assert.Contains("Clearfell · Area 4 · Mirelle Lv 12", overviewTexts);
-            Assert.Contains("Build Guide", overviewTexts);
-            Assert.Contains("Act 1", overviewTexts);
+            Assert.DoesNotContain("Build Guide", overviewTexts);
             Assert.Contains("Equipped Gear", overviewTexts);
             Assert.Contains("1 of 2 saved", overviewTexts);
             Assert.Contains("Memory", overviewTexts);
@@ -877,12 +818,6 @@ public sealed class LiveViewStaTests
             Assert.Contains("Connected", gameTexts);
             Assert.Contains("Clearfell", gameTexts);
             Assert.Contains("C:/Client.txt", gameTexts);
-
-            vm.Companion.NavigateTo(CompanionSubView.BuildGuide);
-            Layout(view, 1280, 800);
-            string[] guideTexts = FindVisualChildren<TextBlock>(view).Select(block => block.Text).ToArray();
-            Assert.Contains("Open full guide", guideTexts);
-            Assert.Contains("Spell: Fireball", guideTexts);
 
             vm.Companion.NavigateTo(CompanionSubView.EquippedGear);
             Layout(view, 1280, 800);
@@ -1047,22 +982,10 @@ public sealed class LiveViewStaTests
     {
         RunWithBindingTrace(() =>
         {
-            var profiles = new FakeProfileDocumentService
-            {
-                OnGet = key => Task.FromResult(new ProfileDocument
-                {
-                    Key = key,
-                    DisplayName = "Path of Exile 2",
-                    PromptFile = "C:/repo/profiles/poe2.md",
-                    Content = "## Act 1\n- **Spell**: Fireball\n- **Gear**: Rare wand",
-                }),
-            };
             var gearCalls = new List<string>();
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
-                () => { },
-                slot => gearCalls.Add(slot));
+                onNavigateCharacterGearSlot: slot => gearCalls.Add(slot));
             companion.ApplySnapshot(LiveTestData.Ready() with
             {
                 GearSlots =
@@ -1078,7 +1001,7 @@ public sealed class LiveViewStaTests
             Assert.True(panel.DesiredSize.Width <= 320.5);
             string[] overviewTexts = FindVisualChildren<TextBlock>(panel).Select(block => block.Text).ToArray();
             Assert.Contains("Live context", overviewTexts);
-            Assert.Contains("Build Guide", overviewTexts);
+            Assert.DoesNotContain("Build Guide", overviewTexts);
             Assert.Contains("Equipped Gear", overviewTexts);
 
             companion.NavigateTo(CompanionSubView.EquippedGear);
@@ -1092,11 +1015,6 @@ public sealed class LiveViewStaTests
             gearButton.Command.Execute(null);
             Assert.Equal(["Helmet"], gearCalls);
 
-            companion.NavigateTo(CompanionSubView.BuildGuide);
-            Layout(panel, 320, 700);
-            Assert.Contains(
-                FindVisualChildren<TextBlock>(panel),
-                block => block.Text == "Spell: Fireball");
         });
     }
 
@@ -1271,6 +1189,25 @@ public sealed class LiveViewStaTests
             && IsEffectivelyVisible(control, root));
     }
 
+    private static void AssertVisibleInteractiveControlCount(
+        string mode,
+        string state,
+        int width,
+        string theme,
+        Action assertion)
+    {
+        try
+        {
+            assertion();
+        }
+        catch (Xunit.Sdk.EqualException ex)
+        {
+            throw new Xunit.Sdk.XunitException(
+                $"Visible interactive control count mismatch for mode {mode} in {state} state at width {width} in theme {theme}: {ex.Message}",
+                ex);
+        }
+    }
+
     private static List<Button> VisibleHeaderButtons(Border header)
     {
         return FindVisualChildren<Button>(header)
@@ -1343,13 +1280,6 @@ public sealed class LiveViewBatchCStaTests
         RunWithBindingTrace(() =>
         {
             using var harness = new LiveHarness();
-            harness.Profiles.OnGet = key => Task.FromResult(new ProfileDocument
-            {
-                Key = key,
-                DisplayName = "Path of Exile 2",
-                PromptFile = "C:/repo/profiles/poe2.md",
-                Content = "## Act 1\n- **Spell**: Fireball",
-            });
             LiveViewModel vm = harness.ViewModel;
             var view = new LiveView { DataContext = vm };
             Application app = Application.Current ?? throw new InvalidOperationException("Application not initialised.");

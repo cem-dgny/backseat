@@ -152,6 +152,7 @@ public sealed class ModelContextWindowsRetargetTests
     [InlineData("claude-haiku-5-5", 102_400)]
     [InlineData("opencode-go/claude-haiku-5-5", 102_400)]
     [InlineData("  OPENCODE-GO/CLAUDE-HAIKU-5-5  ", 102_400)]
+    [InlineData("gpt-6.2-sol", 475_000)]
     public void Lookup_includes_multi_provider_curated_models(string model, long expected)
     {
         Assert.Equal(expected, ModelContextWindows.Lookup(model));

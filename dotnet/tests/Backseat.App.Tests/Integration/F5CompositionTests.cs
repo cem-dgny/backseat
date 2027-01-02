@@ -401,28 +401,19 @@ memory_schema = "generic"
     }
 
     [Fact]
-    public void Lazy_speech_wrappers_forward_progress_to_inner_instances()
+    public void Lazy_speech_to_text_wrapper_forwards_progress_to_inner_instance()
     {
         var stt = new AppTestSpeechToText();
         stt.OnWarmup = () => stt.LastWarmupProgress?.Report(0.42);
-        var tts = new AppTestTextToSpeech();
-        tts.OnWarmup = () => tts.LastWarmupProgress?.Report(0.25);
         using var lazyStt = new AppHost.LazySpeechToText(_ => stt, "whisper-large-v3-turbo", "cuda");
-        using var lazyTts = new AppHost.LazyTextToSpeech(_ => tts, "af_heart", "cuda");
         var sttProgress = new CollectingProgress();
-        var ttsProgress = new CollectingProgress();
 
         lazyStt.Warmup(sttProgress);
-        lazyTts.Warmup(ttsProgress);
 
         Assert.Same(sttProgress, stt.LastWarmupProgress);
-        Assert.Same(ttsProgress, tts.LastWarmupProgress);
         Assert.Equal(1, stt.ProgressWarmupCalls);
         Assert.Equal(0, stt.ParameterlessWarmupCalls);
-        Assert.Equal(1, tts.ProgressWarmupCalls);
-        Assert.Equal(0, tts.ParameterlessWarmupCalls);
         Assert.Equal(new[] { 0.42 }, sttProgress.Values);
-        Assert.Equal(new[] { 0.25 }, ttsProgress.Values);
     }
 
     [Fact]

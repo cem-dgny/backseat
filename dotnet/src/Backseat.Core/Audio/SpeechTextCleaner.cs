@@ -32,8 +32,40 @@ public static class SpeechTextCleaner
         @"https?://\S+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex ParenthesizedUrlRegex = new(
+        @"\(\s*https?://[^\s)]+\s*\)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly Regex SpaceRunRegex = new(
         @"[ \t]+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex NumericRangeRegex = new(
+        @"(?<=\d)[ \t]*\u2013+[ \t]*(?=\d)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex DashPauseRegex = new(
+        @"[ \t]*[\u2013\u2014]+[ \t]*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex DuplicateCommaRegex = new(
+        @",[ \t]*,+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SpaceBeforeCommaRegex = new(
+        @"[ \t]+,",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex CommaAfterTerminalRegex = new(
+        @"([.!?;:]),[ \t]*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex CommaBeforeTerminalRegex = new(
+        @",[ \t]*([.!?;:])",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LeadingCommaLineRegex = new(
+        @"(?m)^[ \t]*,+[ \t]*",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex TableSeparatorRegex = new(
@@ -75,7 +107,16 @@ public static class SpeechTextCleaner
             .Replace("**", "", StringComparison.Ordinal)
             .Replace("__", "", StringComparison.Ordinal)
             .Replace("*", "", StringComparison.Ordinal);
+        working = ParenthesizedUrlRegex.Replace(working, "");
         working = UrlRegex.Replace(working, "");
+        working = NumericRangeRegex.Replace(working, " to ");
+        working = DashPauseRegex.Replace(working, ", ");
+        working = SpaceRunRegex.Replace(working, " ");
+        working = DuplicateCommaRegex.Replace(working, ",");
+        working = SpaceBeforeCommaRegex.Replace(working, ",");
+        working = CommaAfterTerminalRegex.Replace(working, "$1 ");
+        working = CommaBeforeTerminalRegex.Replace(working, "$1");
+        working = LeadingCommaLineRegex.Replace(working, "");
         working = SpaceRunRegex.Replace(working, " ");
 
         var lines = new List<string>();

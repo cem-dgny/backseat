@@ -38,332 +38,6 @@ public enum SettingsSection
     SystemAndHealth,
 }
 
-public sealed class SettingsSoulEditorViewModel : ObservableObject, IDisposable
-{
-    private readonly SoulMemoryViewModel _soul;
-    private readonly Action _onBack;
-    private bool _disposed;
-
-    public SettingsSoulEditorViewModel(SoulMemoryViewModel soul, Action onBack)
-    {
-        ArgumentNullException.ThrowIfNull(soul);
-        ArgumentNullException.ThrowIfNull(onBack);
-        _soul = soul;
-        _onBack = onBack;
-        BackCommand = new RelayCommand(ExecuteBack);
-        _soul.PropertyChanged += OnSoulPropertyChanged;
-    }
-
-    public ICommand BackCommand { get; }
-
-    public string SoulDraftText
-    {
-        get => _soul.SoulDraftText;
-        set => _soul.SoulDraftText = value;
-    }
-
-    public SoulTone SelectedSoulTone
-    {
-        get => _soul.SelectedSoulTone;
-        set => _soul.SelectedSoulTone = value;
-    }
-
-    public bool IsSoulToneCalmDirect => _soul.IsSoulToneCalmDirect;
-
-    public bool IsSoulToneHypeFriendly => _soul.IsSoulToneHypeFriendly;
-
-    public bool IsSoulToneDryTactical => _soul.IsSoulToneDryTactical;
-
-    public bool IsSoulToneCustom => _soul.IsSoulToneCustom;
-
-    public SoulReplyLength SelectedSoulReplyLength
-    {
-        get => _soul.SelectedSoulReplyLength;
-        set => _soul.SelectedSoulReplyLength = value;
-    }
-
-    public bool IsSoulReplyLengthShortVoice => _soul.IsSoulReplyLengthShortVoice;
-
-    public bool IsSoulReplyLengthBalanced => _soul.IsSoulReplyLengthBalanced;
-
-    public bool IsSoulReplyLengthDetailed => _soul.IsSoulReplyLengthDetailed;
-
-    public bool IsSoulReplyLengthCustom => _soul.IsSoulReplyLengthCustom;
-
-    public SoulSpoilerGuard SelectedSoulSpoilerGuard
-    {
-        get => _soul.SelectedSoulSpoilerGuard;
-        set => _soul.SelectedSoulSpoilerGuard = value;
-    }
-
-    public bool IsSoulSpoilerGuardNoSpoilers => _soul.IsSoulSpoilerGuardNoSpoilers;
-
-    public bool IsSoulSpoilerGuardLightHints => _soul.IsSoulSpoilerGuardLightHints;
-
-    public bool IsSoulSpoilerGuardFullInfo => _soul.IsSoulSpoilerGuardFullInfo;
-
-    public bool IsSoulSpoilerGuardCustom => _soul.IsSoulSpoilerGuardCustom;
-
-    public IReadOnlyList<SoulFocusOptionViewModel> SoulFocusOptions => _soul.SoulFocusOptions;
-
-    public string SoulCustomInstructions
-    {
-        get => _soul.SoulCustomInstructions;
-        set => _soul.SoulCustomInstructions = value;
-    }
-
-    public bool HasSoulCustomInstructions => _soul.HasSoulCustomInstructions;
-
-    public bool IsEditingRawSoul => _soul.IsEditingRawSoul;
-
-    public bool IsVisualSoulEditorVisible => _soul.IsVisualSoulEditorVisible;
-
-    public string RawSoulToggleLabel => _soul.RawSoulToggleLabel;
-
-    public bool HasOpenSoulFile => _soul.HasOpenSoulFile;
-
-    public bool IsSoulDirty => _soul.IsSoulDirty;
-
-    public string SoulStyleSummaryText => _soul.SoulStyleSummaryText;
-
-    public string SoulError => _soul.SoulError;
-
-    public bool HasSoulError => _soul.HasSoulError;
-
-    public string SoulStatusText => _soul.SoulStatusText;
-
-    public bool ShowResetSoulButton => _soul.ShowResetSoulButton;
-
-    public bool IsConfirmingResetSoul => _soul.IsConfirmingResetSoul;
-
-    public ICommand SaveSoulCommand => _soul.SaveSoulCommand;
-
-    public ICommand RequestResetSoulCommand => _soul.RequestResetSoulCommand;
-
-    public ICommand ConfirmResetSoulCommand => _soul.ConfirmResetSoulCommand;
-
-    public ICommand CancelResetSoulCommand => _soul.CancelResetSoulCommand;
-
-    public ICommand SelectSoulToneCommand => _soul.SelectSoulToneCommand;
-
-    public ICommand SelectSoulReplyLengthCommand => _soul.SelectSoulReplyLengthCommand;
-
-    public ICommand SelectSoulSpoilerGuardCommand => _soul.SelectSoulSpoilerGuardCommand;
-
-    public ICommand ToggleRawSoulEditorCommand => _soul.ToggleRawSoulEditorCommand;
-
-    public ICommand OpenSoulFileCommand => _soul.OpenSoulFileCommand;
-
-    // Split scope API for Wave 2: Global Personality (SOUL.md) and per-game coaching.md.
-
-    public string GlobalSoulDraftText
-    {
-        get => _soul.GlobalSoulDraftText;
-        set => _soul.GlobalSoulDraftText = value;
-    }
-
-    public string GlobalSoulRawText
-    {
-        get => _soul.GlobalSoulRawText;
-        set => _soul.GlobalSoulRawText = value;
-    }
-
-    public SoulTone SelectedGlobalSoulTone
-    {
-        get => _soul.SelectedGlobalSoulTone;
-        set => _soul.SelectedGlobalSoulTone = value;
-    }
-
-    public SoulTone GlobalSoulTone
-    {
-        get => _soul.GlobalSoulTone;
-        set => _soul.GlobalSoulTone = value;
-    }
-
-    public bool IsGlobalSoulToneCalmDirect => _soul.IsGlobalSoulToneCalmDirect;
-
-    public bool IsGlobalSoulToneHypeFriendly => _soul.IsGlobalSoulToneHypeFriendly;
-
-    public bool IsGlobalSoulToneDryTactical => _soul.IsGlobalSoulToneDryTactical;
-
-    public bool IsGlobalSoulToneCustom => _soul.IsGlobalSoulToneCustom;
-
-    public SoulReplyLength SelectedGlobalSoulReplyLength
-    {
-        get => _soul.SelectedGlobalSoulReplyLength;
-        set => _soul.SelectedGlobalSoulReplyLength = value;
-    }
-
-    public SoulReplyLength GlobalSoulReplyLength
-    {
-        get => _soul.GlobalSoulReplyLength;
-        set => _soul.GlobalSoulReplyLength = value;
-    }
-
-    public bool IsGlobalSoulReplyLengthShortVoice => _soul.IsGlobalSoulReplyLengthShortVoice;
-
-    public bool IsGlobalSoulReplyLengthBalanced => _soul.IsGlobalSoulReplyLengthBalanced;
-
-    public bool IsGlobalSoulReplyLengthDetailed => _soul.IsGlobalSoulReplyLengthDetailed;
-
-    public bool IsGlobalSoulReplyLengthCustom => _soul.IsGlobalSoulReplyLengthCustom;
-
-    public bool IsEditingRawGlobalSoul => _soul.IsEditingRawGlobalSoul;
-
-    public bool IsVisualGlobalSoulEditorVisible => _soul.IsVisualGlobalSoulEditorVisible;
-
-    public string RawGlobalSoulToggleLabel => _soul.RawGlobalSoulToggleLabel;
-
-    public bool HasOpenGlobalSoulFile => _soul.HasOpenGlobalSoulFile;
-
-    public string GlobalSoulError => _soul.GlobalSoulError;
-
-    public bool HasGlobalSoulError => _soul.HasGlobalSoulError;
-
-    public bool IsGlobalSoulDirty => _soul.IsGlobalSoulDirty;
-
-    public string GlobalSoulStatusText => _soul.GlobalSoulStatusText;
-
-    public string GlobalSoulSummaryText => _soul.GlobalSoulSummaryText;
-
-    public bool IsConfirmingResetGlobalSoul => _soul.IsConfirmingResetGlobalSoul;
-
-    public bool ShowResetGlobalSoulButton => _soul.ShowResetGlobalSoulButton;
-
-    public ICommand SaveGlobalSoulCommand => _soul.SaveGlobalSoulCommand;
-
-    public ICommand RequestResetGlobalSoulCommand => _soul.RequestResetGlobalSoulCommand;
-
-    public ICommand ConfirmResetGlobalSoulCommand => _soul.ConfirmResetGlobalSoulCommand;
-
-    public ICommand CancelResetGlobalSoulCommand => _soul.CancelResetGlobalSoulCommand;
-
-    public ICommand SelectGlobalSoulToneCommand => _soul.SelectGlobalSoulToneCommand;
-
-    public ICommand SelectGlobalSoulReplyLengthCommand => _soul.SelectGlobalSoulReplyLengthCommand;
-
-    public ICommand ToggleRawGlobalSoulEditorCommand => _soul.ToggleRawGlobalSoulEditorCommand;
-
-    public ICommand OpenGlobalSoulFileCommand => _soul.OpenGlobalSoulFileCommand;
-
-    public string ActiveGameDisplayName => _soul.ActiveGameDisplayName;
-
-    public string GameCoachingSubtitle => _soul.GameCoachingSubtitle;
-
-    public SoulSpoilerGuard SelectedCoachingSpoilerGuard
-    {
-        get => _soul.SelectedCoachingSpoilerGuard;
-        set => _soul.SelectedCoachingSpoilerGuard = value;
-    }
-
-    public SoulSpoilerGuard CoachingSpoilerGuard
-    {
-        get => _soul.CoachingSpoilerGuard;
-        set => _soul.CoachingSpoilerGuard = value;
-    }
-
-    public bool IsCoachingSpoilerGuardNoSpoilers => _soul.IsCoachingSpoilerGuardNoSpoilers;
-
-    public bool IsCoachingSpoilerGuardLightHints => _soul.IsCoachingSpoilerGuardLightHints;
-
-    public bool IsCoachingSpoilerGuardFullInfo => _soul.IsCoachingSpoilerGuardFullInfo;
-
-    public bool IsCoachingSpoilerGuardCustom => _soul.IsCoachingSpoilerGuardCustom;
-
-    public IReadOnlyList<SoulFocusOptionViewModel> CoachingFocusOptions => _soul.CoachingFocusOptions;
-
-    public IReadOnlyList<SoulFocusOptionViewModel> GameCoachingFocusOptions => _soul.GameCoachingFocusOptions;
-
-    public bool HasCoachingFocusOptions => _soul.HasCoachingFocusOptions;
-
-    public string CoachingCustomInstructions
-    {
-        get => _soul.CoachingCustomInstructions;
-        set => _soul.CoachingCustomInstructions = value;
-    }
-
-    public bool HasCoachingCustomInstructions => _soul.HasCoachingCustomInstructions;
-
-    public string CoachingCustomInstructionsPlaceholder => _soul.CoachingCustomInstructionsPlaceholder;
-
-    public string GameCoachingDraftText
-    {
-        get => _soul.GameCoachingDraftText;
-        set => _soul.GameCoachingDraftText = value;
-    }
-
-    public string GameCoachingRawText
-    {
-        get => _soul.GameCoachingRawText;
-        set => _soul.GameCoachingRawText = value;
-    }
-
-    public bool IsEditingRawGameCoaching => _soul.IsEditingRawGameCoaching;
-
-    public bool IsVisualGameCoachingEditorVisible => _soul.IsVisualGameCoachingEditorVisible;
-
-    public string RawGameCoachingToggleLabel => _soul.RawGameCoachingToggleLabel;
-
-    public bool HasOpenGameCoachingFile => _soul.HasOpenGameCoachingFile;
-
-    public string GameCoachingError => _soul.GameCoachingError;
-
-    public bool HasGameCoachingError => _soul.HasGameCoachingError;
-
-    public bool IsGameCoachingDirty => _soul.IsGameCoachingDirty;
-
-    public string GameCoachingStatusText => _soul.GameCoachingStatusText;
-
-    public string GameCoachingSummaryText => _soul.GameCoachingSummaryText;
-
-    public bool IsConfirmingResetGameCoaching => _soul.IsConfirmingResetGameCoaching;
-
-    public bool ShowResetGameCoachingButton => _soul.ShowResetGameCoachingButton;
-
-    public ICommand SaveGameCoachingCommand => _soul.SaveGameCoachingCommand;
-
-    public ICommand RequestResetGameCoachingCommand => _soul.RequestResetGameCoachingCommand;
-
-    public ICommand ConfirmResetGameCoachingCommand => _soul.ConfirmResetGameCoachingCommand;
-
-    public ICommand CancelResetGameCoachingCommand => _soul.CancelResetGameCoachingCommand;
-
-    public ICommand SelectCoachingSpoilerGuardCommand => _soul.SelectCoachingSpoilerGuardCommand;
-
-    public ICommand ToggleRawGameCoachingEditorCommand => _soul.ToggleRawGameCoachingEditorCommand;
-
-    public ICommand OpenGameCoachingFileCommand => _soul.OpenGameCoachingFileCommand;
-
-    private void ExecuteBack()
-    {
-        if (_soul.BackCommand.CanExecute(null))
-        {
-            _soul.BackCommand.Execute(null);
-        }
-
-        _onBack();
-    }
-
-    private void OnSoulPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (!string.IsNullOrEmpty(e.PropertyName))
-        {
-            OnPropertyChanged(e.PropertyName);
-        }
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _soul.PropertyChanged -= OnSoulPropertyChanged;
-    }
-}
-
 public sealed class DeviceOption
 {
     public DeviceOption(string value, string label)
@@ -521,6 +195,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         new("ptt_clipboard", "Voice + Clipboard", "Optional live clipboard grab. F8 Talk and F9 Talk + Screenshot already attach staged items."),
         new("stop_speaking", "Stop speaking", "Cancel active voice playback"),
         new("toggle_mic_mute", "Pause open mic", "Temporarily pause hands-free listening for Discord or friends"),
+        new("toggle_hot_mic", "Hot Mic", "Toggle hands-free open mic on or off"),
         new("ptt_voice_only", "Voice only", "Optional hold-to-talk with no attachments"),
         new("snap_vision", "Stage screenshot", "Capture one for your next question"),
         new("snap_clipboard", "Stage copied item", "Attach copied text for your next question"),
@@ -898,12 +573,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private RelayCommand? _toggleVoiceTestCommand;
     private RelayCommand? _selectKokoroEngineCommand;
     private RelayCommand? _selectPocketTtsEngineCommand;
-    private RelayCommand? _selectSupertonicEngineCommand;
-    private RelayCommand? _selectZonosEngineCommand;
     private AsyncRelayCommand? _downloadPocketTtsCommand;
     private RelayCommand? _cancelPocketTtsDownloadCommand;
     private AsyncRelayCommand? _downloadSupertonicCommand;
-    private RelayCommand? _cancelSupertonicDownloadCommand;
     private AsyncRelayCommand? _downloadZonosCommand;
     private RelayCommand? _cancelZonosDownloadCommand;
     private RelayCommand? _copyZonosBuildCommandCommand;
@@ -925,9 +597,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private RelayCommand? _codexCancelAuthCommand;
     private RelayCommand? _codexCopyDeviceCodeCommand;
     private RelayCommand? _codexOpenDeviceVerificationUrlCommand;
-    private AsyncRelayCommand? _checkCodexUpdateCommand;
     private RelayCommand? _clearApiKeyCommand;
-    private AsyncRelayCommand? _testApiKeyCommand;
     private RelayCommand? _openApiKeyUrlCommand;
     private RelayCommand? _openOnboardingWizardCommand;
     private RelayCommand? _openFullOnboardingCommand;
@@ -1193,20 +863,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _selectPocketTtsEngineCommand = new RelayCommand(
             () => TtsEngine = TtsEngineCatalog.PocketTts,
             () => Draft is not null && !IsPocketTtsSelected);
-        _selectSupertonicEngineCommand = new RelayCommand(
-            () => TtsEngine = TtsEngineCatalog.Supertonic,
-            () => Draft is not null && !IsSupertonicSelected);
-        _selectZonosEngineCommand = new RelayCommand(
-            () => TtsEngine = TtsEngineCatalog.Zonos,
-            () => Draft is not null && !IsZonosSelected);
         _downloadPocketTtsCommand = _ttsEngineRowsByKey[TtsEngineCatalog.PocketTts].DownloadCommand;
         _cancelPocketTtsDownloadCommand = new RelayCommand(
             () => CancelEngineDownload(TtsEngineCatalog.PocketTts),
             () => CanCancelPocketTtsDownload);
         _downloadSupertonicCommand = _ttsEngineRowsByKey[TtsEngineCatalog.Supertonic].DownloadCommand;
-        _cancelSupertonicDownloadCommand = new RelayCommand(
-            () => CancelEngineDownload(TtsEngineCatalog.Supertonic),
-            () => CanCancelSupertonicDownload);
         _downloadZonosCommand = _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].DownloadCommand;
         _cancelZonosDownloadCommand = new RelayCommand(
             () => CancelEngineDownload(TtsEngineCatalog.Zonos),
@@ -1257,15 +918,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _codexOpenDeviceVerificationUrlCommand = new RelayCommand(
             OpenCodexDeviceVerificationUrl,
             () => !string.IsNullOrWhiteSpace(_codexDeviceVerificationUrl));
-        _checkCodexUpdateCommand = new AsyncRelayCommand(
-            () => CheckCodexUpdateAsync(),
-            () => _codexRuntime is not null && !_codexIsBusy);
         _clearApiKeyCommand = new RelayCommand(
             ClearApiKey,
             () => (IsHttpApiProvider || IsLocalProvider) && _secretStore is not null && HasSavedApiKey);
-        _testApiKeyCommand = new AsyncRelayCommand(
-            () => TestApiKeyConnectionAsync(rawApiKey: null),
-            () => CanTestApiKey);
         _openApiKeyUrlCommand = new RelayCommand(
             OpenSelectedApiKeyUrl,
             () => IsHttpApiProvider && !string.IsNullOrWhiteSpace(ApiKeyGetKeyUrl));
@@ -1931,7 +1586,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public IReadOnlyList<KeybindFieldViewModel> MoreHotkeyRows { get; }
 
     public string MoreHotkeysSummaryText =>
-        $"{MoreHotkeyRows.Count} more: Voice + Clipboard, Pause open mic, Voice only, Stage, Save gear, Profile, Clear chat, Compact";
+        $"{MoreHotkeyRows.Count} more: Voice + Clipboard, Pause open mic, Hot Mic, Voice only, Stage, Save gear, Profile, Clear chat, Compact";
 
     public ObservableCollection<DeviceOption> InputDeviceOptions { get; } = [];
 
@@ -2240,7 +1895,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 _codexSignInOrOutCommand?.NotifyCanExecuteChanged();
                 _codexUseDeviceCodeCommand?.NotifyCanExecuteChanged();
                 _codexCancelAuthCommand?.NotifyCanExecuteChanged();
-                _checkCodexUpdateCommand?.NotifyCanExecuteChanged();
             }
         }
     }
@@ -2379,8 +2033,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public ICommand CodexCopyDeviceCodeCommand => _codexCopyDeviceCodeCommand!;
 
     public ICommand CodexOpenDeviceVerificationUrlCommand => _codexOpenDeviceVerificationUrlCommand!;
-
-    public ICommand CheckCodexUpdateCommand => _checkCodexUpdateCommand!;
 
     public async Task RefreshCodexStatusAsync(CancellationToken ct = default)
     {
@@ -2777,7 +2429,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _codexSignInOrOutCommand?.NotifyCanExecuteChanged();
         _codexUseDeviceCodeCommand?.NotifyCanExecuteChanged();
         _codexCancelAuthCommand?.NotifyCanExecuteChanged();
-        _checkCodexUpdateCommand?.NotifyCanExecuteChanged();
     }
 
     private void ApplyCodexLoginResult(CodexLoginResult login)
@@ -2879,27 +2530,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public async Task CheckCodexUpdateAsync(CancellationToken ct = default)
-    {
-        if (_codexRuntime is null || _disposed)
-        {
-            return;
-        }
-
-        try
-        {
-            CodexUpdateCheckResult result = await _codexRuntime.CheckForUpdateAsync(ct).ConfigureAwait(false);
-            DispatchToUi(() => ApplyCodexUpdateResult(result));
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Trace.TraceWarning($"Codex update check failed: {SecretRedactor.Shared.Redact(ex.Message)}");
-        }
-    }
-
     private void ApplyCodexRuntimeStatus(CodexRuntimeStatus status)
     {
         CodexIsInstalled = status.IsInstalled;
@@ -2991,7 +2621,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(CanTestApiKey));
                 OnPropertyChanged(nameof(ApiKeyTestButtonText));
-                _testApiKeyCommand?.NotifyCanExecuteChanged();
             }
         }
     }
@@ -3040,8 +2669,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool HasApiKeyPrivacyNote => !string.IsNullOrWhiteSpace(ApiKeyPrivacyNote);
 
     public ICommand ClearApiKeyCommand => _clearApiKeyCommand!;
-
-    public ICommand TestApiKeyCommand => _testApiKeyCommand!;
 
     public ICommand OpenApiKeyUrlCommand => _openApiKeyUrlCommand!;
 
@@ -3567,7 +3194,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ApiBaseUrl));
         RefreshModelsCommand?.NotifyCanExecuteChanged();
         _clearApiKeyCommand?.NotifyCanExecuteChanged();
-        _testApiKeyCommand?.NotifyCanExecuteChanged();
         _openApiKeyUrlCommand?.NotifyCanExecuteChanged();
     }
 
@@ -5921,10 +5547,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public ICommand SelectPocketTtsEngineCommand => _selectPocketTtsEngineCommand!;
 
-    public ICommand SelectSupertonicEngineCommand => _selectSupertonicEngineCommand!;
-
-    public ICommand SelectZonosEngineCommand => _selectZonosEngineCommand!;
-
     public IReadOnlyList<VoiceOption> PocketVoiceOptions => PocketVoiceOptionList;
 
     public IReadOnlyList<VoiceOption> SupertonicVoiceOptions => SupertonicVoiceOptionList;
@@ -6352,8 +5974,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool CanCancelSupertonicDownload => _ttsEngineRowsByKey[TtsEngineCatalog.Supertonic].CanCancelDownload;
 
     public AsyncRelayCommand DownloadSupertonicCommand => _downloadSupertonicCommand!;
-
-    public ICommand CancelSupertonicDownloadCommand => _cancelSupertonicDownloadCommand!;
 
     public TtsEngineDownloadState ZonosDownloadState =>
         _ttsEngineRowsByKey[TtsEngineCatalog.Zonos].DownloadState;
@@ -9702,7 +9322,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SupertonicStatusText));
             OnPropertyChanged(nameof(CanDownloadSupertonic));
             OnPropertyChanged(nameof(CanCancelSupertonicDownload));
-            _cancelSupertonicDownloadCommand?.NotifyCanExecuteChanged();
         }
 
         else if (string.Equals(engineKey, TtsEngineCatalog.Zonos, StringComparison.Ordinal))
@@ -9727,8 +9346,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         _selectKokoroEngineCommand?.NotifyCanExecuteChanged();
         _selectPocketTtsEngineCommand?.NotifyCanExecuteChanged();
-        _selectSupertonicEngineCommand?.NotifyCanExecuteChanged();
-        _selectZonosEngineCommand?.NotifyCanExecuteChanged();
     }
 
     private static string ShortEngineLabel(string engineKey) => engineKey switch
@@ -10513,7 +10130,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _toggleVoiceTestCommand?.NotifyCanExecuteChanged();
         _selectKokoroEngineCommand?.NotifyCanExecuteChanged();
         _selectPocketTtsEngineCommand?.NotifyCanExecuteChanged();
-        _selectSupertonicEngineCommand?.NotifyCanExecuteChanged();
         foreach (TtsEngineRowViewModel row in TtsEngineRows)
         {
             row.NotifyCanExecuteChanged();
@@ -10709,6 +10325,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         string? stopSpeaking = DiffString(draft.StopSpeaking, baseline.StopSpeaking);
         string? compactSession = DiffString(draft.CompactSession, baseline.CompactSession);
         string? toggleMicMute = DiffString(draft.ToggleMicMute, baseline.ToggleMicMute);
+        string? toggleHotMic = DiffString(draft.ToggleHotMic, baseline.ToggleHotMic);
 
         if (pttVision is null
             && pttClipboard is null
@@ -10721,7 +10338,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             && resetMemory is null
             && stopSpeaking is null
             && compactSession is null
-            && toggleMicMute is null)
+            && toggleMicMute is null
+            && toggleHotMic is null)
         {
             return null;
         }
@@ -10740,6 +10358,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             StopSpeaking = stopSpeaking,
             CompactSession = compactSession,
             ToggleMicMute = toggleMicMute,
+            ToggleHotMic = toggleHotMic,
         };
     }
 
@@ -12163,6 +11782,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             "stop_speaking" => hotkeys.StopSpeaking ?? string.Empty,
             "compact_session" => hotkeys.CompactSession ?? string.Empty,
             "toggle_mic_mute" => hotkeys.ToggleMicMute ?? string.Empty,
+            "toggle_hot_mic" => hotkeys.ToggleHotMic ?? string.Empty,
             _ => string.Empty,
         };
     }
@@ -12208,6 +11828,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             case "toggle_mic_mute":
                 hotkeys.ToggleMicMute = text;
                 break;
+            case "toggle_hot_mic":
+                hotkeys.ToggleHotMic = text;
+                break;
         }
     }
 
@@ -12229,6 +11852,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 SaveGear = source.Hotkeys.SaveGear,
                 CompactSession = source.Hotkeys.CompactSession,
                 ToggleMicMute = source.Hotkeys.ToggleMicMute,
+                ToggleHotMic = source.Hotkeys.ToggleHotMic,
             },
             ControllerHotkeys = new ControllerHotkeysConfigView
             {

@@ -27,7 +27,7 @@ public sealed class HotkeyListenerService : IHotkeyService
 
     private HotkeysConfig _config;
     private PttMode? _activePtt;
-    private Run? _run;
+    private HotkeyPollingRun? _run;
     private bool _disposed;
     private bool _draining;
 
@@ -109,7 +109,7 @@ public sealed class HotkeyListenerService : IHotkeyService
                 pttSummary,
                 actionSummary);
 
-            var run = new Run();
+            var run = new HotkeyPollingRun();
             var thread = new Thread(() => RunLoop(run))
             {
                 IsBackground = true,
@@ -123,7 +123,7 @@ public sealed class HotkeyListenerService : IHotkeyService
 
     public void Stop()
     {
-        Run? run;
+        HotkeyPollingRun? run;
         lock (_gate)
         {
             if (_disposed)
@@ -385,7 +385,7 @@ public sealed class HotkeyListenerService : IHotkeyService
 
     public void Dispose()
     {
-        Run? run;
+        HotkeyPollingRun? run;
         lock (_gate)
         {
             if (_disposed)
@@ -407,7 +407,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         }
     }
 
-    private void RunLoop(Run run)
+    private void RunLoop(HotkeyPollingRun run)
     {
         while (!run.IsStopRequested)
         {
@@ -429,7 +429,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         }
     }
 
-    private bool WaitForNextPoll(Run run)
+    private bool WaitForNextPoll(HotkeyPollingRun run)
     {
         int pollHz;
         lock (_gate)
@@ -449,62 +449,6 @@ public sealed class HotkeyListenerService : IHotkeyService
         }
 
         thread.Join(TimeSpan.FromSeconds(1));
-    }
-
-    private sealed class Run : IDisposable
-    {
-        private readonly ManualResetEventSlim _stop = new(false);
-        private int _stopped;
-        private int _disposed;
-
-        public Thread Thread { get; set; } = null!;
-
-        public bool IsStopRequested => Volatile.Read(ref _stopped) != 0;
-
-        public void RequestStop()
-        {
-            Volatile.Write(ref _stopped, 1);
-            try
-            {
-                _stop.Set();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-
-        public bool Wait(TimeSpan interval)
-        {
-            if (IsStopRequested)
-            {
-                return true;
-            }
-
-            try
-            {
-                return _stop.Wait(interval);
-            }
-            catch (ObjectDisposedException)
-            {
-                return true;
-            }
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            try
-            {
-                _stop.Dispose();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
     }
 
     private bool IsRawDown(int virtualKey)
@@ -634,6 +578,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         AddBinding(actions, HotkeyActionKind.CompactSession, cfg.CompactSession);
         AddBinding(actions, HotkeyActionKind.ToggleConversation, cfg.Conversation);
         AddBinding(actions, HotkeyActionKind.ToggleMicMute, cfg.ToggleMicMute);
+        AddBinding(actions, HotkeyActionKind.ToggleHotMic, cfg.ToggleHotMic);
 
         return (ptt, actions);
     }
@@ -664,6 +609,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         AddSummary(actions, "compact_session", cfg.CompactSession);
         AddSummary(actions, "conversation", cfg.Conversation);
         AddSummary(actions, "toggle_mic_mute", cfg.ToggleMicMute);
+        AddSummary(actions, "toggle_hot_mic", cfg.ToggleHotMic);
 
         return (FormatSummary(ptt), FormatSummary(actions));
     }
@@ -693,6 +639,7 @@ public sealed class HotkeyListenerService : IHotkeyService
         HotkeyActionKind.CompactSession => "compact_session",
         HotkeyActionKind.ToggleConversation => "conversation",
         HotkeyActionKind.ToggleMicMute => "toggle_mic_mute",
+        HotkeyActionKind.ToggleHotMic => "toggle_hot_mic",
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown HotkeyActionKind."),
     };
 }

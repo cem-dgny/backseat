@@ -74,7 +74,7 @@ public sealed class CharacterViewStaTests
             try
             {
                 Assert.Equal(
-                    ["Gear", "My Build", "Build Guide"],
+                    ["Gear", "My Build"],
                     harness.Vm.Tabs.Select(tab => tab.Label).ToArray());
 
                 Assert.True(harness.Vm.SelectTab("skills"));
@@ -107,13 +107,7 @@ public sealed class CharacterViewStaTests
                 Assert.Contains("Notables", passiveTexts);
                 Assert.Contains("Whispers of Doom", passiveTexts);
 
-                Assert.True(harness.Vm.SelectTab("guides"));
-                RenderAndAssert(view, VisualFixture.WideWidth, VisualFixture.WideHeight);
-                RenderAndAssert(view, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
-                GuidesView? embeddedGuides = view.FindName("EmbeddedGuidesView") as GuidesView;
-                Assert.NotNull(embeddedGuides);
-                Assert.False(embeddedGuides!.ShowHeader);
-                Assert.True(IsEffectivelyVisible(embeddedGuides));
+                Assert.False(harness.Vm.SelectTab("guides"));
 
                 List<string> allTexts = CollectVisibleText(view);
                 Assert.DoesNotContain("Notes", allTexts);
@@ -176,9 +170,7 @@ public sealed class CharacterViewStaTests
                 RenderAndAssert(poe2View, VisualFixture.WideWidth, VisualFixture.WideHeight);
                 Assert.Contains("No key passives saved yet.", CollectText(poe2View));
 
-                Assert.True(poe2.Vm.SelectTab("guides"));
-                RenderAndAssert(poe2View, VisualFixture.CompactWidth, VisualFixture.CompactHeight);
-                Assert.DoesNotContain("Notes", CollectVisibleText(poe2View));
+                Assert.False(poe2.Vm.SelectTab("guides"));
             }
             finally
             {
@@ -524,23 +516,9 @@ public sealed class CharacterViewStaTests
                     Assert.True(myBuildBounds.Width <= laneMaxWidth + 1.0, $"MyBuild@{width}: width {myBuildBounds.Width:F1} > {laneMaxWidth}.");
                     AssertCentered(myBuildBounds, width, 12.0, $"MyBuild@{width}: StackPanel");
 
-                    // Embedded Build Guide tab centered lane & aligned header actions.
-                    Assert.True(harness.Vm.SelectTab("guides"));
-                    RenderAndAssert(view, width, height);
-                    var embeddedGuides = Assert.IsType<GuidesView>(view.FindName("EmbeddedGuidesView"));
-                    var embeddedLane = Assert.IsType<Grid>(embeddedGuides.FindName("PreviewLaneHost"));
-                    Rect embeddedLaneBounds = GetBounds(embeddedLane, view);
-                    Assert.True(embeddedLaneBounds.Width <= laneMaxWidth + 1.0, $"GuidesTab@{width}: PreviewLaneHost width {embeddedLaneBounds.Width:F1} > {laneMaxWidth}.");
-                    AssertCentered(embeddedLaneBounds, width, 12.0, $"GuidesTab@{width}: PreviewLaneHost");
-                    var embeddedActions = Assert.IsType<StackPanel>(embeddedGuides.FindName("HeaderActionsPanel"));
-                    if (embeddedActions.ActualWidth > 0)
-                    {
-                        Rect actionsBounds = GetBounds(embeddedActions, view);
-                        Assert.InRange(actionsBounds.Right, bodyBounds.Left, bodyBounds.Right + 1.0);
-                        Assert.True(
-                            Math.Abs(historyBounds.Right - actionsBounds.Right) <= 4.0,
-                            $"GuidesTab@{width}: History right ({historyBounds.Right:F1}) did not align with Guides actions right ({actionsBounds.Right:F1}).");
-                    }
+                    Assert.DoesNotContain(
+                        harness.Vm.Tabs,
+                        tab => string.Equals(tab.Label, "Build Guide", StringComparison.OrdinalIgnoreCase));
                 }
             }
             finally

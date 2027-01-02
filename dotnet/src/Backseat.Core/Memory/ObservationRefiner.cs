@@ -77,7 +77,7 @@ public sealed class ObservationRefiner
         RegexTimeout);
 
     private static readonly Regex KeyedPrefixRegex = new(
-        @"\A(?<key>current[ \t]+build|zone|resistances)[ \t]*:[ \t]*(?<value>.+)\z",
+        @"\A(?<key>current[ \t]+build|zone|resistances?|(?:act[ \t]+\d+[ \t]+)?resistances?|(?:act[ \t]+\d+[ \t]+)?rings?|ring[ \t]+[12])[ \t]*:[ \t]*(?<value>.+)\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         RegexTimeout);
 
@@ -321,6 +321,115 @@ public sealed class ObservationRefiner
         }
 
         DateOnly effectiveToday = today ?? DateOnly.FromDateTime(_utcNow().UtcDateTime);
+        List<FactItem> items = CreateFactItems(facts);
+
+        var changes = new List<RefinementChange>();
+        int originalCount = items.Count;
+        int mergedDuplicateCount = 0;
+        int supersededCount = 0;
+        int archivedCount = 0;
+
+        var active = new List<FactItem>(items);
+
+        // 1. Exact and normalized duplicate removal (keeps newest occurrence).
+        RemoveExactDuplicates(active, changes, ref mergedDuplicateCount);
+
+        // 2. Keyed state prefixes superseded by the latest dated entry per key.
+        SupersedeKeyedPrefixes(active, changes, ref supersededCount);
+
+        // 3. Active boss-target updates superseded by the latest dated target.
+        SupersedeBossTargets(active, changes, ref supersededCount);
+
+        // 4. Monotonic level and act progression supersession.
+        SupersedeMonotonic(active, changes, ref supersededCount);
+
+        // 5. Near-duplicate token Jaccard merging.
+        List<FactItem> kept = MergeNearDuplicates(active, changes, ref mergedDuplicateCount);
+
+        // 6. Active-fact budget cap with archive of the oldest non-pinned lines.
+        List<FactItem> ordered = kept
+            .OrderByDescending(item => item.Fact.Date, StringComparer.Ordinal)
+            .ThenBy(item => item.Index)
+            .ToList();
+        var archivedItems = new List<FactItem>();
+        string archivePath = $"journal/{effectiveToday.ToString("yyyy-MM", CultureInfo.InvariantCulture)}.md";
+        while (ordered.Count > cap)
+        {
+            int archiveIndex = -1;
+            for (int index = ordered.Count - 1; index >= 0; index--)
+            {
+                if (!ordered[index].IsPinned)
+                {
+                    archiveIndex = index;
+                    break;
+                }
+            }
+
+            if (archiveIndex < 0)
+            {
+                break;
+            }
+
+            FactItem overflow = ordered[archiveIndex];
+            ordered.RemoveAt(archiveIndex);
+            archivedItems.Add(overflow);
+            archivedCount++;
+            changes.Add(new RefinementChange(
+                RefinementChangeKinds.Archived,
+                overflow.Fact,
+                null,
+                $"Archived to journal note for {effectiveToday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} because the active fact budget is {cap.ToString(CultureInfo.InvariantCulture)}.",
+                archivePath));
+        }
+
+        List<MemoryFactLine> keptFacts = ordered.Select(item => item.Fact).ToList();
+        List<MemoryFactLine> archivedFacts = archivedItems.Select(item => item.Fact).ToList();
+        string serialized = MemoryFileStore.SerializeFacts(keptFacts);
+        var report = new MemoryRefinementReport(
+            originalCount,
+            keptFacts.Count,
+            mergedDuplicateCount,
+            supersededCount,
+            archivedCount,
+            changes,
+            Applied: false);
+        return new MemoryRefinementPlan(report, keptFacts, archivedFacts, serialized);
+    }
+
+    /// <summary>
+    /// Builds the lightweight in-place cleanup plan used when storing a new
+    /// durable memory line: exact and near-duplicate merging plus keyed-prefix
+    /// supersession (for example Act resistance or ring notes), without
+    /// touching monotonic progression or boss targets owned by session refine.
+    /// </summary>
+    public MemoryRefinementPlan BuildAddPlan(IReadOnlyList<MemoryFactLine> facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        List<FactItem> items = CreateFactItems(facts);
+        var changes = new List<RefinementChange>();
+        int mergedDuplicateCount = 0;
+        int supersededCount = 0;
+        var active = new List<FactItem>(items);
+
+        RemoveExactDuplicates(active, changes, ref mergedDuplicateCount);
+        SupersedeKeyedPrefixes(active, changes, ref supersededCount);
+        List<FactItem> kept = MergeNearDuplicates(active, changes, ref mergedDuplicateCount);
+
+        List<MemoryFactLine> keptFacts = kept.Select(item => item.Fact).ToList();
+        string serialized = MemoryFileStore.SerializeFacts(keptFacts);
+        var report = new MemoryRefinementReport(
+            items.Count,
+            keptFacts.Count,
+            mergedDuplicateCount,
+            supersededCount,
+            ArchivedCount: 0,
+            changes,
+            Applied: false);
+        return new MemoryRefinementPlan(report, keptFacts, [], serialized);
+    }
+
+    private static List<FactItem> CreateFactItems(IReadOnlyList<MemoryFactLine> facts)
+    {
         var items = new List<FactItem>(facts.Count);
         for (int index = 0; index < facts.Count; index++)
         {
@@ -333,15 +442,14 @@ public sealed class ObservationRefiner
             items.Add(FactItem.Create(fact, index));
         }
 
-        var changes = new List<RefinementChange>();
-        int originalCount = items.Count;
-        int mergedDuplicateCount = 0;
-        int supersededCount = 0;
-        int archivedCount = 0;
+        return items;
+    }
 
-        var active = new List<FactItem>(items);
-
-        // 1. Exact and normalized duplicate removal (keeps newest occurrence).
+    private static void RemoveExactDuplicates(
+        List<FactItem> active,
+        List<RefinementChange> changes,
+        ref int mergedDuplicateCount)
+    {
         var groups = new Dictionary<string, List<FactItem>>(StringComparer.Ordinal);
         foreach (FactItem item in active)
         {
@@ -404,67 +512,6 @@ public sealed class ObservationRefiner
         }
 
         active.RemoveAll(removed.Contains);
-
-        // 2. Keyed state prefixes superseded by the latest dated entry per key.
-        SupersedeKeyedPrefixes(active, changes, ref supersededCount);
-
-        // 3. Active boss-target updates superseded by the latest dated target.
-        SupersedeBossTargets(active, changes, ref supersededCount);
-
-        // 4. Monotonic level and act progression supersession.
-        SupersedeMonotonic(active, changes, ref supersededCount);
-
-        // 5. Near-duplicate token Jaccard merging.
-        List<FactItem> kept = MergeNearDuplicates(active, changes, ref mergedDuplicateCount);
-
-        // 6. Active-fact budget cap with archive of the oldest non-pinned lines.
-        List<FactItem> ordered = kept
-            .OrderByDescending(item => item.Fact.Date, StringComparer.Ordinal)
-            .ThenBy(item => item.Index)
-            .ToList();
-        var archivedItems = new List<FactItem>();
-        string archivePath = $"journal/{effectiveToday.ToString("yyyy-MM", CultureInfo.InvariantCulture)}.md";
-        while (ordered.Count > cap)
-        {
-            int archiveIndex = -1;
-            for (int index = ordered.Count - 1; index >= 0; index--)
-            {
-                if (!ordered[index].IsPinned)
-                {
-                    archiveIndex = index;
-                    break;
-                }
-            }
-
-            if (archiveIndex < 0)
-            {
-                break;
-            }
-
-            FactItem overflow = ordered[archiveIndex];
-            ordered.RemoveAt(archiveIndex);
-            archivedItems.Add(overflow);
-            archivedCount++;
-            changes.Add(new RefinementChange(
-                RefinementChangeKinds.Archived,
-                overflow.Fact,
-                null,
-                $"Archived to journal note for {effectiveToday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} because the active fact budget is {cap.ToString(CultureInfo.InvariantCulture)}.",
-                archivePath));
-        }
-
-        List<MemoryFactLine> keptFacts = ordered.Select(item => item.Fact).ToList();
-        List<MemoryFactLine> archivedFacts = archivedItems.Select(item => item.Fact).ToList();
-        string serialized = MemoryFileStore.SerializeFacts(keptFacts);
-        var report = new MemoryRefinementReport(
-            originalCount,
-            keptFacts.Count,
-            mergedDuplicateCount,
-            supersededCount,
-            archivedCount,
-            changes,
-            Applied: false);
-        return new MemoryRefinementPlan(report, keptFacts, archivedFacts, serialized);
     }
 
     /// <summary>

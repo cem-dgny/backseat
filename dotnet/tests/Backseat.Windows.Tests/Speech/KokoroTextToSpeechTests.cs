@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using Backseat.Core.Contracts;
 using Backseat.Speech.Kokoro;
 using Backseat.Windows.Tests.Audio;
@@ -12,6 +11,8 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class KokoroTextToSpeechTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public void Synthesize_returns_empty_24k_pcm_for_empty_or_unspeakable_text()
     {
@@ -274,7 +275,7 @@ public sealed class KokoroTextToSpeechTests
     public async Task Dispose_during_first_run_download_cancels_promptly_and_cleans_part_file()
     {
         using var temp = new TempDirectory();
-        var handler = new HangingDownloadHandler();
+        var handler = new CancellationProbeHandler();
         using var client = new HttpClient(handler);
         var store = new KokoroModelStore(
             temp.Combine("kokoro"),
@@ -284,14 +285,16 @@ public sealed class KokoroTextToSpeechTests
         config.Tts.Device = "cpu";
         var tts = new KokoroTextToSpeech(config, new TestListLogger(), store, autoInstallCudnn: false);
         Task warmup = Task.Run(() => tts.Warmup());
-        await handler.Started.WaitAsync(TimeSpan.FromSeconds(2));
+        await handler.Started.WaitAsync(SlowCiTimeout);
         Assert.NotEmpty(Directory.GetFiles(temp.Combine("kokoro"), "*.part"));
-        var stopwatch = Stopwatch.StartNew();
+        Task dispose = Task.Run(() => tts.Dispose());
+        await dispose.WaitAsync(SlowCiTimeout);
 
-        tts.Dispose();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => warmup);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(500));
+        OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => warmup.WaitAsync(SlowCiTimeout));
+        Assert.True(handler.ObservedCancellation);
+        Assert.Equal(handler.ObservedToken, error.CancellationToken);
+        Assert.True(error.CancellationToken.IsCancellationRequested);
         Assert.Empty(Directory.GetFiles(temp.Combine("kokoro"), "*.part"));
     }
 
@@ -725,6 +728,28 @@ public sealed class KokoroTextToSpeechTests
         public override void SetLength(long value) => throw new NotSupportedException();
 
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class CancellationProbeHandler : HttpMessageHandler
+    {
+        private readonly CancellationProbeStream _stream = new();
+
+        public Task Started => _stream.Started;
+
+        public CancellationToken ObservedToken => _stream.ObservedToken;
+
+        public bool ObservedCancellation => _stream.ObservedCancellation;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StreamContent(_stream),
+            };
+            return Task.FromResult(response);
+        }
     }
 
     internal static byte[] Pcm16(params short[] samples)

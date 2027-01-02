@@ -34,6 +34,15 @@ internal static class CliContextUsage
     private static readonly string[] CodexCachedAliases = ["cached_input_tokens", "cachedInputTokens"];
     private static readonly string[] CodexReasoningAliases =
         ["reasoning_output_tokens", "reasoningOutputTokens"];
+    private static readonly string[] CodexContextWindowAliases =
+    [
+        "model_context_window",
+        "modelContextWindow",
+        "context_window",
+        "contextWindow",
+        "context_window_tokens",
+        "contextWindowTokens",
+    ];
 
     public static ContextUsageInfo? FromClaudeResult(JsonElement result, string fallbackModel)
         => FromClaudeResult(result, fallbackModel, reportedModel: null);
@@ -267,6 +276,56 @@ internal static class CliContextUsage
             TotalTokens = input + output,
             ContextWindowTokens = contextWindow,
             IsEstimatedWindow = contextWindow.HasValue,
+            Model = model,
+        };
+    }
+
+    /// <summary>
+    /// Parses the newest rollout token_count info. Codex reports per-turn
+    /// window occupancy through last_token_usage plus model_context_window,
+    /// unlike the thread-cumulative turn.completed usage payload.
+    /// </summary>
+    public static ContextUsageInfo? FromCodexTokenCountInfo(
+        JsonElement info,
+        string fallbackModel,
+        out IReadOnlyDictionary<string, long>? rawUsage)
+    {
+        rawUsage = null;
+        if (info.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (!TryGetObject(info, "last_token_usage", out JsonElement last)
+            && !TryGetObject(info, "lastTokenUsage", out last))
+        {
+            return null;
+        }
+
+        bool any = false;
+        long input = ReadField(last, CodexInputAliases, ref any);
+        long output = ReadField(last, CodexOutputAliases, ref any);
+        long cached = ReadField(last, CodexCachedAliases, ref any);
+        long reasoning = ReadField(last, CodexReasoningAliases, ref any);
+        if (!any)
+        {
+            return null;
+        }
+
+        rawUsage = ReadRawUsage(last);
+        string model = (fallbackModel ?? string.Empty).Trim();
+        bool hasExactWindow = TryReadPositiveAlias(info, CodexContextWindowAliases, out long exactWindow);
+        long? contextWindow = hasExactWindow ? exactWindow : ModelContextWindows.Lookup(model);
+        return new ContextUsageInfo
+        {
+            InputTokens = input,
+            OutputTokens = output,
+            CacheReadTokens = cached,
+            CacheCreationTokens = 0,
+            ThinkingTokens = reasoning,
+            TotalTokens = input + output,
+            ContextWindowTokens = contextWindow,
+            IsEstimatedWindow = !hasExactWindow && contextWindow.HasValue,
             Model = model,
         };
     }

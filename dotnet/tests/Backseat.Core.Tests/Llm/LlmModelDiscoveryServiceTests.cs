@@ -9,6 +9,44 @@ public sealed class LlmModelDiscoveryServiceTests
 {
     private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(30);
 
+    private sealed class InfiniteHangHttpHandler : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource<bool> _requestStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _requestCanceled =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _requestCount;
+        private int _canceled;
+
+        public Task RequestStarted => _requestStarted.Task;
+
+        public Task RequestCanceled => _requestCanceled.Task;
+
+        public int RequestCount => Volatile.Read(ref _requestCount);
+
+        public bool CancellationObserved => Volatile.Read(ref _canceled) != 0;
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requestCount);
+            _requestStarted.TrySetResult(true);
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Exchange(ref _canceled, 1);
+                _requestCanceled.TrySetResult(true);
+                throw;
+            }
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        }
+    }
+
     private sealed class Probe
     {
         public List<IReadOnlyList<string>> Commands { get; } = [];
@@ -376,20 +414,22 @@ public sealed class LlmModelDiscoveryServiceTests
     public async Task Refresh_local_times_out_after_command_timeout()
     {
         var clock = new FakeClock { MonotonicSeconds = 1000 };
-        var handler = new StubHttpHandler();
-        handler.Enqueue(async (_, _) =>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
-        });
+        var handler = new InfiniteHangHttpHandler();
         using var service = new LlmModelDiscoveryService(
             config: new LlmConfig { Provider = LlmProviderCatalog.Local },
             clock: clock,
             commandTimeout: TimeSpan.FromMilliseconds(100),
             httpMessageHandler: handler);
 
-        LlmModelDiscoverySnapshot timedOut = await service.RefreshAsync("local");
+        // The independent watchdog only guards against a hang; the service
+        // timeout alone should complete the call.
+        LlmModelDiscoverySnapshot timedOut = await service.RefreshAsync("local")
+            .WaitAsync(TimeSpan.FromSeconds(15));
 
+        await handler.RequestStarted.WaitAsync(TimeSpan.FromSeconds(5));
+        await handler.RequestCanceled.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(handler.CancellationObserved);
+        Assert.Equal(1, handler.RequestCount);
         Assert.Contains("timed out", timedOut.Error, StringComparison.Ordinal);
         Assert.Empty(timedOut.Models);
     }

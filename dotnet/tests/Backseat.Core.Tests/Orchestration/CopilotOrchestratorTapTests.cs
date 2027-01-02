@@ -33,6 +33,31 @@ public sealed class CopilotOrchestratorTapTests
         Assert.True(condition(), message);
     }
 
+    private sealed class FrameSentinel
+    {
+        private readonly TaskCompletionSource<bool> _processed =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Processed => _processed.Task;
+
+        public void OnFrame(ReadOnlySpan<float> frame) => _processed.TrySetResult(true);
+    }
+
+    private static async Task RaiseFrameAndWaitAsync(FakeRecorder recorder, float[] frame)
+    {
+        var sentinel = new FrameSentinel();
+        recorder.FrameCaptured += sentinel.OnFrame;
+        try
+        {
+            recorder.RaiseFrame(frame);
+            await sentinel.Processed.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally
+        {
+            recorder.FrameCaptured -= sentinel.OnFrame;
+        }
+    }
+
     private static AppConfig TapConfig(Action<AudioConfig>? configure = null)
     {
         var cfg = new AppConfig();
@@ -212,8 +237,7 @@ public sealed class CopilotOrchestratorTapTests
             Assert.Empty(sink.TurnDone);
             Assert.Equal(0, h.Orch.TurnCount);
 
-            h.Recorder.RaiseFrame(silence);
-            await Task.Delay(50);
+            await RaiseFrameAndWaitAsync(h.Recorder, silence);
             Assert.Equal(1, h.Recorder.Ends);
             Assert.Equal(0, h.Orch.TurnCount);
             Assert.Empty(((FakeLlm)h.Llm).Requests);
@@ -266,8 +290,7 @@ public sealed class CopilotOrchestratorTapTests
             Assert.Contains("ptt_stop", h.Chimes.Cues);
 
             await h.Orch.HandlePttAsync(new PttEvent(PttMode.Vision, PttAction.Release, 5.0));
-            h.Recorder.RaiseFrame(silence);
-            await Task.Delay(50);
+            await RaiseFrameAndWaitAsync(h.Recorder, silence);
             Assert.Equal(1, h.Orch.TurnCount);
             Assert.Equal(1, h.Recorder.Ends);
         }
@@ -340,12 +363,12 @@ public sealed class CopilotOrchestratorTapTests
             Assert.Empty(sink.TurnDone);
 
             float[] silence = Frame(0.0f);
-            for (int i = 0; i < 35; i++)
+            for (int i = 0; i < 34; i++)
             {
                 h.Recorder.RaiseFrame(silence);
             }
 
-            await Task.Delay(50);
+            await RaiseFrameAndWaitAsync(h.Recorder, silence);
             Assert.Equal(CopilotState.Idle, h.Orch.State);
             Assert.Equal(1, h.Recorder.Ends);
             Assert.Empty(h.Stt.Calls);

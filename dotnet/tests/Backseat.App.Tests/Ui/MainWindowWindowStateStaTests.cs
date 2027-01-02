@@ -577,7 +577,7 @@ public sealed class MainWindowWindowStateStaTests
     }
 
     [Fact]
-    public void MainWindow_left_rail_has_three_items_on_poe2_and_two_on_generic()
+    public void MainWindow_left_rail_has_only_live_and_settings_on_poe2_and_generic()
     {
         StaTestApplication.RunOnSta(() =>
         {
@@ -590,12 +590,11 @@ public sealed class MainWindowWindowStateStaTests
                 PumpDispatcher();
 
                 Assert.Null(window.FindName("NavGuides"));
+                Assert.Null(window.FindName("NavCharacter"));
                 var navLive = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("NavLive"));
-                var navCharacter = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("NavCharacter"));
                 var navSettings = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("NavSettings"));
 
                 Assert.Equal(Visibility.Visible, navLive.Visibility);
-                Assert.Equal(Visibility.Visible, navCharacter.Visibility);
                 Assert.Equal(Visibility.Visible, navSettings.Visibility);
 
                 harness.Shell.Navigate(AppView.Character);
@@ -613,7 +612,6 @@ public sealed class MainWindowWindowStateStaTests
                 PumpDispatcher();
 
                 Assert.Equal(Visibility.Visible, navLive.Visibility);
-                Assert.Equal(Visibility.Collapsed, navCharacter.Visibility);
                 Assert.Equal(Visibility.Visible, navSettings.Visibility);
                 Assert.Equal(AppView.Live, harness.Shell.ActiveView);
             }

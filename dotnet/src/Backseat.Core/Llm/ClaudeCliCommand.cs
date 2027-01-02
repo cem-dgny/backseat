@@ -19,7 +19,8 @@ public static class ClaudeCliCommand
         LlmConfig cfg,
         string systemPrompt,
         string? mcpConfigPath = null,
-        bool strictMcpConfig = false)
+        bool strictMcpConfig = false,
+        bool systemPromptIsFile = false)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         var command = new List<string>
@@ -54,7 +55,9 @@ public static class ClaudeCliCommand
         command.Add("Read,Bash,WebSearch");
         command.Add("--disallowedTools");
         command.Add("Write,Edit,NotebookEdit");
-        command.Add("--system-prompt");
+        // Claude Code 2.1.358 supports --system-prompt-file, which keeps the
+        // unbounded profile/memory system prompt off the Windows command line.
+        command.Add(systemPromptIsFile ? "--system-prompt-file" : "--system-prompt");
         command.Add(systemPrompt ?? string.Empty);
 
         string model = (cfg.Model ?? string.Empty).Trim();

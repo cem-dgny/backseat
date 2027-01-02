@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Backseat.Core.Contracts;
 using Backseat.Core.Llm;
 using Backseat.Core.Tests.Infrastructure;
@@ -34,6 +35,41 @@ public sealed class ClaudeCliBackendTests
             workdir: temp.Combine(workSubdir),
             sessionSetup: sessionSetup,
             binaryPath: fake.CmdPath);
+
+    private static string[] Argv(JsonElement entry)
+        => entry.GetProperty("argv")
+            .EnumerateArray()
+            .Select(item => item.GetString() ?? string.Empty)
+            .ToArray();
+
+    private static string StagedPromptPath(JsonElement entry)
+    {
+        string[] argv = Argv(entry);
+        int index = Array.IndexOf(argv, "--system-prompt-file");
+        string? path = index >= 0 && index + 1 < argv.Length ? argv[index + 1] : null;
+        if (path is null)
+        {
+            string raw = entry.GetProperty("raw").GetString() ?? string.Empty;
+            Match match = Regex.Match(
+                raw,
+                @"--system-prompt-file""?\s+(?:""([^""]+)""|(\S+))");
+            Assert.True(match.Success, "Missing --system-prompt-file argument in argv or raw command line.");
+            path = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+        }
+
+        Assert.True(Path.IsPathFullyQualified(path));
+        Assert.Equal(".backseat", Path.GetFileName(Path.GetDirectoryName(path)));
+        Assert.Matches(@"^claude-system-prompt-[0-9a-f]{32}\.md$", Path.GetFileName(path));
+        return path;
+    }
+
+    private static string[] StagedPromptFiles(string workdir)
+    {
+        string stagedDir = Path.Combine(workdir, ".backseat");
+        return Directory.Exists(stagedDir)
+            ? Directory.GetFiles(stagedDir, "claude-system-prompt-*.md")
+            : [];
+    }
 
     [Fact]
     public async Task Two_turn_warm_session_streams_deltas_once_and_parses_usage()
@@ -95,8 +131,15 @@ public sealed class ClaudeCliBackendTests
         Assert.Contains("Read,Bash,WebSearch", argv);
         Assert.Contains("--disallowedTools", argv);
         Assert.Contains("Write,Edit,NotebookEdit", argv);
-        Assert.Contains("--system-prompt", argv);
-        Assert.Contains("SYSTEM PROMPT", argv);
+        Assert.Contains("--system-prompt-file", argv);
+        Assert.DoesNotContain("--system-prompt\n", argv + "\n");
+        Assert.DoesNotContain("SYSTEM PROMPT", argv);
+        string stagedPromptPath = StagedPromptPath(entries[0]);
+        Assert.Equal(
+            Path.Combine(Path.GetFullPath(backend.Workdir), ".backseat"),
+            Path.GetDirectoryName(stagedPromptPath));
+        Assert.Contains(stagedPromptPath, argv);
+        Assert.Contains("SYSTEM PROMPT", File.ReadAllText(stagedPromptPath), StringComparison.Ordinal);
         Assert.Contains("--model", argv);
         Assert.Contains("sonnet", argv);
         Assert.DoesNotContain("--bare", argv);
@@ -206,8 +249,8 @@ public sealed class ClaudeCliBackendTests
         string argv = string.Join(
             "\n",
             entry.GetProperty("argv").EnumerateArray().Select(item => item.GetString()));
-        Assert.Contains("--system-prompt", argv);
-        Assert.Contains("SYSTEM PROMPT", argv);
+        Assert.Contains("--system-prompt-file", argv);
+        Assert.DoesNotContain("SYSTEM PROMPT", argv);
         Assert.Contains("--model", argv);
         Assert.Contains("sonnet", argv);
     }
@@ -381,9 +424,16 @@ public sealed class ClaudeCliBackendTests
             "plan-env",
             entries[0].GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
         string raw = entries[0].GetProperty("raw").GetString()!;
-        Assert.Contains("--system-prompt", raw);
-        Assert.Contains("SYSTEM PROMPT", raw);
-        Assert.Contains("MEMORY PART", raw);
+        Assert.Contains("--system-prompt-file", raw);
+        Assert.DoesNotContain("SYSTEM PROMPT", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("MEMORY PART", raw, StringComparison.Ordinal);
+        string stagedPromptPath = StagedPromptPath(entries[0]);
+        Assert.Equal(
+            Path.Combine(Path.GetFullPath(backend.Workdir), ".backseat"),
+            Path.GetDirectoryName(stagedPromptPath));
+        string stagedPrompt = File.ReadAllText(stagedPromptPath);
+        Assert.Contains("SYSTEM PROMPT", stagedPrompt, StringComparison.Ordinal);
+        Assert.Contains("MEMORY PART", stagedPrompt, StringComparison.Ordinal);
         Assert.True(setup.PromptCalls >= 1);
 
         await backend.ResetAsync(profile);
@@ -400,7 +450,13 @@ public sealed class ClaudeCliBackendTests
         entries = fake.ReadLog();
         Assert.Equal(2, entries.Count);
         Assert.NotEqual(firstPid, entries[1].GetProperty("pid").GetInt32());
-        Assert.Contains("MEMORY PART", entries[1].GetProperty("raw").GetString()!);
+        string raw2 = entries[1].GetProperty("raw").GetString()!;
+        Assert.Contains("--system-prompt-file", raw2);
+        Assert.DoesNotContain("MEMORY PART", raw2, StringComparison.Ordinal);
+        string stagedPromptPath2 = StagedPromptPath(entries[1]);
+        Assert.NotEqual(stagedPromptPath, stagedPromptPath2);
+        Assert.False(File.Exists(stagedPromptPath));
+        Assert.Contains("MEMORY PART", File.ReadAllText(stagedPromptPath2), StringComparison.Ordinal);
         Assert.Equal(
             "plan-env",
             entries[1].GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
@@ -408,6 +464,8 @@ public sealed class ClaudeCliBackendTests
         await backend.CloseAsync();
         Assert.Equal(["s-one", "s-two"], setup.Closed);
         Assert.False(backend.IsRunning);
+        Assert.False(File.Exists(stagedPromptPath2));
+        Assert.Empty(StagedPromptFiles(backend.Workdir));
 
         await backend.CloseAsync();
         Assert.Equal(["s-one", "s-two"], setup.Closed);
@@ -463,14 +521,22 @@ public sealed class ClaudeCliBackendTests
         Assert.Contains(shim, env.GetProperty("BACKSEAT_MEM_SHELL_HINT").GetString());
 
         string raw = entry.GetProperty("raw").GetString()!;
-        Assert.Contains("--system-prompt", raw);
-        Assert.Contains("SYSTEM PROMPT", raw);
-        Assert.Contains("Memory tool shim invocation on Windows:", raw);
-        Assert.Contains(shim, raw);
-        Assert.Contains("[CHARACTER MEMORY", raw);
+        Assert.Contains("--system-prompt-file", raw);
+        Assert.DoesNotContain("SYSTEM PROMPT", raw, StringComparison.Ordinal);
+        string stagedPromptPath = StagedPromptPath(entry);
+        Assert.Equal(
+            Path.Combine(Path.GetFullPath(workdir), ".backseat"),
+            Path.GetDirectoryName(stagedPromptPath));
+        string stagedPrompt = File.ReadAllText(stagedPromptPath);
+        Assert.Contains("SYSTEM PROMPT", stagedPrompt, StringComparison.Ordinal);
+        Assert.Contains("Memory tool shim invocation on Windows:", stagedPrompt, StringComparison.Ordinal);
+        Assert.Contains(shim, stagedPrompt, StringComparison.Ordinal);
+        Assert.Contains("[CHARACTER MEMORY", stagedPrompt, StringComparison.Ordinal);
 
         await backend.CloseAsync();
         Assert.False(File.Exists(shim));
+        Assert.False(File.Exists(stagedPromptPath));
+        Assert.Empty(StagedPromptFiles(workdir));
     }
 
     [Fact]
@@ -796,9 +862,10 @@ public sealed class ClaudeCliBackendTests
     {
         using var temp = new TempDirectory();
         string missing = temp.Combine("missing", "claude.exe");
+        string workdir = temp.Combine("work");
         await using var backend = new ClaudeCliBackend(
             Config(),
-            workdir: temp.Combine("work"),
+            workdir: workdir,
             binaryPath: missing);
 
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -806,8 +873,134 @@ public sealed class ClaudeCliBackendTests
 
         Assert.Contains($"Failed to launch claude ('{missing}'):", error.Message);
         Assert.False(backend.IsRunning);
+        Assert.Empty(StagedPromptFiles(workdir));
         await backend.CloseAsync();
         await backend.CloseAsync();
         Assert.False(backend.IsRunning);
+        Assert.Empty(StagedPromptFiles(workdir));
+    }
+
+    [Fact]
+    public async Task Staged_system_prompt_paths_are_unique_per_spawn_and_instance()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "claude", "claude", "normal");
+        string workdir = temp.Combine("work");
+        var profileA = new GameProfile("test", "Test Game") { SystemPrompt = "PROMPT A" };
+        var profileB = new GameProfile("test", "Test Game") { SystemPrompt = "PROMPT B" };
+        await using var backendA = new ClaudeCliBackend(
+            Config(),
+            workdir: workdir,
+            binaryPath: fake.CmdPath);
+        await using var backendB = new ClaudeCliBackend(
+            Config(),
+            workdir: workdir,
+            binaryPath: fake.CmdPath);
+
+        await backendA.StartAsync(profileA);
+        await backendB.StartAsync(profileB);
+        Assert.Equal("Hello 1 world", await FakeCliTestSupport.AskAsync(backendA, FakeCliTestSupport.Voice("from a")));
+        Assert.Equal("Hello 1 world", await FakeCliTestSupport.AskAsync(backendB, FakeCliTestSupport.Voice("from b")));
+
+        List<JsonElement> entries = fake.ReadLog();
+        Assert.Equal(2, entries.Count);
+        string pathA = StagedPromptPath(entries[0]);
+        string pathB = StagedPromptPath(entries[1]);
+        Assert.NotEqual(pathA, pathB);
+        Assert.Equal(2, StagedPromptFiles(workdir).Length);
+        Assert.Contains("PROMPT A", File.ReadAllText(pathA), StringComparison.Ordinal);
+        Assert.Contains("PROMPT B", File.ReadAllText(pathB), StringComparison.Ordinal);
+
+        await backendA.ResetAsync(profileA);
+        Assert.Equal("Hello 1 world", await FakeCliTestSupport.AskAsync(backendA, FakeCliTestSupport.Voice("after reset")));
+        entries = fake.ReadLog();
+        Assert.Equal(3, entries.Count);
+        string pathA2 = StagedPromptPath(entries[2]);
+        Assert.NotEqual(pathA, pathA2);
+        Assert.NotEqual(pathB, pathA2);
+        Assert.False(File.Exists(pathA));
+        Assert.True(File.Exists(pathB));
+        Assert.True(File.Exists(pathA2));
+
+        await backendA.CloseAsync();
+        Assert.False(File.Exists(pathA2));
+        Assert.True(File.Exists(pathB));
+        await backendB.CloseAsync();
+        Assert.False(File.Exists(pathB));
+        Assert.Empty(StagedPromptFiles(workdir));
+    }
+
+    [Fact]
+    public async Task Staged_system_prompt_file_is_deleted_on_turn_cancel()
+    {
+        using var temp = new TempDirectory();
+        string workdir = temp.Combine("work");
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "claude", "claude", "slow_once");
+        await using ClaudeCliBackend backend = new(
+            Config(),
+            workdir: workdir,
+            binaryPath: fake.CmdPath);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        using var cts = new CancellationTokenSource();
+        await using IAsyncEnumerator<string> enumerator = backend
+            .AskStreamAsync(FakeCliTestSupport.Voice("slow question"), cts.Token)
+            .GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        string stagedPath = StagedPromptPath(Assert.Single(fake.ReadLog()));
+        Assert.True(File.Exists(stagedPath));
+
+        cts.Cancel();
+        Assert.False(await enumerator.MoveNextAsync());
+
+        Assert.False(backend.IsRunning);
+        Assert.False(File.Exists(stagedPath));
+        Assert.Empty(StagedPromptFiles(workdir));
+    }
+
+    [Fact]
+    public async Task Staged_system_prompt_file_is_deleted_on_turn_timeout()
+    {
+        using var temp = new TempDirectory();
+        string workdir = temp.Combine("work");
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "claude", "claude", "hang");
+        await using ClaudeCliBackend backend = new(
+            Config(timeoutSeconds: 1),
+            workdir: workdir,
+            binaryPath: fake.CmdPath);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("hang question")));
+
+        Assert.Contains("claude turn timed out after 1s", error.Message);
+        string stagedPath = StagedPromptPath(Assert.Single(fake.ReadLog()));
+        Assert.False(backend.IsRunning);
+        Assert.False(File.Exists(stagedPath));
+        Assert.Empty(StagedPromptFiles(workdir));
+    }
+
+    [Fact]
+    public async Task Staged_system_prompt_file_is_deleted_on_close()
+    {
+        using var temp = new TempDirectory();
+        string workdir = temp.Combine("work");
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "claude", "claude", "normal");
+        await using ClaudeCliBackend backend = new(
+            Config(),
+            workdir: workdir,
+            binaryPath: fake.CmdPath);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        Assert.Equal(
+            "Hello 1 world",
+            await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("close question")));
+        string stagedPath = StagedPromptPath(Assert.Single(fake.ReadLog()));
+        Assert.True(File.Exists(stagedPath));
+
+        await backend.CloseAsync();
+
+        Assert.False(backend.IsRunning);
+        Assert.False(File.Exists(stagedPath));
+        Assert.Empty(StagedPromptFiles(workdir));
     }
 }

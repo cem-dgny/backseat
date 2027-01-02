@@ -695,7 +695,18 @@ if ($Cli -ceq 'codex') {
         }
     }
     if (-not $threadId) {
+        $threadId = [string](GetEnvValue 'BACKSEAT_TEST_CODEX_THREAD_ID')
+    }
+    if (-not $threadId) {
         $threadId = "thread-$PID"
+    }
+
+    $stdinText = ''
+    try {
+        $stdinText = [Console]::In.ReadToEnd()
+    }
+    catch {
+        $stdinText = ''
     }
 
     $imageProbe = @()
@@ -712,6 +723,7 @@ if ($Cli -ceq 'codex') {
         mode = $Mode
         argv = $Argv
         raw = $ParentCmd
+        stdin = $stdinText
         images = $imageProbe
         env = EnvSnapshot
     })
@@ -750,7 +762,7 @@ if ($Cli -ceq 'codex') {
 
     if ($Mode -ceq 'compact_error') {
         $joinedCodexArgs = ($Argv -join ' ')
-        if ($joinedCodexArgs.Contains('COMPACT REQUEST')) {
+        if ($joinedCodexArgs.Contains('COMPACT REQUEST') -or $stdinText.Contains('COMPACT REQUEST')) {
             Emit ([ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'compaction failed' } })
             exit 0
         }
@@ -791,6 +803,26 @@ if ($Cli -ceq 'codex') {
         Emit ([ordered]@{ type = 'item.started'; item = [ordered]@{ id = 'i1'; type = 'agent_message' } })
         Emit ([ordered]@{ type = 'item.updated'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; delta = 'Hello ' } })
         Emit ([ordered]@{ type = 'item.updated'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; delta = 'world' } })
+    }
+    elseif ($Mode -ceq 'commentary_final') {
+        Emit ([ordered]@{ type = 'item.started'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; phase = 'commentary' } })
+        Emit ([ordered]@{ type = 'item.updated'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; delta = "I'll check that." } })
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'c1'; type = 'custom_tool_call'; name = 'exec' } })
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i2'; type = 'agent_message'; phase = 'partial_answer'; text = 'Partial draft.' } })
+        Emit ([ordered]@{ type = 'item.started'; item = [ordered]@{ id = 'i3'; type = 'agent_message'; phase = 'final_answer' } })
+        Emit ([ordered]@{ type = 'item.updated'; item = [ordered]@{ id = 'i3'; type = 'agent_message'; phase = 'final_answer'; delta = 'Final ' } })
+        Emit ([ordered]@{ type = 'item.updated'; item = [ordered]@{ id = 'i3'; type = 'agent_message'; phase = 'final_answer'; delta = 'answer.' } })
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i3'; type = 'agent_message'; phase = 'final_answer'; text = 'Final answer.' } })
+    }
+    elseif ($Mode -ceq 'commentary_suppressed_update') {
+        Emit ([ordered]@{ type = 'item.started'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; phase = 'commentary' } })
+        Emit ([ordered]@{ type = 'item.updated'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; delta = "I'll check that." } })
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; text = "I'll check that." } })
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i2'; type = 'agent_message'; phase = 'final_answer'; text = 'Final answer.' } })
+    }
+    elseif ($Mode -ceq 'two_final_items') {
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i1'; type = 'agent_message'; phase = 'final_answer'; text = 'First message.' } })
+        Emit ([ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i2'; type = 'agent_message'; phase = 'final_answer'; text = 'Second message.' } })
     }
     else {
         Emit ([ordered]@{ type = 'item.started'; item = [ordered]@{ id = 'i1'; type = 'agent_message' } })

@@ -604,6 +604,12 @@ public static class MarkdownBubbleParser
                 continue;
             }
 
+            if ((c is 'h' or 'H') && MarkdownUrlCleaner.TryConsumeBareUrl(text, i, literal, out int afterUrl))
+            {
+                i = afterUrl;
+                continue;
+            }
+
             if ((c == '*' && i + 1 < text.Length && text[i + 1] == '*')
                 || (c == '_' && i + 1 < text.Length && text[i + 1] == '_'))
             {
@@ -774,7 +780,6 @@ public static class MarkdownBubbleParser
     {
         private readonly string _text;
         private readonly int[] _nextCloseBracket;
-        private readonly int[] _nextCloseParen;
         private readonly Dictionary<int, List<int>> _backtickRunsByLength = [];
 
         public InlineScanState(string text)
@@ -782,7 +787,6 @@ public static class MarkdownBubbleParser
             _text = text;
             int length = text.Length;
             _nextCloseBracket = new int[length + 1];
-            _nextCloseParen = new int[length + 1];
 
             bool[] escaped = new bool[length];
             int backslashRun = 0;
@@ -804,25 +808,15 @@ public static class MarkdownBubbleParser
             }
 
             int nextBracket = -1;
-            int nextParen = -1;
             _nextCloseBracket[length] = -1;
-            _nextCloseParen[length] = -1;
             for (int index = length - 1; index >= 0; index--)
             {
-                if (!escaped[index])
+                if (!escaped[index] && text[index] == ']')
                 {
-                    if (text[index] == ']')
-                    {
-                        nextBracket = index;
-                    }
-                    else if (text[index] == ')')
-                    {
-                        nextParen = index;
-                    }
+                    nextBracket = index;
                 }
 
                 _nextCloseBracket[index] = nextBracket;
-                _nextCloseParen[index] = nextParen;
             }
 
             for (int index = 0; index < length;)
@@ -893,16 +887,17 @@ public static class MarkdownBubbleParser
                 return false;
             }
 
-            int closeParen = _nextCloseParen[closeBracket + 2];
-            if (closeParen < 0)
+            if (!MarkdownUrlCleaner.TryFindLinkDestinationEnd(_text, closeBracket + 1, out int closeParen))
             {
                 return false;
             }
 
             string label = _text.Substring(openBracket + 1, closeBracket - (openBracket + 1));
             string url = _text.Substring(closeBracket + 2, closeParen - (closeBracket + 2));
-            bool same = string.Equals(label, url, StringComparison.Ordinal);
-            output = same ? url : $"{label} ({url})";
+            bool hasLabel = !string.IsNullOrWhiteSpace(label) && !MarkdownUrlCleaner.HasHttpScheme(label);
+            output = hasLabel
+                ? label
+                : MarkdownUrlCleaner.CleanHttpHost(MarkdownUrlCleaner.HasHttpScheme(label) ? label : url);
             nextIndex = closeParen + 1;
             return true;
         }

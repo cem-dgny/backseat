@@ -11,6 +11,11 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class SwitchableTextToSpeechTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+    private static readonly FieldInfo DisposeRequestedField = typeof(SwitchableTextToSpeech).GetField(
+        "_disposeRequested",
+        BindingFlags.Instance | BindingFlags.NonPublic)!;
+
     [Fact]
     public void Defaults_to_kokoro_and_routes_all_members()
     {
@@ -239,10 +244,12 @@ public sealed class SwitchableTextToSpeechTests
             pocketFactory: () => pocketMissing,
             pocketModelManager: missingManager,
             isKokoroModelDownloaded: () => false);
+        int scheduledWork = 0;
+        missingSwitchable.BackgroundWorkScheduler = _ => Interlocked.Increment(ref scheduledWork);
 
         await missingSwitchable.SwitchEngineAsync(TtsEngineCatalog.PocketTts);
-        await Task.Delay(60);
 
+        Assert.Equal(0, Volatile.Read(ref scheduledWork));
         Assert.Empty(pocketMissing.WarmupCalls);
         Assert.False(pocketMissing.IsDisposed);
     }
@@ -444,22 +451,28 @@ public sealed class SwitchableTextToSpeechTests
                 1.0,
                 _ => { },
                 CancellationToken.None));
-        Assert.True(await Task.Run(() => pocket.StreamStarted!.Wait(TimeSpan.FromSeconds(2))));
+        try
+        {
+            Assert.True(await Task.Run(() => pocket.StreamStarted!.Wait(TimeSpan.FromSeconds(2))));
 
-        Task switchTask = Task.Run(
-            () => switchable.SwitchEngineAsync(TtsEngineCatalog.Kokoro));
-        await Task.Delay(60);
+            // The gate is held by the active synthesis, so the switch parks at the gate.
+            Task switchTask = switchable.SwitchEngineAsync(TtsEngineCatalog.Kokoro);
+            Assert.False(switchTask.IsCompleted);
+            Assert.False(pocket.IsDisposed);
 
-        Assert.False(switchTask.IsCompleted);
-        Assert.False(pocket.IsDisposed);
+            pocket.StreamRelease!.Set();
+            await synthesis.WaitAsync(SlowCiTimeout);
+            await switchTask.WaitAsync(SlowCiTimeout);
 
-        pocket.StreamRelease!.Set();
-        await synthesis.WaitAsync(TimeSpan.FromSeconds(2));
-        await switchTask.WaitAsync(TimeSpan.FromSeconds(2));
-
-        Assert.True(pocket.IsDisposed);
-        Assert.Equal(1, pocket.DisposeCount);
-        Assert.Equal(TtsEngineCatalog.Kokoro, switchable.ActiveEngineKey);
+            Assert.True(pocket.IsDisposed);
+            Assert.Equal(1, pocket.DisposeCount);
+            Assert.Equal(TtsEngineCatalog.Kokoro, switchable.ActiveEngineKey);
+            Assert.Equal(["stream:start", "stream:end", "dispose"], pocket.CallOrder);
+        }
+        finally
+        {
+            pocket.StreamRelease!.Set();
+        }
     }
 
     [Fact]
@@ -671,22 +684,28 @@ public sealed class SwitchableTextToSpeechTests
                 1.0,
                 _ => { },
                 CancellationToken.None));
-        Assert.True(await Task.Run(() => supertonic.StreamStarted!.Wait(TimeSpan.FromSeconds(2))));
+        try
+        {
+            Assert.True(await Task.Run(() => supertonic.StreamStarted!.Wait(TimeSpan.FromSeconds(2))));
 
-        Task switchTask = Task.Run(
-            () => switchable.SwitchEngineAsync(TtsEngineCatalog.Kokoro));
-        await Task.Delay(60);
+            // The gate is held by the active synthesis, so the switch parks at the gate.
+            Task switchTask = switchable.SwitchEngineAsync(TtsEngineCatalog.Kokoro);
+            Assert.False(switchTask.IsCompleted);
+            Assert.False(supertonic.IsDisposed);
 
-        Assert.False(switchTask.IsCompleted);
-        Assert.False(supertonic.IsDisposed);
+            supertonic.StreamRelease!.Set();
+            await synthesis.WaitAsync(SlowCiTimeout);
+            await switchTask.WaitAsync(SlowCiTimeout);
 
-        supertonic.StreamRelease!.Set();
-        await synthesis.WaitAsync(TimeSpan.FromSeconds(2));
-        await switchTask.WaitAsync(TimeSpan.FromSeconds(2));
-
-        Assert.True(supertonic.IsDisposed);
-        Assert.Equal(1, supertonic.DisposeCount);
-        Assert.Equal(TtsEngineCatalog.Kokoro, switchable.ActiveEngineKey);
+            Assert.True(supertonic.IsDisposed);
+            Assert.Equal(1, supertonic.DisposeCount);
+            Assert.Equal(TtsEngineCatalog.Kokoro, switchable.ActiveEngineKey);
+            Assert.Equal(["stream:start", "stream:end", "dispose"], supertonic.CallOrder);
+        }
+        finally
+        {
+            supertonic.StreamRelease!.Set();
+        }
     }
 
     [Fact]
@@ -760,9 +779,11 @@ public sealed class SwitchableTextToSpeechTests
             supertonicFactory: () => missing,
             supertonicModelManager: missingManager,
             isKokoroModelDownloaded: () => false);
+        int scheduledWork = 0;
+        missingSwitchable.BackgroundWorkScheduler = _ => Interlocked.Increment(ref scheduledWork);
 
         await missingSwitchable.SwitchEngineAsync(TtsEngineCatalog.Supertonic);
-        await Task.Delay(60);
+        Assert.Equal(0, Volatile.Read(ref scheduledWork));
         Assert.Empty(missing.WarmupCalls);
         Assert.False(missing.IsDisposed);
     }
@@ -830,12 +851,22 @@ public sealed class SwitchableTextToSpeechTests
         Assert.True(await Task.Run(() => pocket.WarmupStarted!.Wait(TimeSpan.FromSeconds(2))));
 
         Task disposeTask = Task.Run(() => switchable.Dispose());
-        await Task.Delay(30);
-        Assert.False(disposeTask.IsCompleted);
-        Assert.False(pocket.IsDisposed);
+        try
+        {
+            Assert.True(
+                SpinWait.SpinUntil(
+                    () => (int)DisposeRequestedField.GetValue(switchable)! != 0,
+                    SlowCiTimeout),
+                "Dispose did not enter.");
+            Assert.False(disposeTask.IsCompleted);
+            Assert.False(pocket.IsDisposed);
+        }
+        finally
+        {
+            startGate.Set();
+        }
 
-        startGate.Set();
-        await disposeTask.WaitAsync(TimeSpan.FromSeconds(2));
+        await disposeTask.WaitAsync(SlowCiTimeout);
 
         Assert.True(pocket.IsDisposed);
         Assert.Equal(1, pocket.DisposeCount);
@@ -1200,7 +1231,7 @@ public sealed class SwitchableTextToSpeechTests
             zonosModelManager: zonosManager,
             isKokoroModelDownloaded: () => false)
         {
-            ZonosStopWaitTimeout = TimeSpan.FromMilliseconds(800),
+            ZonosStopWaitTimeout = TimeSpan.FromSeconds(2),
         };
 
         switchable.Warmup();
@@ -1211,25 +1242,33 @@ public sealed class SwitchableTextToSpeechTests
         Assert.True(stopStarted.Wait(TimeSpan.FromSeconds(2)));
         FakeStreamingTextToSpeech firstZonos = createdZonos[0];
 
-        Task switchBack = Task.Run(() => switchable.SwitchEngineAsync(TtsEngineCatalog.Zonos));
-        await Task.Delay(50);
+        try
+        {
+            // SwitchEngineAsync parks synchronously at the pending stop wait.
+            Task switchBack = switchable.SwitchEngineAsync(TtsEngineCatalog.Zonos);
+            Assert.False(switchBack.IsCompleted);
 
-        // The stop wait must happen outside _gate so the current engine stays usable.
-        SpeechPcm synthesized = await Task.Run(() => switchable.SynthesizeWith("Hello.", "F1", 1.0))
-            .WaitAsync(TimeSpan.FromMilliseconds(500));
-        Assert.NotEmpty(synthesized.Samples);
+            // The stop wait must happen outside _gate so the current engine stays usable.
+            SpeechPcm synthesized = await Task.Run(() => switchable.SynthesizeWith("Hello.", "F1", 1.0))
+                .WaitAsync(SlowCiTimeout);
+            Assert.NotEmpty(synthesized.Samples);
+            Assert.False(switchBack.IsCompleted);
 
-        await switchBack.WaitAsync(TimeSpan.FromSeconds(2));
+            await switchBack.WaitAsync(SlowCiTimeout);
 
-        Assert.Single(createdZonos);
-        Assert.Equal(TtsEngineCatalog.Zonos, switchable.ActiveEngineKey);
-        Assert.False(switchable.IsReady);
-        Assert.Equal(
-            "Previous ZONOS3-Mini voice server is still shutting down; try again in a moment.",
-            switchable.WarmupError);
-        Assert.False(firstZonos.IsDisposed);
+            Assert.Single(createdZonos);
+            Assert.Equal(TtsEngineCatalog.Zonos, switchable.ActiveEngineKey);
+            Assert.False(switchable.IsReady);
+            Assert.Equal(
+                "Previous ZONOS3-Mini voice server is still shutting down; try again in a moment.",
+                switchable.WarmupError);
+            Assert.False(firstZonos.IsDisposed);
+        }
+        finally
+        {
+            stopGate.Set();
+        }
 
-        stopGate.Set();
         await WaitUntilAsync(() => firstZonos.IsDisposed);
 
         await switchable.SwitchEngineAsync(TtsEngineCatalog.Zonos).WaitAsync(TimeSpan.FromSeconds(2));
@@ -1477,6 +1516,28 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
 
     public List<(string Text, string Voice, double Speed)> StreamCalls { get; } = [];
 
+    private readonly object _callOrderGate = new();
+    private readonly List<string> _callOrder = [];
+
+    public IReadOnlyList<string> CallOrder
+    {
+        get
+        {
+            lock (_callOrderGate)
+            {
+                return [.. _callOrder];
+            }
+        }
+    }
+
+    private void RecordCall(string entry)
+    {
+        lock (_callOrderGate)
+        {
+            _callOrder.Add(entry);
+        }
+    }
+
     public Exception? SynthesizeException { get; set; }
 
     public Exception? WarmupException { get; set; }
@@ -1538,6 +1599,7 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
         CancellationToken cancellationToken)
     {
         StreamCalls.Add((text, voice, speed));
+        RecordCall("stream:start");
         if (SynthesizeException is not null)
         {
             throw SynthesizeException;
@@ -1555,6 +1617,8 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
         {
             onChunk(chunk);
         }
+
+        RecordCall("stream:end");
     }
 
     public IReadOnlyList<VoiceOption> ListVoices() => Voices;
@@ -1563,6 +1627,7 @@ internal sealed class FakeStreamingTextToSpeech : IStreamingTextToSpeech, IDispo
     {
         DisposeStarted?.Set();
         DisposeGate?.Wait(TimeSpan.FromSeconds(5));
+        RecordCall("dispose");
         DisposeCount++;
     }
 }

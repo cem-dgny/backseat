@@ -57,7 +57,7 @@ format = "jpeg"                # "jpeg", "webp", or "png"
 quality = 85
 capture_active_monitor = true
 max_staged_images = 4
-max_staged_clips = 4
+max_staged_clips = 10
 staging_ttl_seconds = 90
 dedupe_live_capture = true
 

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Backseat.Core.Contracts;
 using Backseat.Core.Events;
 using Backseat.Core.Orchestration;
@@ -211,7 +212,7 @@ public sealed class LlmReloadTests
             Assert.Equal("agy missing", snapshot.Error.Message);
             Assert.True(snapshot.Error.Recoverable);
             Assert.Equal(
-                "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
+                "Check agy sign-in, then retry or reset the session.",
                 snapshot.Error.Hint);
             Assert.Empty(events.OfType<UiLlmConfigEvent>());
             Assert.Equal("gemini-4-neon-low", snapshot.Engine.LlmModel);
@@ -458,7 +459,7 @@ public sealed class LlmReloadTests
     public async Task Switch_profile_and_reset_session_serialize_with_typed_turn()
     {
         var cfg = new AppConfig();
-        var llm = new FakeLlm();
+        var llm = new OrderingLlm();
         var switchStarted = new TaskCompletionSource<bool>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseSwitch = new TaskCompletionSource<bool>(
@@ -473,13 +474,17 @@ public sealed class LlmReloadTests
             int current = Interlocked.Increment(ref call);
             if (current == 1)
             {
+                llm.Record("switch_start");
                 switchStarted.TrySetResult(true);
                 await releaseSwitch.Task.ConfigureAwait(false);
+                llm.Record("switch_end");
             }
             else
             {
+                llm.Record("reset_start");
                 resetStarted.TrySetResult(true);
                 await releaseReset.Task.ConfigureAwait(false);
+                llm.Record("reset_end");
             }
         };
         var h = new OrchestratorHarness(cfg: cfg, llm: llm);
@@ -489,7 +494,6 @@ public sealed class LlmReloadTests
             Task<GameProfile> switching = h.Orch.SwitchProfileToAsync("general");
             await switchStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
             Task<bool> blockedBySwitch = h.Orch.SubmitTextTurnAsync("blocked by switch", false);
-            await Task.Delay(50);
             Assert.False(blockedBySwitch.IsCompleted);
             Assert.Empty(llm.Requests);
             releaseSwitch.TrySetResult(true);
@@ -497,11 +501,11 @@ public sealed class LlmReloadTests
             Assert.True(await blockedBySwitch.WaitAsync(TimeSpan.FromSeconds(2)));
             await h.Orch.WaitForTurnIdleAsync();
             Assert.Single(llm.Requests);
+            Assert.Equal(["switch_start", "switch_end", "request"], llm.Order);
 
             Task resetting = h.Orch.ResetSessionAsync();
             await resetStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
             Task<bool> blockedByReset = h.Orch.SubmitTextTurnAsync("blocked by reset", false);
-            await Task.Delay(50);
             Assert.False(blockedByReset.IsCompleted);
             Assert.Single(llm.Requests);
             releaseReset.TrySetResult(true);
@@ -509,6 +513,9 @@ public sealed class LlmReloadTests
             Assert.True(await blockedByReset.WaitAsync(TimeSpan.FromSeconds(2)));
             await h.Orch.WaitForTurnIdleAsync();
             Assert.Equal(2, llm.Requests.Count);
+            Assert.Equal(
+                ["switch_start", "switch_end", "request", "reset_start", "reset_end", "request"],
+                llm.Order);
         }
         finally
         {
@@ -591,6 +598,42 @@ public sealed class LlmReloadTests
 
         Assert.Empty(llm.Resets);
         Assert.Equal("gemini-4-neon-low", bus.GetSnapshot().Engine.LlmModel);
+    }
+
+    private sealed class OrderingLlm : FakeLlm
+    {
+        private readonly object _gate = new();
+        private readonly List<string> _order = [];
+
+        public IReadOnlyList<string> Order
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _order];
+                }
+            }
+        }
+
+        public void Record(string entry)
+        {
+            lock (_gate)
+            {
+                _order.Add(entry);
+            }
+        }
+
+        public override async IAsyncEnumerable<string> AskStreamAsync(
+            CopilotRequest request,
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            Record("request");
+            await foreach (string delta in base.AskStreamAsync(request, ct))
+            {
+                yield return delta;
+            }
+        }
     }
 
     private sealed class QueuedSynchronizationContext : SynchronizationContext

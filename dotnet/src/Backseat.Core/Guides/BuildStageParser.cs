@@ -4,14 +4,10 @@ namespace Backseat.Core.Guides;
 
 /// <summary>
 /// Parses Markdown build guides into selectable stages with exact parity to
-/// <c>parseBuildStages</c> and <c>parseBuildHighlights</c> in <c>ui/src</c>.
+/// <c>parseBuildStages</c> in <c>ui/src</c>.
 /// </summary>
 public static partial class BuildStageParser
 {
-    private const int MaxHighlightSections = 2;
-
-    private const int MaxHighlightBulletsPerSection = 4;
-
     public static IReadOnlyList<BuildStage> Parse(string? markdown)
     {
         string normalized = (markdown ?? "")
@@ -123,104 +119,6 @@ public static partial class BuildStageParser
         }
 
         return AssignIds(ordered);
-    }
-
-    public static IReadOnlyList<BuildHighlightSection> ParseHighlights(string? content)
-    {
-        string markdown = content ?? "";
-        IReadOnlyList<BuildStage> stages = Parse(markdown);
-        List<BuildStage> usefulStages = stages
-            .Where(stage => !PromptMetaHeadingRegex().IsMatch(stage.Title))
-            .ToList();
-        if (usefulStages.Count > 0)
-        {
-            BuildStage first = usefulStages[0];
-            var sections = new List<BuildHighlightSection>();
-            foreach (BuildSection section in first.Sections)
-            {
-                if (PromptMetaHeadingRegex().IsMatch(section.Title))
-                {
-                    continue;
-                }
-
-                List<string> bullets = section.Bullets
-                    .Select(bullet => bullet.Label.Length > 0
-                        ? $"{bullet.Label}: {bullet.Detail}"
-                        : bullet.Detail)
-                    .Where(text => text.Length > 0)
-                    .Take(MaxHighlightBulletsPerSection)
-                    .ToList();
-                if (bullets.Count > 0)
-                {
-                    string heading = section.Title.Length > 0
-                        && !string.Equals(section.Title, first.Title, StringComparison.Ordinal)
-                        ? $"{first.Title} \u00b7 {section.Title}"
-                        : first.Title;
-                    sections.Add(new BuildHighlightSection
-                    {
-                        Heading = heading,
-                        Bullets = bullets,
-                    });
-                }
-
-                if (sections.Count >= MaxHighlightSections)
-                {
-                    break;
-                }
-            }
-
-            if (sections.Count > 0)
-            {
-                return sections;
-            }
-        }
-
-        var builders = new List<HighlightBuilder>();
-        HighlightBuilder? current = null;
-        foreach (string rawLine in Regex.Split(markdown, @"\r?\n"))
-        {
-            string line = rawLine.TrimEnd();
-            Match headingMatch = FallbackHeadingRegex().Match(line);
-            if (headingMatch.Success)
-            {
-                string heading = CleanMarkdownLine(headingMatch.Groups[1].Value);
-                if (heading.Length > 0 && !PromptMetaHeadingRegex().IsMatch(heading))
-                {
-                    current = new HighlightBuilder { Heading = heading };
-                    builders.Add(current);
-                }
-                else
-                {
-                    current = null;
-                }
-
-                continue;
-            }
-
-            if (current is null || current.Bullets.Count >= MaxHighlightBulletsPerSection)
-            {
-                continue;
-            }
-
-            if (FallbackBulletRegex().IsMatch(line))
-            {
-                string bullet = CleanMarkdownLine(line);
-                if (bullet.Length > 0)
-                {
-                    current.Bullets.Add(bullet);
-                }
-            }
-        }
-
-        return builders
-            .Where(builder => builder.Bullets.Count > 0)
-            .Take(MaxHighlightSections)
-            .Select(builder => new BuildHighlightSection
-            {
-                Heading = builder.Heading,
-                Bullets = builder.Bullets,
-            })
-            .ToList();
     }
 
     private static string CleanInline(string value)
@@ -620,15 +518,6 @@ public static partial class BuildStageParser
         return stages;
     }
 
-    private static string CleanMarkdownLine(string line)
-    {
-        string cleaned = LeadingBulletRegex().Replace(line, "");
-        cleaned = BoldInlineRegex().Replace(cleaned, "$1");
-        cleaned = BacktickRegex().Replace(cleaned, "$1");
-        cleaned = InlineLinkRegex().Replace(cleaned, "$1");
-        return cleaned.Trim();
-    }
-
     private sealed class DocSection
     {
         public int Level { get; init; }
@@ -664,13 +553,6 @@ public static partial class BuildStageParser
         public int StartIndex { get; init; }
 
         public List<BuildSection> Sections { get; init; } = [];
-    }
-
-    private sealed class HighlightBuilder
-    {
-        public string Heading { get; init; } = "";
-
-        public List<string> Bullets { get; } = [];
     }
 
     private sealed class ContentParsed
@@ -726,27 +608,4 @@ public static partial class BuildStageParser
 
     [GeneratedRegex(@"[^a-z0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex NonAlphanumericRunRegex();
-
-    [GeneratedRegex(
-        @"^(voice\b|gameplay\b|lookup\b|response style|system prompt|rules\b)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex PromptMetaHeadingRegex();
-
-    [GeneratedRegex(@"^#{1,3}\s+(.+)$", RegexOptions.CultureInvariant)]
-    private static partial Regex FallbackHeadingRegex();
-
-    [GeneratedRegex(@"^-\s+", RegexOptions.CultureInvariant)]
-    private static partial Regex FallbackBulletRegex();
-
-    [GeneratedRegex(@"^\s*[-*]\s+", RegexOptions.CultureInvariant)]
-    private static partial Regex LeadingBulletRegex();
-
-    [GeneratedRegex(@"\*\*([^*]+)\*\*", RegexOptions.CultureInvariant)]
-    private static partial Regex BoldInlineRegex();
-
-    [GeneratedRegex(@"`([^`]+)`", RegexOptions.CultureInvariant)]
-    private static partial Regex BacktickRegex();
-
-    [GeneratedRegex(@"\[([^\]]+)\]\([^)]+\)", RegexOptions.CultureInvariant)]
-    private static partial Regex InlineLinkRegex();
 }

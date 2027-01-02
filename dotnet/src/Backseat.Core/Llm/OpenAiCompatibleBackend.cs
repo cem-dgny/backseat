@@ -403,12 +403,7 @@ public sealed class OpenAiCompatibleBackend : HttpConversationBackendBase
             return false;
         }
 
-        string normalizedModel = (model ?? string.Empty).Trim().ToLowerInvariant();
-        bool reasoningModel = normalizedModel.StartsWith("gpt-5", StringComparison.Ordinal)
-            || normalizedModel.StartsWith("o1", StringComparison.Ordinal)
-            || normalizedModel.StartsWith("o3", StringComparison.Ordinal)
-            || normalizedModel.StartsWith("o4", StringComparison.Ordinal);
-        if (!reasoningModel)
+        if (!LlmProviderCatalog.IsOpenAiReasoningEffortModel(model))
         {
             return false;
         }

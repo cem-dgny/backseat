@@ -27,6 +27,8 @@ public sealed record HotkeysConfigView
     public string CompactSession { get; set; } = "";
 
     public string ToggleMicMute { get; set; } = "";
+
+    public string ToggleHotMic { get; set; } = "";
 }
 
 public sealed record ControllerHotkeysConfigView
@@ -116,7 +118,7 @@ public sealed record ScreenConfigView
 
     public int MaxStagedImages { get; set; } = 4;
 
-    public int MaxStagedClips { get; set; } = 4;
+    public int MaxStagedClips { get; set; } = 10;
 
     public int StagingTtlSeconds { get; set; } = 90;
 
@@ -276,6 +278,8 @@ public sealed record HotkeysConfigPatch
     public string? CompactSession { get; init; }
 
     public string? ToggleMicMute { get; init; }
+
+    public string? ToggleHotMic { get; init; }
 }
 
 public sealed record ControllerHotkeysConfigPatch

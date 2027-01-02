@@ -90,22 +90,11 @@ public sealed class ModelSwitcherTests
     {
         RunWithBindingTrace(() =>
         {
-            var profiles = new FakeProfileDocumentService
-            {
-                OnGet = key => Task.FromResult(new ProfileDocument
-                {
-                    Key = key,
-                    DisplayName = "Path of Exile 2",
-                    PromptFile = "C:/repo/profiles/poe2.md",
-                    Content = "## Act 1\n- **Spell**: Fireball\n- **Gear**: Rare wand",
-                }),
-            };
             ToastService toasts = SettingsHarness.CreateToasts();
             try
             {
                 var companion = new CompanionViewModel(
                     new ImmediateUiDispatcher(),
-                    profiles,
                     config: new FakeConfigService(SettingsHarness.CreateConfig()),
                     toasts: toasts);
                 companion.ApplySnapshot(LiveTestData.Ready() with
@@ -222,7 +211,6 @@ public sealed class ModelSwitcherTests
     {
         RunWithBindingTrace(() =>
         {
-            var profiles = new FakeProfileDocumentService();
             ToastService toasts = SettingsHarness.CreateToasts();
             try
             {
@@ -241,7 +229,6 @@ public sealed class ModelSwitcherTests
                 };
                 var companion = new CompanionViewModel(
                     new ImmediateUiDispatcher(),
-                    profiles,
                     config: config,
                     toasts: toasts,
                     providerDetector: MultiProviderDetector());
@@ -371,7 +358,6 @@ public sealed class ModelSwitcherTests
             view.Llm.Model = "gemini-4-neon-medium";
             view.Llm.Effort = "";
         });
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig(view =>
         {
             view.Llm.Model = "gemini-4-pro";
@@ -392,7 +378,6 @@ public sealed class ModelSwitcherTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready() with
@@ -423,7 +408,6 @@ public sealed class ModelSwitcherTests
     {
         RunWithBindingTrace(() =>
         {
-            var profiles = new FakeProfileDocumentService();
             var config = new FakeConfigService(SettingsHarness.CreateConfig())
             {
                 PatchHandler = _ => Task.FromException<ConfigPatchResult>(
@@ -434,7 +418,6 @@ public sealed class ModelSwitcherTests
             {
                 var companion = new CompanionViewModel(
                     new WpfUiDispatcher(),
-                    profiles,
                     config: config,
                     toasts: toasts,
                     providerDetector: MultiProviderDetector());
@@ -544,7 +527,6 @@ public sealed class ModelSwitcherTests
             {
                 var companion = new CompanionViewModel(
                     new ImmediateUiDispatcher(),
-                    new FakeProfileDocumentService(),
                     config: config,
                     toasts: toasts,
                     modelDiscovery: discovery,

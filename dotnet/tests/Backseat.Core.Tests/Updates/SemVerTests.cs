@@ -223,7 +223,7 @@ public sealed class SemVerTests
 
         SemVer version = SemVer.GetCurrentAppVersion(assembly);
 
-        Assert.Equal("0.1.0-alpha.4", version.ToString());
+        Assert.Equal("0.1.0-alpha.5", version.ToString());
         Assert.True(version.IsPrerelease);
     }
 

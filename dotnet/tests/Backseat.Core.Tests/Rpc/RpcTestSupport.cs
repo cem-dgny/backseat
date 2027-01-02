@@ -7,6 +7,7 @@ using Backseat.Core.Contracts;
 using Backseat.Core.Memory;
 using Backseat.Core.Rpc;
 using Backseat.Core.Tests.Infrastructure;
+using Xunit;
 
 namespace Backseat.Core.Tests.Rpc;
 
@@ -229,6 +230,8 @@ internal sealed class RecordingRpcBus : IMemoryRpcEventBus
 
     public List<(string TurnId, string Label, bool Done)> Steps { get; } = [];
 
+    public List<(string TurnId, JsonObject Op)> AppliedMutations { get; } = [];
+
     public string? ActiveTurnId() => TurnId;
 
     public void EmitToolStep(string turnId, string label, bool done)
@@ -238,10 +241,67 @@ internal sealed class RecordingRpcBus : IMemoryRpcEventBus
             Steps.Add((turnId, label, done));
         }
     }
+
+    public void RecordAppliedMutation(string turnId, JsonObject op)
+    {
+        lock (_gate)
+        {
+            AppliedMutations.Add((turnId, (JsonObject)op.DeepClone()));
+        }
+    }
 }
 
 internal static class RpcTestSupport
 {
+    public static JsonObject ToolCall(string name, JsonObject arguments, int id = 1) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = id,
+        ["method"] = "tools/call",
+        ["params"] = new JsonObject
+        {
+            ["name"] = name,
+            ["arguments"] = arguments,
+        },
+    };
+
+    public static async Task<JsonObject> PostToolCallAsync(
+        RpcTestHost host,
+        string name,
+        JsonObject arguments)
+    {
+        (int status, JsonNode? body) = await host.SendAsync(
+            HttpMethod.Post,
+            MemoryMcpHandler.EndpointPath,
+            ToolCall(name, arguments),
+            configure: request =>
+                request.Headers.TryAddWithoutValidation(MemoryRpcApp.SessionHeader, "s1"));
+        Assert.Equal(200, status);
+        return Assert.IsType<JsonObject>(body);
+    }
+
+    public static async Task<(bool IsError, JsonObject Payload)> CallToolResultAsync(
+        RpcTestHost host,
+        string name,
+        JsonObject arguments)
+    {
+        JsonObject response = await PostToolCallAsync(host, name, arguments);
+        JsonObject result = Assert.IsType<JsonObject>(response["result"]);
+        bool isError = result["isError"]!.GetValue<bool>();
+        string text = result["content"]!.AsArray()[0]!["text"]!.GetValue<string>();
+        return (isError, Assert.IsType<JsonObject>(JsonNode.Parse(text)));
+    }
+
+    public static async Task<JsonObject> CallToolAsync(
+        RpcTestHost host,
+        string name,
+        JsonObject arguments)
+    {
+        (bool isError, JsonObject payload) = await CallToolResultAsync(host, name, arguments);
+        Assert.False(isError, payload.ToJsonString());
+        return payload;
+    }
+
     public static AppConfig CreateConfig(TempDirectory temp, bool memoryEnabled = true)
     {
         string profiles = temp.CreateDirectory("profiles");

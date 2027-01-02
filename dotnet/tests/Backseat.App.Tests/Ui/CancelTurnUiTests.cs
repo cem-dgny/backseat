@@ -263,7 +263,7 @@ public sealed class CancelTurnUiTests
         // Compact overlay drawer with subview open takes priority over cancel.
         vm.SetAdaptiveState(AdaptiveState.Compact, 560);
         vm.IsCompanionOpen = true;
-        vm.Companion.NavigateTo(CompanionSubView.BuildGuide);
+        vm.Companion.NavigateTo(CompanionSubView.EquippedGear);
 
         Assert.True(vm.HandleEscape());
         Assert.Equal(CompanionSubView.Overview, vm.Companion.ActiveSubView);

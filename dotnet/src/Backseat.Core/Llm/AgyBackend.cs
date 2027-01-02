@@ -19,12 +19,12 @@ public sealed class AgyBackend : ILlmBackend
     private const int StderrTailLines = 40;
     private const int StderrLineMax = 500;
     private const int StderrTailInErrors = 5;
-    private const double StaleShotAgeSeconds = 120.0;
     private const double CompactDrainTimeoutSeconds = 2.0;
 
     private readonly LlmConfig _cfg;
     private readonly IReadOnlyList<string>? _cmdOverride;
     private readonly string _workdir;
+    private readonly CliScreenshotFiles _screenshots;
     private readonly int _streamLimit;
     private readonly IAgySessionSetup? _sessionSetup;
     private readonly Action<string>? _onRecycle;
@@ -60,6 +60,7 @@ public sealed class AgyBackend : ILlmBackend
         _logger = logger ?? NullLogger.Instance;
         _cmdOverride = cmdOverride is null ? null : cmdOverride.ToList();
         _workdir = Path.GetFullPath(workdir ?? DefaultWorkdir());
+        _screenshots = new CliScreenshotFiles(_workdir, _logger);
         _streamLimit = Math.Max(1024, streamLimit);
         _sessionSetup = sessionSetup;
         _onRecycle = onRecycle;
@@ -69,6 +70,8 @@ public sealed class AgyBackend : ILlmBackend
     }
 
     public bool SupportsCompaction => true;
+
+    public bool UsesWarmConversation => true;
 
     public string Workdir => _workdir;
 
@@ -113,7 +116,7 @@ public sealed class AgyBackend : ILlmBackend
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            SweepStaleImages();
+            _screenshots.SweepStale();
             LastContextUsage = null;
             await TerminateProcessAsync().ConfigureAwait(false);
             _profile = profile;
@@ -723,7 +726,7 @@ public sealed class AgyBackend : ILlmBackend
 
             try
             {
-                WriteImages(request.Images, imagePaths);
+                _screenshots.Write(request.Images, imagePaths);
 
                 string? recycleReason = NeedsRecycle();
                 if (recycleReason is not null)
@@ -960,7 +963,7 @@ public sealed class AgyBackend : ILlmBackend
                     await TryTerminateAsync().ConfigureAwait(false);
                 }
 
-                CleanupImages(imagePaths);
+                _screenshots.Cleanup(imagePaths);
             }
         }
         catch (Exception ex)
@@ -1082,83 +1085,6 @@ public sealed class AgyBackend : ILlmBackend
 
         parts.Add($"User question: {req.Transcript}");
         return string.Join("\n", parts);
-    }
-
-    private void WriteImages(IReadOnlyList<CapturedImage> images, List<string> paths)
-    {
-        Directory.CreateDirectory(_workdir);
-        for (int idx = 0; idx < images.Count; idx++)
-        {
-            CapturedImage image = images[idx];
-            string ext = ExtensionForMime(image.Mime);
-            string path = Path.GetFullPath(
-                Path.Combine(_workdir, $"shot_{Guid.NewGuid():N}_{idx}.{ext}"));
-            paths.Add(path);
-            File.WriteAllBytes(path, image.Data);
-        }
-    }
-
-    private static string ExtensionForMime(string? mime)
-    {
-        return (mime ?? string.Empty).ToLowerInvariant() switch
-        {
-            "image/jpeg" or "image/jpg" => "jpg",
-            "image/webp" => "webp",
-            _ => "png",
-        };
-    }
-
-    private void CleanupImages(List<string> paths)
-    {
-        foreach (string path in paths)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Still open by a dying agy on Windows; start() sweeps it later.
-                _logger.LogWarning(ex, "Failed to remove temp screenshot {Path}", path);
-            }
-        }
-    }
-
-    private void SweepStaleImages()
-    {
-        if (!Directory.Exists(_workdir))
-        {
-            return;
-        }
-
-        DateTime cutoff = DateTime.UtcNow.AddSeconds(-StaleShotAgeSeconds);
-        IEnumerable<string> candidates;
-        try
-        {
-            candidates = Directory.EnumerateFiles(_workdir, "shot_*");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return;
-        }
-
-        foreach (string path in candidates)
-        {
-            try
-            {
-                if (File.GetLastWriteTimeUtc(path) < cutoff)
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogDebug(ex, "Could not remove stale screenshot {Path}", path);
-            }
-        }
     }
 
     private async Task SettleStderrAsync()

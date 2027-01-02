@@ -14,11 +14,10 @@ namespace Backseat.Core.Llm;
 /// </summary>
 public sealed class ClaudeCliBackend : ILlmBackend
 {
-    private const double StaleShotAgeSeconds = 120.0;
-
     private readonly LlmConfig _cfg;
     private readonly ILogger _logger;
     private readonly string _workdir;
+    private readonly CliScreenshotFiles _screenshots;
     private readonly IAgySessionSetup? _sessionSetup;
     private readonly IClock _clock;
     private readonly string? _binaryPath;
@@ -30,6 +29,7 @@ public sealed class ClaudeCliBackend : ILlmBackend
     private ProcessState? _state;
     private string? _sessionId;
     private string _systemPrompt = string.Empty;
+    private string? _stagedSystemPromptPath;
     private string? _mcpConfigPath;
     private string? _reportedModel;
     private GameProfile? _profile;
@@ -49,6 +49,7 @@ public sealed class ClaudeCliBackend : ILlmBackend
         _cfg = cfg;
         _logger = logger ?? NullLogger.Instance;
         _workdir = Path.GetFullPath(workdir ?? DefaultWorkdir());
+        _screenshots = new CliScreenshotFiles(_workdir, _logger);
         _sessionSetup = sessionSetup;
         _clock = clock ?? new SystemClock();
         _binaryPath = binaryPath;
@@ -56,6 +57,8 @@ public sealed class ClaudeCliBackend : ILlmBackend
     }
 
     public bool SupportsCompaction => true;
+
+    public bool UsesWarmConversation => true;
 
     public string Workdir => _workdir;
 
@@ -92,7 +95,22 @@ public sealed class ClaudeCliBackend : ILlmBackend
     }
 
     public List<string> BuildCommand()
-        => ClaudeCliCommand.Build(_cfg, _systemPrompt, _mcpConfigPath, strictMcpConfig: true);
+    {
+        string? stagedPath;
+        lock (_stateLock)
+        {
+            stagedPath = _state?.StagedSystemPromptPath ?? _stagedSystemPromptPath;
+        }
+
+        return string.IsNullOrEmpty(stagedPath)
+            ? ClaudeCliCommand.Build(_cfg, _systemPrompt, _mcpConfigPath, strictMcpConfig: true)
+            : ClaudeCliCommand.Build(
+                _cfg,
+                stagedPath,
+                _mcpConfigPath,
+                strictMcpConfig: true,
+                systemPromptIsFile: true);
+    }
 
     public Task StartAsync(GameProfile profile, CancellationToken ct = default)
         => StartCoreAsync(profile, ct);
@@ -288,7 +306,14 @@ public sealed class ClaudeCliBackend : ILlmBackend
     public async Task CloseAsync()
     {
         _started = false;
-        await TerminateProcessAsync().ConfigureAwait(false);
+        try
+        {
+            await TerminateProcessAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            DeleteStagedSystemPrompt();
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -310,7 +335,7 @@ public sealed class ClaudeCliBackend : ILlmBackend
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            SweepStaleImages();
+            _screenshots.SweepStale();
             await TerminateProcessAsync().ConfigureAwait(false);
             TurnCount = 0;
             LastToolCallCount = 0;
@@ -325,6 +350,7 @@ public sealed class ClaudeCliBackend : ILlmBackend
         catch
         {
             _started = false;
+            DeleteStagedSystemPrompt();
             throw;
         }
         finally
@@ -404,85 +430,174 @@ public sealed class ClaudeCliBackend : ILlmBackend
         }
 
         _systemPrompt = string.Join("\n\n", systemParts);
+        StageSystemPrompt();
     }
 
     private void SpawnProcess()
     {
-        Directory.CreateDirectory(_workdir);
-        List<string> command = ClaudeCliCommand.Build(
-            _cfg,
-            _systemPrompt,
-            _mcpConfigPath,
-            strictMcpConfig: true);
-        if (command.Count == 0)
-        {
-            throw new InvalidOperationException("Failed to launch claude (''): empty command");
-        }
-
-        string resolved = string.IsNullOrWhiteSpace(_binaryPath)
-            ? CliBinaryResolver.Resolve("claude")
-            : _binaryPath!.Trim();
-        command[0] = resolved;
-
-        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1",
-        };
-        foreach (KeyValuePair<string, string> entry in _memoryEnv)
-        {
-            environment[entry.Key] = entry.Value;
-        }
-
-        ProcessStartInfo psi = CliProcessHost.CreateStartInfo(command, _workdir, environment);
-        Process process = new() { StartInfo = psi };
+        bool stateAssigned = false;
+        Process? process = null;
         try
         {
-            if (!process.Start())
+            Directory.CreateDirectory(_workdir);
+            string? stagedPromptPath = _stagedSystemPromptPath;
+            bool systemPromptIsFile = !string.IsNullOrEmpty(stagedPromptPath);
+            List<string> command = ClaudeCliCommand.Build(
+                _cfg,
+                systemPromptIsFile ? stagedPromptPath! : _systemPrompt,
+                _mcpConfigPath,
+                strictMcpConfig: true,
+                systemPromptIsFile: systemPromptIsFile);
+            if (command.Count == 0)
             {
-                throw new InvalidOperationException("Process.Start returned false");
+                throw new InvalidOperationException("Failed to launch claude (''): empty command");
+            }
+
+            string resolved = string.IsNullOrWhiteSpace(_binaryPath)
+                ? CliBinaryResolver.Resolve("claude")
+                : _binaryPath!.Trim();
+            command[0] = resolved;
+
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1",
+            };
+            foreach (KeyValuePair<string, string> entry in _memoryEnv)
+            {
+                environment[entry.Key] = entry.Value;
+            }
+
+            ProcessStartInfo psi = CliProcessHost.CreateStartInfo(command, _workdir, environment);
+            process = new() { StartInfo = psi };
+            try
+            {
+                if (!process.Start())
+                {
+                    throw new InvalidOperationException("Process.Start returned false");
+                }
+            }
+            catch (Exception ex)
+            {
+                process.Dispose();
+                process = null;
+                throw new InvalidOperationException(
+                    $"Failed to launch claude ('{resolved}'): {ex.Message}",
+                    ex);
+            }
+
+            var stderrCts = new CancellationTokenSource();
+            Process startedProcess = process;
+            var state = new ProcessState(
+                startedProcess,
+                startedProcess.StandardOutput,
+                startedProcess.StandardInput.BaseStream,
+                stderrCts,
+                stagedPromptPath)
+            {
+                StderrTask = Task.Run(
+                    () => CliProcessHost.DrainStderrAsync(
+                        startedProcess.StandardError,
+                        _stderrTail,
+                        _stderrLock,
+                        stderrCts.Token),
+                    CancellationToken.None),
+            };
+            process = null;
+
+            lock (_stderrLock)
+            {
+                _stderrTail.Clear();
+            }
+
+            lock (_stateLock)
+            {
+                _state = state;
+                _stagedSystemPromptPath = null;
+            }
+
+            stateAssigned = true;
+            TurnCount = 0;
+            LastToolCallCount = 0;
+            LastUsage = null;
+            LastContextUsage = null;
+            _lastTurnAt = null;
+            ConversationId = null;
+            _reportedModel = null;
+        }
+        catch
+        {
+            if (process is not null)
+            {
+                try
+                {
+                    CliProcessHost.KillTree(process);
+                }
+                catch (Exception)
+                {
+                }
+
+                process.Dispose();
+            }
+
+            throw;
+        }
+        finally
+        {
+            if (!stateAssigned)
+            {
+                DeleteStagedSystemPrompt();
             }
         }
-        catch (Exception ex)
+    }
+
+    private void StageSystemPrompt()
+    {
+        DeleteStagedSystemPrompt();
+        string? path = null;
+        try
         {
-            process.Dispose();
-            throw new InvalidOperationException(
-                $"Failed to launch claude ('{resolved}'): {ex.Message}",
-                ex);
+            string stagedDir = Path.Combine(_workdir, ".backseat");
+            Directory.CreateDirectory(stagedDir);
+            path = Path.Combine(stagedDir, $"claude-system-prompt-{Guid.NewGuid():N}.md");
+            File.WriteAllText(
+                path,
+                _systemPrompt,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            _stagedSystemPromptPath = path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _logger.LogWarning(ex, "Could not stage Claude system prompt file; using command-line prompt");
+            DeleteStagedPromptFile(path, _logger);
+            _stagedSystemPromptPath = null;
+        }
+    }
+
+    private void DeleteStagedSystemPrompt()
+    {
+        string? path = _stagedSystemPromptPath;
+        _stagedSystemPromptPath = null;
+        DeleteStagedPromptFile(path, _logger);
+    }
+
+    private static void DeleteStagedPromptFile(string? path, ILogger? logger = null)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
         }
 
-        var stderrCts = new CancellationTokenSource();
-        var state = new ProcessState(
-            process,
-            process.StandardOutput,
-            process.StandardInput.BaseStream,
-            stderrCts)
+        try
         {
-            StderrTask = Task.Run(
-                () => CliProcessHost.DrainStderrAsync(
-                    process.StandardError,
-                    _stderrTail,
-                    _stderrLock,
-                    stderrCts.Token),
-                CancellationToken.None),
-        };
-
-        lock (_stderrLock)
-        {
-            _stderrTail.Clear();
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
         }
-
-        lock (_stateLock)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _state = state;
+            logger?.LogDebug(ex, "Could not delete staged Claude system prompt");
         }
-
-        TurnCount = 0;
-        LastToolCallCount = 0;
-        LastUsage = null;
-        LastContextUsage = null;
-        _lastTurnAt = null;
-        ConversationId = null;
-        _reportedModel = null;
     }
 
     private ProcessState? GetRunningState()
@@ -507,15 +622,24 @@ public sealed class ClaudeCliBackend : ILlmBackend
         }
 
         await TerminateProcessAsync().ConfigureAwait(false);
-        PrepareSetup(_profile);
-        SpawnProcess();
-        ProcessState? state = GetRunningState();
-        if (state is null)
+        try
         {
-            throw new InvalidOperationException("Failed to launch claude: process was not created");
-        }
+            PrepareSetup(_profile);
+            SpawnProcess();
+            ProcessState? state = GetRunningState();
+            if (state is null)
+            {
+                throw new InvalidOperationException("Failed to launch claude: process was not created");
+            }
 
-        return state;
+            return state;
+        }
+        catch
+        {
+            DeleteStagedSystemPrompt();
+            await TerminateProcessAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task RunAskAsync(
@@ -527,7 +651,6 @@ public sealed class ClaudeCliBackend : ILlmBackend
         bool lockTaken = false;
         var imagePaths = new List<string>();
         bool completed = false;
-        bool payloadAttempted = false;
         try
         {
             try
@@ -547,7 +670,7 @@ public sealed class ClaudeCliBackend : ILlmBackend
 
             try
             {
-                WriteImages(request.Images, imagePaths);
+                _screenshots.Write(request.Images, imagePaths);
                 ProcessState state = await EnsureProcessAsync().ConfigureAwait(false);
                 string content = BuildContent(request, imagePaths);
                 byte[] payload = Encoding.UTF8.GetBytes(ClaudeCliCommand.BuildUserPayload(content));
@@ -556,7 +679,6 @@ public sealed class ClaudeCliBackend : ILlmBackend
                     return;
                 }
 
-                payloadAttempted = true;
                 TimeSpan turnTimeout = TimeSpan.FromSeconds(Math.Max(0, _cfg.TurnTimeoutSeconds));
                 try
                 {
@@ -753,7 +875,7 @@ public sealed class ClaudeCliBackend : ILlmBackend
             finally
             {
                 bool shouldTerminate = !completed
-                    && (failure is not null || (payloadAttempted && ct.IsCancellationRequested));
+                    && (failure is not null || ct.IsCancellationRequested);
                 if (shouldTerminate)
                 {
                     LastContextUsage = null;
@@ -761,7 +883,7 @@ public sealed class ClaudeCliBackend : ILlmBackend
                     await TryTerminateProcessAsync().ConfigureAwait(false);
                 }
 
-                CleanupImages(imagePaths);
+                _screenshots.Cleanup(imagePaths);
             }
         }
         catch (Exception ex)
@@ -1117,37 +1239,43 @@ public sealed class ClaudeCliBackend : ILlmBackend
         LastContextUsage = null;
         LastUsage = null;
 
-        if (state is null)
-        {
-            return;
-        }
-
         try
         {
-            CloseStdin(state);
-            if (!state.IsExited)
+            if (state is not null)
             {
-                CliProcessHost.KillTree(state.Process);
-                await WaitForExitAsync(state.Process).ConfigureAwait(false);
-            }
+                try
+                {
+                    CloseStdin(state);
+                    if (!state.IsExited)
+                    {
+                        CliProcessHost.KillTree(state.Process);
+                        await WaitForExitAsync(state.Process).ConfigureAwait(false);
+                    }
 
-            try
-            {
-                state.StderrCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
+                    try
+                    {
+                        state.StderrCts.Cancel();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
 
-            await ReapTaskAsync(state.StderrTask).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "claude cleanup failed");
+                    await ReapTaskAsync(state.StderrTask).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "claude cleanup failed");
+                }
+                finally
+                {
+                    DeleteStagedPromptFile(state.StagedSystemPromptPath, _logger);
+                    state.Dispose();
+                }
+            }
         }
         finally
         {
-            state.Dispose();
+            DeleteStagedSystemPrompt();
         }
     }
 
@@ -1167,26 +1295,30 @@ public sealed class ClaudeCliBackend : ILlmBackend
                 _state = null;
             }
 
-            if (state is null)
-            {
-                return;
-            }
-
             try
             {
-                CloseStdin(state);
-                CliProcessHost.KillTree(state.Process);
-                try
+                if (state is not null)
                 {
-                    state.StderrCts.Cancel();
-                }
-                catch (ObjectDisposedException)
-                {
+                    CloseStdin(state);
+                    CliProcessHost.KillTree(state.Process);
+                    try
+                    {
+                        state.StderrCts.Cancel();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
                 }
             }
             finally
             {
-                state.Dispose();
+                if (state is not null)
+                {
+                    DeleteStagedPromptFile(state.StagedSystemPromptPath, _logger);
+                    state.Dispose();
+                }
+
+                DeleteStagedSystemPrompt();
             }
         }
     }
@@ -1291,82 +1423,6 @@ public sealed class ClaudeCliBackend : ILlmBackend
 
         parts.Add($"User question: {req.Transcript}");
         return string.Join("\n", parts);
-    }
-
-    private void WriteImages(IReadOnlyList<CapturedImage> images, List<string> paths)
-    {
-        Directory.CreateDirectory(_workdir);
-        for (int idx = 0; idx < images.Count; idx++)
-        {
-            CapturedImage image = images[idx];
-            string ext = ExtensionForMime(image.Mime);
-            string path = Path.GetFullPath(
-                Path.Combine(_workdir, $"shot_{Guid.NewGuid():N}_{idx}.{ext}"));
-            paths.Add(path);
-            File.WriteAllBytes(path, image.Data);
-        }
-    }
-
-    private static string ExtensionForMime(string? mime)
-    {
-        return (mime ?? string.Empty).ToLowerInvariant() switch
-        {
-            "image/jpeg" or "image/jpg" => "jpg",
-            "image/webp" => "webp",
-            _ => "png",
-        };
-    }
-
-    private void CleanupImages(List<string> paths)
-    {
-        foreach (string path in paths)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogWarning(ex, "Failed to remove temp screenshot {Path}", path);
-            }
-        }
-    }
-
-    private void SweepStaleImages()
-    {
-        if (!Directory.Exists(_workdir))
-        {
-            return;
-        }
-
-        DateTime cutoff = DateTime.UtcNow.AddSeconds(-StaleShotAgeSeconds);
-        IEnumerable<string> candidates;
-        try
-        {
-            candidates = Directory.EnumerateFiles(_workdir, "shot_*");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return;
-        }
-
-        foreach (string path in candidates)
-        {
-            try
-            {
-                if (File.GetLastWriteTimeUtc(path) < cutoff)
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogDebug(ex, "Could not remove stale screenshot {Path}", path);
-            }
-        }
     }
 
     private string WithStderr(string message)
@@ -1480,12 +1536,14 @@ public sealed class ClaudeCliBackend : ILlmBackend
             Process process,
             StreamReader stdout,
             Stream stdin,
-            CancellationTokenSource stderrCts)
+            CancellationTokenSource stderrCts,
+            string? stagedSystemPromptPath = null)
         {
             Process = process;
             Stdout = stdout;
             Stdin = stdin;
             StderrCts = stderrCts;
+            StagedSystemPromptPath = stagedSystemPromptPath;
         }
 
         public Process Process { get; }
@@ -1495,6 +1553,8 @@ public sealed class ClaudeCliBackend : ILlmBackend
         public Stream Stdin { get; }
 
         public CancellationTokenSource StderrCts { get; }
+
+        public string? StagedSystemPromptPath { get; }
 
         public Task StderrTask { get; set; } = Task.CompletedTask;
 
@@ -1553,6 +1613,8 @@ public sealed class ClaudeCliBackend : ILlmBackend
             catch (Exception)
             {
             }
+
+            DeleteStagedPromptFile(StagedSystemPromptPath);
         }
     }
 }

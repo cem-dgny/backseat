@@ -52,31 +52,6 @@ public sealed partial class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposa
         0x061C,
     ];
 
-    private static readonly HashSet<string> UnusableQueries = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "it",
-        "this",
-        "that",
-        "them",
-        "something",
-        "anything",
-        "stuff",
-        "things",
-        "work",
-        "do",
-        "does",
-        "gem",
-        "item",
-        "boss",
-        "skill",
-        "wiki",
-        "poe2",
-        "path of exile 2",
-        "the",
-        "a",
-        "an",
-    };
-
     private readonly object _gate = new();
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly Poe2WikiClient _client;
@@ -337,6 +312,11 @@ public sealed partial class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposa
             return GameKnowledgeResult.NotFound("No usable wiki entry was found.");
         }
 
+        if (!Poe2WikiTitleMatch.IsRelevant(request.Query, entry.Title))
+        {
+            return GameKnowledgeResult.NotFound();
+        }
+
         string? iconPath = null;
         if (request.IncludeIcon && entry.IconFileTitle is not null)
         {
@@ -394,6 +374,11 @@ public sealed partial class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposa
         {
             GameKnowledgeEntry? cached = await _cache.TryGetAsync(request, token).ConfigureAwait(false);
             if (cached is null)
+            {
+                return null;
+            }
+
+            if (!Poe2WikiTitleMatch.IsRelevant(request.Query, cached.Title))
             {
                 return null;
             }
@@ -843,16 +828,6 @@ public sealed partial class Poe2WikiKnowledgeTool : IGameKnowledgeTool, IDisposa
         }
 
         return normalized;
-    }
-
-    private static bool IsUsableQuery(string query)
-    {
-        if (query.Length < 2 || query.Length > 80)
-        {
-            return false;
-        }
-
-        return !UnusableQueries.Contains(query);
     }
 
     [GeneratedRegex(

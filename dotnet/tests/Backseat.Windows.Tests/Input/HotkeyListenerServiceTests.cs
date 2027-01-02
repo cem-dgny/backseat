@@ -787,18 +787,19 @@ public sealed class HotkeyListenerServiceTests
             Assert.True(
                 SpinWait.SpinUntil(() => !listener.IsRunning, SlowCiTimeout),
                 "blocked poller did not exit after its callback returned");
-            Thread.Sleep(150);
+            Assert.Equal(0, keys.Calls);
             Assert.Equal(0, keys.DistinctThreadCount);
             Assert.True(keys.MaxConcurrent <= 1, "two pollers called GetAsyncKeyState concurrently");
 
+            // The old poller has exited and is joined; reset recordings before starting a new one.
             keys.Clear(F9);
             keys.Mark();
             listener.Start();
             Assert.True(listener.IsRunning);
             Assert.True(
-                SpinWait.SpinUntil(() => keys.Calls > 0, SlowCiTimeout),
+                SpinWait.SpinUntil(() => keys.Calls >= 4, SlowCiTimeout),
                 "restarted poller did not poll");
-            Assert.True(keys.DistinctThreadCount <= 1);
+            Assert.Equal(1, keys.DistinctThreadCount);
             Assert.True(keys.MaxConcurrent <= 1);
             listener.Stop();
             Assert.False(listener.IsRunning);
@@ -959,6 +960,26 @@ public sealed class HotkeyListenerServiceTests
             Assert.Empty(ptt);
             Assert.Equal([new ActionEvent(HotkeyActionKind.ToggleMicMute, 4.0)], actions);
             Assert.DoesNotContain(actions, evt => evt.Action == HotkeyActionKind.ToggleMute);
+        }
+    }
+
+    [Fact]
+    public void Toggle_hot_mic_hotkey_emits_distinct_action_kind()
+    {
+        var cfg = new HotkeysConfig { ToggleHotMic = "F12" };
+        (HotkeyListenerService listener, FakeNativeKeyState keys, List<PttEvent> ptt, List<ActionEvent> actions) =
+            CreateListener(cfg);
+        using (listener)
+        {
+            keys.Set(F12);
+            listener.PollOnce(now: 4.0);
+            listener.PollOnce(now: 4.02);
+            keys.Clear(F12);
+            listener.PollOnce(now: 4.1);
+
+            Assert.Empty(ptt);
+            Assert.Equal([new ActionEvent(HotkeyActionKind.ToggleHotMic, 4.0)], actions);
+            Assert.DoesNotContain(actions, evt => evt.Action == HotkeyActionKind.ToggleMicMute);
         }
     }
 }

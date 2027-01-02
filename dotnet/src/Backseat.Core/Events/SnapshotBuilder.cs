@@ -65,6 +65,7 @@ public static class SnapshotBuilder
             SaveGear = config.SaveGear,
             CompactSession = config.CompactSession,
             ToggleMicMute = config.ToggleMicMute,
+            ToggleHotMic = config.ToggleHotMic,
         };
     }
 
@@ -85,6 +86,7 @@ public static class SnapshotBuilder
             SaveGear = view.SaveGear,
             CompactSession = view.CompactSession,
             ToggleMicMute = view.ToggleMicMute,
+            ToggleHotMic = view.ToggleHotMic,
         };
     }
 
@@ -692,6 +694,7 @@ public static class SnapshotBuilder
         Question = turn.Question,
         Answer = turn.Answer,
         Mode = turn.Mode,
+        CaptureMode = turn.CaptureMode,
         Attachments = CloneAttachments(turn.Attachments),
         ToolSteps = CloneToolSteps(turn.ToolSteps),
         SttMs = turn.SttMs,
@@ -763,6 +766,8 @@ public static class SnapshotBuilder
         Images = CloneStagedItems(staging.Images),
         Clips = CloneStagedItems(staging.Clips),
         TtlSeconds = staging.TtlSeconds,
+        MaxStagedClips = staging.MaxStagedClips,
+        EvictionNotice = staging.EvictionNotice,
     };
 
     public static ClientLogState CloneClientLog(ClientLogState state) => new()

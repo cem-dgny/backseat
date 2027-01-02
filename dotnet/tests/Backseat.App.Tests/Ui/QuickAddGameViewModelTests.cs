@@ -253,7 +253,6 @@ public sealed class QuickAddGameViewModelTests
         var calls = new List<string>();
         var companion = new CompanionViewModel(
             dispatcher,
-            new FakeProfileDocumentService(),
             toasts: toasts,
             createQuickGame: (name, _) =>
             {

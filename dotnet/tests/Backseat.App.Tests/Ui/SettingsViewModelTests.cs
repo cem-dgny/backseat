@@ -165,6 +165,7 @@ internal sealed class FakeConfigService : IConfigService
             if (hotkeys.StopSpeaking is not null) view.Hotkeys.StopSpeaking = hotkeys.StopSpeaking;
             if (hotkeys.CompactSession is not null) view.Hotkeys.CompactSession = hotkeys.CompactSession;
             if (hotkeys.ToggleMicMute is not null) view.Hotkeys.ToggleMicMute = hotkeys.ToggleMicMute;
+            if (hotkeys.ToggleHotMic is not null) view.Hotkeys.ToggleHotMic = hotkeys.ToggleHotMic;
         }
     }
 }
@@ -3599,7 +3600,7 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
-    public void Hotkey_rows_split_into_three_core_and_nine_more_preserving_index_order()
+    public void Hotkey_rows_split_into_three_core_and_ten_more_preserving_index_order()
     {
         (SettingsViewModel vm, _, _, _) = SettingsHarness.CreateLoaded();
 
@@ -3610,6 +3611,7 @@ public sealed class SettingsViewModelTests
                 "ptt_clipboard",
                 "stop_speaking",
                 "toggle_mic_mute",
+                "toggle_hot_mic",
                 "ptt_voice_only",
                 "snap_vision",
                 "snap_clipboard",
@@ -3626,6 +3628,7 @@ public sealed class SettingsViewModelTests
             [
                 "ptt_clipboard",
                 "toggle_mic_mute",
+                "toggle_hot_mic",
                 "ptt_voice_only",
                 "snap_vision",
                 "snap_clipboard",
@@ -3636,11 +3639,11 @@ public sealed class SettingsViewModelTests
             ],
             vm.MoreHotkeyRows.Select(row => row.Field));
         Assert.Equal(
-            "9 more: Voice + Clipboard, Pause open mic, Voice only, Stage, Save gear, Profile, Clear chat, Compact",
+            "10 more: Voice + Clipboard, Pause open mic, Hot Mic, Voice only, Stage, Save gear, Profile, Clear chat, Compact",
             vm.MoreHotkeysSummaryText);
         Assert.Contains("Clear chat", vm.MoreHotkeysSummaryText);
         Assert.DoesNotContain("Reset", vm.MoreHotkeysSummaryText);
-        Assert.Equal(12, vm.CoreHotkeyRows.Concat(vm.MoreHotkeyRows).Count());
+        Assert.Equal(13, vm.CoreHotkeyRows.Concat(vm.MoreHotkeyRows).Count());
         Assert.All(vm.CoreHotkeyRows.Concat(vm.MoreHotkeyRows), row => Assert.Contains(row, vm.HotkeyRows));
 
         KeybindFieldViewModel conversation = vm.CoreHotkeyRows.Single(row => row.Field == "conversation");

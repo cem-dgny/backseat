@@ -27,7 +27,7 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
     private ControllerHotkeysConfig _config;
     private ControllerStatusSnapshot _status;
     private ControllerStatusSnapshot _lastNotifiedStatus;
-    private Run? _run;
+    private HotkeyPollingRun? _run;
     private bool _suppressDispatch;
     private bool _disposed;
 
@@ -129,7 +129,7 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
 
     public void Stop()
     {
-        Run? run;
+        HotkeyPollingRun? run;
         lock (_gate)
         {
             if (_disposed)
@@ -174,7 +174,7 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
         // running thread or strands an active hold-mode PTT.
         ControllerHotkeyValidation.ThrowIfInvalid(cfg);
 
-        Run? stopRun = null;
+        HotkeyPollingRun? stopRun = null;
         List<ControllerEngineOutput>? outputs = null;
         ControllerStatusSnapshot? statusToRaise = null;
 
@@ -265,7 +265,7 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
 
     public void Dispose()
     {
-        Run? run;
+        HotkeyPollingRun? run;
         lock (_gate)
         {
             if (_disposed)
@@ -304,7 +304,7 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
             "Controller hotkey service starting: poll_hz={PollHz}",
             _config.PollHz);
 
-        var run = new Run();
+        var run = new HotkeyPollingRun();
         var thread = new Thread(() => RunLoop(run))
         {
             IsBackground = true,
@@ -315,7 +315,7 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
         thread.Start();
     }
 
-    private void RunLoop(Run run)
+    private void RunLoop(HotkeyPollingRun run)
     {
         while (!run.IsStopRequested)
         {
@@ -340,7 +340,7 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
         }
     }
 
-    private void PollOnce(Run run)
+    private void PollOnce(HotkeyPollingRun run)
     {
         if (run.IsStopRequested)
         {
@@ -564,60 +564,4 @@ public sealed class ControllerHotkeyService : IControllerHotkeyService
         HotkeyActionKind.ToggleMute => "toggle_mute",
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown HotkeyActionKind."),
     };
-
-    private sealed class Run : IDisposable
-    {
-        private readonly ManualResetEventSlim _stop = new(false);
-        private int _stopped;
-        private int _disposed;
-
-        public Thread Thread { get; set; } = null!;
-
-        public bool IsStopRequested => Volatile.Read(ref _stopped) != 0;
-
-        public void RequestStop()
-        {
-            Volatile.Write(ref _stopped, 1);
-            try
-            {
-                _stop.Set();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-
-        public bool Wait(TimeSpan interval)
-        {
-            if (IsStopRequested)
-            {
-                return true;
-            }
-
-            try
-            {
-                return _stop.Wait(interval);
-            }
-            catch (ObjectDisposedException)
-            {
-                return true;
-            }
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            try
-            {
-                _stop.Dispose();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-    }
 }

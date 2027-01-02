@@ -86,7 +86,10 @@ public sealed class CodexCliBackendTests
         Assert.DoesNotContain("-c", argv);
         Assert.DoesNotContain("resume", argv);
         Assert.DoesNotContain("--ephemeral", argv);
-        Assert.Contains("--", argv);
+        Assert.DoesNotContain("--", argv);
+        string firstStdin = entries[0].GetProperty("stdin").GetString()!;
+        Assert.Contains("[SYSTEM INSTRUCTIONS]", firstStdin, StringComparison.Ordinal);
+        Assert.Contains("User question: first question", firstStdin, StringComparison.Ordinal);
 
         string second = await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second question"));
 
@@ -108,7 +111,9 @@ public sealed class CodexCliBackendTests
         Assert.DoesNotContain("-s", secondArgv);
         Assert.Equal("sandbox_mode=\"read-only\"", secondArgv[Array.IndexOf(secondArgv, "-c") + 1]);
         Assert.DoesNotContain("--ephemeral", secondArgv);
-        Assert.Equal("User question: second question", secondArgv[^1]);
+        Assert.DoesNotContain("--", secondArgv);
+        Assert.DoesNotContain("User question: second question", string.Join(" ", secondArgv));
+        Assert.Equal("User question: second question", entries[1].GetProperty("stdin").GetString());
     }
 
     [Fact]
@@ -136,10 +141,15 @@ public sealed class CodexCliBackendTests
         JsonElement first = Assert.Single(entries);
         Assert.Equal("codex-env", first.GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
         string raw1 = first.GetProperty("raw").GetString()!;
-        Assert.Contains("[SYSTEM INSTRUCTIONS]", raw1);
-        Assert.Contains("SYSTEM PROMPT", raw1);
-        Assert.Contains("MEMORY PART", raw1);
-        Assert.Contains("User question: first", raw1);
+        string stdin1 = first.GetProperty("stdin").GetString()!;
+        Assert.Contains("[SYSTEM INSTRUCTIONS]", stdin1, StringComparison.Ordinal);
+        Assert.Contains("SYSTEM PROMPT", stdin1, StringComparison.Ordinal);
+        Assert.Contains("MEMORY PART", stdin1, StringComparison.Ordinal);
+        Assert.Contains("User question: first", stdin1, StringComparison.Ordinal);
+        Assert.DoesNotContain("[SYSTEM INSTRUCTIONS]", raw1, StringComparison.Ordinal);
+        Assert.DoesNotContain("SYSTEM PROMPT", raw1, StringComparison.Ordinal);
+        Assert.DoesNotContain("MEMORY PART", raw1, StringComparison.Ordinal);
+        Assert.DoesNotContain("User question: first", raw1, StringComparison.Ordinal);
         Assert.Contains("codex", raw1);
         Assert.Contains("--skip-git-repo-check", raw1);
         Assert.Contains("--sandbox", raw1);
@@ -154,9 +164,12 @@ public sealed class CodexCliBackendTests
         string raw2 = entries[1].GetProperty("raw").GetString()!;
         Assert.DoesNotContain("[SYSTEM INSTRUCTIONS]", raw2);
         Assert.DoesNotContain("MEMORY PART", raw2);
+        Assert.DoesNotContain("User question: second", raw2, StringComparison.Ordinal);
         Assert.Contains("resume", raw2);
         Assert.Contains(threadId, raw2);
-        Assert.Contains("User question: second", raw2);
+        Assert.Equal(
+            "User question: second",
+            entries[1].GetProperty("stdin").GetString());
         Assert.Equal(
             "codex-env",
             entries[1].GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
@@ -184,16 +197,20 @@ public sealed class CodexCliBackendTests
 
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, request));
 
-        string raw = Assert.Single(fake.ReadLog()).GetProperty("raw").GetString()!;
+        JsonElement entry = Assert.Single(fake.ReadLog());
+        string stdin = entry.GetProperty("stdin").GetString()!;
+        string raw = entry.GetProperty("raw").GetString()!;
         Assert.Contains(
             "Inspect the screenshot file(s) attached as images or at these paths before answering:",
-            raw);
-        Assert.Contains("shot_", raw);
-        Assert.Contains(".png", raw);
-        Assert.Contains("--- Clipboard ---", raw);
-        Assert.Contains("BOOTS", raw);
-        Assert.Contains("EXTRA CONTEXT", raw);
-        Assert.Contains("User question: what is this?", raw);
+            stdin);
+        Assert.Contains("shot_", stdin);
+        Assert.Contains(".png", stdin);
+        Assert.Contains("--- Clipboard ---", stdin);
+        Assert.Contains("BOOTS", stdin);
+        Assert.Contains("EXTRA CONTEXT", stdin);
+        Assert.Contains("User question: what is this?", stdin);
+        Assert.DoesNotContain("BOOTS", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("EXTRA CONTEXT", raw, StringComparison.Ordinal);
         Assert.Empty(Directory.GetFiles(backend.Workdir, "shot_*"));
     }
 
@@ -315,8 +332,11 @@ public sealed class CodexCliBackendTests
         Assert.Equal(3, entries.Count);
         string[] thirdArgv = Argv(entries[2]);
         Assert.DoesNotContain("resume", thirdArgv);
-        Assert.Contains("[SYSTEM INSTRUCTIONS]", thirdArgv[^1]);
-        Assert.Contains("User question: third", thirdArgv[^1]);
+        Assert.DoesNotContain("--", thirdArgv);
+        Assert.DoesNotContain("User question: third", string.Join(" ", thirdArgv));
+        string thirdStdin = entries[2].GetProperty("stdin").GetString()!;
+        Assert.Contains("[SYSTEM INSTRUCTIONS]", thirdStdin, StringComparison.Ordinal);
+        Assert.Contains("User question: third", thirdStdin, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -374,7 +394,7 @@ public sealed class CodexCliBackendTests
         List<JsonElement> entries = fake.ReadLog();
         JsonElement first = Assert.Single(entries);
         Assert.Equal("codex-env", first.GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
-        Assert.Contains("MEMORY PART", first.GetProperty("raw").GetString()!);
+        Assert.Contains("MEMORY PART", first.GetProperty("stdin").GetString()!);
 
         await backend.ResetAsync(profile);
 
@@ -388,9 +408,9 @@ public sealed class CodexCliBackendTests
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("second")));
         entries = fake.ReadLog();
         Assert.Equal(2, entries.Count);
-        string raw2 = entries[1].GetProperty("raw").GetString()!;
-        Assert.Contains("[SYSTEM INSTRUCTIONS]", raw2);
-        Assert.Contains("MEMORY PART", raw2);
+        string stdin2 = entries[1].GetProperty("stdin").GetString()!;
+        Assert.Contains("[SYSTEM INSTRUCTIONS]", stdin2, StringComparison.Ordinal);
+        Assert.Contains("MEMORY PART", stdin2, StringComparison.Ordinal);
         Assert.Equal("codex-env", entries[1].GetProperty("env").GetProperty("BACKSEAT_TEST_ENV").GetString());
 
         await backend.CloseAsync();
@@ -446,6 +466,13 @@ public sealed class CodexCliBackendTests
         Assert.Contains("mcp_servers.backseat.bearer_token_env_var=\"BACKSEAT_MEM_TOKEN\"", configs);
         Assert.Contains(
             "mcp_servers.backseat.env_http_headers={\"X-Backseat-Session-Id\"=\"BACKSEAT_SESSION_ID\"}",
+            configs);
+        Assert.Contains("mcp_servers.backseat.default_tools_approval_mode=\"prompt\"", configs);
+        Assert.Contains(
+            "mcp_servers.backseat.tools.backseat_memory_search.approval_mode=\"approve\"",
+            configs);
+        Assert.Contains(
+            "mcp_servers.backseat.tools.backseat_character_show.approval_mode=\"approve\"",
             configs);
         Assert.DoesNotContain(argv, item => item.Contains("mem-token-xyz", StringComparison.Ordinal));
         Assert.DoesNotContain(
@@ -574,7 +601,13 @@ public sealed class CodexCliBackendTests
         Assert.Equal(oldThread, compactArgv[2]);
         Assert.DoesNotContain("--sandbox", compactArgv);
         Assert.Equal("sandbox_mode=\"read-only\"", compactArgv[Array.IndexOf(compactArgv, "-c") + 1]);
-        Assert.Equal("COMPACT REQUEST", compactArgv[^1]);
+        Assert.DoesNotContain("--", compactArgv);
+        Assert.DoesNotContain("COMPACT REQUEST", string.Join(" ", compactArgv));
+        Assert.Equal("COMPACT REQUEST", entries[1].GetProperty("stdin").GetString());
+        Assert.DoesNotContain(
+            "COMPACT REQUEST",
+            entries[1].GetProperty("raw").GetString(),
+            StringComparison.Ordinal);
 
         Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("after")));
         Assert.Equal(1, backend.TurnCount);
@@ -692,7 +725,12 @@ public sealed class CodexCliBackendTests
         Assert.Contains("--sandbox", retryArgv);
         Assert.Equal("read-only", retryArgv[Array.IndexOf(retryArgv, "--sandbox") + 1]);
         Assert.Contains("--json", retryArgv);
-        Assert.Contains("User question: hello", retryArgv[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain("--", retryArgv);
+        Assert.DoesNotContain("User question: hello", string.Join(" ", retryArgv));
+        Assert.Contains(
+            "User question: hello",
+            entries[1].GetProperty("stdin").GetString(),
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -718,7 +756,9 @@ public sealed class CodexCliBackendTests
         Assert.Equal(threadId, retryArgv[2]);
         Assert.DoesNotContain("-m", retryArgv);
         Assert.DoesNotContain("--sandbox", retryArgv);
-        Assert.Equal("User question: second", retryArgv[^1]);
+        Assert.DoesNotContain("--", retryArgv);
+        Assert.DoesNotContain("User question: second", string.Join(" ", retryArgv));
+        Assert.Equal("User question: second", entries[2].GetProperty("stdin").GetString());
     }
 
     [Fact]
@@ -790,6 +830,41 @@ public sealed class CodexCliBackendTests
     }
 
     [Fact]
+    public async Task Large_prompt_and_system_instructions_stay_off_command_line_and_reach_stdin()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(
+            temp,
+            "codex",
+            "codex",
+            "normal",
+            rawParentCommand: true);
+        string hugeSystem = "SYSTEM_START" + new string('S', 45_000) + "SYSTEM_END";
+        string hugeContext = new string('C', 45_000);
+        var setup = new FakeSessionSetup { Parts = [hugeSystem] };
+        setup.SessionIds.Enqueue("codex-large");
+        await using CodexCliBackend backend = Create(temp, fake, sessionSetup: setup);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+        var request = new CopilotRequest("huge?", PttMode.Voice, [], [], hugeContext);
+
+        Assert.Equal("Hello world", await FakeCliTestSupport.AskAsync(backend, request));
+
+        JsonElement entry = Assert.Single(fake.ReadLog());
+        string raw = entry.GetProperty("raw").GetString() ?? string.Empty;
+        string stdin = entry.GetProperty("stdin").GetString() ?? string.Empty;
+        Assert.True(raw.Length < 8191, $"Parent command line was {raw.Length} chars.");
+        Assert.True(raw.Length < 32_767, $"Parent command line exceeded the Windows limit: {raw.Length}.");
+        Assert.DoesNotContain("SYSTEM_START", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("CCCCCCCCCC", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("User question: huge?", raw, StringComparison.Ordinal);
+        Assert.Contains("SYSTEM_START", stdin, StringComparison.Ordinal);
+        Assert.Contains("SYSTEM_END", stdin, StringComparison.Ordinal);
+        Assert.Contains(hugeContext, stdin, StringComparison.Ordinal);
+        Assert.Contains("User question: huge?", stdin, StringComparison.Ordinal);
+        Assert.True(stdin.Length > 90_000, $"stdin was {stdin.Length} chars.");
+    }
+
+    [Fact]
     public async Task Start_fails_fast_when_binary_missing()
     {
         using var temp = new TempDirectory();
@@ -806,5 +881,52 @@ public sealed class CodexCliBackendTests
         Assert.False(backend.IsRunning);
         await backend.CloseAsync();
         await backend.CloseAsync();
+    }
+
+    [Fact]
+    public async Task Commentary_and_partial_phases_are_suppressed_and_custom_tool_calls_counted()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "commentary_final");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Final answer.", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("q")));
+        Assert.Equal(1, backend.LastToolCallCount);
+    }
+
+    [Fact]
+    public async Task Suppressed_commentary_id_stays_suppressed_when_later_events_omit_phase()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "commentary_suppressed_update");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Final answer.", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("q")));
+    }
+
+    [Fact]
+    public async Task Legacy_agent_message_without_phase_still_emits()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "text_only_completed");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal("Codex answer", await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("q")));
+    }
+
+    [Fact]
+    public async Task Distinct_visible_final_items_are_separated()
+    {
+        using var temp = new TempDirectory();
+        FakeCliScript fake = FakeCliTestSupport.Create(temp, "codex", "codex", "two_final_items");
+        await using CodexCliBackend backend = Create(temp, fake);
+        await backend.StartAsync(AgyTestSupport.TestProfile());
+
+        Assert.Equal(
+            "First message.\n\nSecond message.",
+            await FakeCliTestSupport.AskAsync(backend, FakeCliTestSupport.Voice("q")));
     }
 }

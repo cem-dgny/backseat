@@ -215,7 +215,8 @@ public static class MemSchema
         string schemaKey,
         string now,
         string defaultSource = "ui",
-        Func<string, IReadOnlySet<string>, string>? idGenerator = null)
+        Func<string, IReadOnlySet<string>, string>? idGenerator = null,
+        bool confirmedByPlayer = false)
     {
         GameSchema schema = GetSchema(schemaKey);
         string profile = state.TryGetPropertyValue("profile", out JsonNode? profileNode)
@@ -247,7 +248,8 @@ public static class MemSchema
                 schema.Key,
                 now,
                 defaultSource,
-                idGenerator);
+                idGenerator,
+                confirmedByPlayer);
             if (changes.Count > 0)
             {
                 CheckStateLimits(newState, schema.Key, $"ops[{index}]");
@@ -2144,24 +2146,25 @@ public static class MemSchema
         string schemaKey,
         string now,
         string source,
-        Func<string, IReadOnlySet<string>, string>? idGenerator)
+        Func<string, IReadOnlySet<string>, string>? idGenerator,
+        bool confirmedByPlayer)
     {
         string name = GetStringOr(op, "op", "");
         return name switch
         {
-            "skills.set" => ApplySkillsSet(state, op, now, source),
-            "skills.upsert" => ApplySkillsUpsert(state, op, now, source),
+            "skills.set" => ApplySkillsSet(state, op, now, source, confirmedByPlayer),
+            "skills.upsert" => ApplySkillsUpsert(state, op, now, source, confirmedByPlayer),
             "skills.remove" => ApplySkillsRemove(state, op),
-            "skills.support_mutate" => SkillSupportMutations.ApplyToState(state, op, now),
+            "skills.support_mutate" => SkillSupportMutations.ApplyToState(state, op, now, confirmedByPlayer),
             "passives.set" or "passives.add" or "passives.remove" =>
-                ApplyPassives(state, op, name, now, source),
+                ApplyPassives(state, op, name, now, source, confirmedByPlayer),
             "character.set" => ApplyCharacterSet(state, op, now, source),
             "loadout.upsert" => ApplyLoadoutUpsert(state, op, now, source),
             "loadout.remove" => ApplyLoadoutRemove(state, op),
             "goals.add" => ApplyGoalAdd(state, op, now, idGenerator),
             "goals.done" => ApplyGoalDone(state, op),
             "goals.remove" => ApplyGoalRemove(state, op),
-            "notes.add" => ApplyNoteAdd(state, op, now, idGenerator, source),
+            "notes.add" => ApplyNoteAdd(state, op, now, idGenerator, source, confirmedByPlayer),
             "notes.remove" => ApplyNoteRemove(state, op),
             "player_profile.set" => ApplyPlayerProfileSet(state, op),
             "player_profile.clear" => ApplyPlayerProfileClear(state),
@@ -2225,7 +2228,12 @@ public static class MemSchema
         return result;
     }
 
-    private static List<OpChange> ApplySkillsSet(JsonObject state, JsonObject op, string now, string source)
+    private static List<OpChange> ApplySkillsSet(
+        JsonObject state,
+        JsonObject op,
+        string now,
+        string source,
+        bool confirmedByPlayer)
     {
         JsonArray old = GetArrayOrEmpty(state, "skills");
         var oldByName = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
@@ -2269,7 +2277,14 @@ public static class MemSchema
                 ? createdSourceText
                 : source;
             ApplyExplicitSkillProvenance(skill, created);
-            FinalizeSkillProvenance(skill, created, effectiveSource, now, stampTimestamp: false);
+            StampSkillDeviationTimestamp(skill, created, now);
+            FinalizeSkillProvenance(
+                skill,
+                created,
+                effectiveSource,
+                now,
+                stampTimestamp: false,
+                confirmedByPlayer: confirmedByPlayer);
             bool explicitUtc = skill.TryGetPropertyValue("updated_at_utc", out JsonNode? utcNode)
                 && !IsJsonNull(utcNode);
             string createdKey = Normalization.NormalizeKey(GetStringOr(created, "name", ""));
@@ -2307,7 +2322,12 @@ public static class MemSchema
         return [new OpChange("skills", label)];
     }
 
-    private static List<OpChange> ApplySkillsUpsert(JsonObject state, JsonObject op, string now, string source)
+    private static List<OpChange> ApplySkillsUpsert(
+        JsonObject state,
+        JsonObject op,
+        string now,
+        string source,
+        bool confirmedByPlayer)
     {
         JsonArray oldArray = GetArrayOrEmpty(state, "skills");
         var byKey = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
@@ -2374,10 +2394,33 @@ public static class MemSchema
                     ? sourceText
                     : source;
                 ApplyExplicitSkillProvenance(incoming, candidate);
-                NormalizeIncomingSkillProvenance(incoming, candidate, effectiveSource);
+                bool reasonProvided = incoming.ContainsKey(BuildProvenance.DeviationReasonKey);
+                bool supportsChanged = incoming.ContainsKey("supports")
+                    && !SupportsEqual(existing, incoming);
+                if (!reasonProvided && supportsChanged)
+                {
+                    BuildProvenance.RemoveDeviationMetadata(candidate);
+                }
+
+                if (reasonProvided)
+                {
+                    StampSkillDeviationTimestamp(incoming, candidate, now);
+                }
+
+                NormalizeIncomingSkillProvenance(
+                    incoming,
+                    candidate,
+                    effectiveSource,
+                    confirmedByPlayer);
                 if (!SkillContentEqual(existing, candidate))
                 {
-                    FinalizeSkillProvenance(incoming, candidate, effectiveSource, now, stampTimestamp: true);
+                    FinalizeSkillProvenance(
+                        incoming,
+                        candidate,
+                        effectiveSource,
+                        now,
+                        stampTimestamp: true,
+                        confirmedByPlayer: confirmedByPlayer);
                     changedNames.Add(GetStringOr(candidate, "name", ""));
                     byKey[key] = candidate;
                 }
@@ -2409,7 +2452,14 @@ public static class MemSchema
                     ? createdSourceText
                     : source;
                 ApplyExplicitSkillProvenance(incoming, created);
-                FinalizeSkillProvenance(incoming, created, createdSource, now, stampTimestamp: true);
+                StampSkillDeviationTimestamp(incoming, created, now);
+                FinalizeSkillProvenance(
+                    incoming,
+                    created,
+                    createdSource,
+                    now,
+                    stampTimestamp: true,
+                    confirmedByPlayer: confirmedByPlayer);
                 changedNames.Add(GetStringOr(created, "name", ""));
                 keyOrder.Add(key);
                 byKey[key] = created;
@@ -2435,7 +2485,7 @@ public static class MemSchema
     {
         foreach (string key in new[]
                  {
-                     "confidence", "updated_at_utc", "deviation_reason", "note", "intent_origin",
+                     "confidence", "updated_at_utc", "deviation_reason", "deviation_at_utc", "note", "intent_origin",
                  })
         {
             if (!sourceSkill.TryGetPropertyValue(key, out JsonNode? value))
@@ -2459,9 +2509,10 @@ public static class MemSchema
         JsonObject targetSkill,
         string effectiveSource,
         string now,
-        bool stampTimestamp)
+        bool stampTimestamp,
+        bool confirmedByPlayer = false)
     {
-        NormalizeIncomingSkillProvenance(sourceSkill, targetSkill, effectiveSource);
+        NormalizeIncomingSkillProvenance(sourceSkill, targetSkill, effectiveSource, confirmedByPlayer);
         FactConfidence confidence = BuildProvenance.ReadConfidence(targetSkill);
         if (!targetSkill.ContainsKey("confidence"))
         {
@@ -2481,10 +2532,35 @@ public static class MemSchema
         }
     }
 
+    private static void StampSkillDeviationTimestamp(
+        JsonObject sourceSkill,
+        JsonObject targetSkill,
+        string now)
+    {
+        if (!sourceSkill.ContainsKey(BuildProvenance.DeviationReasonKey))
+        {
+            return;
+        }
+
+        if (BuildProvenance.ReadDeviationReason(targetSkill).Length == 0)
+        {
+            targetSkill.Remove(BuildProvenance.DeviationAtUtcKey);
+            return;
+        }
+
+        string stamp = sourceSkill.TryGetPropertyValue("updated_at_utc", out JsonNode? utcNode)
+            && JsonHelpers.TryGetString(utcNode, out string? utcText)
+            && !string.IsNullOrWhiteSpace(utcText)
+            ? utcText
+            : now;
+        targetSkill[BuildProvenance.DeviationAtUtcKey] = JsonValue.Create(stamp);
+    }
+
     private static void NormalizeIncomingSkillProvenance(
         JsonObject sourceSkill,
         JsonObject targetSkill,
-        string effectiveSource)
+        string effectiveSource,
+        bool confirmedByPlayer = false)
     {
         bool incomingHasReason = sourceSkill.ContainsKey("deviation_reason");
         bool incomingHasIntent = sourceSkill.ContainsKey("intent_origin");
@@ -2502,7 +2578,8 @@ public static class MemSchema
                         BuildProvenance.ResolveIntentOrigin(
                             IntentOrigin.Unspecified,
                             reason,
-                            confidence));
+                            confidence,
+                            confirmedByPlayer));
                 }
             }
             else if (!incomingHasIntent)
@@ -2519,8 +2596,14 @@ public static class MemSchema
                     BuildProvenance.ResolveIntentOrigin(
                         IntentOrigin.Unspecified,
                         reason,
-                        confidence));
+                        confidence,
+                        confirmedByPlayer));
             }
+        }
+
+        if (BuildProvenance.ReadDeviationReason(targetSkill).Length == 0)
+        {
+            targetSkill.Remove(BuildProvenance.DeviationAtUtcKey);
         }
     }
 
@@ -2576,7 +2659,8 @@ public static class MemSchema
         JsonObject op,
         string opName,
         string now,
-        string source)
+        string source,
+        bool confirmedByPlayer)
     {
         JsonObject passives = state.TryGetPropertyValue("passives", out JsonNode? passivesNode)
             && passivesNode is JsonObject existingPassives
@@ -2756,7 +2840,8 @@ public static class MemSchema
                         BuildProvenance.ResolveIntentOrigin(
                             IntentOrigin.Unspecified,
                             deviationReason,
-                            confidence));
+                            confidence,
+                            confirmedByPlayer));
                 }
             }
             else if (!incomingHasIntent)
@@ -2770,7 +2855,13 @@ public static class MemSchema
                 BuildProvenance.ResolveIntentOrigin(
                     IntentOrigin.Unspecified,
                     deviationReason,
-                    confidence));
+                    confidence,
+                    confirmedByPlayer));
+        }
+
+        if (BuildProvenance.ReadDeviationReason(passives).Length == 0)
+        {
+            passives.Remove(BuildProvenance.DeviationAtUtcKey);
         }
 
         if (string.Equals(PassiveContentSignature(passives), oldContent, StringComparison.Ordinal))
@@ -3145,7 +3236,8 @@ public static class MemSchema
         JsonObject op,
         string now,
         Func<string, IReadOnlySet<string>, string>? idGenerator,
-        string defaultSource)
+        string defaultSource,
+        bool confirmedByPlayer)
     {
         var notes = CloneObjectList(GetArrayOrEmpty(state, "notes"));
         string text = GetStringOr(op, "text", "");
@@ -3202,7 +3294,11 @@ public static class MemSchema
             && intentNode is not null;
         IntentOrigin intent = hasExplicitIntent
             ? BuildProvenance.ReadIntentOrigin(op)
-            : BuildProvenance.ResolveIntentOrigin(IntentOrigin.Unspecified, deviationReason, confidence);
+            : BuildProvenance.ResolveIntentOrigin(
+                IntentOrigin.Unspecified,
+                deviationReason,
+                confidence,
+                confirmedByPlayer);
         string updatedAtUtc = op.TryGetPropertyValue("updated_at_utc", out JsonNode? utcNode)
             && JsonHelpers.TryGetString(utcNode, out string? utcText)
             && !string.IsNullOrWhiteSpace(utcText)
@@ -3416,6 +3512,7 @@ public static class MemSchema
         "source",
         "updated_at_utc",
         "deviation_reason",
+        "deviation_at_utc",
         "note",
         "intent_origin",
     ];

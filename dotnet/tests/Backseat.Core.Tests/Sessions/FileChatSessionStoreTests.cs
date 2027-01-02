@@ -399,6 +399,41 @@ public sealed class FileChatSessionStoreTests
     }
 
     [Fact]
+    public void AppendTurn_roundtrips_capture_mode_and_accepts_legacy_files_without_it()
+    {
+        using var temp = new TempDirectory();
+        string root = temp.Combine(".backseat-sessions");
+        var store = new FileChatSessionStore(root);
+
+        Assert.True(store.AppendTurn(
+            "poe2",
+            ValidId,
+            Turn("turn-open-mic") with { CaptureMode = "open_mic" }));
+        Assert.True(store.AppendTurn(
+            "poe2",
+            ValidId,
+            Turn("turn-alias") with { CaptureMode = "tap_to_talk" }));
+        Assert.True(store.AppendTurn(
+            "poe2",
+            ValidId,
+            Turn("turn-legacy")));
+
+        ChatSessionRecord? record = store.LoadSession("poe2", ValidId);
+        Assert.NotNull(record);
+        IReadOnlyList<ChatSessionTurnRecord> turns = record!.Turns;
+        Assert.Equal(
+            ["open_mic", "tap_silence", ""],
+            turns.Select(turn => turn.CaptureMode).ToArray());
+
+        string raw = File.ReadAllText(SessionPath(store, "poe2", ValidId), Encoding.UTF8);
+        string[] lines = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        JsonObject openMic = Assert.IsType<JsonObject>(JsonNode.Parse(lines[1]));
+        Assert.Equal("open_mic", (string?)openMic["capture_mode"]);
+        JsonObject legacy = Assert.IsType<JsonObject>(JsonNode.Parse(lines[3]));
+        Assert.False(legacy.ContainsKey("capture_mode"));
+    }
+
+    [Fact]
     public void AppendCompaction_appends_line_and_missing_session_is_not_created()
     {
         using var temp = new TempDirectory();

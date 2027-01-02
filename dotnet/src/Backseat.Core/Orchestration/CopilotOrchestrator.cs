@@ -7,6 +7,7 @@ using Backseat.Core.Contracts;
 using Backseat.Core.Events;
 using Backseat.Core.Imaging;
 using Backseat.Core.Knowledge;
+using Backseat.Core.Llm;
 using Backseat.Core.Memory;
 using Backseat.Core.Packs.Runtime;
 using Backseat.Core.Poe2;
@@ -22,7 +23,7 @@ namespace Backseat.Core.Orchestration;
 /// playback, compaction, and UI events. Mirrors Python
 /// <c>game_copilot.orchestrator.CopilotOrchestrator</c>.
 /// </summary>
-public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
+public sealed partial class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
 {
     public const string F10ClipboardSkippedWarning =
         "Clipboard skipped on F10: text didn't look like a PoE2 item. Copy an item in-game with Ctrl+C first, or turn this check off in Settings > Path of Exile 2.";
@@ -63,6 +64,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     private readonly IVoiceActivityDetector? _vad;
     private readonly ChimePlayer? _chimes;
     private readonly IStagingManager _staging;
+    private readonly object _stagingNoticeGate = new();
+    private string? _stagingEvictionNotice;
     private readonly IMemoryService? _memory;
     private readonly SoulStore? _soulStore;
     private readonly GameCoachingStore? _coachingStore;
@@ -126,6 +129,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     private int _generation;
     private double _pressTimestamp;
     private string? _activeTurnId;
+    private readonly Dictionary<string, List<JsonObject>> _turnMcpMutations = new(StringComparer.Ordinal);
     private string? _lastCompletedTurnId;
     private string? _suppressAgentEchoTurnId;
     private int _turnCount;
@@ -352,6 +356,40 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             {
                 return _activeTurnId;
             }
+        }
+    }
+
+    public void RecordMcpMutationApplied(string turnId, JsonObject op)
+    {
+        if (string.IsNullOrWhiteSpace(turnId) || op is null)
+        {
+            return;
+        }
+
+        lock (_stateGate)
+        {
+            if (!string.Equals(_activeTurnId, turnId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!_turnMcpMutations.TryGetValue(turnId, out List<JsonObject>? ops))
+            {
+                ops = [];
+                _turnMcpMutations[turnId] = ops;
+            }
+
+            ops.Add((JsonObject)op.DeepClone());
+        }
+    }
+
+    private IReadOnlyList<JsonObject> SnapshotMcpMutations(string turnId)
+    {
+        lock (_stateGate)
+        {
+            return _turnMcpMutations.TryGetValue(turnId, out List<JsonObject>? ops)
+                ? [.. ops]
+                : [];
         }
     }
 
@@ -793,7 +831,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                         payload.Clips,
                         releaseAt: _clock.MonotonicSeconds,
                         precomputedTranscript: payload.Prompt,
-                        speakReply: request.SpeakReply);
+                        speakReply: request.SpeakReply,
+                        captureMode: payload.CaptureMode);
                 }
                 catch (Exception ex)
                 {
@@ -896,7 +935,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                         clips,
                         releaseAt: _clock.MonotonicSeconds,
                         precomputedTranscript: trimmed,
-                        speakReply: speakReply);
+                        speakReply: speakReply,
+                        captureMode: TurnCaptureModes.Typed);
                 }
                 catch (Exception ex)
                 {
@@ -1162,7 +1202,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
 
     public int StageClipboardText(string text)
     {
-        int count = _staging.AddClipboard(text);
+        int count = AddStagedClipboard(text, null, null, out _);
         EmitStagingState();
         return count;
     }
@@ -1174,12 +1214,12 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             return Task.FromResult(-1);
         }
 
-        int count = _staging.AddClipboard(text);
-        if (count >= _cfg.Screen.MaxStagedClips)
+        int count = AddStagedClipboard(text, null, null, out IReadOnlyList<string> evictedLabels);
+        if (evictedLabels.Count > 0)
         {
             _logger.LogDebug(
                 "Auto-staged PoE2 item at cap ({Cap}); oldest clip evicted",
-                _cfg.Screen.MaxStagedClips);
+                EffectiveMaxStagedClips());
         }
 
         if (_cfg.Audio.ChimesEnabled && !_cfg.Audio.TtsMuted && !ConversationActive)
@@ -1202,12 +1242,16 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             return Task.FromResult(-1);
         }
 
-        int count = _staging.AddClipboard(text, label, detail);
-        if (count >= _cfg.Screen.MaxStagedClips)
+        int count = AddStagedClipboard(
+            text,
+            label,
+            detail,
+            out IReadOnlyList<string> evictedLabels);
+        if (evictedLabels.Count > 0)
         {
             _logger.LogDebug(
                 "Auto-staged pack clipboard item at cap ({Cap}); oldest clip evicted",
-                _cfg.Screen.MaxStagedClips);
+                EffectiveMaxStagedClips());
         }
 
         if (_cfg.Audio.ChimesEnabled && !_cfg.Audio.TtsMuted && !ConversationActive)
@@ -1281,9 +1325,22 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         return removed;
     }
 
+    public int RemoveStagedClipboardByText(string text)
+    {
+        int removed = _staging.RemoveClipboardByText(text);
+        if (removed > 0)
+        {
+            ClearStagingEvictionNotice();
+            EmitStagingState();
+        }
+
+        return removed;
+    }
+
     public void ClearStaging()
     {
         _staging.Clear();
+        ClearStagingEvictionNotice();
         EmitStagingState();
     }
 
@@ -1291,12 +1348,65 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
     {
         (IReadOnlyList<StagedItemInfo> images, IReadOnlyList<StagedItemInfo> clips) =
             _staging.ListItems();
+        int maxClips = EffectiveMaxStagedClips();
+        string notice;
+        lock (_stagingNoticeGate)
+        {
+            if (clips.Count < maxClips)
+            {
+                _stagingEvictionNotice = null;
+            }
+
+            notice = _stagingEvictionNotice ?? "";
+        }
+
         return new StagingState
         {
             Images = images,
             Clips = clips,
             TtlSeconds = _cfg.Screen.StagingTtlSeconds,
+            MaxStagedClips = maxClips,
+            EvictionNotice = notice,
         };
+    }
+
+    private int EffectiveMaxStagedClips()
+    {
+        return Math.Max(1, _cfg.Screen.MaxStagedClips);
+    }
+
+    private int AddStagedClipboard(
+        string? text,
+        string? label,
+        string? detail,
+        out IReadOnlyList<string> evictedLabels)
+    {
+        int count = _staging.AddClipboard(text, label, detail, out evictedLabels);
+        if (evictedLabels.Count > 0)
+        {
+            string notice = StagingEvictionNotice.Format(EffectiveMaxStagedClips(), evictedLabels);
+            lock (_stagingNoticeGate)
+            {
+                _stagingEvictionNotice = notice;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(text))
+        {
+            lock (_stagingNoticeGate)
+            {
+                _stagingEvictionNotice = null;
+            }
+        }
+
+        return count;
+    }
+
+    private void ClearStagingEvictionNotice()
+    {
+        lock (_stagingNoticeGate)
+        {
+            _stagingEvictionNotice = null;
+        }
     }
 
     public IReadOnlyList<GearSlotInfo> GetGearSlots()
@@ -1741,7 +1851,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     Code = "llm_reload_failed",
                     Title = "Could not switch models",
                     Message = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message,
-                    Hint = "Check the selected provider CLI (agy, claude, codex, or pi) and its login, then retry or reset the session.",
+                    Hint = LlmRecoveryHints.ForReloadFailure(_cfg.Llm.Provider),
                     Recoverable = true,
                 });
                 throw;
@@ -2538,6 +2648,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     Question = turn.Question,
                     Answer = turn.Answer,
                     Mode = ParseWireMode(turn.Mode),
+                    CaptureMode = TurnCaptureModes.Normalize(turn.CaptureMode),
                     Attachments = turn.Attachments
                         .Select(static attachment => new AttachmentSummary
                         {
@@ -2621,6 +2732,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         string question,
         string answer,
         PttMode mode,
+        string captureMode,
         string status,
         string model,
         string createdAt,
@@ -2657,6 +2769,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             Question = question ?? "",
             Answer = answer ?? "",
             Mode = ModeToWire(mode),
+            CaptureMode = TurnCaptureModes.Normalize(captureMode),
             Status = status,
             Model = model ?? "",
             CreatedAt = createdAt,
@@ -3082,7 +3195,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             prompt,
             request.Mode,
             request.Images is null ? [] : request.Images,
-            request.ClipboardItems is null ? [] : request.ClipboardItems);
+            request.ClipboardItems is null ? [] : request.ClipboardItems,
+            captureMode: string.Empty);
         return true;
     }
 
@@ -3091,7 +3205,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         string prompt,
         PttMode mode,
         IReadOnlyList<CapturedImage> images,
-        IReadOnlyList<string> clips)
+        IReadOnlyList<string> clips,
+        string captureMode)
     {
         int maxImages = Math.Max(1, _cfg.Screen.MaxStagedImages) + 1;
         int maxClips = Math.Max(1, _cfg.Screen.MaxStagedClips) + 1;
@@ -3151,10 +3266,19 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             keptClips.Add(clip);
         }
 
+        string normalizedCaptureMode = TurnCaptureModes.Normalize(captureMode);
+        if (normalizedCaptureMode.Length == 0)
+        {
+            normalizedCaptureMode = mode == PttMode.Typed
+                ? TurnCaptureModes.Typed
+                : NormalizeRecordingMode(_cfg.Audio.RecordingMode);
+        }
+
         return new RetryPayload(
             profileKey,
             prompt,
             mode,
+            normalizedCaptureMode,
             keptImages.ToArray(),
             keptClips.ToArray(),
             totalBytes);
@@ -3166,7 +3290,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         string prompt,
         PttMode mode,
         IReadOnlyList<CapturedImage> images,
-        IReadOnlyList<string> clips)
+        IReadOnlyList<string> clips,
+        string captureMode)
     {
         if (string.IsNullOrWhiteSpace(turnId)
             || string.IsNullOrWhiteSpace(prompt)
@@ -3175,7 +3300,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             return;
         }
 
-        RetryPayload payload = BuildRetryPayload(profileKey, prompt, mode, images, clips);
+        RetryPayload payload = BuildRetryPayload(profileKey, prompt, mode, images, clips, captureMode);
         lock (_retryPayloadGate)
         {
             if (_retryPayloads.Remove(turnId, out RetryPayload? replaced))
@@ -3615,14 +3740,14 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
 
     private void HandleSideChannelApplyResult(SideChannelApplyResult result, string turnId)
     {
+        if (!string.IsNullOrWhiteSpace(result.PendingContextNote))
+        {
+            _context.Enqueue(result.PendingContextNote, _context.Epoch);
+        }
+
         switch (result.Status)
         {
             case SideChannelApplyStatus.NeedsConfirmation:
-                if (!string.IsNullOrWhiteSpace(result.PendingContextNote))
-                {
-                    _context.Enqueue(result.PendingContextNote, _context.Epoch);
-                }
-
                 _logger.LogWarning(
                     "Side-channel memory update held for confirmation for {TurnId}: {Summary}",
                     turnId,
@@ -3661,6 +3786,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         }
 
         if (evt.Origin == MemoryOrigin.Agent
+            && !_llm.UsesWarmConversation
             && (evt.FromCurrentSession
                 || (_suppressAgentEchoTurnId is not null
                     && string.Equals(evt.TurnId, _suppressAgentEchoTurnId, StringComparison.Ordinal))))
@@ -4762,6 +4888,11 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
 
         bool conversation = _recordingMode == "conversation";
         bool openMic = _recordingMode == "open_mic";
+        string captureMode = _recordingMode switch
+        {
+            "tap_silence" or "open_mic" or "conversation" => _recordingMode,
+            _ => TurnCaptureModes.Hold,
+        };
         double releaseAt = _clock.MonotonicSeconds;
         double durationMs = Math.Max(0.0, (finishTimestamp - _pressTimestamp) * 1000.0);
         _activeMode = null;
@@ -4852,7 +4983,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             audio,
             releaseAt,
             conversation,
-            earlyVision);
+            earlyVision,
+            captureMode);
     }
 
     private void ClearRecordingMetadataLocked()
@@ -4875,6 +5007,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         int gen = take.Generation;
         float[] audio = take.Audio ?? [];
         double releaseAt = take.ReleaseAt;
+        string captureMode = take.CaptureMode;
 
         if (mode == PttMode.Vision)
         {
@@ -4901,7 +5034,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     _logger.LogWarning("No screenshot available; asking without one");
                 }
 
-                StartTurnLocked(gen, audio, mode, images, clips, releaseAt);
+                StartTurnLocked(gen, audio, mode, images, clips, releaseAt, captureMode: captureMode);
             }
 
             return;
@@ -4956,7 +5089,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     return;
                 }
 
-                StartTurnLocked(gen, audio, mode, images, clips, releaseAt);
+                StartTurnLocked(gen, audio, mode, images, clips, releaseAt, captureMode: captureMode);
             }
 
             if (notifyClipboardSkipped)
@@ -4980,7 +5113,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             IReadOnlyList<string> clips = _staging.DrainClips(null);
             EmitStagingState();
 
-            StartTurnLocked(gen, audio, mode, images, clips, releaseAt);
+            StartTurnLocked(gen, audio, mode, images, clips, releaseAt, captureMode: captureMode);
         }
     }
 
@@ -4991,7 +5124,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         float[]? Audio,
         double ReleaseAt,
         bool Conversation = false,
-        EarlyVisionCapture? EarlyVision = null);
+        EarlyVisionCapture? EarlyVision = null,
+        string CaptureMode = TurnCaptureModes.Hold);
 
     private void StartTurnLocked(
         int gen,
@@ -5001,7 +5135,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         IReadOnlyList<string> clips,
         double releaseAt,
         string? precomputedTranscript = null,
-        bool speakReply = true)
+        bool speakReply = true,
+        string captureMode = TurnCaptureModes.Hold)
     {
         var cts = new CancellationTokenSource();
         var startGate = new TaskCompletionSource<bool>(
@@ -5019,7 +5154,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             cts,
             releaseAt,
             precomputedTranscript,
-            speakReply);
+            speakReply,
+            captureMode);
         _activeTurnCts = cts;
         _activeTask = task;
         _turnCompletions.Add(done);
@@ -5037,7 +5173,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         CancellationTokenSource cts,
         double releaseAt,
         string? precomputedTranscript,
-        bool speakReply)
+        bool speakReply,
+        string captureMode)
     {
         try
         {
@@ -5051,7 +5188,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     cts,
                     releaseAt,
                     precomputedTranscript,
-                    speakReply)
+                    speakReply,
+                    captureMode)
                 .ConfigureAwait(false);
         }
         finally
@@ -5074,7 +5212,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         CancellationTokenSource cts,
         double releaseAt,
         string? precomputedTranscript = null,
-        bool speakReply = true)
+        bool speakReply = true,
+        string captureMode = TurnCaptureModes.Hold)
     {
         CancellationToken token = cts.Token;
         string turnId = "turn-" + Guid.NewGuid().ToString("N")[..10];
@@ -5105,6 +5244,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         IReadOnlyList<AttachmentSummary> turnAttachments = [];
         DateTimeOffset turnStartedUtc = _clock.UtcNow;
         bool turnPersisted = false;
+        Poe2TurnPromptContext poe2PromptContext = Poe2TurnPromptContext.Empty;
 
         try
         {
@@ -5172,7 +5312,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     turnId,
                     transcript,
                     mode,
-                    turnAttachments));
+                    turnAttachments,
+                    captureMode));
                 lock (_sessionStateGate)
                 {
                     _sessionHasVisibleTurns = true;
@@ -5216,6 +5357,12 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             if (liveState.Length > 0)
             {
                 extraParts.Add(liveState);
+            }
+
+            poe2PromptContext = BuildPoe2TurnPromptContext(profile, transcript, clips);
+            if (poe2PromptContext.Blocks.Count > 0)
+            {
+                extraParts.AddRange(poe2PromptContext.Blocks);
             }
 
             if (_soulStore is not null)
@@ -5448,6 +5595,11 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                         "Side-channel Soul update not applied for {TurnId}: {Error}",
                         turnId,
                         partitionError);
+                    _context.Enqueue(
+                        MemorySideChannelApplier.BuildRejectionNote(
+                            MemoryErrorCodes.ValidationError,
+                            partitionError),
+                        _context.Epoch);
                 }
 
                 if (_memory is not null
@@ -5465,6 +5617,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     _suppressAgentEchoTurnId = turnId;
                     try
                     {
+                        IReadOnlyList<JsonObject> appliedMcpOps = SnapshotMcpMutations(turnId);
                         SideChannelApplyResult result = await MemorySideChannelApplier
                             .ApplyCapturedAsync(
                                 _memory,
@@ -5472,7 +5625,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                                 activeSessionId,
                                 turnId,
                                 memoryPayloads,
-                                token)
+                                token,
+                                appliedMcpOps)
                             .ConfigureAwait(false);
                         sideChannelStatus = result.Status;
                         sideChannelBlocks = result.BlocksCount;
@@ -5491,6 +5645,11 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                             ex,
                             "Side-channel memory apply failed for {TurnId}",
                             turnId);
+                        _context.Enqueue(
+                            MemorySideChannelApplier.BuildRejectionNote(
+                                "apply_failed",
+                                "Memory update failed"),
+                            _context.Epoch);
                     }
                     finally
                     {
@@ -5527,6 +5686,9 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                                 turnId,
                                 error.Code,
                                 error.Message);
+                            _context.Enqueue(
+                                MemorySideChannelApplier.BuildRejectionNote(error.Code, error.Message),
+                                _context.Epoch);
                         }
                         catch (Exception ex)
                         {
@@ -5535,6 +5697,11 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                                 ex,
                                 "Side-channel Soul update failed for {TurnId}",
                                 turnId);
+                            _context.Enqueue(
+                                MemorySideChannelApplier.BuildRejectionNote(
+                                    "soul_update_failed",
+                                    "Soul update failed"),
+                                _context.Epoch);
                         }
                     }
                 }
@@ -5621,9 +5788,10 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     TotalMs = totalMs,
                 };
                 _logger.LogInformation(
-                    "Turn {TurnId} completed ttft_ms={TtftMs} total_ms={TotalMs} side_channel_blocks={Blocks} side_channel_ops={Ops} side_channel_status={Status} side_channel_rev={Rev}",
+                    "Turn {TurnId} completed ttft_ms={TtftMs} tts_ms={TtsMs} total_ms={TotalMs} side_channel_blocks={Blocks} side_channel_ops={Ops} side_channel_status={Status} side_channel_rev={Rev}",
                     turnId,
                     ttftMs ?? 0,
+                    ttsMs ?? 0,
                     timings.TotalMs,
                     sideChannelBlocks,
                     sideChannelOps,
@@ -5654,6 +5822,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     transcript,
                     finalAnswer,
                     mode,
+                    captureMode,
                     "done",
                     _cfg.Llm.Model,
                     ChatSessionPath.FormatTimestamp(turnStartedUtc),
@@ -5692,7 +5861,8 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                         transcript,
                         mode,
                         images,
-                        clips);
+                        clips,
+                        captureMode);
                 }
 
                 PlayChime(ChimeKind.Error);
@@ -5703,7 +5873,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     Message = string.IsNullOrEmpty(ex.Message)
                         ? ex.GetType().Name
                         : ex.Message,
-                    Hint = "Check agy auth or retry your question.",
+                    Hint = LlmRecoveryHints.ForTurnFailure(_cfg.Llm.Provider),
                     Recoverable = true,
                 });
             }
@@ -5723,6 +5893,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                     transcript,
                     partial,
                     mode,
+                    captureMode,
                     "error",
                     _cfg.Llm.Model,
                     ChatSessionPath.FormatTimestamp(turnStartedUtc),
@@ -5782,12 +5953,19 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
                 }
             }
 
+            if (!answered)
+            {
+                RollbackBuildGuidePromptInjection(poe2PromptContext);
+            }
+
             lock (_stateGate)
             {
                 if (string.Equals(_activeTurnId, turnId, StringComparison.Ordinal))
                 {
                     _activeTurnId = null;
                 }
+
+                _turnMcpMutations.Remove(turnId);
             }
 
             if (_memory is not null)
@@ -6413,7 +6591,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
             return;
         }
 
-        int count = _staging.AddClipboard(clip);
+        int count = AddStagedClipboard(clip, null, null, out _);
         _logger.LogInformation("Staged clipboard item ({Count} staged)", count);
         PlaySnapChime(count);
         EmitStagingState();
@@ -7226,6 +7404,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         lock (_sessionStateGate)
         {
             _lastInjectedBriefKey = null;
+            _lastInjectedBuildGuideBlock = null;
         }
     }
 
@@ -7493,245 +7672,6 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         {
             return false;
         }
-    }
-
-    private async Task<(WikiKnowledgeCardInfo? Card, string? PromptBlock)> TryLookupWikiKnowledgeAsync(
-        string userText,
-        CancellationToken token)
-    {
-        IGameKnowledgeTool? tool = _gameKnowledgeTool;
-        if (tool is null || !_cfg.Poe2.Enabled || !_cfg.Poe2.WikiLookupEnabled)
-        {
-            return (null, null);
-        }
-
-        try
-        {
-            if (!tool.CanAnswer(userText, out _, out _))
-            {
-                return (null, null);
-            }
-
-            bool includeIcon = _cfg.Poe2.WikiCacheIcons;
-            GameKnowledgeResult result = await tool
-                .TryLookupFromQuestionAsync(userText, includeIcon: includeIcon, token)
-                .ConfigureAwait(false);
-            if (!result.Found || result.Entry is null)
-            {
-                return (null, null);
-            }
-
-            GameKnowledgeEntry entry = result.Entry;
-            WikiKnowledgeCardInfo? card = SnapshotBuilder.TrySanitizeWikiKnowledge(
-                new WikiKnowledgeCardInfo
-                {
-                    Title = entry.Title,
-                    KindLabel = MapKnowledgeKindLabel(entry.Kind),
-                    Summary = entry.Summary,
-                    KeyFacts = entry.KeyFacts ?? [],
-                    SourceUri = entry.SourceUri?.AbsoluteUri ?? string.Empty,
-                    CachedIconPath = includeIcon ? (entry.CachedIconPath ?? string.Empty) : string.Empty,
-                    FromCache = result.FromCache || entry.FromCache,
-                },
-                _wikiIconCacheRoot);
-            if (card is null)
-            {
-                return (null, null);
-            }
-
-            string? promptBlock = SanitizeWikiPromptBlock(result.PromptBlock);
-            return (card, promptBlock);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            _logger.LogWarning(ex, "PoE2 wiki knowledge lookup failed; continuing turn without wiki grounding");
-            return (null, null);
-        }
-    }
-
-    private static string MapKnowledgeKindLabel(GameKnowledgeKind kind) => kind switch
-    {
-        GameKnowledgeKind.Item => "Item",
-        GameKnowledgeKind.SkillGem => "Skill Gem",
-        GameKnowledgeKind.Boss => "Boss",
-        GameKnowledgeKind.Mechanic => "Mechanic",
-        _ => "Wiki",
-    };
-
-    private static string? SanitizeWikiPromptBlock(string? rawBlock)
-    {
-        if (string.IsNullOrWhiteSpace(rawBlock))
-        {
-            return null;
-        }
-
-        string trimmed = rawBlock.Trim();
-        int bodyBudget = Poe2WikiKnowledgeTool.MaxPromptBlockChars
-            - Poe2WikiKnowledgeTool.PromptBlockOpening.Length
-            - Poe2WikiKnowledgeTool.PromptBlockClosing.Length
-            - 2;
-        if (bodyBudget < 1)
-        {
-            return null;
-        }
-
-        string body = trimmed;
-        if (body.StartsWith(Poe2WikiKnowledgeTool.PromptBlockOpening, StringComparison.OrdinalIgnoreCase))
-        {
-            body = body[Poe2WikiKnowledgeTool.PromptBlockOpening.Length..];
-        }
-
-        if (body.EndsWith(Poe2WikiKnowledgeTool.PromptBlockClosing, StringComparison.OrdinalIgnoreCase))
-        {
-            body = body[..^Poe2WikiKnowledgeTool.PromptBlockClosing.Length];
-        }
-
-        string safeBody = MemoryDefenseFilter.Shared.SanitizeForPromptBlock(body, bodyBudget);
-        if (string.IsNullOrWhiteSpace(safeBody))
-        {
-            return null;
-        }
-
-        if (safeBody.Length > bodyBudget)
-        {
-            safeBody = Poe2WikiTextSanitizer.TruncateRunes(safeBody, bodyBudget).TrimEnd();
-        }
-
-        return string.Concat(
-            Poe2WikiKnowledgeTool.PromptBlockOpening,
-            "\n",
-            safeBody,
-            "\n",
-            Poe2WikiKnowledgeTool.PromptBlockClosing);
-    }
-
-    private Trade2SearchOffer? TryBuildTrade2SearchOffer(string userText)
-    {
-        try
-        {
-            if (!_tradeQueryParser.LooksLikeTradeSearchRequest(userText))
-            {
-                return null;
-            }
-
-            string activeLeague = _cfg.Poe2.TradeLeague;
-            Poe2TradeLinkResult result = _tradeLinkBuilder.BuildFromNaturalLanguage(userText, activeLeague);
-            if (!result.Success
-                || result.SearchUri is null
-                || !Poe2TradeLinkBuilder.IsAllowedTrade2Uri(result.SearchUri))
-            {
-                return null;
-            }
-
-            string resolvedLeague = result.Spec?.League ?? activeLeague;
-            return SnapshotBuilder.TrySanitizeTrade2Search(new Trade2SearchOffer
-            {
-                Uri = result.SearchUri.OriginalString,
-                League = resolvedLeague,
-                Summary = result.Summary ?? string.Empty,
-                SummaryPills = result.Spec?.SummaryPills is { Count: > 0 } pills ? [.. pills] : [],
-                Warnings = result.Warnings is { Count: > 0 } warnings ? [.. warnings] : [],
-            });
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            _logger.LogWarning(ex, "Failed to build PoE2 Trade2 search offer");
-            return null;
-        }
-    }
-
-    private static string BuildTrade2SearchPromptNote(Trade2SearchOffer offer)
-    {
-        string league = SanitizePromptNoteField(offer.League, 64);
-        var safePills = new List<string>(offer.SummaryPills.Count);
-        foreach (string rawPill in offer.SummaryPills)
-        {
-            string safePill = SanitizePromptNoteField(rawPill, 64);
-            if (safePill.Length > 0)
-            {
-                safePills.Add(safePill);
-            }
-        }
-
-        string filters = safePills.Count > 0
-            ? string.Join(", ", safePills)
-            : SanitizePromptNoteField(offer.Summary, 160);
-        var builder = new StringBuilder();
-        builder.AppendLine("[TRADE2 SEARCH READY]");
-        if (league.Length > 0)
-        {
-            builder.Append("A pre-filtered PoE2 Trade2 search button is already attached for the player in league \"");
-            builder.Append(league);
-            builder.AppendLine("\".");
-        }
-        else
-        {
-            builder.AppendLine("A pre-filtered PoE2 Trade2 search button is already attached for the player.");
-        }
-
-        if (filters.Length > 0)
-        {
-            builder.Append("Active filters: ");
-            builder.Append(filters);
-            builder.AppendLine(".");
-        }
-
-        builder.AppendLine("Answer naturally and concisely without inventing or reading out any raw URL.");
-        builder.Append("[/TRADE2 SEARCH READY]");
-        return builder.ToString();
-    }
-
-    private static string SanitizePromptNoteField(string? text, int maxChars)
-    {
-        if (string.IsNullOrWhiteSpace(text) || maxChars < 1)
-        {
-            return string.Empty;
-        }
-
-        MemoryDefenseResult fact = MemoryDefenseFilter.Shared.SanitizeFact(text);
-        if (!fact.Accepted || fact.WasRedacted)
-        {
-            return string.Empty;
-        }
-
-        string blockSafe = MemoryDefenseFilter.Shared.SanitizeForPromptBlock(fact.SanitizedText, maxChars);
-        if (string.IsNullOrWhiteSpace(blockSafe))
-        {
-            return string.Empty;
-        }
-
-        var builder = new StringBuilder(Math.Min(blockSafe.Length, maxChars));
-        foreach (Rune rune in blockSafe.EnumerateRunes())
-        {
-            int value = rune.Value;
-            if (value is '\r' or '\n' or '\t')
-            {
-                if (builder.Length > 0 && builder[^1] != ' ')
-                {
-                    builder.Append(' ');
-                }
-
-                continue;
-            }
-
-            if (value is < 0x20 or 0x2014 or '[' or ']' or 0xFFFD)
-            {
-                continue;
-            }
-
-            if (builder.Length + rune.Utf16SequenceLength > maxChars)
-            {
-                break;
-            }
-
-            builder.Append(rune.ToString());
-        }
-
-        return builder.ToString().Trim();
     }
 
     private void ClearPendingPob2Context()
@@ -8255,6 +8195,7 @@ public sealed class CopilotOrchestrator : IOrchestrator, IUiNoticeSource
         string ProfileKey,
         string Prompt,
         PttMode Mode,
+        string CaptureMode,
         IReadOnlyList<CapturedImage> Images,
         IReadOnlyList<string> Clips,
         long ByteSize);

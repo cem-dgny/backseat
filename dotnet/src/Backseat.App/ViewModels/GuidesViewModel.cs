@@ -71,7 +71,6 @@ public sealed class GuidePillViewModel
     private static string BuildTooltip(string name, string source, int sizeBytes)
     {
         var parts = new List<string> { GuideStore.FriendlySourceLabel(source) };
-
         if (sizeBytes > 0)
         {
             parts.Add($"{sizeBytes} bytes");
@@ -101,57 +100,10 @@ public sealed class GuideFileChipViewModel
     public RelayCommand RemoveCommand { get; }
 }
 
-public sealed class GuideBulletViewModel
-{
-    public GuideBulletViewModel(string label, string detail)
-    {
-        Label = label;
-        Detail = detail;
-    }
-
-    public string Label { get; }
-
-    public string Detail { get; }
-
-    public bool HasLabel => !string.IsNullOrWhiteSpace(Label);
-
-    public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
-}
-
-public sealed class GuideSectionViewModel
-{
-    public GuideSectionViewModel(BuildSection section, string stageTitle)
-    {
-        ArgumentNullException.ThrowIfNull(section);
-        Title = section.Title;
-        ShowTitle = !string.IsNullOrWhiteSpace(section.Title)
-            && !string.Equals(section.Title, stageTitle, StringComparison.Ordinal);
-        Paragraphs = section.Paragraphs.Where(text => !string.IsNullOrWhiteSpace(text)).ToList();
-        Bullets = section.Bullets
-            .Where(bullet => !string.IsNullOrWhiteSpace(bullet.Label) || !string.IsNullOrWhiteSpace(bullet.Detail))
-            .Select(bullet => new GuideBulletViewModel(bullet.Label, bullet.Detail))
-            .ToList();
-    }
-
-    public string Title { get; }
-
-    public bool ShowTitle { get; }
-
-    public IReadOnlyList<string> Paragraphs { get; }
-
-    public IReadOnlyList<GuideBulletViewModel> Bullets { get; }
-
-    public bool HasParagraphs => Paragraphs.Count > 0;
-
-    public bool HasBullets => Bullets.Count > 0;
-}
-
-public enum GuidesViewMode
-{
-    Preview,
-    Edit,
-}
-
+/// <summary>
+/// Per-profile build guide panel and saved-guide state: loads the active guide content,
+/// powers attach/replace/remove actions, and drives the shared import popup.
+/// </summary>
 public sealed class GuidesViewModel : ObservableObject
 {
     public const string BuildGuidePromptText =
@@ -181,7 +133,6 @@ public sealed class GuidesViewModel : ObservableObject
     private bool _entered;
     private bool _loadAttempted;
     private Task? _currentLoad;
-
     private ProfileDocument? _document;
     private bool _loading;
     private string _loadError = "";
@@ -189,13 +140,9 @@ public sealed class GuidesViewModel : ObservableObject
     private string _guideLoadError = "";
     private string _guideActionError = "";
     private string? _activeGuideId;
+    private List<GuideSummary> _guideSummaries = [];
     private string _savedContent = "";
-    private string _draft = "";
-    private string _editorError = "";
-    private GuidesViewMode _mode = GuidesViewMode.Preview;
-    private bool _saving;
     private bool _guideBusy;
-
     private GuidesPanelMode _panelMode = GuidesPanelMode.None;
     private string _guidePanelName = "";
     private string _guidePanelNotes = "";
@@ -203,9 +150,6 @@ public sealed class GuidesViewModel : ObservableObject
     private bool _isBuildGuideHintExpanded;
     private bool _buildGuidePromptCopied;
     private bool _removeConfirming;
-
-    private BuildStage? _selectedStage;
-    private Func<BuildComparisonInput?>? _buildComparisonInputProvider;
 
     public GuidesViewModel(
         IUiDispatcher dispatcher,
@@ -229,8 +173,6 @@ public sealed class GuidesViewModel : ObservableObject
 
         Guides = [];
         GuideFiles = [];
-        Stages = [];
-        SelectedStageSections = [];
 
         RetryCommand = new AsyncRelayCommand(ReloadAsync, () => CanRetry);
         OpenAddGuideCommand = new RelayCommand(OpenAddGuide, () => CanOpenAddGuide);
@@ -243,27 +185,15 @@ public sealed class GuidesViewModel : ObservableObject
         CancelGuidePanelCommand = new RelayCommand(CancelGuidePanel, () => CanCancelGuidePanel);
         ToggleBuildGuideHintCommand = new RelayCommand(ToggleBuildGuideHint);
         CopyBuildGuidePromptCommand = new RelayCommand(CopyBuildGuidePrompt);
-        ToggleModeCommand = new RelayCommand(ToggleMode, () => CanToggleMode);
-        RevertCommand = new RelayCommand(RevertDraft, () => CanRevert);
-        SaveCommand = new AsyncRelayCommand(SaveAsync, () => CanSave);
     }
 
     public string ActiveProfileKey => _activeProfileKey;
 
     public bool IsPoe2Profile => GameCoachingFocusCatalog.IsPoe2(_activeProfileKey, _profileDisplayName);
 
-    public string HeaderMeta
-    {
-        get
-        {
-            if (!string.IsNullOrWhiteSpace(_profileDisplayName))
-            {
-                return _profileDisplayName;
-            }
-
-            return string.IsNullOrWhiteSpace(_activeProfileKey) ? "Profile" : _activeProfileKey;
-        }
-    }
+    public string HeaderMeta => !string.IsNullOrWhiteSpace(_profileDisplayName)
+        ? _profileDisplayName
+        : string.IsNullOrWhiteSpace(_activeProfileKey) ? "Profile" : _activeProfileKey;
 
     public bool IsLoading => _loading;
 
@@ -273,17 +203,7 @@ public sealed class GuidesViewModel : ObservableObject
 
     public bool IsLoaded => _document is not null && !_loading && _loadError.Length == 0;
 
-    public bool ShowNoProfile => _entered && !_loading && !HasLoadError && !IsLoaded && string.IsNullOrWhiteSpace(_activeProfileKey);
-
-    public GuidesViewMode Mode => _mode;
-
-    public bool IsEditMode => _mode == GuidesViewMode.Edit;
-
-    public bool IsPreviewMode => _mode == GuidesViewMode.Preview;
-
     public bool IsGuideBusy => _guideBusy;
-
-    public bool IsSaving => _saving;
 
     public bool GuidesSupported => _guidesSupported;
 
@@ -299,56 +219,11 @@ public sealed class GuidesViewModel : ObservableObject
 
     public string? ActiveGuideId => _activeGuideId;
 
-    public GuidePillViewModel? ActiveGuide
-    {
-        get
-        {
-            if (_activeGuideId is null)
-            {
-                return null;
-            }
-
-            return Guides.FirstOrDefault(guide => string.Equals(guide.Id, _activeGuideId, StringComparison.Ordinal));
-        }
-    }
+    public GuidePillViewModel? ActiveGuide => _activeGuideId is null
+        ? null
+        : Guides.FirstOrDefault(guide => string.Equals(guide.Id, _activeGuideId, StringComparison.Ordinal));
 
     public string ActiveGuideName => ActiveGuide?.Name ?? "";
-
-    public bool ShowGuideStrip => IsLoaded && IsPreviewMode && _guidesSupported && Guides.Count > 0;
-
-    public bool ShowEmptyNoGuides => IsLoaded
-        && IsPreviewMode
-        && _guidesSupported
-        && !IsGuidePanelOpen
-        && Guides.Count == 0;
-
-    public bool ShowEmptyNoActive => IsLoaded
-        && IsPreviewMode
-        && _guidesSupported
-        && !IsGuidePanelOpen
-        && Guides.Count > 0
-        && ActiveGuide is null;
-
-    public bool ShowEmptyNoStages => IsLoaded
-        && IsPreviewMode
-        && _guidesSupported
-        && !IsGuidePanelOpen
-        && ActiveGuide is not null
-        && Stages.Count == 0;
-
-    public bool ShowLegacyPreview => IsLoaded && IsPreviewMode && !_guidesSupported;
-
-    public bool ShowLegacyEmpty => ShowLegacyPreview && Stages.Count == 0;
-
-    public bool ShowStagePreview => IsLoaded
-        && IsPreviewMode
-        && !IsGuidePanelOpen
-        && Stages.Count > 0
-        && ((_guidesSupported && ActiveGuide is not null) || !_guidesSupported);
-
-    public string NoGuidesMessage => IsPoe2Profile
-        ? $"Add a build guide from a link, guide file, or pasted build notes for {HeaderMeta}."
-        : $"Add strategy notes from a link, guide file, or pasted plan for {HeaderMeta}.";
 
     public bool IsGuidePanelOpen => _panelMode != GuidesPanelMode.None;
 
@@ -402,12 +277,6 @@ public sealed class GuidesViewModel : ObservableObject
     public string GuideHintStepTwo => IsPoe2Profile
         ? "Upload the saved text file above, or paste the formatted guide straight into the box below."
         : "Upload the saved text file above, or paste the formatted notes straight into the box below.";
-
-    public string StageListTooltip => IsPoe2Profile
-        ? "Select a build stage to inspect its gear, skill, and leveling notes."
-        : "Select a stage to inspect its plan, tactics, and notes.";
-
-    public string ActiveGuideLabel => IsPoe2Profile ? "Active build guide" : "Active strategy notes";
 
     public string GuideSubmitLabel
     {
@@ -482,161 +351,19 @@ public sealed class GuidesViewModel : ObservableObject
 
     public bool IsRemoveConfirming => _removeConfirming;
 
-    public bool ShowAddGuideHeader => IsLoaded && IsPreviewMode && !IsGuidePanelOpen && _guidesSupported;
-
-    public bool AddGuideIsPrimary => IsLoaded && _guidesSupported && Guides.Count == 0;
-
-    public bool ShowReplaceHeader => IsLoaded
-        && IsPreviewMode
-        && !IsGuidePanelOpen
-        && _guidesSupported
-        && ActiveGuide is not null
-        && !_removeConfirming;
-
-    public bool ShowRemoveHeader => IsLoaded
-        && IsPreviewMode
-        && !IsGuidePanelOpen
-        && _guidesSupported
-        && ActiveGuide is not null
-        && !_removeConfirming;
-
-    public bool ShowConfirmRemoveHeader => IsLoaded
-        && IsPreviewMode
-        && !IsGuidePanelOpen
-        && _guidesSupported
-        && ActiveGuide is not null
-        && _removeConfirming;
-
-    public bool ShowCancelRemoveHeader => IsLoaded
-        && IsPreviewMode
-        && !IsGuidePanelOpen
-        && _guidesSupported
-        && ActiveGuide is not null
-        && _removeConfirming;
-
-    public bool ShowEditMarkdownHeader => IsLoaded && IsPreviewMode;
-
-    public bool ShowPreviewHeader => IsEditMode;
-
-    public bool ShowRevertSaveHeader => IsEditMode && IsDirty;
-
-    public string Draft
-    {
-        get => _draft;
-        set
-        {
-            if (SetProperty(ref _draft, value ?? ""))
-            {
-                NotifyEditState();
-            }
-        }
-    }
-
     public string SavedContent => _savedContent;
 
-    public bool IsDirty => !string.Equals(_draft, _savedContent, StringComparison.Ordinal);
-
-    public string ProfilePath => ResolveProfilePath();
-
-    public string EditorStatus
-    {
-        get
-        {
-            string name = !string.IsNullOrWhiteSpace(ActiveGuideName)
-                ? ActiveGuideName
-                : HeaderMeta;
-            return $"{name} \u00b7 {(IsDirty ? "Unsaved changes" : "Saved")}";
-        }
-    }
-
-    public string EditorAutomationName => $"Build guide text for {HeaderMeta}";
-
-    public string EditorError => _editorError;
-
-    public bool HasEditorError => !string.IsNullOrEmpty(_editorError);
-
-    public ObservableCollection<BuildStage> Stages { get; }
-
-    public BuildStage? SelectedStage
-    {
-        get => _selectedStage;
-        set
-        {
-            if (ReferenceEquals(_selectedStage, value))
-            {
-                return;
-            }
-
-            AssignSelectedStage(value);
-        }
-    }
-
-    public ObservableCollection<GuideSectionViewModel> SelectedStageSections { get; }
-
-    public BuildGuideComparisonViewModel BuildComparison { get; } = new();
-
-    public Func<BuildComparisonInput?>? BuildComparisonInputProvider
-    {
-        get => _buildComparisonInputProvider;
-        set
-        {
-            _buildComparisonInputProvider = value;
-            RefreshBuildComparison();
-        }
-    }
-
-    public void RefreshBuildComparison()
-    {
-        BuildComparisonInput? input = null;
-        if (_buildComparisonInputProvider is not null)
-        {
-            try
-            {
-                input = _buildComparisonInputProvider();
-            }
-            catch (Exception)
-            {
-                input = null;
-            }
-        }
-
-        bool canShow = IsLoaded && IsPreviewMode && !IsGuidePanelOpen;
-        BuildComparison.Update(input, _selectedStage, ActiveGuideName, canShow);
-    }
-
-    public string SelectedStageSubtitle => _selectedStage?.Subtitle ?? "";
-
-    public bool IsCurrentStageEmpty => ShowStagePreview
-        && _selectedStage is not null
-        && SelectedStageSections.Count == 0;
-
     public AsyncRelayCommand RetryCommand { get; }
-
     public RelayCommand OpenAddGuideCommand { get; }
-
     public RelayCommand OpenReplaceGuideCommand { get; }
-
     public RelayCommand RequestRemoveCommand { get; }
-
     public RelayCommand CancelRemoveCommand { get; }
-
     public AsyncRelayCommand ConfirmRemoveCommand { get; }
-
     public AsyncRelayCommand PickGuideFilesCommand { get; }
-
     public AsyncRelayCommand SubmitGuideCommand { get; }
-
     public RelayCommand CancelGuidePanelCommand { get; }
-
     public RelayCommand ToggleBuildGuideHintCommand { get; }
-
     public RelayCommand CopyBuildGuidePromptCommand { get; }
-
-    public RelayCommand ToggleModeCommand { get; }
-
-    public RelayCommand RevertCommand { get; }
-
-    public AsyncRelayCommand SaveCommand { get; }
 
     public static IReadOnlyList<GuideFileAttachment> PickFilesWithOpenFileDialog()
     {
@@ -786,7 +513,6 @@ public sealed class GuidesViewModel : ObservableObject
         _buildGuidePromptCopied = false;
         GuideFiles.Clear();
         _removeConfirming = false;
-        _editorError = "";
         OnPropertyChanged(nameof(GuidePanelName));
         OnPropertyChanged(nameof(GuidePanelNotes));
         NotifyViewState();
@@ -807,7 +533,6 @@ public sealed class GuidesViewModel : ObservableObject
         _buildGuidePromptCopied = false;
         GuideFiles.Clear();
         _removeConfirming = false;
-        _editorError = "";
         OnPropertyChanged(nameof(GuidePanelName));
         OnPropertyChanged(nameof(GuidePanelNotes));
         NotifyViewState();
@@ -867,8 +592,7 @@ public sealed class GuidesViewModel : ObservableObject
 
             string name = attachment.Name.Trim();
             string content = attachment.Content ?? "";
-            var chip = new GuideFileChipViewModel(name, content, RemoveGuideFile);
-            GuideFiles.Add(chip);
+            GuideFiles.Add(new GuideFileChipViewModel(name, content, RemoveGuideFile));
             added = true;
         }
 
@@ -924,7 +648,7 @@ public sealed class GuidesViewModel : ObservableObject
                 }
 
                 _guideBusy = false;
-                ApplyGuideMutation(mutation, keepSelection: true);
+                ApplyGuideMutation(mutation);
                 CloseGuidePanelCore();
                 _toasts.ShowSuccess("Build guide saved");
                 NotifyViewState();
@@ -985,7 +709,7 @@ public sealed class GuidesViewModel : ObservableObject
                 }
 
                 _guideBusy = false;
-                ApplyGuideMutation(mutation, keepSelection: true);
+                ApplyGuideMutation(mutation);
                 string name = mutation.Guide?.Name is { Length: > 0 } mutatedName
                     ? mutatedName
                     : fallbackName;
@@ -1076,7 +800,7 @@ public sealed class GuidesViewModel : ObservableObject
 
                 _guideBusy = false;
                 _removeConfirming = false;
-                ApplyGuideMutation(mutation, keepSelection: true);
+                ApplyGuideMutation(mutation);
                 _toasts.ShowSuccess($"Removed {guideName}");
                 NotifyViewState();
             });
@@ -1104,134 +828,19 @@ public sealed class GuidesViewModel : ObservableObject
         }
     }
 
-    public void ToggleMode()
-    {
-        if (!CanToggleMode)
-        {
-            return;
-        }
-
-        if (_mode == GuidesViewMode.Preview)
-        {
-            ResetPanelCore();
-            _mode = GuidesViewMode.Edit;
-        }
-        else
-        {
-            _mode = GuidesViewMode.Preview;
-        }
-
-        NotifyViewState();
-    }
-
-    public void RevertDraft()
-    {
-        if (!CanRevert)
-        {
-            return;
-        }
-
-        _draft = _savedContent;
-        _editorError = "";
-        OnPropertyChanged(nameof(Draft));
-        NotifyEditState();
-    }
-
-    public async Task SaveAsync()
-    {
-        if (!CanSave || _document is null)
-        {
-            return;
-        }
-
-        string key = _activeProfileKey;
-        int generation = _profileGeneration;
-        string content = _draft;
-        _saving = true;
-        _editorError = "";
-        NotifyViewState();
-
-        try
-        {
-            await _profiles.SaveAsync(key, content);
-            if (IsStale(key, generation))
-            {
-                return;
-            }
-
-            await _dispatcher.InvokeAsync(() =>
-            {
-                if (IsStale(key, generation))
-                {
-                    return;
-                }
-
-                _saving = false;
-                _savedContent = content;
-                _draft = content;
-                if (_document is not null)
-                {
-                    _document = _document with { Content = content };
-                }
-
-                _editorError = "";
-                SetStagesCore(BuildStageParser.Parse(content), keepSelection: true);
-                _toasts.ShowSuccess("Build guide saved");
-                NotifyViewState();
-            });
-        }
-        catch (Exception ex)
-        {
-            if (IsStale(key, generation))
-            {
-                return;
-            }
-
-            string message = $"Could not save build guide: {RelativeTimeFormatter.ErrorText(ex)}";
-            await _dispatcher.InvokeAsync(() =>
-            {
-                if (IsStale(key, generation))
-                {
-                    return;
-                }
-
-                _saving = false;
-                _editorError = message;
-                _toasts.ShowError(message);
-                NotifyViewState();
-            });
-        }
-    }
-
-    public void SelectStageAt(int index)
-    {
-        if (index < 0 || index >= Stages.Count)
-        {
-            return;
-        }
-
-        SelectedStage = Stages[index];
-    }
-
     public bool CanActivateGuide(GuidePillViewModel? pill)
     {
         return pill is not null
             && !pill.IsActive
             && IsLoaded
             && _guidesSupported
-            && !_guideBusy
-            && !_saving
-            && IsPreviewMode
-            && !IsGuidePanelOpen;
+            && !_guideBusy;
     }
 
     private bool CanRetry => !_loading && !string.IsNullOrWhiteSpace(_activeProfileKey);
 
     private bool CanOpenAddGuide => IsLoaded
-        && _guidesSupported
         && !_guideBusy
-        && !_saving
-        && IsPreviewMode
         && !IsGuidePanelOpen;
 
     private bool CanOpenReplaceGuide => CanOpenAddGuide && ActiveGuide is not null;
@@ -1240,8 +849,6 @@ public sealed class GuidesViewModel : ObservableObject
         && _guidesSupported
         && ActiveGuide is not null
         && !_guideBusy
-        && !_saving
-        && IsPreviewMode
         && !IsGuidePanelOpen
         && !_removeConfirming;
 
@@ -1252,8 +859,6 @@ public sealed class GuidesViewModel : ObservableObject
         && _guidesSupported
         && ActiveGuide is not null
         && !_guideBusy
-        && !_saving
-        && IsPreviewMode
         && !IsGuidePanelOpen;
 
     private bool CanPickGuideFiles => IsLoaded && IsGuidePanelOpen && !_guideBusy;
@@ -1261,12 +866,6 @@ public sealed class GuidesViewModel : ObservableObject
     private bool CanSubmitGuide => IsLoaded && IsGuidePanelOpen && !_guideBusy;
 
     private bool CanCancelGuidePanel => IsGuidePanelOpen && !_guideBusy;
-
-    private bool CanToggleMode => IsLoaded && !_guideBusy && !_saving;
-
-    private bool CanSave => IsEditMode && IsLoaded && IsDirty && !_saving && _document is not null;
-
-    private bool CanRevert => IsEditMode && IsDirty && !_saving;
 
     private Task StartLoadAsync()
     {
@@ -1343,9 +942,9 @@ public sealed class GuidesViewModel : ObservableObject
                         : documentError;
                     _guidesSupported = true;
                     _guideLoadError = "";
+                    _savedContent = "";
                     Guides.Clear();
                     _activeGuideId = null;
-                    ClearStages();
                     NotifyViewState();
                     return;
                 }
@@ -1373,9 +972,6 @@ public sealed class GuidesViewModel : ObservableObject
                 }
 
                 _savedContent = document.Content ?? "";
-                _draft = _savedContent;
-                _editorError = "";
-                SetStagesCore(BuildStageParser.Parse(_savedContent), keepSelection: false);
                 NotifyViewState();
             });
         }
@@ -1404,8 +1000,6 @@ public sealed class GuidesViewModel : ObservableObject
         }
     }
 
-    private List<GuideSummary> _guideSummaries = [];
-
     private void ResetStateForProfile()
     {
         _document = null;
@@ -1418,10 +1012,6 @@ public sealed class GuidesViewModel : ObservableObject
         Guides.Clear();
         _activeGuideId = null;
         _savedContent = "";
-        _draft = "";
-        _editorError = "";
-        _mode = GuidesViewMode.Preview;
-        _saving = false;
         _guideBusy = false;
         _panelMode = GuidesPanelMode.None;
         _guidePanelName = "";
@@ -1431,7 +1021,6 @@ public sealed class GuidesViewModel : ObservableObject
         _buildGuidePromptCopied = false;
         GuideFiles.Clear();
         _removeConfirming = false;
-        ClearStages();
         _loadAttempted = false;
         _currentLoad = null;
     }
@@ -1508,7 +1097,7 @@ public sealed class GuidesViewModel : ObservableObject
         }
     }
 
-    private void ApplyGuideMutation(GuideMutation mutation, bool keepSelection)
+    private void ApplyGuideMutation(GuideMutation mutation)
     {
         _guidesSupported = true;
         _guideLoadError = "";
@@ -1522,82 +1111,7 @@ public sealed class GuidesViewModel : ObservableObject
             _document = _document with { Content = _savedContent };
         }
 
-        _draft = _savedContent;
-        _editorError = "";
-        SetStagesCore(BuildStageParser.Parse(_savedContent), keepSelection);
-    }
-
-    private void SetStagesCore(IReadOnlyList<BuildStage> parsed, bool keepSelection)
-    {
-        string? previousId = keepSelection && _selectedStage is not null ? _selectedStage.Id : null;
-        Stages.Clear();
-        foreach (BuildStage stage in parsed)
-        {
-            Stages.Add(stage);
-        }
-
-        BuildStage? next = null;
-        if (previousId is not null)
-        {
-            next = Stages.FirstOrDefault(stage => string.Equals(stage.Id, previousId, StringComparison.Ordinal));
-        }
-
-        AssignSelectedStage(next ?? Stages.FirstOrDefault());
-    }
-
-    private void ClearStages()
-    {
-        Stages.Clear();
-        AssignSelectedStage(null);
-    }
-
-    private void AssignSelectedStage(BuildStage? stage)
-    {
-        _selectedStage = stage;
-        SelectedStageSections.Clear();
-        if (stage is not null)
-        {
-            foreach (BuildSection section in stage.Sections)
-            {
-                if (section.Bullets.Count == 0 && section.Paragraphs.Count == 0)
-                {
-                    continue;
-                }
-
-                var sectionModel = new GuideSectionViewModel(section, stage.Title);
-                if (sectionModel.Paragraphs.Count == 0 && sectionModel.Bullets.Count == 0)
-                {
-                    continue;
-                }
-
-                SelectedStageSections.Add(sectionModel);
-            }
-        }
-
-        OnPropertyChanged(nameof(SelectedStage));
-        OnPropertyChanged(nameof(SelectedStageSubtitle));
-        OnPropertyChanged(nameof(IsCurrentStageEmpty));
-        RefreshBuildComparison();
-    }
-
-    private string ResolveProfilePath()
-    {
-        string raw = _document?.PromptFile ?? "";
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            raw = string.IsNullOrWhiteSpace(_activeProfileKey)
-                ? "profiles"
-                : $"profiles/{_activeProfileKey}.md";
-        }
-
-        raw = raw.Replace('\\', '/');
-        int index = raw.LastIndexOf("/profiles/", StringComparison.OrdinalIgnoreCase);
-        if (index >= 0)
-        {
-            return raw[(index + 1)..];
-        }
-
-        return raw;
+        OnPropertyChanged(nameof(SavedContent));
     }
 
     private bool IsStale(string key, int generation)
@@ -1609,17 +1123,6 @@ public sealed class GuidesViewModel : ObservableObject
     private bool IsStaleLoad(string key, int generation, int seq)
     {
         return seq != _loadSeq || IsStale(key, generation);
-    }
-
-    private void NotifyEditState()
-    {
-        OnPropertyChanged(nameof(IsDirty));
-        OnPropertyChanged(nameof(EditorStatus));
-        OnPropertyChanged(nameof(EditorError));
-        OnPropertyChanged(nameof(HasEditorError));
-        OnPropertyChanged(nameof(ShowRevertSaveHeader));
-        OnPropertyChanged(nameof(IsCurrentStageEmpty));
-        NotifyCommands();
     }
 
     private void NotifyViewState()
@@ -1643,15 +1146,10 @@ public sealed class GuidesViewModel : ObservableObject
         PickGuideFilesCommand.NotifyCanExecuteChanged();
         SubmitGuideCommand.NotifyCanExecuteChanged();
         CancelGuidePanelCommand.NotifyCanExecuteChanged();
-        ToggleModeCommand.NotifyCanExecuteChanged();
-        RevertCommand.NotifyCanExecuteChanged();
-        SaveCommand.NotifyCanExecuteChanged();
         foreach (GuidePillViewModel pill in Guides)
         {
             pill.NotifyCanExecuteChanged();
         }
-
-        RefreshBuildComparison();
     }
 
     private static readonly string[] ViewStatePropertyNames =
@@ -1662,12 +1160,7 @@ public sealed class GuidesViewModel : ObservableObject
         nameof(HasLoadError),
         nameof(LoadError),
         nameof(IsLoaded),
-        nameof(ShowNoProfile),
-        nameof(Mode),
-        nameof(IsEditMode),
-        nameof(IsPreviewMode),
         nameof(IsGuideBusy),
-        nameof(IsSaving),
         nameof(GuidesSupported),
         nameof(GuideLoadError),
         nameof(ShowGuideLoadError),
@@ -1677,14 +1170,6 @@ public sealed class GuidesViewModel : ObservableObject
         nameof(ActiveGuideId),
         nameof(ActiveGuide),
         nameof(ActiveGuideName),
-        nameof(ShowGuideStrip),
-        nameof(ShowEmptyNoGuides),
-        nameof(ShowEmptyNoActive),
-        nameof(ShowEmptyNoStages),
-        nameof(ShowLegacyPreview),
-        nameof(ShowLegacyEmpty),
-        nameof(ShowStagePreview),
-        nameof(NoGuidesMessage),
         nameof(IsGuidePanelOpen),
         nameof(IsAddPanel),
         nameof(IsReplacePanel),
@@ -1697,8 +1182,6 @@ public sealed class GuidesViewModel : ObservableObject
         nameof(GuideHintTitle),
         nameof(GuideHintStepOne),
         nameof(GuideHintStepTwo),
-        nameof(StageListTooltip),
-        nameof(ActiveGuideLabel),
         nameof(GuideSubmitLabel),
         nameof(GuidePanelName),
         nameof(GuidePanelNotes),
@@ -1713,28 +1196,7 @@ public sealed class GuidesViewModel : ObservableObject
         nameof(EffectiveBuildGuidePromptText),
         nameof(BuildGuidePromptPreview),
         nameof(IsRemoveConfirming),
-        nameof(ShowAddGuideHeader),
-        nameof(AddGuideIsPrimary),
-        nameof(ShowReplaceHeader),
-        nameof(ShowRemoveHeader),
-        nameof(ShowConfirmRemoveHeader),
-        nameof(ShowCancelRemoveHeader),
-        nameof(ShowEditMarkdownHeader),
-        nameof(ShowPreviewHeader),
-        nameof(ShowRevertSaveHeader),
-        nameof(Draft),
         nameof(SavedContent),
-        nameof(IsDirty),
-        nameof(ProfilePath),
-        nameof(EditorStatus),
-        nameof(EditorAutomationName),
-        nameof(EditorError),
-        nameof(HasEditorError),
-        nameof(Stages),
-        nameof(SelectedStage),
-        nameof(SelectedStageSections),
-        nameof(SelectedStageSubtitle),
-        nameof(IsCurrentStageEmpty),
     ];
 
     private enum GuidesPanelMode

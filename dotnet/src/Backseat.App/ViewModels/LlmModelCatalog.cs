@@ -41,6 +41,9 @@ public static class LlmModelCatalog
 
     public static bool HasEffortSuffix(string? model) => AgyCommand.HasEffortSuffix(model);
 
+    public static bool SupportsEffort(string? provider, string? model)
+        => LlmProviderCatalog.SupportsEffortSelection(NormalizeProvider(provider), model);
+
     public static IReadOnlyList<SettingOption> ModelOptions { get; } = BuildOptions(LlmProviderCatalog.Agy);
 
     public static IReadOnlyList<string> ModelIds { get; } =

@@ -48,6 +48,7 @@ public static class MemorySideChannelApplier
     private const int MaxMessageChars = 300;
     private const string RenderedError = "Rejected by memory guardrails";
     private const string SoulUpdateOp = "soul.update";
+    private const string NotSavedPrefix = "[BACKSEAT MEMORY NOT SAVED";
 
     /// <summary>
     /// Splits captured side-channel payloads into Soul structured updates and
@@ -236,20 +237,23 @@ public static class MemorySideChannelApplier
         string? sessionId,
         string? turnId,
         IReadOnlyList<string> rawPayloads,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<JsonObject>? alreadyAppliedOps = null)
     {
         ArgumentNullException.ThrowIfNull(memoryService);
         ArgumentException.ThrowIfNullOrWhiteSpace(profileKey);
         ct.ThrowIfCancellationRequested();
         _ = turnId;
-        return Task.FromResult(ApplyCaptured(memoryService, profileKey, sessionId, rawPayloads));
+        return Task.FromResult(
+            ApplyCaptured(memoryService, profileKey, sessionId, rawPayloads, alreadyAppliedOps));
     }
 
     private static SideChannelApplyResult ApplyCaptured(
         IMemoryService memoryService,
         string profileKey,
         string? sessionId,
-        IReadOnlyList<string>? rawPayloads)
+        IReadOnlyList<string>? rawPayloads,
+        IReadOnlyList<JsonObject>? alreadyAppliedOps)
     {
         if (rawPayloads is null || rawPayloads.Count == 0)
         {
@@ -357,6 +361,7 @@ public static class MemorySideChannelApplier
             }
         }
 
+        mergedOps = FilterAlreadyAppliedOps(mergedOps, alreadyAppliedOps);
         mergedOps = FilterMissingStructuredTargets(memoryService, profileKey, mergedOps);
         if (mergedOps.Count == 0)
         {
@@ -429,8 +434,27 @@ public static class MemorySideChannelApplier
                 OpsCount = mergedOps.Count,
                 ErrorCode = error.Code,
                 ErrorMessage = message,
+                PendingContextNote = BuildRejectionNote(error.Code, message),
             };
         }
+    }
+
+    /// <summary>
+    /// Builds the next-turn prompt note used when a side-channel op was rejected
+    /// so the model never claims the failed write succeeded.
+    /// </summary>
+    public static string BuildRejectionNote(string? code, string? message)
+    {
+        string safeCode = string.IsNullOrWhiteSpace(code) ? "rejected" : code.Trim();
+        string safeMessage = BuildProvenance.SanitizeUntrustedDisplay(
+            string.IsNullOrWhiteSpace(message) ? "Memory update was rejected" : message,
+            MaxMessageChars);
+        if (safeMessage.Length == 0)
+        {
+            safeMessage = "Memory update was rejected";
+        }
+
+        return $"{NotSavedPrefix} ({safeCode}): {safeMessage}. Tell the player it was not saved and do not claim it succeeded.]";
     }
 
     private static List<JsonObject> FilterMissingStructuredTargets(
@@ -567,6 +591,80 @@ public static class MemorySideChannelApplier
         return filtered;
     }
 
+    private static List<JsonObject> FilterAlreadyAppliedOps(
+        List<JsonObject> ops,
+        IReadOnlyList<JsonObject>? alreadyAppliedOps)
+    {
+        if (ops.Count == 0 || alreadyAppliedOps is null || alreadyAppliedOps.Count == 0)
+        {
+            return ops;
+        }
+
+        var filtered = new List<JsonObject>(ops.Count);
+        foreach (JsonObject op in ops)
+        {
+            if (!alreadyAppliedOps.Any(applied => OpsMatch(op, applied)))
+            {
+                filtered.Add(op);
+            }
+        }
+
+        return filtered;
+    }
+
+    private static bool OpsMatch(JsonObject candidate, JsonObject applied)
+    {
+        if (!TryGetOpName(candidate, out string candidateOp)
+            || !TryGetOpName(applied, out string appliedOp)
+            || !string.Equals(candidateOp, appliedOp, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(candidateOp, SkillSupportMutations.OpName, StringComparison.OrdinalIgnoreCase))
+        {
+            string candidateSkill = GetNormalizedField(candidate, "skill");
+            string appliedSkill = GetNormalizedField(applied, "skill");
+            bool skillMatches = string.Equals(candidateSkill, appliedSkill, StringComparison.Ordinal)
+                || candidateSkill.Length == 0
+                || appliedSkill.Length == 0;
+            return string.Equals(
+                    GetNormalizedField(candidate, "action"),
+                    GetNormalizedField(applied, "action"),
+                    StringComparison.Ordinal)
+                && skillMatches
+                && string.Equals(
+                    GetNormalizedField(candidate, "support"),
+                    GetNormalizedField(applied, "support"),
+                    StringComparison.Ordinal)
+                && string.Equals(
+                    GetNormalizedField(candidate, "replacement"),
+                    GetNormalizedField(applied, "replacement"),
+                    StringComparison.Ordinal);
+        }
+
+        return JsonNode.DeepEquals(WithoutReason(candidate), WithoutReason(applied));
+    }
+
+    private static string GetNormalizedField(JsonObject op, string name)
+    {
+        if (!op.TryGetPropertyValue(name, out JsonNode? node)
+            || !JsonHelpers.TryGetString(node, out string? value)
+            || value is null)
+        {
+            return "";
+        }
+
+        return Normalization.NormalizeKey(value);
+    }
+
+    private static JsonObject WithoutReason(JsonObject op)
+    {
+        var clone = (JsonObject)op.DeepClone();
+        clone.Remove("reason");
+        return clone;
+    }
+
     private static bool TryGetOpName(JsonObject op, out string opName)
     {
         opName = "";
@@ -647,5 +745,6 @@ public static class MemorySideChannelApplier
             OpsCount = 0,
             ErrorCode = code,
             ErrorMessage = message,
+            PendingContextNote = BuildRejectionNote(code, message),
         };
 }

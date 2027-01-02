@@ -926,28 +926,48 @@ Item Level: 5
         string profiles = temp.CreateDirectory("profiles");
         string poe2Path = temp.WriteFile("poe2.xml", MakeServiceXml(80, "Old Bow"));
         string generalPath = temp.WriteFile("general.xml", MakeServiceXml(10, "General Bow"));
+        string otherPath = temp.WriteFile("other.xml", MakeServiceXml(20, "Other Bow"));
         using var service = new Pob2BuildService(profiles, new AtomicFileStore(), null, new ManualClock());
 
         service.WatchConfiguredPath("poe2", poe2Path);
-        await Task.Delay(150);
-        File.WriteAllText(poe2Path, MakeServiceXml(81, "Poe2 Bow"));
-        await WaitUntilAsync(() => service.GetSnapshot("poe2")?.Build.Level == 81);
+        int poe2Level = await WriteUntilSnapshotAsync(
+            service,
+            "poe2",
+            poe2Path,
+            level => MakeServiceXml(level, "Poe2 Bow"),
+            81);
 
         service.WatchConfiguredPath("general", generalPath);
-        await Task.Delay(150);
-        File.WriteAllText(poe2Path, MakeServiceXml(82, "Stale Bow"));
-        await Task.Delay(1200);
-        Assert.Equal(81, service.GetSnapshot("poe2")!.Build.Level);
         Assert.Null(service.GetSnapshot("general"));
 
-        File.WriteAllText(generalPath, MakeServiceXml(11, "General Bow Two"));
-        await WaitUntilAsync(() => service.GetSnapshot("general")?.Build.Level == 11);
+        // The stale profile write must be ignored while the newly subscribed
+        // profile observes its own debounced change.
+        File.WriteAllText(poe2Path, MakeServiceXml(poe2Level + 1, "Stale Bow"));
+        int generalLevel = await WriteUntilSnapshotAsync(
+            service,
+            "general",
+            generalPath,
+            level => MakeServiceXml(level, "General Bow Two"),
+            11);
+        // No watcher-stop seam exists, so a bounded settle window covering the
+        // 600 ms production debounce catches a stale watcher whose timer fires.
+        await Task.Delay(TimeSpan.FromMilliseconds(1200));
+        Assert.Equal(poe2Level, service.GetSnapshot("poe2")!.Build.Level);
 
         service.WatchConfiguredPath("general", null);
-        await Task.Delay(150);
-        File.WriteAllText(generalPath, MakeServiceXml(12, "General Bow Three"));
-        await Task.Delay(1200);
-        Assert.Equal(11, service.GetSnapshot("general")!.Build.Level);
+        File.WriteAllText(generalPath, MakeServiceXml(generalLevel + 1, "General Bow Three"));
+
+        // A separate watched file supplies an awaited debounce barrier, then a
+        // bounded settle window covers the stale watcher debounce.
+        service.WatchConfiguredPath("other", otherPath);
+        await WriteUntilSnapshotAsync(
+            service,
+            "other",
+            otherPath,
+            level => MakeServiceXml(level, "Other Bow Two"),
+            21);
+        await Task.Delay(TimeSpan.FromMilliseconds(1200));
+        Assert.Equal(generalLevel, service.GetSnapshot("general")!.Build.Level);
     }
 
     [Fact]
@@ -983,32 +1003,84 @@ Item Level: 5
         CaptureLogger logger = new();
         var clock = new ManualClock { UtcNow = BaseTime };
         using var service = new Pob2BuildService(profiles, new AtomicFileStore(), logger, clock);
-        var tcs = new TaskCompletionSource<Pob2BuildSnapshot?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failedSync = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        logger.MessageLogged += message =>
+        {
+            if (message.Contains("watch sync failed", StringComparison.OrdinalIgnoreCase))
+            {
+                failedSync.TrySetResult(true);
+            }
+        };
+        var waitGate = new object();
+        TaskCompletionSource<Pob2BuildSnapshot?> pending =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         int eventCount = 0;
         service.SnapshotChanged += (_, snapshot) =>
         {
             Interlocked.Increment(ref eventCount);
-            if (snapshot is not null)
+            if (snapshot is null)
             {
-                tcs.TrySetResult(snapshot);
+                return;
             }
+
+            TaskCompletionSource<Pob2BuildSnapshot?> target;
+            lock (waitGate)
+            {
+                target = pending;
+            }
+
+            target.TrySetResult(snapshot);
         };
 
-        service.WatchConfiguredPath("poe2", xmlPath);
-        await Task.Delay(150);
+        var probeNotified = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        Action<string, Pob2BuildSnapshot?> onProbeNotified = (_, snapshot) =>
+        {
+            if (snapshot is not null)
+            {
+                probeNotified.TrySetResult(true);
+            }
+        };
+        service.SnapshotChanged += onProbeNotified;
+        try
+        {
+            service.WatchConfiguredPath("poe2", xmlPath);
+            await WriteUntilSnapshotAsync(
+                service,
+                "poe2",
+                xmlPath,
+                level => MakeServiceXml(level, "Probe Rewrite"),
+                89);
+            // Wait for the probe's SnapshotChanged event as well as its cached
+            // snapshot so the later debounce wait cannot be resolved by the probe.
+            await probeNotified.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            service.SnapshotChanged -= onProbeNotified;
+        }
+
+        TaskCompletionSource<Pob2BuildSnapshot?> updatedWait =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (waitGate)
+        {
+            pending = updatedWait;
+        }
+
+        Interlocked.Exchange(ref eventCount, 0);
         File.WriteAllText(xmlPath, MakeServiceXml(90, "First Rewrite"));
         File.WriteAllText(xmlPath, MakeServiceXml(92, "Second Rewrite"));
 
-        Pob2BuildSnapshot? updated = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Pob2BuildSnapshot? updated = await updatedWait.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.NotNull(updated);
         Assert.Equal(92, updated!.Build.Level);
         Assert.Equal("Second Rewrite", updated.Items.Equipped[0].Name);
-        Assert.Equal(1, eventCount);
+        Assert.Equal(1, Volatile.Read(ref eventCount));
         Assert.Equal(92, service.GetSnapshot("poe2")!.Build.Level);
 
         File.WriteAllText(xmlPath, "<PathOfBuilding2><Build level=\"1\"><Broken");
-        await Task.Delay(1400);
-        Assert.Equal(1, eventCount);
+        await failedSync.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, Volatile.Read(ref eventCount));
         Assert.Equal(92, service.GetSnapshot("poe2")!.Build.Level);
         Assert.Contains(logger.Messages, message => message.Contains("watch sync failed", StringComparison.OrdinalIgnoreCase));
     }
@@ -1066,6 +1138,37 @@ Item Level: 5
         }
 
         Assert.True(condition(), "Timed out waiting for expected PoB2 service state.");
+    }
+
+    private static async Task<int> WriteUntilSnapshotAsync(
+        Pob2BuildService service,
+        string profileKey,
+        string path,
+        Func<int, string> makeXml,
+        int startLevel,
+        int timeoutMs = 6000)
+    {
+        int level = startLevel;
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            File.WriteAllText(path, makeXml(level));
+            long writtenAt = Environment.TickCount64;
+            while (DateTime.UtcNow < deadline && Environment.TickCount64 - writtenAt < 900)
+            {
+                if (service.GetSnapshot(profileKey)?.Build.Level == level)
+                {
+                    return level;
+                }
+
+                await Task.Delay(20);
+            }
+
+            level++;
+        }
+
+        Assert.Equal(level, service.GetSnapshot(profileKey)?.Build.Level);
+        return level;
     }
 
     private static AppConfig StageConfig(
@@ -1511,7 +1614,11 @@ Item Level: 68
 
     private sealed class CaptureLogger : ILogger
     {
+        private readonly object _gate = new();
+
         public List<string> Messages { get; } = [];
+
+        public event Action<string>? MessageLogged;
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -1525,7 +1632,13 @@ Item Level: 68
             Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            Messages.Add(formatter(state, exception));
+            string message = formatter(state, exception);
+            lock (_gate)
+            {
+                Messages.Add(message);
+            }
+
+            MessageLogged?.Invoke(message);
         }
     }
 }

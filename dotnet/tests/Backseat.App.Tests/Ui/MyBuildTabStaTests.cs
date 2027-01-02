@@ -178,7 +178,7 @@ public sealed class MyBuildTabStaTests
     }
 
     [Fact]
-    public void CharacterView_my_build_and_guide_render_in_both_themes_at_wide_and_narrow_with_responsive_stacking()
+    public void CharacterView_my_build_renders_in_both_themes_at_wide_and_narrow_with_responsive_stacking()
     {
         RunWithBindingTrace(() =>
         {
@@ -215,8 +215,6 @@ public sealed class MyBuildTabStaTests
                 ],
             };
             var service = new StatefulBuildMemoryService(memory);
-            GuidesViewModel guidesVm = MyBuildViewModelTests.CreateLoadedGuides(
-                MyBuildViewModelTests.ComparisonGuideMarkdown);
             var pob2Service = new TestPob2BuildService
             {
                 SummaryOverride = new Pob2BuildSummary
@@ -242,8 +240,7 @@ public sealed class MyBuildTabStaTests
             using var harness = new CharacterHarness(
                 snapshot,
                 memory: service,
-                pob2Build: pob2Vm,
-                guidesViewModel: guidesVm);
+                pob2Build: pob2Vm);
             var view = new CharacterView { DataContext = harness.Vm };
             Window? window = null;
             string previousTheme = ThemePaletteService.CurrentThemeKey;
@@ -324,23 +321,6 @@ public sealed class MyBuildTabStaTests
                         Assert.Contains("Personal build notes & deviations", texts);
                         Assert.DoesNotContain('\u2014', joined);
                         Assert.DoesNotContain(".md", joined, StringComparison.OrdinalIgnoreCase);
-
-                        Assert.True(harness.Vm.SelectTab("guides"));
-                        byte[] guidePng = VisualFixture.RenderPng(view, width, height);
-                        Assert.True(guidePng.Length > 8);
-                        AssertNoOverflowOrClip(view, width, $"Guides {theme}@{width}");
-                        var embeddedGuides = Assert.IsType<GuidesView>(view.FindName("EmbeddedGuidesView"));
-                        var comparisonCard = Assert.IsType<Border>(embeddedGuides.FindName("BuildComparisonCard"));
-                        Assert.True(IsEffectivelyVisible(comparisonCard));
-                        Assert.Empty(FindVisualChildren<Button>(comparisonCard));
-                        List<string> guideTexts = CollectVisibleText(view);
-                        string guideJoined = string.Join("\n", guideTexts);
-                        Assert.Contains("Build guide comparison", guideTexts);
-                        Assert.Contains("Read-only", guideTexts);
-                        Assert.Contains("Intentional deviation: Dropped Arcane Tempo on Spark", guideTexts);
-                        Assert.Contains("Pure Power", guideTexts);
-                        Assert.DoesNotContain('\u2014', guideJoined);
-                        Assert.DoesNotContain(".md", guideJoined, StringComparison.OrdinalIgnoreCase);
                     }
                 }
 

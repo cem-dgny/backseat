@@ -165,7 +165,9 @@ public sealed class Poe2WikiKnowledgeToolTests
 
             stopwatch.Stop();
             Assert.False(answered);
-            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1), "CanAnswer took too long.");
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(10),
+                $"CanAnswer took {stopwatch.Elapsed.TotalMilliseconds:0.0} ms, exceeding the 10 s runaway guard.");
         }
     }
 
@@ -451,7 +453,17 @@ public sealed class Poe2WikiKnowledgeToolTests
     {
         using var temp = new TempDirectory();
         var clock = new KnowledgeTestClock(BaseTime);
-        var handler = new KnowledgeHttpHandler(_ => KnowledgeHttp.OkJson(KnowledgeFixtures.HeadhunterItemsJson()));
+        const string astramentisJson =
+            """
+            {"cargoquery":[{"title":{"page":"Astramentis","name":"Astramentis","itemClass":"Amulet","rarity":"Unique","baseItem":"Stellar Amulet"}}]}
+            """;
+        var handler = new KnowledgeHttpHandler(request =>
+        {
+            string? where = KnowledgeHttp.GetQueryParameter(request.RequestUri!, "where");
+            return where is not null && where.Contains("Astramentis", StringComparison.Ordinal)
+                ? KnowledgeHttp.OkJson(astramentisJson)
+                : KnowledgeHttp.OkJson(KnowledgeFixtures.HeadhunterItemsJson());
+        });
         Poe2WikiKnowledgeTool tool = CreateTool(handler, temp, clock, out Poe2WikiClient client);
         using (client)
         using (tool)

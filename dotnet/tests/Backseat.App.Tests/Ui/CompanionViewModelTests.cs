@@ -28,246 +28,23 @@ public sealed class CompanionViewModelTests
         return detector;
     }
 
-    private static (CompanionViewModel Vm, FakeProfileDocumentService Profiles, List<string> GearCalls, List<int> GuideCalls) CreateHarness(
-        Func<string, Task<ProfileDocument>>? onGet = null,
+    private static (CompanionViewModel Vm, List<string> GearCalls) CreateHarness(
         ICliProviderDetector? providerDetector = null,
         Action? onNavigateCharacterHandoff = null)
     {
-        var profiles = new FakeProfileDocumentService { OnGet = onGet };
         var gearCalls = new List<string>();
-        var guideCalls = new List<int>();
         var vm = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            profiles,
-            () => guideCalls.Add(1),
-            slot => gearCalls.Add(slot),
+            onNavigateCharacterGearSlot: slot => gearCalls.Add(slot),
             providerDetector: providerDetector ?? AllProvidersInstalled(),
             onNavigateCharacterHandoff: onNavigateCharacterHandoff);
-        return (vm, profiles, gearCalls, guideCalls);
-    }
-
-    [Fact]
-    public async Task Build_notes_show_loading_loaded_highlights_and_subtitle()
-    {
-        var gate = new TaskCompletionSource<ProfileDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
-        (CompanionViewModel vm, FakeProfileDocumentService profiles, _, _) = CreateHarness(_ => gate.Task);
-
-        Assert.True(vm.ShowNoSnapshotText);
-        Assert.Equal("No build notes loaded yet.", vm.BuildNoSnapshotText);
-
-        UiSnapshot snapshot = LiveTestData.Ready();
-        vm.ApplySnapshot(snapshot);
-
-        Assert.Equal(["poe2"], profiles.RequestedKeys);
-        Assert.True(vm.IsBuildLoading);
-        Assert.Equal("Loading build notes...", vm.BuildLoadingText);
-        Assert.False(vm.ShowNoSnapshotText);
-        Assert.Equal("Path of Exile 2", vm.BuildNotesSubtitle);
-        Assert.DoesNotContain("profiles/", vm.BuildNotesSubtitle, StringComparison.Ordinal);
-        Assert.Equal("Path of Exile 2", vm.ActiveProfileDisplayName);
-        Assert.Equal("poe2", vm.ActiveProfileKey);
-        Assert.False(vm.HasBuildHighlights);
-
-        gate.SetResult(new ProfileDocument
-        {
-            Key = "poe2",
-            DisplayName = "Path of Exile 2",
-            PromptFile = "C:/repo/profiles/poe2.md",
-            Content = "## Act 1\n- **Spell**: Fireball\n- **Gear**: Rare wand",
-        });
-        await vm.BuildNotesLoadTask;
-
-        Assert.False(vm.IsBuildLoading);
-        Assert.False(vm.HasBuildError);
-        Assert.True(vm.HasBuildHighlights);
-        Assert.False(vm.ShowNoBuildHighlights);
-        BuildHighlightViewModel highlight = Assert.Single(vm.BuildHighlights);
-        Assert.Equal("Act 1", highlight.Heading);
-        Assert.Equal(["Spell: Fireball", "Gear: Rare wand"], highlight.Bullets);
-    }
-
-    [Fact]
-    public async Task Build_notes_empty_content_shows_empty_message()
-    {
-        (CompanionViewModel vm, _, _, _) = CreateHarness(_ =>
-            Task.FromResult(new ProfileDocument { Key = "poe2", Content = string.Empty }));
-
-        vm.ApplySnapshot(LiveTestData.Ready());
-        await vm.BuildNotesLoadTask;
-
-        Assert.False(vm.IsBuildLoading);
-        Assert.False(vm.HasBuildError);
-        Assert.False(vm.HasBuildHighlights);
-        Assert.True(vm.ShowNoBuildHighlights);
-        Assert.Equal("No build notes in this profile. Open Build Guide to add notes.", vm.BuildEmptyText);
-    }
-
-    [Fact]
-    public async Task Build_notes_error_shows_message_and_retry_reloads()
-    {
-        int calls = 0;
-        (CompanionViewModel vm, FakeProfileDocumentService profiles, _, _) = CreateHarness(_ =>
-        {
-            calls++;
-            if (calls == 1)
-            {
-                return Task.FromException<ProfileDocument>(new InvalidOperationException("disk full"));
-            }
-
-            return Task.FromResult(new ProfileDocument
-            {
-                Key = "poe2",
-                Content = "## Act 1\n- **Spell**: Fireball",
-            });
-        });
-
-        vm.ApplySnapshot(LiveTestData.Ready());
-        await vm.BuildNotesLoadTask;
-
-        Assert.True(vm.HasBuildError);
-        Assert.Equal("Could not load build notes. disk full", vm.BuildErrorText);
-        Assert.False(vm.IsBuildLoading);
-        Assert.False(vm.HasBuildHighlights);
-        Assert.False(vm.ShowNoBuildHighlights);
-        Assert.Equal(1, calls);
-
-        vm.RetryBuildNotesCommand.Execute(null);
-        await vm.BuildNotesLoadTask;
-
-        Assert.Equal(2, calls);
-        Assert.Equal(2, profiles.RequestedKeys.Count);
-        Assert.False(vm.HasBuildError);
-        Assert.True(vm.HasBuildHighlights);
-    }
-
-    [Fact]
-    public void Build_guide_and_trusted_site_copy_switch_live_between_poe2_and_chess()
-    {
-        (CompanionViewModel vm, _, _, _) = CreateHarness(_ =>
-            Task.FromResult(new ProfileDocument { Key = "poe2", Content = string.Empty }));
-        var changed = new List<string?>();
-        var trustedChanged = new List<string?>();
-        vm.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        vm.TrustedLinks.PropertyChanged += (_, args) => trustedChanged.Add(args.PropertyName);
-
-        UiSnapshot poe2 = LiveTestData.Ready() with
-        {
-            ActiveProfile = "poe2",
-            Profiles = [new ProfileSummary { Key = "poe2", DisplayName = "Path of Exile 2" }],
-            Memory = new MemoryView { Profile = "poe2", SchemaKey = "poe2" },
-        };
-        vm.ApplySnapshot(poe2);
-        Assert.True(vm.IsPoe2Profile);
-        Assert.Equal(
-            "Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions.",
-            vm.BuildGuideIntroText);
-        Assert.Equal(
-            "Your active leveling or endgame guide that Backseat checks before giving build advice.",
-            vm.BuildGuideRowTooltip);
-        Assert.Equal("Open full guide", vm.BuildGuideActionLabel);
-        Assert.Equal("Open Build Guide", vm.BuildGuideActionToolTip);
-        Assert.Equal("No build notes in this profile. Open Build Guide to add notes.", vm.BuildEmptyText);
-        Assert.Equal("e.g. poe2db.tw", vm.TrustedLinks.NewSiteUrlPlaceholder);
-
-        changed.Clear();
-        UiSnapshot chess = poe2 with
-        {
-            ActiveProfile = "chess",
-            Profiles = [new ProfileSummary { Key = "chess", DisplayName = "Chess" }],
-            Memory = new MemoryView { Profile = "chess", SchemaKey = "generic" },
-        };
-        vm.ApplySnapshot(chess);
-        Assert.False(vm.IsPoe2Profile);
-        Assert.Contains("Strategy notes", vm.BuildGuideIntroText, StringComparison.Ordinal);
-        Assert.Contains("Strategy notes", vm.BuildGuideRowTooltip, StringComparison.Ordinal);
-        Assert.Equal("Open profile notes", vm.BuildGuideActionLabel);
-        Assert.Equal("Open profile notes", vm.BuildGuideActionToolTip);
-        Assert.Equal(
-            "Strategy notes are not saved in this profile yet. Open profile notes to add notes.",
-            vm.BuildEmptyText);
-        Assert.Equal("e.g. wiki.example.com", vm.TrustedLinks.NewSiteUrlPlaceholder);
-        Assert.Contains(nameof(CompanionViewModel.IsPoe2Profile), changed);
-        Assert.Contains(nameof(CompanionViewModel.BuildGuideIntroText), changed);
-        Assert.Contains(nameof(CompanionViewModel.BuildGuideRowTooltip), changed);
-        Assert.Contains(nameof(CompanionViewModel.BuildGuideActionLabel), changed);
-        Assert.Contains(nameof(CompanionViewModel.BuildGuideActionToolTip), changed);
-        Assert.Contains(nameof(CompanionViewModel.BuildEmptyText), changed);
-        Assert.Contains(nameof(TrustedResourceLinksViewModel.NewSiteUrlPlaceholder), trustedChanged);
-        foreach (string text in new[]
-                 {
-                     vm.BuildGuideIntroText,
-                     vm.BuildGuideRowTooltip,
-                     vm.BuildGuideActionLabel,
-                     vm.BuildGuideActionToolTip,
-                     vm.BuildEmptyText,
-                     vm.TrustedLinks.NewSiteUrlPlaceholder,
-                 })
-        {
-            Assert.DoesNotContain("gem", text, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("passive", text, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("gear", text, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("poe2db.tw", text, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain('\u2014', text);
-        }
-
-        changed.Clear();
-        vm.ApplySnapshot(poe2);
-        Assert.True(vm.IsPoe2Profile);
-        Assert.Equal(
-            "Your active leveling or endgame guide. Backseat checks this before answering gem, passive, or gear questions.",
-            vm.BuildGuideIntroText);
-        Assert.Equal("e.g. poe2db.tw", vm.TrustedLinks.NewSiteUrlPlaceholder);
-        Assert.Contains(nameof(CompanionViewModel.BuildGuideIntroText), changed);
-    }
-
-    [Fact]
-    public async Task Profile_change_reloads_and_ignores_stale_response()
-    {
-        var first = new TaskCompletionSource<ProfileDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var second = new TaskCompletionSource<ProfileDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
-        (CompanionViewModel vm, FakeProfileDocumentService profiles, _, _) = CreateHarness(key =>
-            key == "poe2" ? first.Task : second.Task);
-
-        UiSnapshot poe = LiveTestData.Ready() with
-        {
-            Profiles =
-            [
-                new ProfileSummary { Key = "poe2", DisplayName = "Path of Exile 2", PromptFile = "C:/repo/profiles/poe2.md" },
-                new ProfileSummary { Key = "general", DisplayName = "General Gaming", PromptFile = "C:/repo/profiles/general.md" },
-            ],
-        };
-        vm.ApplySnapshot(poe);
-        Assert.Equal(["poe2"], profiles.RequestedKeys);
-
-        vm.ApplySnapshot(poe with { ActiveProfile = "general" });
-        Assert.Equal(["poe2", "general"], profiles.RequestedKeys);
-        Assert.Equal("General Gaming", vm.BuildNotesSubtitle);
-        Assert.DoesNotContain("profiles/", vm.BuildNotesSubtitle, StringComparison.Ordinal);
-
-        second.SetResult(new ProfileDocument
-        {
-            Key = "general",
-            Content = "## Act 1\n- **General**: Keep moving",
-        });
-        await vm.BuildNotesLoadTask;
-        Assert.True(vm.HasBuildHighlights);
-        Assert.Equal("Act 1", vm.BuildHighlights[0].Heading);
-
-        first.SetResult(new ProfileDocument
-        {
-            Key = "poe2",
-            Content = "## Act 1\n- **Stale**: Should be ignored",
-        });
-        await Task.Yield();
-
-        Assert.Equal("General Gaming", vm.ActiveProfileDisplayName);
-        Assert.Equal("General: Keep moving", Assert.Single(vm.BuildHighlights[0].Bullets));
+        return (vm, gearCalls);
     }
 
     [Fact]
     public void Gear_summary_empty_hint_and_occupied_rows_update_from_snapshot()
     {
-        (CompanionViewModel vm, _, List<string> gearCalls, _) = CreateHarness();
+        (CompanionViewModel vm, List<string> gearCalls) = CreateHarness();
 
         vm.ApplySnapshot(LiveTestData.Ready());
         Assert.True(vm.IsGearEmpty);
@@ -306,7 +83,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Client_log_status_exposes_zone_area_character_and_level_for_poe2()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
 
         vm.ApplySnapshot(LiveTestData.Ready() with
         {
@@ -329,7 +106,7 @@ public sealed class CompanionViewModelTests
         Assert.Equal(4, vm.AreaLevel);
         Assert.Equal("Mirelle", vm.Character);
         Assert.Equal(12, vm.Level);
-        Assert.Equal("Clearfell · Area 4 · Mirelle Lv 12", vm.ClientSummaryText);
+        Assert.Equal("Clearfell \u00b7 Area 4 \u00b7 Mirelle Lv 12", vm.ClientSummaryText);
         Assert.True(vm.HasClientSummary);
         Assert.Equal(string.Empty, vm.ClientDetailText);
 
@@ -358,7 +135,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Handoff_summary_maps_reason_turns_goal_and_stale()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
 
         Assert.False(vm.HasHandoff);
 
@@ -430,7 +207,7 @@ public sealed class CompanionViewModelTests
             "agy.exe",
             "Installed");
         int handoffCalls = 0;
-        (CompanionViewModel vm, _, _, _) = CreateHarness(
+        (CompanionViewModel vm, _) = CreateHarness(
             providerDetector: single,
             onNavigateCharacterHandoff: () => handoffCalls++);
 
@@ -475,7 +252,6 @@ public sealed class CompanionViewModelTests
         var multi = AllProvidersInstalled();
         var other = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            new FakeProfileDocumentService(),
             providerDetector: multi);
         other.ApplySnapshot(LiveTestData.Ready());
         Assert.Equal(4, other.InstalledProviderCount);
@@ -483,46 +259,9 @@ public sealed class CompanionViewModelTests
     }
 
     [Fact]
-    public async Task Fallback_build_highlights_are_capped_to_four_bullets_total()
-    {
-        const string content = """
-            ### Act 1
-            - **Spell**: Fireball
-            - **Gear**: Rare wand
-            - **Aura**: Clarity
-
-            #### Gear
-            - **Helm**: Cap
-            - **Ring**: Sapphire
-            """;
-        (CompanionViewModel vm, _, _, _) = CreateHarness(_ =>
-            Task.FromResult(new ProfileDocument { Key = "poe2", Content = content }));
-
-        vm.ApplySnapshot(LiveTestData.Ready());
-        await vm.BuildNotesLoadTask;
-
-        Assert.True(vm.ShowFallbackHighlights);
-        Assert.Equal(CompanionViewModel.MaxFallbackBullets, vm.BuildHighlights.Sum(section => section.Bullets.Count));
-        Assert.Equal(["Act 1", "Act 1 \u00b7 Gear"], vm.BuildHighlights.Select(section => section.Heading));
-        Assert.Equal(
-            ["Spell: Fireball", "Gear: Rare wand", "Aura: Clarity"],
-            vm.BuildHighlights[0].Bullets);
-        Assert.Equal(["Helm: Cap"], vm.BuildHighlights[1].Bullets);
-    }
-
-    [Fact]
-    public void OpenGuidesCommand_invokes_navigation_callback()
-    {
-        (CompanionViewModel vm, _, _, List<int> guideCalls) = CreateHarness();
-        vm.ApplySnapshot(LiveTestData.Ready());
-        vm.OpenGuidesCommand.Execute(null);
-        Assert.Single(guideCalls);
-    }
-
-    [Fact]
     public void Session_turns_and_context_usage_derive_copy_bands_and_clear()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         var changed = new List<string>();
         vm.PropertyChanged += (_, args) =>
         {
@@ -613,7 +352,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Session_intro_tracks_auto_compact_threshold_and_off_state()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
 
         vm.ApplySnapshot(LiveTestData.Ready() with { MaxTurns = 20 });
         Assert.Equal(16, vm.AutoAtTurns);
@@ -655,7 +394,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Model_options_include_curated_presets_and_synthetic_custom_value()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready());
 
         Assert.Equal(LlmModelCatalog.ModelIds, vm.ModelOptions.Select(option => option.Value));
@@ -687,7 +426,6 @@ public sealed class CompanionViewModelTests
     public async Task Selecting_model_preset_patches_only_model_and_selects_returned_model()
     {
         ConfigView updated = SettingsHarness.CreateConfig(view => view.Llm.Model = "gemini-4-neon-high");
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig())
         {
             PatchHandler = patch =>
@@ -704,7 +442,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready());
@@ -728,7 +465,6 @@ public sealed class CompanionViewModelTests
     [Fact]
     public async Task Model_switch_failure_reverts_selection_and_toasts_error()
     {
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig())
         {
             PatchHandler = _ => Task.FromException<ConfigPatchResult>(new InvalidOperationException("agy missing")),
@@ -738,7 +474,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready());
@@ -762,7 +497,6 @@ public sealed class CompanionViewModelTests
     public async Task In_flight_model_switch_is_not_clobbered_by_snapshot_updates()
     {
         var pending = new TaskCompletionSource<ConfigPatchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig())
         {
             PatchHandler = _ => pending.Task,
@@ -772,7 +506,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready());
@@ -819,7 +552,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Model_switch_without_config_service_reverts_to_active_model()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready());
 
         vm.SelectedModel = "gemini-4-neon-high";
@@ -831,7 +564,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Model_options_are_stable_across_snapshots_and_only_sync_synthetic_entry()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready());
         SettingOption[] initial = vm.ModelOptions.ToArray();
         Assert.Equal(LlmModelCatalog.ModelOptions.Count, initial.Length);
@@ -881,7 +614,6 @@ public sealed class CompanionViewModelTests
     {
         var first = new TaskCompletionSource<ConfigPatchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var second = new TaskCompletionSource<ConfigPatchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig());
         int calls = 0;
         config.PatchHandler = _ =>
@@ -894,7 +626,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready());
@@ -952,7 +683,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Provider_options_and_tooltip_reflect_catalog_and_active_provider()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready());
 
         Assert.Equal(
@@ -991,7 +722,6 @@ public sealed class CompanionViewModelTests
             ("llama3.2:latest", "Llama 3.2")));
         var vm = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            new FakeProfileDocumentService(),
             modelDiscovery: discovery);
 
         vm.ApplySnapshot(LiveTestData.Ready() with
@@ -1024,7 +754,6 @@ public sealed class CompanionViewModelTests
         var discovery = new FakeLlmModelDiscoveryService();
         var companion = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            new FakeProfileDocumentService(),
             modelDiscovery: discovery);
         UiSnapshot localSnapshot = LiveTestData.Ready() with
         {
@@ -1082,7 +811,6 @@ public sealed class CompanionViewModelTests
             Error: "Local server not reachable."));
         var cachedCompanion = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            new FakeProfileDocumentService(),
             modelDiscovery: cachedDiscovery);
         cachedCompanion.ApplySnapshot(localSnapshot);
         Assert.True(cachedCompanion.HasLocalModelHint);
@@ -1098,7 +826,6 @@ public sealed class CompanionViewModelTests
             Error: null));
         var emptyCompanion = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            new FakeProfileDocumentService(),
             modelDiscovery: emptyDiscovery);
         emptyCompanion.ApplySnapshot(localSnapshot);
         Assert.True(emptyCompanion.HasLocalModelHint);
@@ -1113,7 +840,6 @@ public sealed class CompanionViewModelTests
             view.Llm.Model = "sonnet";
             view.Llm.Effort = "high";
         });
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig(view =>
         {
             view.Llm.Provider = "agy";
@@ -1137,7 +863,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready() with
@@ -1176,7 +901,6 @@ public sealed class CompanionViewModelTests
             view.Llm.Model = "sonnet";
             view.Llm.Effort = "";
         });
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig(view =>
         {
             view.Llm.Provider = "agy";
@@ -1197,7 +921,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready() with
@@ -1222,7 +945,6 @@ public sealed class CompanionViewModelTests
     [Fact]
     public async Task Provider_switch_failure_reverts_selection_and_toasts_error()
     {
-        var profiles = new FakeProfileDocumentService();
         var config = new FakeConfigService(SettingsHarness.CreateConfig())
         {
             PatchHandler = _ => Task.FromException<ConfigPatchResult>(new InvalidOperationException("claude not found")),
@@ -1232,7 +954,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready());
@@ -1258,7 +979,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Provider_switch_without_config_service_reverts_to_active_provider()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready());
 
         vm.SelectedProvider = "claude";
@@ -1289,7 +1010,6 @@ public sealed class CompanionViewModelTests
         {
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 config: config,
                 toasts: toasts,
                 modelDiscovery: discovery);
@@ -1360,7 +1080,6 @@ public sealed class CompanionViewModelTests
         {
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 config: config,
                 toasts: toasts,
                 modelDiscovery: discovery);
@@ -1409,7 +1128,6 @@ public sealed class CompanionViewModelTests
         {
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 config: config,
                 toasts: toasts,
                 modelDiscovery: discovery);
@@ -1490,7 +1208,6 @@ public sealed class CompanionViewModelTests
         {
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 config: config,
                 toasts: toasts,
                 modelDiscovery: discovery);
@@ -1535,7 +1252,6 @@ public sealed class CompanionViewModelTests
         {
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 config: config,
                 toasts: toasts);
             companion.ApplySnapshot(LiveTestData.Ready() with
@@ -1592,7 +1308,6 @@ public sealed class CompanionViewModelTests
         {
             var companion = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 config: config,
                 toasts: toasts,
                 modelDiscovery: discovery);
@@ -1643,14 +1358,12 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Model_options_follow_discovered_models_and_preserve_custom_selection()
     {
-        var profiles = new FakeProfileDocumentService();
         var discovery = new FakeLlmModelDiscoveryService();
         discovery.SetCached(SettingsHarness.CreateDiscoverySnapshot(
             LlmProviderCatalog.Agy,
             ("gemini-6-live", "Gemini 6 Live")));
         var vm = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            profiles,
             modelDiscovery: discovery);
         vm.ApplySnapshot(LiveTestData.Ready() with
         {
@@ -1686,7 +1399,6 @@ public sealed class CompanionViewModelTests
     [Fact]
     public async Task Models_changed_during_model_switch_preserves_in_flight_selection()
     {
-        var profiles = new FakeProfileDocumentService();
         var discovery = new FakeLlmModelDiscoveryService();
         discovery.SetCached(SettingsHarness.CreateDiscoverySnapshot(
             LlmProviderCatalog.Agy,
@@ -1701,7 +1413,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts,
                 modelDiscovery: discovery);
@@ -1738,7 +1449,6 @@ public sealed class CompanionViewModelTests
     [Fact]
     public async Task Model_switch_clears_effort_suffix_conflict_only_for_agy_provider()
     {
-        var profiles = new FakeProfileDocumentService();
         ConfigView updated = SettingsHarness.CreateConfig(view =>
         {
             view.Llm.Provider = "claude";
@@ -1765,7 +1475,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                profiles,
                 config: config,
                 toasts: toasts);
             vm.ApplySnapshot(LiveTestData.Ready() with
@@ -1799,7 +1508,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Update_session_updates_turns_immediately()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready() with { TurnCount = 1, MaxTurns = 20 });
         Assert.Equal("1 / 20 turns", vm.SessionTurnsText);
 
@@ -1818,7 +1527,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void SubView_navigation_and_escape_step_back_work_for_all_sections()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready());
 
         Assert.Equal(CompanionSubView.Overview, vm.ActiveSubView);
@@ -1830,7 +1539,6 @@ public sealed class CompanionViewModelTests
         [
             (CompanionSubView.Session, "Session"),
             (CompanionSubView.GameStatus, "Path of Exile 2"),
-            (CompanionSubView.BuildGuide, "Build Guide"),
             (CompanionSubView.EquippedGear, "Equipped Gear"),
             (CompanionSubView.Memory, "Memory"),
             (CompanionSubView.Handoff, "Session Handoff"),
@@ -1859,7 +1567,7 @@ public sealed class CompanionViewModelTests
     [Fact]
     public void Overview_row_summaries_reflect_session_memory_handoff_and_gear()
     {
-        (CompanionViewModel vm, _, _, _) = CreateHarness();
+        (CompanionViewModel vm, _) = CreateHarness();
         vm.ApplySnapshot(LiveTestData.Ready() with
         {
             TurnCount = 3,
@@ -1949,7 +1657,6 @@ public sealed class CompanionViewModelTests
             var store = new TrustedResourceLinksStore(tempRoot);
             using var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 resourceLinksStore: store);
 
             vm.ApplySnapshot(LiveTestData.Ready());
@@ -1974,24 +1681,6 @@ public sealed class CompanionViewModelTests
     }
 
     [Fact]
-    public async Task Fallback_build_highlights_strip_raw_urls()
-    {
-        const string content = """
-            ### Leveling
-            - **Guide**: See https://www.maxroll.gg/poe2/build-guides/spark-stormweaver/very/long/path
-            """;
-        (CompanionViewModel vm, _, _, _) = CreateHarness(_ =>
-            Task.FromResult(new ProfileDocument { Key = "poe2", Content = content }));
-
-        vm.ApplySnapshot(LiveTestData.Ready());
-        await vm.BuildNotesLoadTask;
-
-        string bullet = Assert.Single(vm.BuildHighlights[0].Bullets);
-        Assert.DoesNotContain("https://", bullet, StringComparison.Ordinal);
-        Assert.Contains("maxroll.gg", bullet, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Memory_undo_last_and_file_count_stay_synced_with_soul_memory()
     {
         var memory = new FakeMemoryService
@@ -2009,7 +1698,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 toasts: toasts,
                 memory: memory,
                 onStartInterview: () => interviews++);
@@ -2064,7 +1752,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 toasts: toasts,
                 memory: memory);
             vm.ApplySnapshot(LiveTestData.Ready() with
@@ -2124,7 +1811,6 @@ public sealed class CompanionViewModelTests
         {
             var vm = new CompanionViewModel(
                 new ImmediateUiDispatcher(),
-                new FakeProfileDocumentService(),
                 toasts: toasts,
                 memory: memory);
             vm.ApplySnapshot(LiveTestData.Ready());

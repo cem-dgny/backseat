@@ -288,11 +288,9 @@ public sealed class MyBuildViewModelTests
             ],
         };
         var service = new StatefulBuildMemoryService(memory);
-        GuidesViewModel guidesVm = CreateLoadedGuides(ComparisonGuideMarkdown);
         using var harness = new CharacterHarness(
             TestData.Snapshot(memory: memory, gearSlots: TestData.GearSlots()),
-            memory: service,
-            guidesViewModel: guidesVm);
+            memory: service);
 
         Assert.Equal(2, harness.Vm.MyBuild.Deviations.Count);
         BuildDeviationViewModel playerStated = harness.Vm.MyBuild.Deviations[0];
@@ -304,42 +302,6 @@ public sealed class MyBuildViewModelTests
         Assert.Equal("Inferred", inferred.OriginLabel);
         Assert.Equal("Not using flasks", inferred.Detail);
         Assert.True(inferred.IsInferred);
-
-        // Read-only guide comparison: shows matches, missing nodes, and recorded deviations.
-        BuildGuideComparisonViewModel comparison = Assert.IsType<BuildGuideComparisonViewModel>(harness.Vm.BuildComparison);
-        Assert.True(comparison.HasComparison);
-        Assert.Equal("Read-only check of Act 1 Starter against My Build.", comparison.Subtitle);
-        Assert.Contains("3 matching", comparison.SummaryText);
-        Assert.Contains("1 missing", comparison.SummaryText);
-        Assert.Contains("2 intentional deviations", comparison.SummaryText);
-        BuildComparisonRowViewModel sparkRow = Assert.Single(comparison.Rows, row => row.Title == "Spark");
-        Assert.True(sparkRow.IsMatch);
-        Assert.Contains("Controlled Destruction matched", sparkRow.Detail);
-        Assert.Contains("intentional deviation for Arcane Tempo", sparkRow.Detail);
-        Assert.Contains(comparison.Rows, row => row.Title == "Lightning Warp" && row.IsMatch);
-        Assert.Contains(comparison.Rows, row => row.Title == "Mind Over Matter" && row.IsMatch);
-        Assert.Contains(comparison.Rows, row => row.Title == "Pure Power" && row.IsMissing);
-        Assert.Contains(
-            comparison.Rows,
-            row => row.IsDeviation && row.Title == "Intentional deviation: Dropped Arcane Tempo on Spark");
-        BuildComparisonRowViewModel deviationRow = Assert.Single(
-            comparison.Rows,
-            row => row.IsDeviation && row.Title == "Intentional deviation: Dropped Arcane Tempo on Spark");
-        Assert.Equal("Player stated \u00b7 Spark", deviationRow.Detail);
-        Assert.DoesNotContain(
-            typeof(BuildGuideComparisonViewModel).GetProperties(),
-            property => typeof(ICommand).IsAssignableFrom(property.PropertyType));
-        Assert.DoesNotContain(
-            typeof(BuildComparisonRowViewModel).GetProperties(),
-            property => typeof(ICommand).IsAssignableFrom(property.PropertyType));
-
-        int appliedBeforeRefresh = service.Applied.Count;
-        int mutationsBeforeRefresh = service.SkillSupportMutationCalls.Count;
-        int revBeforeRefresh = service.State.Rev;
-        guidesVm.RefreshBuildComparison();
-        Assert.Equal(appliedBeforeRefresh, service.Applied.Count);
-        Assert.Equal(mutationsBeforeRefresh, service.SkillSupportMutationCalls.Count);
-        Assert.Equal(revBeforeRefresh, service.State.Rev);
 
         playerStated.RemoveCommand.Execute(null);
         Assert.Equal("skills.upsert", service.Applied[^1].Request.Ops[0]["op"]!.GetValue<string>());
@@ -463,65 +425,6 @@ public sealed class MyBuildViewModelTests
             .Single(node => node.Name == "Pure Power").Note);
     }
 
-    [Fact]
-    public void Guide_comparison_scopes_intentional_deviation_to_its_own_skill()
-    {
-        SkillView spark = TestData.Skill("Spark", supports: ["Controlled Destruction"], source: "pob2")
-            with
-            {
-                Confidence = FactConfidence.Confirmed,
-                DeviationReason = "Dropped Arcane Tempo on Spark",
-                IntentOrigin = IntentOrigin.ExplicitPlayer,
-            };
-        SkillView warp = TestData.Skill("Lightning Warp", supports: ["Faster Casting"], source: "pob2");
-        MemoryView memory = TestData.Poe2Memory() with
-        {
-            Skills = [spark, warp],
-            Passives = new PassivesView(),
-            Deviations =
-            [
-                new BuildDeviationView
-                {
-                    Target = "Spark",
-                    TargetKind = "skill",
-                    Reason = "Dropped Arcane Tempo on Spark",
-                    IntentOrigin = IntentOrigin.ExplicitPlayer,
-                    Confidence = FactConfidence.Confirmed,
-                },
-            ],
-        };
-        var service = new StatefulBuildMemoryService(memory);
-        GuidesViewModel guidesVm = CreateLoadedGuides(ComparisonGuideMarkdown);
-        using var harness = new CharacterHarness(
-            TestData.Snapshot(memory: memory, gearSlots: TestData.GearSlots()),
-            memory: service,
-            guidesViewModel: guidesVm);
-
-        BuildGuideComparisonViewModel comparison = Assert.IsType<BuildGuideComparisonViewModel>(harness.Vm.BuildComparison);
-        BuildComparisonRowViewModel sparkRow = Assert.Single(comparison.Rows, row => row.Title == "Spark");
-        Assert.True(sparkRow.IsMatch);
-        Assert.Contains("intentional deviation for Arcane Tempo", sparkRow.Detail);
-        BuildComparisonRowViewModel warpRow = Assert.Single(comparison.Rows, row => row.Title == "Lightning Warp");
-        Assert.True(warpRow.IsMissing);
-        Assert.Contains("Arcane Tempo", warpRow.Detail);
-        Assert.DoesNotContain("intentional deviation", warpRow.Detail, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(
-            comparison.Rows,
-            row => row.IsDeviation && row.Title == "Intentional deviation: Dropped Arcane Tempo on Spark");
-    }
-
-    internal const string ComparisonGuideMarkdown = """
-# Path of Exile 2 Build
-
-## Act 1 Starter
-### Main Skills & Links
-- **Spark**: Arcane Tempo, Controlled Destruction
-- **Lightning Warp**: Arcane Tempo, Faster Casting
-### Key Passives
-- **Mind Over Matter**
-- **Pure Power**
-""";
-
     internal static MemoryView SparkAndWarpMemory(
         IReadOnlyList<string> sparkSupports,
         IReadOnlyList<string> warpSupports)
@@ -567,37 +470,6 @@ public sealed class MyBuildViewModelTests
                 ],
             },
         };
-    }
-
-    internal static GuidesViewModel CreateLoadedGuides(string markdown)
-    {
-        var toasts = new ToastService(new ImmediateUiDispatcher(), timerFactory: (_, _) => new NoopDisposable());
-        var profiles = new StaticProfileService(key => new ProfileDocument
-        {
-            Key = key,
-            DisplayName = "Path of Exile 2",
-            PromptFile = $"profiles/{key}.md",
-            Content = markdown,
-        });
-        var guides = new StaticGuideService(
-        [
-            new GuideSummary
-            {
-                Id = "g1",
-                Name = "Act 1 Starter",
-                Source = "profiles/poe2.md",
-                SizeBytes = markdown.Length,
-                IsActive = true,
-            },
-        ]);
-        var viewModel = new GuidesViewModel(
-            new ImmediateUiDispatcher(),
-            toasts,
-            profiles,
-            guides);
-        viewModel.SetActiveProfile("poe2", "Path of Exile 2");
-        viewModel.EnsureLoadedAsync().GetAwaiter().GetResult();
-        return viewModel;
     }
 
     private static MemoryView PassiveProvenanceMemory()
@@ -677,45 +549,6 @@ public sealed class MyBuildViewModelTests
                 .Single(node => string.Equals(node["name"]?.GetValue<string>(), name, StringComparison.Ordinal)));
     }
 
-    private sealed class StaticProfileService : IProfileDocumentService
-    {
-        private readonly Func<string, ProfileDocument> _load;
-
-        public StaticProfileService(Func<string, ProfileDocument> load)
-        {
-            _load = load;
-        }
-
-        public Task<ProfileDocument> GetAsync(string profileKey) => Task.FromResult(_load(profileKey));
-
-        public Task SaveAsync(string profileKey, string content) => Task.CompletedTask;
-
-        public Task ActivateProfileAsync(string profileKey) => Task.CompletedTask;
-    }
-
-    private sealed class StaticGuideService : IGuideService
-    {
-        private readonly IReadOnlyList<GuideSummary> _guides;
-
-        public StaticGuideService(IReadOnlyList<GuideSummary> guides)
-        {
-            _guides = guides;
-        }
-
-        public IReadOnlyList<GuideSummary> List(string profileKey) => _guides;
-
-        public Task<GuideMutation> CreateAsync(string profileKey, GuideWritePayload payload)
-            => Task.FromResult(new GuideMutation { Guides = _guides, ActiveGuideId = _guides.FirstOrDefault()?.Id, Content = payload.Content ?? "" });
-
-        public Task<GuideMutation> UpdateAsync(string profileKey, string guideId, GuideWritePayload payload)
-            => Task.FromResult(new GuideMutation { Guides = _guides, ActiveGuideId = guideId, Content = payload.Content ?? "" });
-
-        public Task<GuideMutation> ActivateAsync(string profileKey, string guideId)
-            => Task.FromResult(new GuideMutation { Guides = _guides, ActiveGuideId = guideId, Content = "" });
-
-        public Task<GuideMutation> DeleteAsync(string profileKey, string guideId)
-            => Task.FromResult(new GuideMutation { Guides = _guides, ActiveGuideId = null, Content = "", DeletedId = guideId });
-    }
 }
 
 internal sealed class TestPob2BuildService : IPob2BuildService

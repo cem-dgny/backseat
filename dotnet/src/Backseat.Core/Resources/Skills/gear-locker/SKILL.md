@@ -11,6 +11,7 @@ metadata:
 
 ## When to use
 - The player says they equipped, replaced, swapped, or removed gear ("I just put on this helmet", "take my second ring out").
+- Equipping a recommended clipboard item or saying the "old" item was replaced counts as an equip.
 - Not for "is this an upgrade?" unless they also say they equipped it.
 
 ## How
@@ -26,6 +27,7 @@ metadata:
   Copy each mod line exactly as shown. Leave out any line you cannot read. Never guess numbers.
 - Remove: {"op":"gear.remove","slot":"Ring 2"}
 - Slots: {{SLOTS}}. Omit "slot" to let Backseat choose (rings and charms rotate).
+- When the player equips a recommended item or replaces the "old" item in a slot, emit gear.set for the new item with that slot so the previous item is overwritten and never left stale in Character Memory.
 
 ## Result JSON
 - `"ok":true`: saved.

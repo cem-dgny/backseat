@@ -8,6 +8,8 @@ namespace Backseat.Windows.Tests.Audio;
 
 public sealed class WasapiPlayerTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     private static AudioEndpoint Render(string id, string name) => new()
     {
         Id = id,
@@ -237,28 +239,30 @@ public sealed class WasapiPlayerTests
     [Fact]
     public async Task Sink_fault_during_playback_recreates_sink_and_completes_chunk_promptly()
     {
-        var dead = new FakeOutputSink(24000)
-        {
-            BufferedDuration = TimeSpan.FromMilliseconds(500),
-        };
+        var dead = new GatedFaultSink(24000);
         var fresh = new FakeOutputSink(24000);
-        var factory = new FakeOutputSinkFactory();
-        factory.PendingSinks.Enqueue(dead);
-        factory.PendingSinks.Enqueue(fresh);
+        var factory = new SequenceSinkFactory(dead, fresh);
         var logger = new TestListLogger();
         using var player = new WasapiPlayer(new AudioConfig(), logger, 24000, sinks: factory);
         player.Start();
-        Assert.True(dead.Started.Wait(TimeSpan.FromSeconds(2)));
         var samples = new float[480 * 3];
         Array.Fill(samples, 0.25f);
 
         player.Enqueue(new SpeechPcm(samples, 24000));
-        Assert.True(dead.BufferedRead.Wait(TimeSpan.FromSeconds(2)));
-        dead.RaisePlaybackStopped(new IOException("audio device disconnected"));
-        var stopwatch = Stopwatch.StartNew();
+        await dead.SecondBufferedReadEntered.WaitAsync(SlowCiTimeout);
+        try
+        {
+            dead.RaisePlaybackStopped(new IOException("audio device disconnected"));
+        }
+        finally
+        {
+            dead.ReleaseSecondBufferedRead();
+        }
 
-        Assert.True(await player.WaitUntilDoneAsync(TimeSpan.FromSeconds(2)));
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(800));
+        Assert.True(await player.WaitUntilDoneAsync(SlowCiTimeout));
+        Assert.False(
+            dead.BufferedReadAfterFault,
+            "Worker read BufferedDuration after fault instead of observing IsFaulted.");
         Assert.True(dead.DisposeCount >= 1);
         Assert.Equal(2, factory.CreateCount);
         Assert.True(logger.HasEntry(LogLevel.Warning, "recreating output sink"));
@@ -266,7 +270,7 @@ public sealed class WasapiPlayerTests
         var next = new float[480];
         Array.Fill(next, 0.5f);
         player.Enqueue(new SpeechPcm(next, 24000));
-        Assert.True(await player.WaitUntilDoneAsync(TimeSpan.FromSeconds(2)));
+        Assert.True(await player.WaitUntilDoneAsync(SlowCiTimeout));
         Assert.Contains(fresh.SnapshotWritten(), sample => Math.Abs(sample - 0.5f) < 1e-3f);
     }
 
@@ -411,6 +415,107 @@ public sealed class WasapiPlayerTests
         Assert.Equal("New Speakers", config.OutputDevice);
         Assert.Equal(1, factory.CreateCount);
         Assert.Equal("spk-new", factory.DeviceIds[0]);
+    }
+
+    private sealed class GatedFaultSink(int sampleRate) : IAudioOutputSink
+    {
+        private readonly TaskCompletionSource<bool> _secondBufferedReadEntered =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _releaseSecondRead = new(false);
+        private int _bufferedReads;
+        private int _faulted;
+        private Exception? _faultException;
+        private int _disposed;
+        private int _bufferedReadAfterFault;
+
+        public int SampleRate => sampleRate;
+
+        public Task SecondBufferedReadEntered => _secondBufferedReadEntered.Task;
+
+        public bool BufferedReadAfterFault => Volatile.Read(ref _bufferedReadAfterFault) != 0;
+
+        public int DisposeCount => Volatile.Read(ref _disposed);
+
+        public TimeSpan BufferedDuration
+        {
+            get
+            {
+                int call = Interlocked.Increment(ref _bufferedReads);
+                if (Volatile.Read(ref _faulted) != 0)
+                {
+                    Interlocked.Exchange(ref _bufferedReadAfterFault, 1);
+                    throw new InvalidOperationException(
+                        "Worker read BufferedDuration after the sink faulted instead of observing IsFaulted.");
+                }
+
+                if (call == 1)
+                {
+                    return TimeSpan.FromMilliseconds(500);
+                }
+
+                if (call == 2)
+                {
+                    _secondBufferedReadEntered.TrySetResult(true);
+                    _releaseSecondRead.Wait(TimeSpan.FromSeconds(5));
+                    return TimeSpan.FromMilliseconds(500);
+                }
+
+                return TimeSpan.FromMilliseconds(500);
+            }
+        }
+
+        public bool IsFaulted => Volatile.Read(ref _faulted) != 0;
+
+        public Exception? FaultException => Volatile.Read(ref _faultException);
+
+        public void RaisePlaybackStopped(Exception? exception)
+        {
+            Volatile.Write(ref _faultException, exception);
+            Interlocked.Exchange(ref _faulted, 1);
+        }
+
+        public void ReleaseSecondBufferedRead() => _releaseSecondRead.Set();
+
+        public void Start()
+        {
+        }
+
+        public void Write(ReadOnlySpan<float> samples)
+        {
+        }
+
+        public void Flush()
+        {
+        }
+
+        public void Abort()
+        {
+        }
+
+        public void Dispose() => Interlocked.Increment(ref _disposed);
+    }
+
+    private sealed class SequenceSinkFactory : IAudioOutputSinkFactory
+    {
+        private readonly Queue<IAudioOutputSink> _pending;
+
+        public SequenceSinkFactory(params IAudioOutputSink[] sinks)
+        {
+            _pending = new Queue<IAudioOutputSink>(sinks);
+        }
+
+        public int CreateCount { get; private set; }
+
+        public IAudioOutputSink Create(string? deviceId, int sampleRate)
+        {
+            CreateCount++;
+            if (_pending.Count == 0)
+            {
+                throw new InvalidOperationException("No sequence sink configured.");
+            }
+
+            return _pending.Dequeue();
+        }
     }
 
 }

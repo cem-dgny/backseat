@@ -2,7 +2,7 @@
 
 A `build.md` file is a plain text note with simple `#` headings. You do not need any special editor: Notepad works fine, and renaming a `.txt` file to `.md` works too.
 
-Once you load it under **Character -> Build Guide** (click **Add build guide** or **Replace**), Backseat reads it so every gear check, passive question, and leveling tip fits your actual build.
+Once you load it from the **game profile selector** at the top of the left sidebar (click **Attach guide**, or use the **...** guide menu and **Replace guide**), Backseat reads it so every gear check, passive question, and leveling tip fits your actual build.
 
 ## Three Easy Ways to Make One
 
@@ -18,7 +18,7 @@ Include Class/Ascendancy, Main Skill & Links, Key Defenses, Gear Priorities, and
 Keep exact skill names, important stats, and short bullet points with no fluff.
 ```
 
-4. Save the reply as `build.md` and import it under **Character -> Build Guide** (or paste the text straight into the notes box). Inside the Build Guide import panel, you can also click **How do I get a build.md?** to copy this prompt in one click.
+4. Save the reply as `build.md` and import it from the **game profile selector** at the top of the left sidebar: choose **Attach guide** (or **Replace guide** from the **...** menu), then click **Choose guide file** or paste the text into **Or paste your build notes**. Inside the import panel, expand **How do I bring in a guide from a website?** and click **Copy prompt** in one click.
 
 ### 2. Start from Backseat's built-in template
 
@@ -46,7 +46,7 @@ Upgrade weapon first; ask before changing supports
 
 ## Stage Headings for Automatic Act / Endgame Tracking
 
-If you play Path of Exile 2 with `Client.txt` tracking enabled, add stage headings to your guide so **Live Companion -> Build Guide** automatically highlights your current stage (`Current · Act 2`, stage highlights, and `Up next: ...`):
+If you play Path of Exile 2 with `Client.txt` tracking enabled, add stage headings to your guide so Backseat matches your current stage from the live client log and includes that stage in the prompt context:
 
 - `## Act 1` (area levels 1 to 16)
 - `## Act 2` (area levels 17 to 32)
@@ -54,6 +54,6 @@ If you play Path of Exile 2 with `Client.txt` tracking enabled, add stage headin
 - `## Act 4 to Endgame` or Cruel stages (area levels 46 to 64)
 - `## Early Endgame (Lvl 65-89)` and `## Endgame (Lvl 90+)` (area levels 65+)
 
-Area level drives the match when present, with zone names as fallback. If `Client.txt` is disconnected or your guide has no stage headings, Backseat falls back to your general build highlights.
+Area level drives the match when present, with zone names as fallback. If `Client.txt` is disconnected or your guide has no stage headings, Backseat sends the guide without a matched stage. When an answer cites a guide section, the source link below the reply includes that stage.
 
 For the full Path of Exile 2 workflow (gear locker, item diff cards, voice gear saves, and clipboard auto-stage), see the [User Manual](../USER_MANUAL.md).

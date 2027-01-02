@@ -257,7 +257,14 @@ public sealed class MemorySideChannelApplierTests
         }
 
         Assert.Null(result.Revision);
-        Assert.Null(result.PendingContextNote);
+        Assert.NotNull(result.PendingContextNote);
+        Assert.Contains("[BACKSEAT MEMORY NOT SAVED (validation_error):", result.PendingContextNote, StringComparison.Ordinal);
+        Assert.Contains("not saved", result.PendingContextNote, StringComparison.Ordinal);
+        if (secret.Length > 0)
+        {
+            Assert.DoesNotContain(secret, result.PendingContextNote, StringComparison.Ordinal);
+        }
+
         Assert.Equal(1, result.BlocksCount);
         Assert.Equal(1, result.OpsCount);
         Assert.False(File.Exists(IndexPath(profiles)));

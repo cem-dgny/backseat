@@ -913,6 +913,7 @@ public sealed class Poe2WikiClient : IDisposable
         using JsonDocument searchDocument = await FetchApiJsonAsync(searchUri, ct).ConfigureAwait(false);
         ThrowIfApiError(searchDocument.RootElement);
         List<string> titles = ParseSearchTitles(searchDocument.RootElement);
+        titles.RemoveAll(title => !Poe2WikiTitleMatch.IsRelevant(searchTerm, title));
         if (titles.Count == 0)
         {
             return null;

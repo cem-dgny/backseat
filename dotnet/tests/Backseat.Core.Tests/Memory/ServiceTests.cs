@@ -1602,7 +1602,7 @@ public sealed class ServiceTests
             "- 2026-12-19 Prefers spoiler-free hints\n- 2026-12-20 Follows a cold crit build\n",
             service.ReadMemoryFile("poe2", "MEMORY.md"));
 
-        service.AddMemoryFact("poe2", "Follows a cold crit build too", "2026-12-21");
+        service.AddMemoryFact("poe2", "Follows a cold crit build using a staff", "2026-12-21");
         MemoryOpError ambiguous = Assert.Throws<MemoryOpError>(() =>
             service.ReplaceMemoryFact("poe2", "Follows a cold", "Nope"));
         Assert.Equal(MemoryErrorCodes.ValidationError, ambiguous.Code);
@@ -1615,7 +1615,7 @@ public sealed class ServiceTests
             "2026-12-20");
         Assert.Equal("Updated memory", exactFirst.Changes[0].Label);
         Assert.Contains("- 2026-12-20 Follows a cold crit build (exact)", service.ReadMemoryFile("poe2", "MEMORY.md"), StringComparison.Ordinal);
-        Assert.Contains("- 2026-12-21 Follows a cold crit build too", service.ReadMemoryFile("poe2", "MEMORY.md"), StringComparison.Ordinal);
+        Assert.Contains("- 2026-12-21 Follows a cold crit build using a staff", service.ReadMemoryFile("poe2", "MEMORY.md"), StringComparison.Ordinal);
 
         MemoryOpError missing = Assert.Throws<MemoryOpError>(() =>
             service.ForgetMemoryFact("poe2", "does not exist"));

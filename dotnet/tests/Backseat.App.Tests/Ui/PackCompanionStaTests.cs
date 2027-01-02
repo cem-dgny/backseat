@@ -110,7 +110,6 @@ public sealed class PackCompanionStaTests
         var store = new InMemoryPackStore(CreateFactorioPack(), statusOnly);
         var companion = new CompanionViewModel(
             new ImmediateUiDispatcher(),
-            new FakeProfileDocService(),
             packStore: store);
 
         companion.ApplySnapshot(LiveTestData.Ready() with
@@ -375,7 +374,6 @@ public sealed class PackCompanionStaTests
                     var companionStore = new InMemoryPackStore(CreateFactorioPack());
                     var companionVm = new CompanionViewModel(
                         new ImmediateUiDispatcher(),
-                        new FakeProfileDocService(),
                         packStore: companionStore);
                     companionVm.ApplySnapshot(LiveTestData.Ready() with
                     {
@@ -487,7 +485,7 @@ public sealed class PackCompanionStaTests
         var audio = new AppTestAudioDeviceService();
         var memory = new AppTestMemoryService();
         var live = new LiveViewModel(dispatcher, toasts, core, memory, clipboard,
-            profileDocuments: profiles, configService: config, packStore: new InMemoryPackStore(CreateFactorioPack()));
+            configService: config, packStore: new InMemoryPackStore(CreateFactorioPack()));
         using var shell = new ShellViewModel(dispatcher, toasts, core, config, profiles, guides, audio,
             clipboard, memory, live, new CharacterViewModel(dispatcher, toasts, core, memory, clipboard, bus),
             new GuidesViewModel(dispatcher, toasts, profiles, guides, () => []),

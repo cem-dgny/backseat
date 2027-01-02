@@ -163,17 +163,6 @@
                                 <Ellipse Style="{StaticResource PackStatusDotStyle}" />
                             </common:GroupedRowControl.ValueBadgeContent>
                         </common:GroupedRowControl>
-                        <common:GroupedRowControl IconKey="IconBook"
-                                                  Title="Build Guide"
-                                                  Subtitle="{Binding BuildGuideRowValueText}"
-                                                  ShowTopDivider="True"
-                                                  ShowChevron="True"
-                                                  IsClickable="True"
-                                                  Command="{Binding NavigateSubViewCommand}"
-                                                  CommandParameter="{x:Static vm:CompanionSubView.BuildGuide}"
-                                                  ToolTip="{Binding BuildGuideRowTooltip}"
-                                                  AutomationProperties.Name="Build Guide"
-                                                  AutomationProperties.HelpText="{Binding BuildGuideRowTooltip}" />
                         <common:GroupedRowControl IconKey="IconShield"
                                                   Title="Equipped Gear"
                                                   Subtitle="{Binding GearRowValueText}"
@@ -245,12 +234,6 @@
                                          BackCommand="{Binding NavigateBackCommand}">
                 <common:SubViewHeaderControl.RightContent>
                     <Grid>
-                        <Button Style="{StaticResource LinkButtonStyle}"
-                                Content="{Binding BuildGuideActionLabel}"
-                                Command="{Binding OpenGuidesCommand}"
-                                Visibility="{Binding IsBuildGuideSubView, Converter={StaticResource BoolToVisibilityConverter}}"
-                                AutomationProperties.Name="{Binding BuildGuideActionLabel}"
-                                ToolTip="{Binding BuildGuideActionToolTip}" />
                         <Button Style="{StaticResource LinkButtonStyle}"
                                 Content="Open Gear"
                                 Command="{Binding OpenCharacterGearCommand}"
@@ -327,7 +310,7 @@
                                               ToolTip="{Binding ProviderSwitcherTooltip}" />
                                 </Grid>
 
-                                <Grid Margin="14,12,14,12">
+                                <Grid Margin="14,12,14,0">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -347,6 +330,29 @@
                                               AutomationProperties.Name="Switch model"
                                               ToolTip="{Binding ModelSwitcherTooltip}" />
                                 </Grid>
+                                <Grid Margin="14,12,14,0"
+                                      Visibility="{Binding ShowEffortSelector, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0"
+                                               Text="Reasoning effort"
+                                               Style="{StaticResource MutedTextStyle}"
+                                               Margin="0,0,0,6" />
+                                    <ComboBox Grid.Row="1"
+                                              MinWidth="120"
+                                              HorizontalAlignment="Stretch"
+                                              Style="{StaticResource DarkComboBoxStyle}"
+                                              ItemsSource="{Binding EffortOptions}"
+                                              SelectedValuePath="Value"
+                                              DisplayMemberPath="Label"
+                                              SelectedValue="{Binding SelectedEffort, Mode=TwoWay}"
+                                              AutomationProperties.Name="Switch reasoning effort"
+                                              ToolTip="{Binding EffortSwitcherTooltip}" />
+                                </Grid>
+                                <!-- Keeps the Model card bottom padding at 12px whether or not the effort row is visible. -->
+                                <Border Height="12" />
                                 <TextBlock Text="{Binding LocalModelHint}"
                                            FontFamily="{StaticResource FontUi}"
                                            FontSize="{StaticResource FsXs}"
@@ -408,163 +414,6 @@
                                            LineStackingStrategy="BlockLineHeight" />
                             </Border>
                         </common:GroupedSectionControl>
-                    </StackPanel>
-
-                    <!-- 3. Build Guide Sub-View -->
-                    <StackPanel x:Name="BuildGuideSubView"
-                                Visibility="{Binding IsBuildGuideSubView, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <TextBlock x:Name="BuildGuideIntroText"
-                                   Text="{Binding BuildGuideIntroText}"
-                                   Style="{StaticResource MutedTextStyle}"
-                                   Margin="0,0,0,12" />
-                        <TextBlock Text="{Binding BuildLoadingText}"
-                                   Style="{StaticResource BodyTextStyle}"
-                                   Visibility="{Binding IsBuildLoading, Converter={StaticResource BoolToVisibilityConverter}}" />
-
-                        <StackPanel Visibility="{Binding HasBuildError, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <TextBlock Text="{Binding BuildErrorText}" Style="{StaticResource BodyTextStyle}" />
-                            <Button Style="{StaticResource PillButtonStyle}"
-                                    Content="Retry"
-                                    Command="{Binding RetryBuildNotesCommand}"
-                                    HorizontalAlignment="Left"
-                                    Margin="0,8,0,0"
-                                    AutomationProperties.Name="Retry build notes"
-                                    ToolTip="Retry" />
-                        </StackPanel>
-
-                        <Border Background="{StaticResource BgCardBrush}"
-                                BorderBrush="{StaticResource DividerBrush}"
-                                BorderThickness="1"
-                                CornerRadius="{StaticResource RLg}"
-                                Padding="14,12"
-                                Visibility="{Binding ShowNoSnapshotText, Converter={StaticResource BoolToVisibilityConverter}}"
-                                SnapsToDevicePixels="True">
-                            <TextBlock Text="{Binding BuildNoSnapshotText}" Style="{StaticResource BodyTextStyle}" />
-                        </Border>
-
-                        <Border Background="{StaticResource BgCardBrush}"
-                                BorderBrush="{StaticResource DividerBrush}"
-                                BorderThickness="1"
-                                CornerRadius="{StaticResource RLg}"
-                                Padding="14,12"
-                                Visibility="{Binding ShowNoBuildHighlights, Converter={StaticResource BoolToVisibilityConverter}}"
-                                SnapsToDevicePixels="True">
-                            <TextBlock Text="{Binding BuildEmptyText}" Style="{StaticResource BodyTextStyle}" />
-                        </Border>
-
-                        <StackPanel Visibility="{Binding HasActiveBuildStage, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <Border Background="{StaticResource BgCardBrush}"
-                                    BorderBrush="{StaticResource DividerBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="{StaticResource RLg}"
-                                    Padding="14,12"
-                                    SnapsToDevicePixels="True">
-                                <StackPanel>
-                                    <Border Background="{StaticResource AccentTintBrush}"
-                                            BorderBrush="{StaticResource AccentBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="{StaticResource RXl}"
-                                            Padding="{StaticResource PadPill}"
-                                            HorizontalAlignment="Left"
-                                            SnapsToDevicePixels="True">
-                                        <TextBlock Text="{Binding ActiveStageBadgeText}"
-                                                   FontFamily="{StaticResource FontUi}"
-                                                   FontSize="{StaticResource FsXs}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{StaticResource AccentInkBrush}" />
-                                    </Border>
-                                    <TextBlock Text="{Binding ActiveStageMatchReason}"
-                                               ToolTip="{Binding ActiveStageMatchReason}"
-                                               Margin="0,6,0,0"
-                                               Style="{StaticResource MutedTextStyle}"
-                                               Visibility="{Binding HasActiveStageMatchReason, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    <ItemsControl ItemsSource="{Binding ActiveStageHighlights}"
-                                                  Margin="0,10,0,0"
-                                                  Focusable="False"
-                                                  Visibility="{Binding HasActiveStageHighlights, Converter={StaticResource BoolToVisibilityConverter}}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid Margin="0,0,0,6">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0"
-                                                               Text="&#x00B7;"
-                                                               Margin="0,0,6,0"
-                                                               FontFamily="{StaticResource FontUi}"
-                                                               FontSize="{StaticResource FsXs}"
-                                                               Foreground="{StaticResource TextMutedBrush}"
-                                                               VerticalAlignment="Top" />
-                                                    <TextBlock Grid.Column="1"
-                                                               Text="{Binding}"
-                                                               FontFamily="{StaticResource FontUi}"
-                                                               FontSize="{StaticResource FsXs}"
-                                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                                               TextWrapping="Wrap"
-                                                               LineHeight="18"
-                                                               LineStackingStrategy="BlockLineHeight" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                    <TextBlock Text="{Binding NextStageText}"
-                                               Margin="0,6,0,0"
-                                               Style="{StaticResource MutedTextStyle}"
-                                               Visibility="{Binding HasNextStage, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-
-                        <ItemsControl ItemsSource="{Binding BuildHighlights}"
-                                      Focusable="False"
-                                      Visibility="{Binding ShowFallbackHighlights, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{StaticResource BgCardBrush}"
-                                            BorderBrush="{StaticResource DividerBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="{StaticResource RLg}"
-                                            Padding="14,12"
-                                            Margin="0,0,0,12"
-                                            SnapsToDevicePixels="True">
-                                        <StackPanel>
-                                            <TextBlock Text="{Binding Heading}"
-                                                       Style="{StaticResource CardSectionHeadingStyle}" />
-                                            <ItemsControl ItemsSource="{Binding Bullets}"
-                                                          Margin="0,6,0,0"
-                                                          Focusable="False">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid Margin="0,0,0,4">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Grid.Column="0"
-                                                                       Text="&#x00B7;"
-                                                                       Margin="0,0,6,0"
-                                                                       FontFamily="{StaticResource FontUi}"
-                                                                       FontSize="{StaticResource FsXs}"
-                                                                       Foreground="{StaticResource TextMutedBrush}"
-                                                                       VerticalAlignment="Top" />
-                                                            <TextBlock Grid.Column="1"
-                                                                       Text="{Binding}"
-                                                                       FontFamily="{StaticResource FontUi}"
-                                                                       FontSize="{StaticResource FsXs}"
-                                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                                       TextWrapping="Wrap"
-                                                                       LineHeight="18"
-                                                                       LineStackingStrategy="BlockLineHeight" />
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
                     </StackPanel>
 
                     <!-- 4. Equipped Gear Sub-View -->

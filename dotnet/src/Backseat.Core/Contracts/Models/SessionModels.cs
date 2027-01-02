@@ -33,6 +33,7 @@ public sealed record ChatSessionTurnRecord
     public string Question { get; init; } = "";
     public string Answer { get; init; } = "";
     public string Mode { get; init; } = "vision";
+    public string CaptureMode { get; init; } = "";
     public string Status { get; init; } = "done";
     public string Model { get; init; } = "";
     public string CreatedAt { get; init; } = "";

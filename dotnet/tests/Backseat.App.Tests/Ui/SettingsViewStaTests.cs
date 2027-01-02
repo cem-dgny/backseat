@@ -1512,8 +1512,8 @@ public sealed class SettingsViewStaTests
 
                 Assert.False(moreHotkeys.IsExpanded);
                 Assert.Equal(3, vm.CoreHotkeyRows.Count);
-                Assert.Equal(9, vm.MoreHotkeyRows.Count);
-                Assert.Equal(12, vm.HotkeyRows.Count);
+                Assert.Equal(10, vm.MoreHotkeyRows.Count);
+                Assert.Equal(13, vm.HotkeyRows.Count);
                 Assert.Equal(
                     ["conversation", "ptt_vision", "stop_speaking"],
                     vm.CoreHotkeyRows.Select(row => row.Field));
@@ -1521,6 +1521,7 @@ public sealed class SettingsViewStaTests
                     [
                         "ptt_clipboard",
                         "toggle_mic_mute",
+                        "toggle_hot_mic",
                         "ptt_voice_only",
                         "snap_vision",
                         "snap_clipboard",
@@ -1530,7 +1531,7 @@ public sealed class SettingsViewStaTests
                         "compact_session",
                     ],
                     vm.MoreHotkeyRows.Select(row => row.Field));
-                Assert.Equal(12, vm.HotkeyRows.Select(row => row.Field).Distinct(StringComparer.Ordinal).Count());
+                Assert.Equal(13, vm.HotkeyRows.Select(row => row.Field).Distinct(StringComparer.Ordinal).Count());
                 Assert.Contains(FindVisualChildren<TextBlock>(view), block => block.Text == "Voice & Audio");
                 Assert.Contains(FindVisualChildren<TextBlock>(view), block => block.Text == "AI & Model");
                 Assert.Contains(FindVisualChildren<TextBlock>(view), block => block.Text == "Hotkeys");
@@ -1856,6 +1857,11 @@ public sealed class SettingsViewStaTests
                             byte[] png = VisualFixture.RenderPng(view, width, height);
                             Assert.NotEmpty(png);
                             AssertNoHorizontalOverflow(view, width);
+
+                            SoulEditorPanelControl soulPanel = Assert.Single(FindVisualChildren<SoulEditorPanelControl>(view));
+                            Assert.False(soulPanel.ShowHeader);
+                            var innerHeader = Assert.IsType<Grid>(soulPanel.FindName("HeaderGrid"));
+                            Assert.Equal(Visibility.Collapsed, innerHeader.Visibility);
                         }
 
                         SoulEditorPanelControl editor = Assert.Single(FindVisualChildren<SoulEditorPanelControl>(view));
@@ -2192,29 +2198,6 @@ public sealed class SettingsViewStaTests
                     AssertNoHorizontalOverflow(view, 1280);
                     VisualFixture.RenderPng(view, 560, 800);
                     AssertNoHorizontalOverflow(view, 560);
-                }
-            });
-        });
-    }
-
-    [Fact]
-    public void SettingsView_soul_subpage_hides_duplicate_inner_header()
-    {
-        StaTestApplication.RunOnSta(() =>
-        {
-            RunWithBindingTrace(() =>
-            {
-                (SettingsViewModel vm, _, _, ToastService toasts) = SettingsHarness.CreateLoaded();
-                using (toasts)
-                {
-                    vm.OpenSection(SettingsSection.Soul);
-                    var view = new SettingsView { DataContext = vm };
-                    VisualFixture.RenderPng(view, 1280, 800);
-
-                    var soulPanel = FindVisualChildren<Backseat.App.Controls.Character.SoulEditorPanelControl>(view).Single();
-                    Assert.False(soulPanel.ShowHeader);
-                    var innerHeader = Assert.IsType<Grid>(soulPanel.FindName("HeaderGrid"));
-                    Assert.Equal(Visibility.Collapsed, innerHeader.Visibility);
                 }
             });
         });

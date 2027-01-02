@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
 using Backseat.Speech;
 using Backseat.Windows.Tests.Audio;
 using Xunit;
@@ -8,6 +8,8 @@ namespace Backseat.Windows.Tests.Speech;
 
 public sealed class CudaRuntimeBootstrapTests
 {
+    private static readonly TimeSpan SlowCiTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public void Discover_finds_cuda13_in_app_base_directory()
     {
@@ -241,21 +243,46 @@ public sealed class CudaRuntimeBootstrapTests
         using var temp = new TempDirectory();
         string root = temp.Combine("runtime");
         string target = Path.Combine(root, "cudnn9-cuda13");
-        var handler = new HangingDownloadHandler();
+        var handler = new CancellationProbeHandler();
         using var client = new HttpClient(handler);
         var logger = new TestListLogger();
         using var cts = new CancellationTokenSource();
 
         Task install = CudaRuntimeBootstrap.InstallCudnn9ArchiveAsync(target, null, client, logger, cts.Token);
-        await handler.Started.WaitAsync(TimeSpan.FromSeconds(2));
+        await handler.Started.WaitAsync(SlowCiTimeout);
         Assert.NotEmpty(Directory.GetFiles(root, "*.part"));
-        var stopwatch = Stopwatch.StartNew();
         cts.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => install);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(500));
+        OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => install.WaitAsync(SlowCiTimeout));
+        Assert.Equal(cts.Token, handler.ObservedToken);
+        Assert.True(handler.ObservedCancellation);
+        Assert.Equal(handler.ObservedToken, error.CancellationToken);
+        Assert.True(error.CancellationToken.IsCancellationRequested);
         Assert.Empty(Directory.GetFiles(root, "*.part"));
         Assert.Empty(Directory.GetDirectories(root, "cudnn9-cuda13.tmp-*"));
+    }
+
+    private sealed class CancellationProbeHandler : HttpMessageHandler
+    {
+        private readonly CancellationProbeStream _stream = new();
+
+        public Task Started => _stream.Started;
+
+        public CancellationToken ObservedToken => _stream.ObservedToken;
+
+        public bool ObservedCancellation => _stream.ObservedCancellation;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(_stream),
+            };
+            return Task.FromResult(response);
+        }
     }
 
     private static void CreateDlls(string directory, IEnumerable<string> names)

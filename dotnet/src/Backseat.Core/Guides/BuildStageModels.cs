@@ -26,10 +26,3 @@ public sealed record BuildStage
 
     public IReadOnlyList<BuildSection> Sections { get; init; } = [];
 }
-
-public sealed record BuildHighlightSection
-{
-    public string Heading { get; init; } = "";
-
-    public IReadOnlyList<string> Bullets { get; init; } = [];
-}

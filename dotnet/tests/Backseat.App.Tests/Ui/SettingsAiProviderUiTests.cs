@@ -2155,8 +2155,6 @@ public sealed class SettingsAiProviderUiTests
             clipboard,
             () => shell?.ShowCharacterNotes(),
             slot => shell?.ShowCharacterGearSlot(slot),
-            () => shell?.ShowGuides(),
-            profileDocs,
             () => true);
         var events = new StubEventSource();
         var character = new CharacterViewModel(dispatcher, toasts, orchestrator, memory, clipboard, events);

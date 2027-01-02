@@ -19,6 +19,18 @@ public sealed class WarmupProgressTracker
     {
         _sink = sink;
         string sessionLabel = provider == "agy" ? "Warming agy session" : $"Warming {provider} session";
+        string sessionDetail = provider switch
+        {
+            "agy" => "agy subscription session",
+            "claude" => "Claude subscription session",
+            "codex" => "Codex subscription session",
+            "pi" => "pi subscription session",
+            "gemini" => "Gemini API session",
+            "openai" => "OpenAI API session",
+            "openrouter" => "OpenRouter API session",
+            "local" => "Local LLM session",
+            _ => "AI provider session",
+        };
         string ttsLabel = TtsWarmupLabel(ttsEngine);
         string ttsDetail = TtsWarmupDetail(ttsEngine);
         _steps =
@@ -55,7 +67,7 @@ public sealed class WarmupProgressTracker
             {
                 Id = WarmupStepIds.Agy,
                 Label = sessionLabel,
-                Detail = "agy subscription session",
+                Detail = sessionDetail,
                 State = WarmupStepState.Waiting,
             },
         ];

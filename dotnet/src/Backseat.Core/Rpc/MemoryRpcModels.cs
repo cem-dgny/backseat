@@ -69,6 +69,8 @@ public interface IMemoryRpcEventBus
     string? ActiveTurnId();
 
     void EmitToolStep(string turnId, string label, bool done);
+
+    void RecordAppliedMutation(string turnId, JsonObject op);
 }
 
 /// <summary>

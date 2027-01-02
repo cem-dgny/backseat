@@ -3133,6 +3133,7 @@ public sealed class MemoryService : IMemoryService
                     ? GetString(op, "date")
                     : null;
                 OpChange? memoryChange = null;
+                List<OpChange>? extraMemoryChanges = null;
                 switch (opName)
                 {
                     case "memory.add":
@@ -3149,7 +3150,13 @@ public sealed class MemoryService : IMemoryService
                         string factDate = date ?? todayUtc;
                         string current = GetStagedMemory("memory") ?? "";
                         List<MemoryFactLine> facts = MemoryFileStore.ParseFacts(current).ToList();
-                        if (!facts.Any(item => string.Equals(item.Text, fact, StringComparison.OrdinalIgnoreCase)))
+                        string factKey = ObservationRefiner.NormalizeFactKey(fact);
+                        bool duplicateExists = factKey.Length > 0
+                            && facts.Any(item => string.Equals(
+                                ObservationRefiner.NormalizeFactKey(item.Text),
+                                factKey,
+                                StringComparison.Ordinal));
+                        if (!duplicateExists)
                         {
                             int insertAt = 0;
                             while (insertAt < facts.Count
@@ -3159,12 +3166,44 @@ public sealed class MemoryService : IMemoryService
                             }
 
                             facts.Insert(insertAt, new MemoryFactLine { Date = factDate, Text = fact });
-                            string next = SerializeFactsChecked(facts);
-                            SetStagedMemory("memory", next);
-                            memoryChange = new OpChange(
-                                "memory",
-                                "Saved memory",
-                                $"Saved memory -> {TruncateText(fact, 60)}");
+                            MemoryRefinementPlan plan = new ObservationRefiner(_utcNow)
+                                .BuildAddPlan(facts);
+                            bool factKept = plan.KeptFacts.Any(item =>
+                                string.Equals(item.Date, factDate, StringComparison.Ordinal)
+                                && string.Equals(item.Text, fact, StringComparison.Ordinal));
+                            if (factKept)
+                            {
+                                string next = SerializeFactsChecked(plan.KeptFacts.ToList());
+                                if (!string.Equals(next, current, StringComparison.Ordinal))
+                                {
+                                    SetStagedMemory("memory", next);
+                                    memoryChange = new OpChange(
+                                        "memory",
+                                        "Saved memory",
+                                        $"Saved memory -> {TruncateText(fact, 60)}");
+                                    foreach (RefinementChange change in plan.Report.Changes)
+                                    {
+                                        if (change.Before is null)
+                                        {
+                                            continue;
+                                        }
+
+                                        bool superseded = string.Equals(
+                                            change.Kind,
+                                            RefinementChangeKinds.Superseded,
+                                            StringComparison.Ordinal);
+                                        extraMemoryChanges ??= [];
+                                        extraMemoryChanges.Add(new OpChange(
+                                            "memory",
+                                            superseded
+                                                ? "Retired superseded memory"
+                                                : "Merged duplicate memory",
+                                            superseded
+                                                ? $"Retired superseded memory -> {TruncateText(change.Before.Text, 60)}"
+                                                : $"Merged duplicate memory -> {TruncateText(change.Before.Text, 60)}"));
+                                    }
+                                }
+                            }
                         }
 
                         break;
@@ -3305,7 +3344,13 @@ public sealed class MemoryService : IMemoryService
 
                 if (memoryChange is not null)
                 {
-                    changesByIndex[index] = [memoryChange];
+                    var memoryChanges = new List<OpChange> { memoryChange };
+                    if (extraMemoryChanges is not null)
+                    {
+                        memoryChanges.AddRange(extraMemoryChanges);
+                    }
+
+                    changesByIndex[index] = memoryChanges;
                 }
             }
 
@@ -3365,7 +3410,8 @@ public sealed class MemoryService : IMemoryService
                 stateOps,
                 pstate.Schema.Key,
                 now,
-                defaultSource: source);
+                defaultSource: source,
+                confirmedByPlayer: request.Confirm);
             JsonObject newState = charResult.State;
             foreach (KeyValuePair<int, IReadOnlyList<OpChange>> pair in charResult.Changes)
             {
@@ -3386,7 +3432,8 @@ public sealed class MemoryService : IMemoryService
                     profileOps,
                     pstate.Schema.Key,
                     now,
-                    defaultSource: source);
+                    defaultSource: source,
+                    confirmedByPlayer: request.Confirm);
                 finalProfileBullets = ReadBulletArray(profileResult.State["player_profile"]);
                 foreach (KeyValuePair<int, IReadOnlyList<OpChange>> pair in profileResult.Changes)
                 {

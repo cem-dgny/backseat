@@ -60,6 +60,7 @@ public static class HotkeyValidation
             ["save_gear"] = cfg.SaveGear,
             ["compact_session"] = cfg.CompactSession,
             ["toggle_mic_mute"] = cfg.ToggleMicMute,
+            ["toggle_hot_mic"] = cfg.ToggleHotMic,
         };
         ValidateHotkeyBindings(bindings);
     }
@@ -90,6 +91,11 @@ public static class HotkeyValidation
         if (!string.IsNullOrWhiteSpace(hk.ToggleMicMute))
         {
             bindings.Add(("toggle_mic_mute", hk.ToggleMicMute, "pause or resume Open Mic"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(hk.ToggleHotMic))
+        {
+            bindings.Add(("toggle_hot_mic", hk.ToggleHotMic, "turn Hot Mic on or off"));
         }
 
         var lines = new List<string> { "Hotkeys:" };

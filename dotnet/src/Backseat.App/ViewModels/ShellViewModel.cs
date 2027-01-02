@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using Backseat.App.Infrastructure;
+using Backseat.App.Services;
 using Backseat.Core.Contracts;
 
 namespace Backseat.App.ViewModels;
@@ -54,6 +55,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     private readonly GuidesViewModel _guides;
     private readonly SettingsViewModel _settings;
     private readonly IUiEventSource? _events;
+    private readonly HotMicToggle _hotMicToggle;
     private IDisposable? _subscription;
     private OnboardingViewModel? _onboarding;
     private bool _isOnboardingOpen;
@@ -126,7 +128,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         Action<string>? onDismissPlayerProfilePrompt = null,
         IProfileManager? profileManager = null,
         Func<string, CancellationToken, Task<ProfileRecord>>? createQuickGame = null,
-        OnboardingViewModel? onboarding = null)
+        OnboardingViewModel? onboarding = null,
+        HotMicToggle? hotMicToggle = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(toasts);
@@ -153,6 +156,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         _guides = guidesVm;
         _settings = settings;
         _events = events;
+        _hotMicToggle = hotMicToggle ?? new HotMicToggle(config);
 
         Func<string, CancellationToken, Task<ProfileRecord>>? resolvedQuickAdd = createQuickGame
             ?? (profileManager is null
@@ -163,11 +167,6 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             toasts,
             resolvedQuickAdd,
             onAdded: OnQuickGameAdded);
-
-        if (_character.Guides is null)
-        {
-            _character.AttachGuides(_guides);
-        }
 
         NavigateCommand = new RelayCommand<object>(parameter => NavigateParameter(parameter));
         ActivateProfileCommand = new RelayCommand<string>(
@@ -180,6 +179,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             },
             key => !string.IsNullOrWhiteSpace(key));
         ToggleCompanionCommand = new RelayCommand(() => CompanionOpen = !CompanionOpen);
+        ToggleHotMicCommand = new AsyncRelayCommand(() => ToggleHotMicAsync());
         OpenProfileMenuCommand = new RelayCommand(() => IsProfileMenuOpen = true);
         CloseProfileMenuCommand = new RelayCommand(() => IsProfileMenuOpen = false);
         ToggleProfileMenuCommand = new RelayCommand(() => IsProfileMenuOpen = !IsProfileMenuOpen);
@@ -195,6 +195,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         _live.PropertyChanged += OnLivePropertyChanged;
 
         _live.SetAdaptiveState(_adaptive);
+        _live.ProfileSelector.SwitchProfileRequested += OnSwitchProfileRequested;
+        _live.ProfileSelector.SetRailCompact(!ShowSidebarLabels);
 
         UiSnapshot initial = events?.Snapshot ?? new UiSnapshot();
         _snapshot = initial;
@@ -212,6 +214,13 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     }
 
     public LiveViewModel Live => _live;
+
+    public ICommand ToggleHotMicCommand { get; }
+
+    public bool IsHotMicOn =>
+        string.Equals(_snapshot.Ui?.RecordingMode, HotMicToggle.OpenMicMode, StringComparison.OrdinalIgnoreCase);
+
+    public CompanionProfileSelectorViewModel ProfileSelector => _live.ProfileSelector;
 
     public CharacterViewModel Character => _character;
 
@@ -280,7 +289,13 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         get => _isProfileMenuOpen;
         set
         {
-            if (SetProperty(ref _isProfileMenuOpen, value) && !value)
+            if (!SetProperty(ref _isProfileMenuOpen, value))
+            {
+                return;
+            }
+
+            _live.ProfileSelector.SetProfileMenuOpen(value);
+            if (!value)
             {
                 QuickAddGame.Clear();
             }
@@ -371,15 +386,9 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
 
     public bool IsCharacterView => _activeView == AppView.Character;
 
-    public bool IsGuidesView => _activeView == AppView.Guides;
-
     public bool IsSettingsView => _activeView == AppView.Settings;
 
     public string LiveNavTag => _activeView == AppView.Live ? "Active" : string.Empty;
-
-    public string CharacterNavTag => _activeView == AppView.Character ? "Active" : string.Empty;
-
-    public string GuidesNavTag => _activeView == AppView.Guides ? "Active" : string.Empty;
 
     public string SettingsNavTag => _activeView == AppView.Settings ? "Active" : string.Empty;
 
@@ -516,18 +525,13 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
 
     public void ShowGuides()
     {
-        if (ShowCharacterNav)
-        {
-            _pendingGearSlot = null;
-            CharacterRequestedTab = "guides";
-            _pendingCharacterTab = "guides";
-            Navigate(AppView.Character);
-            ApplyPendingCharacterRequests();
-            _ = RunSafeAsync(() => _guides.EnsureLoadedAsync(), "build guide");
-            return;
-        }
-
-        OpenProfilesSettings();
+        _pendingGearSlot = null;
+        _pendingCharacterTab = null;
+        CharacterRequestedTab = null;
+        Navigate(AppView.Live);
+        _live.IsCompanionOpen = true;
+        _live.ProfileSelector.Reveal();
+        _ = RunSafeAsync(() => _guides.EnsureLoadedAsync(), "build guide");
     }
 
     public void ShowLive()
@@ -616,6 +620,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         RefreshProfileMenuItems(profiles, key);
         SyncProfileManagerWithSnapshot(profiles, key);
         _guides.SetActiveProfile(key, displayName);
+        _ = _guides.EnsureLoadedAsync();
         ApplyPendingCharacterRequests();
         OnPropertyChanged(nameof(ShowCharacterNav));
         if (!ShowCharacterNav && _activeView == AppView.Character)
@@ -628,7 +633,43 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TrayEnabled));
         OnPropertyChanged(nameof(CanStopSpeaking));
         OnPropertyChanged(nameof(IsTtsMuted));
+        OnPropertyChanged(nameof(IsHotMicOn));
         OnPropertyChanged(nameof(TrayToolTip));
+    }
+
+    public async Task ToggleHotMicAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            HotMicToggleResult result = await _hotMicToggle.ToggleAsync(ct).ConfigureAwait(true);
+            await _dispatcher.InvokeAsync(() => ApplyHotMicMode(result.RecordingMode));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _toasts.ShowError("Could not toggle Hot Mic");
+        }
+    }
+
+    private void ApplyHotMicMode(string mode)
+    {
+        string normalized = (mode ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalized is not (HotMicToggle.OpenMicMode or "tap_silence"))
+        {
+            normalized = HotMicToggle.DefaultFallbackMode;
+        }
+
+        if (string.Equals(_snapshot.Ui?.RecordingMode, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _snapshot = _snapshot with
+        {
+            Ui = (_snapshot.Ui ?? new UiSettingsView()) with { RecordingMode = normalized },
+        };
+        _live.ApplySnapshot(_snapshot);
+        OnPropertyChanged(nameof(Snapshot));
+        OnPropertyChanged(nameof(IsHotMicOn));
     }
 
     public void ShowOnboarding(OnboardingViewModel? vm = null)
@@ -685,8 +726,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Escape priority chain: onboarding overlay, settings keybind capture/sub-page, character history
-    /// drawer, live companion/overlay/gear diff, profile menu, then guide
-    /// import/confirm panel. Returns true when the key was consumed.
+    /// drawer, profile selector guide submenus/import popup, profile menu, live companion/overlay/gear diff,
+    /// then the expanded profile selector. Returns true when the key was consumed.
     /// </summary>
     public bool HandleEscape()
     {
@@ -706,7 +747,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             return true;
         }
 
-        if (_activeView == AppView.Live && _live.HandleEscape())
+        if (_live.ProfileSelector.HandleSubmenuEscape())
         {
             return true;
         }
@@ -717,17 +758,13 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             return true;
         }
 
-        if (_guides.IsGuidePanelOpen && (_activeView == AppView.Guides || (_activeView == AppView.Character && _character.IsGuidesTabActive)))
+        if (_activeView == AppView.Live && _live.HandleEscape())
         {
-            if (_guides.IsRemoveConfirming)
-            {
-                _guides.CancelRemoveCommand.Execute(null);
-            }
-            else
-            {
-                _guides.CancelGuidePanelCommand.Execute(null);
-            }
+            return true;
+        }
 
+        if (_live.ProfileSelector.HandleEscape())
+        {
             return true;
         }
 
@@ -745,6 +782,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         DetachOnboarding();
         _settings.Updates.PropertyChanged -= OnUpdatePropertyChanged;
         _settings.Dispose();
+        _live.ProfileSelector.SwitchProfileRequested -= OnSwitchProfileRequested;
         _live.Dispose();
         _subscription?.Dispose();
         _subscription = null;
@@ -763,6 +801,11 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(CompanionOpen));
         }
+    }
+
+    private void OnSwitchProfileRequested()
+    {
+        IsProfileMenuOpen = true;
     }
 
     private void OnUpdatePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -1010,11 +1053,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
 
     private void EnsureViewInitialized(AppView view)
     {
-        if (view == AppView.Guides)
-        {
-            _ = RunSafeAsync(() => _guides.EnsureLoadedAsync(), "build guide");
-        }
-        else if (view == AppView.Settings)
+        if (view == AppView.Settings)
         {
             _ = RunSafeAsync(() => _settings.EnsureLoadedAsync(), "settings");
         }
@@ -1256,17 +1295,15 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SidebarContentAlignment));
         OnPropertyChanged(nameof(SidebarNavPadding));
         OnPropertyChanged(nameof(CompanionOpen));
+        _live.ProfileSelector.SetRailCompact(!ShowSidebarLabels);
     }
 
     private void NotifyActiveViewChanged()
     {
         OnPropertyChanged(nameof(IsLiveView));
         OnPropertyChanged(nameof(IsCharacterView));
-        OnPropertyChanged(nameof(IsGuidesView));
         OnPropertyChanged(nameof(IsSettingsView));
         OnPropertyChanged(nameof(LiveNavTag));
-        OnPropertyChanged(nameof(CharacterNavTag));
-        OnPropertyChanged(nameof(GuidesNavTag));
         OnPropertyChanged(nameof(SettingsNavTag));
     }
 }

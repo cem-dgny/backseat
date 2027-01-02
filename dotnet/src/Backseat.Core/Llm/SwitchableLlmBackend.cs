@@ -48,6 +48,10 @@ public sealed class SwitchableLlmBackend : ILlmBackend
 
     public bool SupportsCompaction => Volatile.Read(ref _active)?.SupportsCompaction ?? true;
 
+    public bool UsesWarmConversation =>
+        LlmProviderCatalog.IsCliProvider(ActiveProvider)
+        || (Volatile.Read(ref _active)?.UsesWarmConversation ?? false);
+
     public ContextUsageInfo? LastContextUsage => Volatile.Read(ref _active)?.LastContextUsage;
 
     public Task StartAsync(GameProfile profile, CancellationToken ct = default)
